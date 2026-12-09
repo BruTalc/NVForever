@@ -97,6 +97,20 @@ pub const CLOUDS_HOLD_SECS: f64 = 1.0;
 /// has the same jump at a lower level. The travel does not wait for the fade.
 pub const SCREEN_FADE_IN: f32 = 0.6;
 
+/// The Loading screen brightness row: the part of its light a loading screen keeps (picture,
+/// tip and emblem), as f32 bits; 1 (the default) as the original.
+static SCREEN_LEVEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+/// The lowest the row goes [design: the picture still readable].
+pub const SCREEN_LEVEL_MIN: f32 = 0.1;
+
+/// The Loading screen brightness row's value (0.1 to 1).
+pub fn screen_level() -> f32 {
+    f32::from_bits(SCREEN_LEVEL.load(std::sync::atomic::Ordering::Relaxed)).clamp(SCREEN_LEVEL_MIN, 1.0)
+}
+fn set_screen_level(v: f32) {
+    SCREEN_LEVEL.store(v.clamp(SCREEN_LEVEL_MIN, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Real seconds after which a loading screen comes down whatever is still missing
 /// (logged as a warning), so a cell that never loads cannot hold the game forever.
 pub const TIMEOUT_SECS: f64 = 120.0;
@@ -269,6 +283,19 @@ impl Plugin for LoadingPlugin {
                 get: |w| w.resource::<LocationLoadScreens>().0,
                 set: |w, on| w.resource_mut::<LocationLoadScreens>().0 = on,
                 slider: None,
+            },
+        );
+        crate::settings::add_setting(
+            app,
+            crate::settings::Setting {
+                key: "loading-screen-brightness",
+                group: "Interface",
+                label: "Loading screen brightness",
+                note: "How bright loading screens are: 100% as the original. Lower dims the picture, its tip and the emblem, for screens that are much brighter than the dark places a door leads from (most of all with HDR output).",
+                switches: "",
+                get: |_| false,
+                set: |_, _| {},
+                slider: Some(crate::settings::Slider { get: |_| screen_level(), set: |_, v| set_screen_level(v), min: SCREEN_LEVEL_MIN, step: 0.05, shown: None }),
             },
         );
     }
@@ -577,12 +604,21 @@ fn spawn_screen(commands: &mut Commands, loading: &mut Loading, art: &mut Art, t
     if let (Some(data), Some(images)) = (art.data.as_deref(), art.images.as_mut()) {
         look::spawn_emblem(commands, root, &mut art.look, data, images, bc_supported(art.formats.as_deref()));
     }
-    // Over the picture, tip and emblem: black clearing over `SCREEN_FADE_IN` (`screen_fade`).
-    // Not under the loading shot test aid, whose shot is of the screen as it looks.
-    if std::env::var_os("NVF_PLAY_TEST_LOADING_SHOT").is_none() {
+    // Over the picture, tip and emblem: black clearing over `SCREEN_FADE_IN` (`screen_fade`)
+    // down to what the Loading screen brightness row leaves. Under the loading shot test aid
+    // (a shot of the screen as it looks) it starts cleared.
+    let shot = std::env::var_os("NVF_PLAY_TEST_LOADING_SHOT").is_some();
+    if !shot || screen_level() < 1.0 {
         let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
-        commands.spawn((ScreenFade { since: None }, full, BackgroundColor(Color::BLACK), ZIndex(1), ChildOf(root)));
+        let since = shot.then_some(f64::NEG_INFINITY);
+        commands.spawn((ScreenFade { since }, full, BackgroundColor(Color::BLACK.with_alpha(cover_alpha(if shot { 0.0 } else { 1.0 }, screen_level()))), ZIndex(1), ChildOf(root)));
     }
+}
+
+/// The cover's alpha for `left` of the fade still to go and the row's `level`: the picture
+/// keeps `level` of its light once the fade is over.
+fn cover_alpha(left: f32, level: f32) -> f32 {
+    1.0 - level * (1.0 - left)
 }
 
 /// The black a loading screen comes up out of, and since when (real seconds).
@@ -600,16 +636,18 @@ fn fade_left(t: f32) -> f32 {
 }
 
 /// A loading screen's black clearing: from its first frame, in real time, so long frames
-/// under the screen step it on and never hold it.
+/// under the screen step it on and never hold it; it stays at what the Loading screen
+/// brightness row leaves (gone at 100%).
 fn screen_fade(mut commands: Commands, real: Res<Time<Real>>, mut fades: Query<(Entity, &mut BackgroundColor, &mut ScreenFade)>) {
     let now = real.elapsed_secs_f64();
     for (e, mut bg, mut fade) in &mut fades {
         let left = fade_left((now - *fade.since.get_or_insert(now)) as f32);
-        if left <= 0.0 {
+        let level = screen_level();
+        if left <= 0.0 && level >= 1.0 {
             commands.entity(e).despawn();
             continue;
         }
-        bg.0.set_alpha(left);
+        bg.0.set_alpha(cover_alpha(left, level));
     }
 }
 
@@ -1392,6 +1430,16 @@ mod tests {
         }
         // Half way through, a quarter of the picture's light.
         assert!((fade_left(SCREEN_FADE_IN / 2.0) - 0.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_row_leaves_its_part_of_the_light_once_the_fade_is_over() {
+        assert_eq!(cover_alpha(1.0, 0.4), 1.0, "black at the start whatever the row");
+        assert!((cover_alpha(0.0, 0.4) - 0.6).abs() < 1e-6, "40% of the light kept");
+        assert_eq!(cover_alpha(0.0, 1.0), 0.0, "at 100% the picture as the original");
+        set_screen_level(0.0);
+        assert_eq!(screen_level(), SCREEN_LEVEL_MIN);
+        set_screen_level(1.0);
     }
 
     #[test]

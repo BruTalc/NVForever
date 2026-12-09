@@ -1071,6 +1071,15 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   Code Mod settings in one pause-menu screen (`docs/spec-notes/mcm.md` §7).
 - Registered in `engine/nvf-play/src/pause.rs`
 
+### `loading-screen-brightness`: Loading screen brightness
+
+- On the page: How bright loading screens are: 100% as the original. Lower dims the picture, its tip and the emblem,
+  for screens that are much brighter than the dark places a door leads from (most of all with HDR output).
+- In full: Default 100%, 10% to 100% in steps of 5%. Every loading screen comes up out of black over 0.6 s
+  (`SCREEN_FADE_IN`); the black stops at what the row leaves, so the screen keeps that part of its light
+  (`docs/design/loading-screen.md`).
+- Registered in `engine/nvf-play/src/loading.rs`
+
 ### `ui-scale`: HUD scale
 
 - On the page: Size of the in-game HUD, independent of menu scale. Takes effect at the next start.

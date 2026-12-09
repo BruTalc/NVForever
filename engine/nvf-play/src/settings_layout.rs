@@ -489,6 +489,7 @@ mod shared_table_tests {
         ("subtitle-position", "Interface"),
         ("settings-view", "Interface"),
         ("location-load-screens", "Interface"),
+        ("loading-screen-brightness", "Interface"),
         ("head-tracking", "World"),
         ("foot-ik", "World"),
         // NPC diagonal movement (owner 2026-12-08, #6536).
