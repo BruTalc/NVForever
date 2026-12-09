@@ -295,6 +295,14 @@ cancellation and a cold New Game gift at 16:9 and 4:3 after this review revision
   texture. Stretched to the window, as the original's (spec note §4). A record without a
   picture, or one whose texture is missing, gives a black screen with the rest. The whole
   screen is over black from its first frame.
+- The screen comes up out of black (`loading::screen_fade`): a black cover over picture, tip
+  and emblem clears over `SCREEN_FADE_IN` (0.6 s) of real time, the picture's light rising
+  with the square of the time [design]. The cut from a dark view to the full picture was
+  blinding with HDR output [observed 2026-12-09, macOS, paper white 200: night views
+  averaged 0.03-0.2 of SDR white, the pictures 0.17-0.74 from their first frame]. The travel
+  does not wait for it: a long frame under the screen steps the fade on, and a screen that
+  comes down sooner takes its cover with it. Not under `NVF_PLAY_TEST_LOADING_SHOT`, whose
+  shot is of the screen as it looks.
 - The tip (`loading_look::fit_tip`): the record's DESC at the top, set by the LSCT its WMI1
   names: box, font, colour and alignment (`fnv_world::loadscreen::TipStyle`; without an LSCT
   of the tip type, the values of the base game's one). x and width follow the window's width

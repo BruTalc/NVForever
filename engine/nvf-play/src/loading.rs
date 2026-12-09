@@ -90,6 +90,13 @@ const _: () = assert!(SETTLE_FRAMES >= 2);
 /// the limit down to about nine frames a second; a screen must never hang on them].
 pub const CLOUDS_HOLD_SECS: f64 = 1.0;
 
+/// Real seconds a loading screen takes to come up out of black [design]. A cut from a dark
+/// view straight to the full picture is blinding with HDR output [observed 2026-12-09, macOS,
+/// paper white 200: night views averaged 0.03-0.2 of SDR white, the screens' pictures
+/// 0.17-0.74 from their first frame, with up to a fifth of the picture above SDR white]; SDR
+/// has the same jump at a lower level. The travel does not wait for the fade.
+pub const SCREEN_FADE_IN: f32 = 0.6;
+
 /// Real seconds after which a loading screen comes down whatever is still missing
 /// (logged as a warning), so a cell that never loads cannot hold the game forever.
 pub const TIMEOUT_SECS: f64 = 120.0;
@@ -249,7 +256,7 @@ impl Plugin for LoadingPlugin {
                 PreUpdate,
                 hold_input.after(bevy::input::InputSystems).after(crate::pad::menu_keys).after(crate::test_aid::real_presses).before(bevy::ui::UiSystems::Focus),
             )
-            .add_systems(Update, (send.in_set(PlaySet::Input), (sync_location_load_screens, begin_start, begin, hold, black_fade, look::fit_tip, look::turn_emblem).chain().in_set(PlaySet::Sync)))
+            .add_systems(Update, (send.in_set(PlaySet::Input), (sync_location_load_screens, begin_start, begin, hold, black_fade, screen_fade, look::fit_tip, look::turn_emblem).chain().in_set(PlaySet::Sync)))
             .add_systems(Last, (end_arrival, finish).chain().in_set(LoadingFinish));
         crate::settings::add_setting(
             app,
@@ -569,6 +576,40 @@ fn spawn_screen(commands: &mut Commands, loading: &mut Loading, art: &mut Art, t
     }
     if let (Some(data), Some(images)) = (art.data.as_deref(), art.images.as_mut()) {
         look::spawn_emblem(commands, root, &mut art.look, data, images, bc_supported(art.formats.as_deref()));
+    }
+    // Over the picture, tip and emblem: black clearing over `SCREEN_FADE_IN` (`screen_fade`).
+    // Not under the loading shot test aid, whose shot is of the screen as it looks.
+    if std::env::var_os("NVF_PLAY_TEST_LOADING_SHOT").is_none() {
+        let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
+        commands.spawn((ScreenFade { since: None }, full, BackgroundColor(Color::BLACK), ZIndex(1), ChildOf(root)));
+    }
+}
+
+/// The black a loading screen comes up out of, and since when (real seconds).
+#[derive(Component)]
+struct ScreenFade {
+    since: Option<f64>,
+}
+
+/// How much of the black is left `t` real seconds into a screen: none from
+/// [`SCREEN_FADE_IN`]. The picture's light rises with the square of the time (it is linear
+/// light under the black), so its brightness rises about evenly to the eye [design].
+fn fade_left(t: f32) -> f32 {
+    let x = (t / SCREEN_FADE_IN).clamp(0.0, 1.0);
+    1.0 - x * x
+}
+
+/// A loading screen's black clearing: from its first frame, in real time, so long frames
+/// under the screen step it on and never hold it.
+fn screen_fade(mut commands: Commands, real: Res<Time<Real>>, mut fades: Query<(Entity, &mut BackgroundColor, &mut ScreenFade)>) {
+    let now = real.elapsed_secs_f64();
+    for (e, mut bg, mut fade) in &mut fades {
+        let left = fade_left((now - *fade.since.get_or_insert(now)) as f32);
+        if left <= 0.0 {
+            commands.entity(e).despawn();
+            continue;
+        }
+        bg.0.set_alpha(left);
     }
 }
 
@@ -1336,6 +1377,21 @@ mod tests {
             let l = app.world().resource::<Loading>();
             assert!(l.last_phases.as_ref().is_some_and(|p| p.until.iter().any(|(w, _)| *w == CLOUDS)), "start {start}: {:?}", l.last_phases);
         }
+    }
+
+    #[test]
+    fn a_screen_comes_up_out_of_black_and_the_black_goes() {
+        assert_eq!(fade_left(0.0), 1.0);
+        assert_eq!(fade_left(SCREEN_FADE_IN), 0.0);
+        assert_eq!(fade_left(10.0), 0.0, "a long frame ends it");
+        let mut last = 1.0;
+        for i in 1..=60 {
+            let left = fade_left(SCREEN_FADE_IN * i as f32 / 60.0);
+            assert!(left < last, "{i}: {left} not below {last}");
+            last = left;
+        }
+        // Half way through, a quarter of the picture's light.
+        assert!((fade_left(SCREEN_FADE_IN / 2.0) - 0.75).abs() < 1e-6);
     }
 
     #[test]
