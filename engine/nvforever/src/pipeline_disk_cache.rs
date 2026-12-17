@@ -198,15 +198,32 @@ enum Found {
 
 /// Before anything in `dir` is read: empty it when another build wrote it or the run before
 /// ended during its warm-up (module notes), then stamp it with `build` and mark the warm-up
-/// begun. Errors are left: a file that cannot go (another instance holding it) is read as
-/// before, and the folder is then not stamped, so the next start empties it again.
-fn prepare_dir(dir: &Path, build: &str) -> (Found, usize, usize) {
-    prepare_dir_with(dir, build, |path| std::fs::remove_file(path))
+/// begun. With `keep_list` the pipeline list stays across a build change (not across a crashed
+/// warm-up: [`keeps_list_across_builds`]). Errors are left: a file that cannot go (another
+/// instance holding it) is read as before, and the folder is then not stamped, so the next
+/// start empties it again.
+fn prepare_dir(dir: &Path, build: &str, keep_list: bool) -> (Found, usize, usize) {
+    prepare_dir_with(dir, build, keep_list, |path| std::fs::remove_file(path))
+}
+
+/// Whether the pipeline list outlives a build change: on macOS, unless `NVF_PIPELINE_KEEP_LIST=0`
+/// (`setting`) [design, 2026-12-17]. The wipe on a build change is for #5480, a crash in AMD's
+/// driver on a cache an earlier build left; on Metal wgpu has no driver cache (`the device has
+/// none`), and the list is only recipes (shader paths, defs, layouts, states), which the new
+/// build compiles from its own shaders. An entry the update made stale fails inside its error
+/// scope, or is never asked for again, and leaves the file within 30 runs (vendored
+/// `nvf_manifest.rs` `KEEP_RUNS`) (built ahead for at most `REBUILD_RUNS` of them). The composed shaders still go (each
+/// keeps its sources and is checked against them, but the wipe is what the #5480 fix
+/// promises), and a leftover `warming` mark still empties everything, the list too.
+/// Without it each update made every pipeline cold again during play [observed: the first
+/// v0.10.0 session, about 660 pipelines asked, 466 not in the list, first-launch-pipelines.md].
+fn keeps_list_across_builds(macos: bool, setting: Option<&str>) -> bool {
+    macos && setting.map(str::trim) != Some("0")
 }
 
 /// [`prepare_dir`] with the removal given, so a test can make one fail. Returns what was
 /// found, the files removed and the files that could not be removed.
-fn prepare_dir_with(dir: &Path, build: &str, remove: impl Fn(&Path) -> std::io::Result<()>) -> (Found, usize, usize) {
+fn prepare_dir_with(dir: &Path, build: &str, keep_list: bool, remove: impl Fn(&Path) -> std::io::Result<()>) -> (Found, usize, usize) {
     let stamp = std::fs::read_to_string(dir.join(STAMP_FILE)).ok().map(|s| s.trim().to_string());
     let others = || std::fs::read_dir(dir).map(|r| r.flatten().any(|e| e.file_name() != STAMP_FILE && e.path().is_file())).unwrap_or(false);
     let found = if dir.join(WARMING_FILE).is_file() {
@@ -220,10 +237,11 @@ fn prepare_dir_with(dir: &Path, build: &str, remove: impl Fn(&Path) -> std::io::
     };
     let (mut removed, mut left) = (0, 0);
     if found != Found::Kept {
+        let keep_list = keep_list && matches!(found, Found::OtherBuild(_));
         if let Ok(read) = std::fs::read_dir(dir) {
             for entry in read.flatten() {
                 let path = entry.path();
-                if !path.is_file() {
+                if !path.is_file() || (keep_list && entry.file_name() == LIST_FILE) {
                     continue;
                 }
                 let ours = entry.file_name() == WARMING_FILE || entry.file_name() == STAMP_FILE;
@@ -269,6 +287,18 @@ struct DiskCache {
     warming: Option<PathBuf>,
     /// A loading screen has come down this run.
     screen_done: bool,
+    /// macOS: the player idles in a menu ([`list_idle`]) since then, with the list's counts then.
+    idle_since: Option<IdleSpan>,
+}
+
+/// One stretch of idling in a menu ([`list_idle`]).
+#[derive(Clone, Copy)]
+struct IdleSpan {
+    menu: IdleMenu,
+    began: Instant,
+    replayed: u32,
+    failed: u32,
+    idle_ms: f64,
 }
 
 /// What this run keeps (`NVF_PIPELINE_CACHE`, `NVF_PIPELINE_MANIFEST`, module notes).
@@ -346,11 +376,13 @@ impl Plugin for PipelineDiskCachePlugin {
         }
         let Some(dir) = cache_dir() else { return };
         let build = this_build();
-        let prepared = prepare_dir(&dir, &build);
+        let keep_list = keeps_list_across_builds(cfg!(target_os = "macos"), std::env::var("NVF_PIPELINE_KEEP_LIST").ok().as_deref());
+        let prepared = prepare_dir(&dir, &build, keep_list);
         match &prepared {
             (Found::Kept, ..) => {}
             (Found::OtherBuild(old), n, _) => {
-                info!("pipeline cache: cleared ({n} files), written by {}; this is {build}", old.as_deref().unwrap_or("an earlier build"))
+                let list = if keep_list && dir.join(LIST_FILE).is_file() { "; the pipeline list kept (macOS: recipes only, no driver cache)" } else { "" };
+                info!("pipeline cache: cleared ({n} files), written by {}; this is {build}{list}", old.as_deref().unwrap_or("an earlier build"))
             }
             (Found::Warming, n, _) => warn!(
                 "pipeline cache: cleared ({n} files): the run before ended while pipelines were being built from it (a crash in the graphics driver?, #5480)"
@@ -450,7 +482,7 @@ impl Plugin for PipelineDiskCachePlugin {
         })
         // Last runs after Update, where Bevy's ExitSystems can emit AppExit. The .after()
         // constraint only applies within Last and adds no ordering across schedules.
-        .add_systems(Last, (note_screen_end, save_when_quiet, end_warming).chain().after(bevy::window::ExitSystems));
+        .add_systems(Last, (note_screen_end, list_idle, save_when_quiet, end_warming).chain().after(bevy::window::ExitSystems));
     }
 }
 
@@ -469,6 +501,121 @@ fn end_warming(mut exit: MessageReader<AppExit>, mut disk: ResMut<DiskCache>) {
         if let Some(mark) = disk.warming.take() {
             let _ = std::fs::remove_file(mark);
         }
+    }
+}
+
+/// A menu that holds the game, where the pipeline list may be built ([`list_idle`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdleMenu {
+    Main,
+    Pause,
+    /// The Pip-Boy (not the live glance, which is play) and the other tile menus: barter,
+    /// containers, the screen menus. Not a conversation: the actor's lines and face go on.
+    Tile,
+}
+
+impl IdleMenu {
+    fn name(self) -> &'static str {
+        match self {
+            IdleMenu::Main => "the main menu",
+            IdleMenu::Pause => "the pause menu",
+            IdleMenu::Tile => "a menu (Pip-Boy, barter, container)",
+        }
+    }
+}
+
+/// Where the pipeline list is built at idle (`NVF_LIST_IDLE`): `0` nowhere, `main` the main
+/// menu, `pause` (the default) it and the pause menu, `menus` the tile menus too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum IdleWhere {
+    Nowhere,
+    Main,
+    Pause,
+    Menus,
+}
+
+impl IdleWhere {
+    fn parse(setting: Option<&str>) -> IdleWhere {
+        match setting.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("0" | "off") => IdleWhere::Nowhere,
+            Some("main") => IdleWhere::Main,
+            Some("menus" | "all") => IdleWhere::Menus,
+            _ => IdleWhere::Pause,
+        }
+    }
+
+    /// The idle menu up now, if this setting builds there; never under a loading screen.
+    fn menu(self, screen_up: bool, main_menu: bool, paused: bool, state: Option<nvf_play::PlayState>) -> Option<IdleMenu> {
+        if screen_up {
+            return None;
+        }
+        let menu = if main_menu {
+            IdleMenu::Main
+        } else if paused {
+            IdleMenu::Pause
+        } else if state == Some(nvf_play::PlayState::Menu) {
+            IdleMenu::Tile
+        } else {
+            return None;
+        };
+        let allowed = match menu {
+            IdleMenu::Main => IdleWhere::Main,
+            IdleMenu::Pause => IdleWhere::Pause,
+            IdleMenu::Tile => IdleWhere::Menus,
+        };
+        (self >= allowed).then_some(menu)
+    }
+}
+
+static IDLE_WHERE: std::sync::LazyLock<IdleWhere> = std::sync::LazyLock::new(|| IdleWhere::parse(std::env::var("NVF_LIST_IDLE").ok().as_deref()));
+
+/// macOS: while the player idles in a menu that holds the game (`NVF_LIST_IDLE`), the render
+/// thread builds the pipeline list in what is left of the frame (vendored bevy_render
+/// `nvf_set_list_idle`, `nvf_build_list_inline`, `NVF_LIST_IDLE_MS` a frame), so an update's
+/// cold pipelines are made at the main menu before Continue, not mid-walk
+/// (first-launch-pipelines.md, option 2). Logs each stretch: `pipeline list: built N at idle
+/// in <menu> (M ms of the render thread, S s there), F failed, L left` (also as the run ends
+/// there: a Continue hands over to a new run).
+#[allow(clippy::too_many_arguments)]
+fn list_idle(
+    mut exit: MessageReader<AppExit>,
+    loading: Option<Res<nvf_play::loading::Loading>>,
+    main_menu: Option<Res<nvf_play::main_menu::MainMenu>>,
+    paused: Option<Res<nvf_play::pause::Paused>>,
+    state: Option<Res<State<nvf_play::PlayState>>>,
+    mut disk: ResMut<DiskCache>,
+) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let exiting = exit.read().next().is_some();
+    let Some((list, _)) = disk.list.as_ref().map(|(l, p)| (l.clone(), p.clone())) else { return };
+    let screen_up = loading.is_some_and(|l| l.starting() || l.travelling());
+    let menu = if exiting { None } else { IDLE_WHERE.menu(screen_up, main_menu.is_some_and(|m| m.open), paused.is_some_and(|p| p.0), state.map(|s| *s.get())) };
+    // Building only while something is left: an idle menu over a built list costs nothing.
+    let building = menu.is_some() && list.loaded() && list.queued() > 0;
+    bevy::render::render_resource::nvf_set_list_idle(building);
+    let now = Instant::now();
+    let stats = list.stats();
+    match (disk.idle_since, menu.filter(|_| list.loaded())) {
+        (None, Some(menu)) if building => {
+            disk.idle_since = Some(IdleSpan { menu, began: now, replayed: stats.replayed, failed: stats.failed, idle_ms: list.idle_ms() });
+        }
+        (Some(span), now_menu) if now_menu != Some(span.menu) || !building => {
+            let built = stats.replayed.saturating_sub(span.replayed);
+            let failed = stats.failed.saturating_sub(span.failed);
+            if built + failed > 0 {
+                info!(
+                    "pipeline list: built {built} at idle in {} ({:.0} ms of the render thread, {:.1} s there), {failed} failed, {} left",
+                    span.menu.name(),
+                    list.idle_ms() - span.idle_ms,
+                    now.duration_since(span.began).as_secs_f64(),
+                    list.queued()
+                );
+            }
+            disk.idle_since = None;
+        }
+        _ => {}
     }
 }
 
@@ -492,7 +639,7 @@ fn note_screen_end(loading: Option<Res<nvf_play::loading::Loading>>, mut disk: R
         s.fresh,
         s.failed,
         list.queued(),
-        if cfg!(target_os = "macos") { format!("; {:.0} ms building it on the render thread so far", list.inline_ms()) } else { String::new() }
+        if cfg!(target_os = "macos") { format!("; {:.0} ms building it on the render thread so far ({:.0} ms of it at idle in menus)", list.inline_ms(), list.idle_ms()) } else { String::new() }
     );
     disk.at_screen_end = Some(s);
 }
@@ -1232,29 +1379,101 @@ mod tests {
             n
         };
         // A new install: nothing to clear; stamped, warm-up marked.
-        assert_eq!(prepare_dir(&dir, "0.9.1"), (Found::Kept, 0, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.1", false), (Found::Kept, 0, 0));
         assert_eq!(names(&dir), ["build.txt", "warming"]);
         // The run's caches, then its warm-up ends (end_warming).
         std::fs::write(dir.join(LIST_FILE), b"list").unwrap();
         std::fs::write(dir.join("key.bin"), b"driver").unwrap();
         std::fs::remove_file(dir.join(WARMING_FILE)).unwrap();
         // The same build: kept.
-        assert_eq!(prepare_dir(&dir, "0.9.1"), (Found::Kept, 0, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.1", false), (Found::Kept, 0, 0));
         assert!(dir.join(LIST_FILE).is_file() && dir.join("key.bin").is_file());
         // That run crashed during its warm-up: emptied, whatever the build.
-        assert_eq!(prepare_dir(&dir, "0.9.1"), (Found::Warming, 2, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.1", false), (Found::Warming, 2, 0));
         assert_eq!(names(&dir), ["build.txt", "warming"]);
         // Another build's cache: emptied, and stamped with this one.
         std::fs::write(dir.join(LIST_FILE), b"list").unwrap();
         std::fs::remove_file(dir.join(WARMING_FILE)).unwrap();
-        assert_eq!(prepare_dir(&dir, "0.9.2 abc123"), (Found::OtherBuild(Some("0.9.1".into())), 1, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.2 abc123", false), (Found::OtherBuild(Some("0.9.1".into())), 1, 0));
         assert_eq!(std::fs::read_to_string(dir.join(STAMP_FILE)).unwrap(), "0.9.2 abc123");
         // A cache from before the stamp (v0.9.0 and earlier): emptied.
         std::fs::remove_file(dir.join(WARMING_FILE)).unwrap();
         std::fs::remove_file(dir.join(STAMP_FILE)).unwrap();
         std::fs::write(dir.join(COMPOSED_FILE), b"composed").unwrap();
-        assert_eq!(prepare_dir(&dir, "0.9.2 abc123"), (Found::OtherBuild(None), 1, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.2 abc123", false), (Found::OtherBuild(None), 1, 0));
         assert!(!dir.join(COMPOSED_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_list_is_built_at_idle_only_in_the_menus_asked_for() {
+        use nvf_play::PlayState::{Dialogue, Loading, Menu, Playing};
+        let d = IdleWhere::parse(None);
+        assert_eq!(d, IdleWhere::Pause, "the default: main and pause menus");
+        assert_eq!(d.menu(false, true, false, Some(Playing)), Some(IdleMenu::Main));
+        assert_eq!(d.menu(false, false, true, Some(Playing)), Some(IdleMenu::Pause));
+        assert_eq!(d.menu(false, false, false, Some(Menu)), None, "the Pip-Boy only with `menus`");
+        assert_eq!(d.menu(false, false, false, Some(Playing)), None, "play");
+        assert_eq!(d.menu(false, false, false, Some(Dialogue)), None, "a conversation goes on");
+        assert_eq!(d.menu(true, true, false, Some(Loading)), None, "a screen has its own budget");
+        let m = IdleWhere::parse(Some("menus"));
+        assert_eq!(m.menu(false, false, false, Some(Menu)), Some(IdleMenu::Tile));
+        assert_eq!(m.menu(false, false, false, Some(Dialogue)), None);
+        let main = IdleWhere::parse(Some("main"));
+        assert_eq!(main.menu(false, true, false, None), Some(IdleMenu::Main));
+        assert_eq!(main.menu(false, false, true, None), None);
+        let off = IdleWhere::parse(Some(" OFF "));
+        assert_eq!(off.menu(false, true, false, None), None);
+        assert_eq!(IdleWhere::parse(Some("0")), IdleWhere::Nowhere);
+        assert_eq!(IdleWhere::parse(Some("what")), IdleWhere::Pause, "not known: the default");
+    }
+
+    #[test]
+    fn the_list_outlives_a_build_change_on_macos_only() {
+        assert!(keeps_list_across_builds(true, None));
+        assert!(keeps_list_across_builds(true, Some("1")));
+        assert!(!keeps_list_across_builds(true, Some("0")), "the A/B switch");
+        assert!(!keeps_list_across_builds(true, Some(" 0 ")));
+        assert!(!keeps_list_across_builds(false, None), "elsewhere the #5480 wipe stays whole");
+    }
+
+    /// The list stays across a build change with `keep_list` (macOS): the compositions and any
+    /// driver cache go, the folder is stamped with the new build; a crashed warm-up still
+    /// empties everything, the list too; and the same build keeps all, as before.
+    #[test]
+    fn with_keep_list_an_update_keeps_the_list_and_drops_the_rest() {
+        let dir = scratch("keep-list");
+        left_by(&dir, "0.10.0");
+        let (found, removed, left) = prepare_dir(&dir, "0.10.1", true);
+        assert_eq!((found, removed, left), (Found::OtherBuild(Some("0.10.0".into())), 2, 0), "the compositions and the driver cache");
+        assert_eq!(std::fs::read_to_string(dir.join(LIST_FILE)).unwrap(), "list by 0.10.0");
+        assert!(!dir.join(COMPOSED_FILE).exists() && !dir.join("wgpu_pipeline_cache_vulkan_1_2.bin").exists());
+        assert_eq!(std::fs::read_to_string(dir.join(STAMP_FILE)).unwrap(), "0.10.1", "stamped: nothing was left that should go");
+        // Its warm-up ends; the same build's next start keeps all.
+        std::fs::write(dir.join(COMPOSED_FILE), "composed by 0.10.1").unwrap();
+        warm_up_ends(&dir);
+        assert_eq!(prepare_dir(&dir, "0.10.1", true), (Found::Kept, 0, 0));
+        assert!(dir.join(LIST_FILE).is_file() && dir.join(COMPOSED_FILE).is_file());
+        // That run crashed during its warm-up: everything goes, the kept list too.
+        assert_eq!(prepare_dir(&dir, "0.10.1", true), (Found::Warming, 2, 0));
+        assert!(!dir.join(LIST_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // A crashed warm-up across a build change: the warm-up wins, the list goes.
+        let dir = scratch("keep-list-warming");
+        left_by(&dir, "0.10.0");
+        std::fs::write(dir.join(WARMING_FILE), "1").unwrap();
+        assert_eq!(prepare_dir(&dir, "0.10.1", true), (Found::Warming, 3, 0));
+        assert!(!dir.join(LIST_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // A folder from before the stamp: the list is kept there too (the list's own header
+        // drops entries of other crate versions, `nvf_manifest.rs` `producer`).
+        let dir = scratch("keep-list-unstamped");
+        left_by(&dir, "x");
+        std::fs::remove_file(dir.join(STAMP_FILE)).unwrap();
+        assert_eq!(prepare_dir(&dir, "0.10.1", true), (Found::OtherBuild(None), 2, 0));
+        assert!(dir.join(LIST_FILE).is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1298,7 +1517,7 @@ mod tests {
         // The failed deletion: 0.9.1's folder, first start of 0.9.2.
         let dir = scratch("retry");
         left_by(&dir, "0.9.1");
-        let first = prepare_dir_with(&dir, "0.9.2", stuck);
+        let first = prepare_dir_with(&dir, "0.9.2", false, stuck);
         assert_eq!(first, (Found::OtherBuild(Some("0.9.1".into())), 2, 1), "the list and the driver cache go; the compositions stay");
         // What this start reads: 0.9.1's compositions (their trailer would pass: it proves the
         // body, not the build), no list and no driver cache.
@@ -1309,7 +1528,7 @@ mod tests {
         std::fs::write(dir.join(LIST_FILE), "list by 0.9.2").unwrap();
         warm_up_ends(&dir);
         // Second start of 0.9.2, the lock released: the cleanup is tried again.
-        let second = prepare_dir(&dir, "0.9.2");
+        let second = prepare_dir(&dir, "0.9.2", false);
         assert_ne!(second.0, Found::Kept, "the file the first start could not remove is not kept");
         assert_eq!(second.2, 0);
         assert!(!dir.join(COMPOSED_FILE).exists(), "0.9.1's compositions are gone");
@@ -1317,17 +1536,17 @@ mod tests {
         // Third start: clean and stamped, so kept.
         std::fs::write(dir.join(COMPOSED_FILE), "composed by 0.9.2").unwrap();
         warm_up_ends(&dir);
-        assert_eq!(prepare_dir(&dir, "0.9.2"), (Found::Kept, 0, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.2", false), (Found::Kept, 0, 0));
         assert!(dir.join(COMPOSED_FILE).is_file());
         std::fs::remove_dir_all(&dir).unwrap();
 
         // Control: every file removed. The second start keeps what the first run wrote.
         let dir = scratch("retry-ok");
         left_by(&dir, "0.9.1");
-        assert_eq!(prepare_dir(&dir, "0.9.2"), (Found::OtherBuild(Some("0.9.1".into())), 3, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.2", false), (Found::OtherBuild(Some("0.9.1".into())), 3, 0));
         std::fs::write(dir.join(LIST_FILE), "list by 0.9.2").unwrap();
         warm_up_ends(&dir);
-        assert_eq!(prepare_dir(&dir, "0.9.2"), (Found::Kept, 0, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.2", false), (Found::Kept, 0, 0));
         assert_eq!(std::fs::read_to_string(dir.join(LIST_FILE)).unwrap(), "list by 0.9.2");
         std::fs::remove_dir_all(&dir).unwrap();
 
@@ -1335,9 +1554,9 @@ mod tests {
         // the folder whatever the first could remove.
         let dir = scratch("retry-warming");
         left_by(&dir, "0.9.1");
-        assert_eq!(prepare_dir_with(&dir, "0.9.2", stuck).2, 1);
+        assert_eq!(prepare_dir_with(&dir, "0.9.2", false, stuck).2, 1);
         std::fs::write(dir.join(LIST_FILE), "list by 0.9.2").unwrap();
-        let second = prepare_dir(&dir, "0.9.2");
+        let second = prepare_dir(&dir, "0.9.2", false);
         assert_eq!(second, (Found::Warming, 2, 0), "the stuck compositions and the run's list");
         assert!(!dir.join(COMPOSED_FILE).exists());
         std::fs::remove_dir_all(&dir).unwrap();

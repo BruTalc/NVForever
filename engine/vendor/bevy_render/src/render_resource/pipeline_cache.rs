@@ -1264,10 +1264,16 @@ impl PipelineCache {
         }
 
         self.pipelines = pipelines;
-        // Then the pipeline list, in what is left of the frame's budget (`nvf_build_list_inline`).
-        if paced && let Some(manifest) = self.nvf_manifest.clone() {
-            let left = NVF_SCREEN_FRAME_BUDGET.saturating_sub(began.elapsed());
-            self.nvf_build_list_inline(&manifest, left);
+        // Then the pipeline list, in what is left of the frame's budget (`nvf_build_list_inline`):
+        // under a loading screen, or while the player idles in a menu (`nvf_set_list_idle`).
+        if let Some(manifest) = self.nvf_manifest.clone() {
+            if paced {
+                let left = NVF_SCREEN_FRAME_BUDGET.saturating_sub(began.elapsed());
+                self.nvf_build_list_inline(&manifest, left, true);
+            } else if let Some(budget) = nvf_list_idle_budget() {
+                let left = budget.saturating_sub(began.elapsed());
+                self.nvf_build_list_inline(&manifest, left, false);
+            }
         }
     }
 
@@ -1394,8 +1400,15 @@ impl PipelineCache {
     /// left of [`NVF_SCREEN_FRAME_BUDGET`] after the game's own, and for at most
     /// [`NVF_LIST_SCREEN_BUDGET`] a screen. With Metal's own shader cache
     /// warm a listed pipeline takes about 0.2 ms; with it cold (a new build) tens to hundreds.
-    fn nvf_build_list_inline(&self, manifest: &Arc<PipelineManifest>, budget: core::time::Duration) {
-        let budget = budget.min(nvf_list_screen_left());
+    ///
+    /// Also while the player idles in a menu (`under_screen` false, `nvf_set_list_idle`): the
+    /// same build, in what is left of the idle frame's budget after the game's own pipelines
+    /// (which are not paced there), with no per-screen cap. The game's own pipelines, and with
+    /// them the GPU preprocessing chain's, are made as on any frame, so the chain gate
+    /// (bevy_pbr `gpu_preprocess.rs`, `pipelines_are_loaded`) holds as it does in play; a
+    /// listed pipeline is handed to the game only when it asks for it.
+    fn nvf_build_list_inline(&self, manifest: &Arc<PipelineManifest>, budget: core::time::Duration, under_screen: bool) {
+        let budget = if under_screen { budget.min(nvf_list_screen_left()) } else { budget };
         if !manifest.loaded() || manifest.queued() == 0 || budget.is_zero() {
             return;
         }
@@ -1427,8 +1440,10 @@ impl PipelineCache {
                 job.build(entry);
             }
         }
-        manifest.add_inline_time(began.elapsed());
-        NVF_LIST_SCREEN_US.fetch_add(began.elapsed().as_micros() as u64, core::sync::atomic::Ordering::Relaxed);
+        manifest.add_inline_time(began.elapsed(), under_screen);
+        if under_screen {
+            NVF_LIST_SCREEN_US.fetch_add(began.elapsed().as_micros() as u64, core::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn process_pipeline_queue_system(mut cache: ResMut<Self>) {
@@ -1930,6 +1945,42 @@ pub fn nvf_list_screen_time_left() -> bool {
     !nvf_list_screen_left().is_zero()
 }
 
+/// NVForever (macOS): the player idles in a menu that holds the game (set by nvforever,
+/// `pipeline_disk_cache.rs` `list_idle`): the main menu, the pause menu, and optionally the
+/// Pip-Boy and the other tile menus. The render thread then builds the pipeline list in what
+/// is left of [`nvf_list_idle_frame_budget`] a frame (`process_queue`).
+static NVF_LIST_IDLE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// NVForever: tell the pipeline cache whether the player idles in a menu (macOS: the pipeline
+/// list is built then, `nvf_build_list_inline`; elsewhere it does nothing, the list's pool
+/// builds it from the start of the run).
+pub fn nvf_set_list_idle(idle: bool) {
+    NVF_LIST_IDLE.store(idle, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// NVForever (macOS): the render thread's time a frame for the pipeline list while the player
+/// idles in a menu: `NVF_LIST_IDLE_MS` (0: never at idle), else 50 ms, as under a loading screen
+/// ([`NVF_SCREEN_FRAME_BUDGET`]) [design 2026-12-17: about 20 frames a second for a menu that
+/// holds the game; one cold pipeline can still take 0.5-1 s alone].
+pub fn nvf_list_idle_frame_budget() -> core::time::Duration {
+    static BUDGET: std::sync::OnceLock<core::time::Duration> = std::sync::OnceLock::new();
+    *BUDGET.get_or_init(|| nvf_parse_idle_ms(std::env::var("NVF_LIST_IDLE_MS").ok().as_deref()))
+}
+
+fn nvf_parse_idle_ms(setting: Option<&str>) -> core::time::Duration {
+    let ms = setting.and_then(|v| v.trim().parse::<u64>().ok()).map_or(NVF_SCREEN_FRAME_BUDGET.as_millis() as u64, |ms| ms.min(1000));
+    core::time::Duration::from_millis(ms)
+}
+
+/// NVForever (macOS): this frame's budget for the pipeline list at idle, if the player idles
+/// in a menu and no loading screen is up.
+fn nvf_list_idle_budget() -> Option<core::time::Duration> {
+    let idle = cfg!(target_os = "macos")
+        && NVF_LIST_IDLE.load(core::sync::atomic::Ordering::Relaxed)
+        && !NVF_LOADING_SCREEN.load(core::sync::atomic::Ordering::Relaxed);
+    idle.then(nvf_list_idle_frame_budget).filter(|b| !b.is_zero())
+}
+
 /// NVForever: whether the render thread paces pipeline creates now (macOS, a loading screen
 /// up). The screen then also waits for the pipeline list (nvforever `pipeline_gate::count`).
 pub fn nvf_screen_paced() -> bool {
@@ -2059,5 +2110,16 @@ mod task_output_tests {
         assert_eq!(nvf_compile_threads(Some("12"), 4), 12, "the setting wins");
         assert_eq!(nvf_compile_threads(Some("0"), 32), 0, "0: the async compute pool");
         assert_eq!(nvf_compile_threads(Some("many"), 32), 8, "not a number: the default");
+    }
+
+    #[test]
+    fn the_idle_budget_reads_its_setting() {
+        use super::nvf_parse_idle_ms;
+        use core::time::Duration;
+        assert_eq!(nvf_parse_idle_ms(None), Duration::from_millis(50), "as under a screen");
+        assert_eq!(nvf_parse_idle_ms(Some("0")), Duration::ZERO, "off");
+        assert_eq!(nvf_parse_idle_ms(Some(" 25 ")), Duration::from_millis(25));
+        assert_eq!(nvf_parse_idle_ms(Some("5000")), Duration::from_millis(1000), "capped");
+        assert_eq!(nvf_parse_idle_ms(Some("lots")), Duration::from_millis(50), "not a number: the default");
     }
 }
