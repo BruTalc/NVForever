@@ -289,6 +289,8 @@ struct DiskCache {
     screen_done: bool,
     /// macOS: the player idles in a menu ([`list_idle`]) since then, with the list's counts then.
     idle_since: Option<IdleSpan>,
+    /// The last frame with input from the player ([`list_idle`]).
+    last_input: Option<Instant>,
 }
 
 /// One stretch of idling in a menu ([`list_idle`]).
@@ -569,13 +571,48 @@ impl IdleWhere {
 
 static IDLE_WHERE: std::sync::LazyLock<IdleWhere> = std::sync::LazyLock::new(|| IdleWhere::parse(std::env::var("NVF_LIST_IDLE").ok().as_deref()));
 
-/// macOS: while the player idles in a menu that holds the game (`NVF_LIST_IDLE`), the render
-/// thread builds the pipeline list in what is left of the frame (vendored bevy_render
-/// `nvf_set_list_idle`, `nvf_build_list_inline`, `NVF_LIST_IDLE_MS` a frame), so an update's
-/// cold pipelines are made at the main menu before Continue, not mid-walk
-/// (first-launch-pipelines.md, option 2). Logs each stretch: `pipeline list: built N at idle
-/// in <menu> (M ms of the render thread, S s there), F failed, L left` (also as the run ends
-/// there: a Continue hands over to a new run).
+/// How long the player must have left the keys, mouse and pads alone before the list is built at
+/// idle [observed 2026-12-17, bench `C-keepidle`/`P-pause`/`T-pipboy`: with a cold Metal cache
+/// one listed pipeline takes 300-600 ms (once 2.9 s) and cannot be split, so a menu building
+/// the list drew a frame of about 0.6 s every second; built only once input has stopped, the
+/// player meets at most the one in flight when they reach for the menu again].
+const IDLE_QUIET_SECS: f64 = 1.0;
+
+/// Whether the list may be built now at idle: in an idle menu, and no input for
+/// [`IDLE_QUIET_SECS`] (`since_input`: seconds since the last; `None`, none this run).
+fn idle_build_allowed(menu: Option<IdleMenu>, since_input: Option<f64>) -> bool {
+    menu.is_some() && since_input.is_none_or(|s| s >= IDLE_QUIET_SECS)
+}
+
+/// What the player can touch: keys, mouse buttons, the mouse and its wheel, pads ([`list_idle`]).
+#[derive(bevy::ecs::system::SystemParam)]
+struct PlayerInput<'w, 's> {
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    buttons: Option<Res<'w, ButtonInput<MouseButton>>>,
+    motion: Option<Res<'w, bevy::input::mouse::AccumulatedMouseMotion>>,
+    scroll: Option<Res<'w, bevy::input::mouse::AccumulatedMouseScroll>>,
+    pads: Query<'w, 's, &'static Gamepad>,
+}
+
+impl PlayerInput<'_, '_> {
+    /// The player touched any of it this frame.
+    fn touched(&self) -> bool {
+        self.keys.as_ref().is_some_and(|k| k.get_pressed().next().is_some() || k.get_just_released().next().is_some())
+            || self.buttons.as_ref().is_some_and(|b| b.get_pressed().next().is_some() || b.get_just_released().next().is_some())
+            || self.motion.as_ref().is_some_and(|m| m.delta != Vec2::ZERO)
+            || self.scroll.as_ref().is_some_and(|s| s.delta != Vec2::ZERO)
+            || self.pads.iter().any(|p| p.get_pressed().next().is_some() || p.left_stick().length() > 0.25 || p.right_stick().length() > 0.25)
+    }
+}
+
+/// macOS: while the player idles in a menu that holds the game (`NVF_LIST_IDLE`) and has left
+/// the input alone for [`IDLE_QUIET_SECS`], the render thread builds the pipeline list in what
+/// is left of the frame (vendored bevy_render `nvf_set_list_idle`, `nvf_build_list_inline`,
+/// `NVF_LIST_IDLE_MS` a frame), so an update's cold pipelines are made at the main menu or a
+/// pause before play asks for them, not mid-walk (first-launch-pipelines.md, option 2). Logs
+/// each stay in such a menu that built any: `pipeline list: built N at idle in <menu> (M ms of
+/// the render thread, S s there), F failed, L left` (also as the run ends there: a Continue
+/// hands over to a new run).
 #[allow(clippy::too_many_arguments)]
 fn list_idle(
     mut exit: MessageReader<AppExit>,
@@ -583,39 +620,46 @@ fn list_idle(
     main_menu: Option<Res<nvf_play::main_menu::MainMenu>>,
     paused: Option<Res<nvf_play::pause::Paused>>,
     state: Option<Res<State<nvf_play::PlayState>>>,
+    input: PlayerInput,
     mut disk: ResMut<DiskCache>,
 ) {
     if !cfg!(target_os = "macos") {
         return;
     }
     let exiting = exit.read().next().is_some();
-    let Some((list, _)) = disk.list.as_ref().map(|(l, p)| (l.clone(), p.clone())) else { return };
-    let screen_up = loading.is_some_and(|l| l.starting() || l.travelling());
-    let menu = if exiting { None } else { IDLE_WHERE.menu(screen_up, main_menu.is_some_and(|m| m.open), paused.is_some_and(|p| p.0), state.map(|s| *s.get())) };
-    // Building only while something is left: an idle menu over a built list costs nothing.
-    let building = menu.is_some() && list.loaded() && list.queued() > 0;
-    bevy::render::render_resource::nvf_set_list_idle(building);
+    let Some(list) = disk.list.as_ref().map(|(l, _)| l.clone()) else { return };
     let now = Instant::now();
+    if input.touched() {
+        disk.last_input = Some(now);
+    }
+    let screen_up = loading.is_some_and(|l| l.starting() || l.travelling());
+    let menu = if exiting || !list.loaded() || list.queued() == 0 {
+        None
+    } else {
+        IDLE_WHERE.menu(screen_up, main_menu.is_some_and(|m| m.open), paused.is_some_and(|p| p.0), state.map(|s| *s.get()))
+    };
+    let since_input = disk.last_input.map(|t| now.duration_since(t).as_secs_f64());
+    bevy::render::render_resource::nvf_set_list_idle(idle_build_allowed(menu, since_input));
     let stats = list.stats();
-    match (disk.idle_since, menu.filter(|_| list.loaded())) {
-        (None, Some(menu)) if building => {
-            disk.idle_since = Some(IdleSpan { menu, began: now, replayed: stats.replayed, failed: stats.failed, idle_ms: list.idle_ms() });
+    let span_menu = disk.idle_since.map(|s| s.menu);
+    if span_menu == menu {
+        return;
+    }
+    if let Some(span) = disk.idle_since.take() {
+        let built = stats.replayed.saturating_sub(span.replayed);
+        let failed = stats.failed.saturating_sub(span.failed);
+        if built + failed > 0 {
+            info!(
+                "pipeline list: built {built} at idle in {} ({:.0} ms of the render thread, {:.1} s there), {failed} failed, {} left",
+                span.menu.name(),
+                list.idle_ms() - span.idle_ms,
+                now.duration_since(span.began).as_secs_f64(),
+                list.queued()
+            );
         }
-        (Some(span), now_menu) if now_menu != Some(span.menu) || !building => {
-            let built = stats.replayed.saturating_sub(span.replayed);
-            let failed = stats.failed.saturating_sub(span.failed);
-            if built + failed > 0 {
-                info!(
-                    "pipeline list: built {built} at idle in {} ({:.0} ms of the render thread, {:.1} s there), {failed} failed, {} left",
-                    span.menu.name(),
-                    list.idle_ms() - span.idle_ms,
-                    now.duration_since(span.began).as_secs_f64(),
-                    list.queued()
-                );
-            }
-            disk.idle_since = None;
-        }
-        _ => {}
+    }
+    if let Some(menu) = menu {
+        disk.idle_since = Some(IdleSpan { menu, began: now, replayed: stats.replayed, failed: stats.failed, idle_ms: list.idle_ms() });
     }
 }
 
@@ -1426,6 +1470,15 @@ mod tests {
         assert_eq!(off.menu(false, true, false, None), None);
         assert_eq!(IdleWhere::parse(Some("0")), IdleWhere::Nowhere);
         assert_eq!(IdleWhere::parse(Some("what")), IdleWhere::Pause, "not known: the default");
+    }
+
+    #[test]
+    fn the_list_is_built_at_idle_only_once_input_has_stopped() {
+        assert!(idle_build_allowed(Some(IdleMenu::Main), None), "no input yet this run");
+        assert!(!idle_build_allowed(Some(IdleMenu::Main), Some(0.0)), "input this frame");
+        assert!(!idle_build_allowed(Some(IdleMenu::Pause), Some(IDLE_QUIET_SECS - 0.01)));
+        assert!(idle_build_allowed(Some(IdleMenu::Pause), Some(IDLE_QUIET_SECS)));
+        assert!(!idle_build_allowed(None, Some(60.0)), "not in an idle menu");
     }
 
     #[test]
