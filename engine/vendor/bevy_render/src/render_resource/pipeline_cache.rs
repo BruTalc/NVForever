@@ -1297,6 +1297,17 @@ impl PipelineCache {
                 .map(PipelineTaskOutput::into_inner)
             {
                 Some(Ok(pipeline)) => {
+                    if nvf_timing::enabled() {
+                        bevy_log::info!(
+                            "pipeline ready: {}",
+                            match &cached_pipeline.descriptor {
+                                PipelineDescriptor::RenderPipelineDescriptor(d) => d.label.as_deref(),
+                                PipelineDescriptor::ComputePipelineDescriptor(d) => d.label.as_deref(),
+                                PipelineDescriptor::MeshPipelineDescriptor(d) => d.label.as_deref(),
+                            }
+                            .unwrap_or("(no label)")
+                        );
+                    }
                     cached_pipeline.state = CachedPipelineState::Ok(pipeline);
                     return;
                 }
@@ -1873,11 +1884,7 @@ fn nvf_compile_queue() -> &'static NvfCompileQueue<async_task::Runnable> {
 /// quarter of the logical cores, from 2 to 8 threads; `NVF_PIPELINE_THREADS=<n>` sets it,
 /// and 0 compiles on the async compute pool as upstream does. Its threads sleep when nothing
 /// compiles; with the driver's cache warm a pipeline takes them a few milliseconds.
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    not(target_os = "macos"),
-    feature = "multi_threaded"
-))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "multi_threaded"))]
 fn nvf_compile_pool() -> Option<&'static bevy_tasks::TaskPool> {
     static POOL: std::sync::OnceLock<Option<bevy_tasks::TaskPool>> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
@@ -2032,11 +2039,50 @@ fn nvf_list_pool() -> Option<&'static bevy_tasks::TaskPool> {
     None
 }
 
-#[cfg(any(
-    target_arch = "wasm32",
-    target_os = "macos",
-    not(feature = "multi_threaded")
-))]
+/// NVForever (macOS, local test branch `async-pipelines-metal`): `NVF_ASYNC_PIPELINES=1`
+/// creates pipelines on the compile pool (`nvf_compile_pool`) as on other platforms, instead
+/// of on the render thread. Off by default: in November 2026 (v0.8.1) async creation faulted
+/// the GPU ("BIF0 page fault") and once hung WindowServer; the December pacing faults with
+/// the same signature were traced to GPU preprocessing passes running with only part of their
+/// pipeline chain created, now gated (#5899). This switch re-tests async with that gate.
+#[cfg(all(target_os = "macos", feature = "multi_threaded"))]
+pub fn nvf_metal_async() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("NVF_ASYNC_PIPELINES").is_ok_and(|v| v.trim() == "1");
+        if on {
+            bevy_log::warn!("pipeline compile: async on macOS (NVF_ASYNC_PIPELINES=1, test switch)");
+        }
+        on
+    })
+}
+
+#[cfg(all(target_os = "macos", feature = "multi_threaded"))]
+fn create_pipeline_task(
+    task: impl Future<Output = Result<Pipeline, ShaderCacheError>> + Send + 'static,
+    sync: bool,
+) -> CachedPipelineState {
+    if !sync && nvf_metal_async() {
+        if let Some(pool) = nvf_compile_pool() {
+            let task = async move {
+                let _gate = RENDER_DEVICE_API_GATE
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner);
+                PipelineTaskOutput(Some(bevy_tasks::block_on(task)))
+            };
+            return CachedPipelineState::Creating(pool.spawn(task));
+        }
+    }
+    let _gate = RENDER_DEVICE_API_GATE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    match bevy_tasks::block_on(task) {
+        Ok(pipeline) => CachedPipelineState::Ok(pipeline),
+        Err(err) => CachedPipelineState::Err(err),
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", not(feature = "multi_threaded")))]
 fn create_pipeline_task(
     _id: CachedPipelineId,
     task: impl Future<Output = Result<Pipeline, ShaderCacheError>> + Send + 'static,
