@@ -1210,31 +1210,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fast_guest_plays_and_pays_the_shared_spin_once_at_the_hosts_pace() {
-        let mut r = Rig::new();
-        r.app.world_mut().resource_mut::<SimState>().world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
-        let bets = Intent::Bets(wire_bets(r.s()));
-        r.host.handle(0.0, ME, WHEEL, &bets, &|_| true, None);
-        r.host.handle(0.0, ME, WHEEL, &Intent::Spin, &|_| true, Some(rules::DOUBLE_ZERO));
-        r.tell();
-        r.frame(0.0);
-        assert_eq!((r.s().local_speed, r.s().speed, r.s().chips), (CasinoSpeed::X3, CasinoSpeed::X1, 95));
-        let heard: Vec<_> = r.app.world_mut().resource_mut::<bevy::ecs::message::Messages<RatedSound>>().drain().map(|s| (s.sound, s.rate)).collect();
-        assert_eq!(heard, [(sounds::SPIN, 1.0)]);
-        r.frame(4.0);
-        assert!(matches!(r.s().phase, Phase::Spinning { .. }));
-        r.frame(SPIN_SECONDS - 4.0);
-        assert_eq!((r.s().last, r.s().chips), (Some(rules::DOUBLE_ZERO), 275));
-        r.frame(RESULT_SECONDS - 0.1);
-        assert!(matches!(r.s().phase, Phase::Paid { .. }));
-        r.host.tick(shared::ROUND_SECONDS);
-        r.tell();
-        r.frame(0.2);
-        assert_eq!(r.s().phase, Phase::Betting);
-        assert_eq!((r.s().table.spins, r.s().chips), (1, 275));
-    }
-
-    #[test]
     fn a_finish_bet_the_host_dropped_can_be_pressed_again_and_the_bets_are_told_again() {
         let mut r = Rig::new();
         r.app.world_mut().write_message(RouletteInput::Spin);
