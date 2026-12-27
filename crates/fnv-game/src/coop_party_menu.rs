@@ -59,7 +59,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// `GetButtonPressed`'s opcode (`crate::functions`): an object whose script calls it reads
 /// the player's button.
-const GET_BUTTON_PRESSED: u16 = 0x101F;
+pub(crate) const GET_BUTTON_PRESSED: u16 = 0x101F;
 /// SetStage, StartQuest, StopQuest, SetObjectiveDisplayed, SetObjectiveCompleted,
 /// CompleteQuest, CompleteAllObjectives, ResetQuest (`crate::functions`): what changes the
 /// quest they name.
@@ -181,8 +181,8 @@ fn link_query(unit: &Compiled, links: &BTreeSet<u32>, c: &Call) -> bool {
 // bookkeeping and a linked counter, but no deferred commands on a player.
 fn world_block(unit: &Compiled, links: &BTreeSet<u32>, event_id: u16, body: &[Stmt]) -> bool {
     let counter = |v: &VarRef| matches!(v.var, VarSlot::Local { .. }) && v.on.is_none_or(|r| match unit.unit.slot(r) {
-        Some(RefSlot::Form(id)) => id != FormId::PLAYER_REF.0,
-        Some(RefSlot::Local(_)) => true,
+        Some(RefSlot::Form(id)) => id != 0 && id != FormId::PLAYER_REF.0,
+        Some(RefSlot::Local(i)) => links.contains(&i),
         _ => false,
     });
     let expr = |e: &Expr, guard: bool| e.0.iter().all(|t| match t {
@@ -755,6 +755,13 @@ mod mechanisms {
         assert!(!accepts(query(GET_IS_REFERENCE, vec![Arg::Ref(RefIndex(2))])));
         assert!(!accepts(Stmt::Set { target: pipe, expr: Expr(vec![Token::Num { value: 0.0, text: "0".into() }]) }));
         let gauge = VarRef { on: Some(RefIndex(1)), ..pipe };
+        // The linked counter is allowed, but the same slot on an arbitrary
+        // stored reference cannot be changed by a guest's press.
+        let write = Stmt::Set { target: VarRef { on: linked, ..pipe }, expr: Expr(vec![Token::Num { value: 1.0, text: "1".into() }]) };
+        assert!(accepts(write.clone()));
+        let mut unknown = valve(vec![play()], vec![playback(None), write]);
+        unknown.unit.refs.push(RefSlot::Local(8));
+        assert!(!mechanism_script(&unknown));
         let reading = Expr(vec![Token::Call { call: call(GET_DISABLED, linked, vec![]) }]);
         assert!(!accepts(Stmt::Set { target: gauge, expr: reading }));
         for on in [linked, Some(RefIndex(2))] {
