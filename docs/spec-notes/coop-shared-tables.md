@@ -214,6 +214,10 @@ table (or the casino's).
   hand with its buy-in (100 to 200 caps, as alone); a player that leaves gets its stack back
   in its own game, its seat is an opponent's from the next hand and the hand it is in is
   folded for it. Each player's caps are its own; chips move only among the seats [design].
+- **Waiting for a seat.** A waiting player watches the board, pot, bets, stacks and folds
+  in the host's seat order. The menu gets no hole cards, deck or hand values, even at
+  showdown. Only leaving is offered. Watching costs nothing and counts as no hand. If
+  sharing ends, the watcher starts alone with its own buy-in [design].
 - **Tells are the hand.** The host picks the cards on top of the deck of every hand, decides
   the opponents' choices, takes a player's only on its turn and legal, stands for a player
   that does not choose in 45 s, and tells the hand: how it began (seats, stacks, button, the
@@ -226,6 +230,9 @@ table (or the casino's).
   3 get up. The guard drops numbers out of bounds, a casino there is not, any state of the
   host's own words, a choice at a table the guest has not walked up to, and asks faster than a
   burst of 12 and 6 a second.
+- **Getting up.** Exit gives up the seat before the menu fades. The host takes departures
+  before dealing. A guest stops taking new deals at Exit, even if a deal crosses its
+  request on the link. The host can exclude it once the request arrives [design].
 - **What a game can read.** The cards of the hand are in the log, so a modified game could read
   the others' hole cards [design: accepted, as the blackjack table's hole card].
 
