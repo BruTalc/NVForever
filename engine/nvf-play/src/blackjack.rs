@@ -237,7 +237,7 @@ impl Session {
     /// At a shared table with no hand of this player's under way, one may start (or sit
     /// for) now: the table between hands, and the host has told it.
     pub fn between_hands(&self) -> bool {
-        self.coop.as_ref().is_some_and(|c| c.view.is_some() && !c.hand_on()) && self.table.phase != Phase::Playing
+        self.coop.as_ref().is_some_and(|c| c.view.is_some() && !c.held && !c.hand_on()) && self.table.phase != Phase::Playing
     }
 
     pub fn betting(&self) -> bool {
@@ -1948,6 +1948,7 @@ mod tests {
         r.wait(10);
         r.frame(0.01); // Clear the previous result in step, after follow.
         assert!(r.s().coop.as_ref().unwrap().held);
+        assert!(!r.s().between_hands(), "a queued deal already owns the next stake");
         r.press(BlackjackInput::Exit);
         assert_eq!(r.s().table.phase, Phase::Playing);
         assert_eq!(r.app.world().resource::<BlackjackNet>().at, Some(T));
