@@ -4735,19 +4735,9 @@ fn follow_npcs(
     // host's scene disabled was enabled here again from the samples sent just before, and
     // 6 of 7 stayed standing): an NPC the host disabled is forgotten here, so the disable
     // below reaches it, and no older sample shows it again until the host enables it.
-    coop.repl.enabled_heard.retain(|_, at| now - *at < STREAM_WINS);
     for &(r, on) in &coop.presence.fresh {
-        // A late page must not cancel a newer enable or disable.
-        if coop.repl.enabled_heard.contains_key(&r) {
-            continue;
-        }
         if on {
             coop.host_disabled.remove(&r);
-            // A peer can announce a placed actor through presence alone.
-            // The flag was on before our hide. Leaving must restore that value.
-            if !coop.npcs.contains_key(&r) && release_hide(&mut coop.hidden, &mut coop.unheard, FormId(r)) {
-                coop.presence_was.entry(FormId(r)).or_insert(true);
-            }
         } else {
             coop.host_disabled.insert(r);
             if coop.npcs.remove(&r).is_some() {
@@ -4769,8 +4759,9 @@ fn follow_npcs(
     // What the host's scripts enabled or disabled, all over its world (module notes); the
     // NPCs the host draws and the actors hidden here are left to the rest.
     if let Some(sim) = sim.as_deref_mut() {
-        let streamed = &coop.repl.enabled_heard;
         let (npcs, hidden) = (&coop.npcs, &coop.hidden);
+        coop.repl.enabled_heard.retain(|_, at| now - *at < STREAM_WINS);
+        let streamed = &coop.repl.enabled_heard;
         let skip = |r: FormId| npcs.contains_key(&r.0) || hidden.contains(&r) || streamed.contains_key(&r.0);
         let fresh = std::mem::take(&mut coop.presence.fresh);
         let mut flipped = follow_presence(&mut sim.world, Flag::Enabled, &fresh, &skip, &mut coop.presence_was);
@@ -4811,7 +4802,7 @@ fn follow_npcs(
         Some(sim) if centres.iter().any(Option::is_some) && !coop.npcs.is_empty() => {
             let drawn: Vec<(u32, [f32; 3])> = actors.iter().map(|(_, v, _, _, _, _, t)| (v.0, t.translation.to_array())).collect();
             let heard: HashSet<u32> = coop.npcs.keys().copied().collect();
-            let mut missing = not_in_hosts_world(&drawn, &heard, centres, HIDE_REACH);
+            let mut missing = not_in_hosts_world(&drawn, &heard, centres, |r| g.is_dead(FormId(r)));
             missing.retain(|&r| !coop.repl.enabled_heard.contains_key(&r) && can_hide(&sim.world, g, FormId(r)));
             coop.unheard.retain(|r, _| missing.contains(r));
             let mut hidden = Vec::new();
@@ -5690,13 +5681,16 @@ fn hide_centres(host: Option<[f32; 3]>, nearby: Option<[f32; 3]>, space: u32, si
     [host, nearby.filter(|_| since.is_some_and(|(_, start)| now - start >= HIDE_AFTER))]
 }
 
-/// A guest's own actors drawn within `reach` of either settled centre (across the floor) that
-/// the host's NPCs (`heard`) do not include: not in the host's world there (module
-/// notes). The other players' puppets are not actors of either world.
-fn not_in_hosts_world(drawn: &[(u32, [f32; 3])], heard: &HashSet<u32>, centres: [Option<[f32; 3]>; 2], reach: f32) -> HashSet<u32> {
+/// Drawn here but missing from the host's stream. Away from the host, an undrawn
+/// corpse without a walker has no pose to send (`Residents::simulated_poses`).
+fn not_in_hosts_world(drawn: &[(u32, [f32; 3])], heard: &HashSet<u32>, [host, guest]: [Option<[f32; 3]>; 2], dead: impl Fn(u32) -> bool) -> HashSet<u32> {
     drawn
         .iter()
-        .filter(|(r, feet)| !is_puppet(*r) && !heard.contains(r) && centres.iter().flatten().any(|c| (feet[0] - c[0]).hypot(feet[1] - c[1]) <= reach))
+        .filter(|(r, _)| !is_puppet(*r) && !heard.contains(r))
+        .filter(|(r, feet)| {
+            let near = |c: [f32; 3]| (feet[0] - c[0]).hypot(feet[1] - c[1]) <= HIDE_REACH;
+            host.is_some_and(near) || (guest.is_some_and(near) && !dead(*r))
+        })
         .map(|(r, _)| *r)
         .collect()
 }
@@ -8991,7 +8985,7 @@ mod tests {
             (0xFF00_0123, [1000.0, 1500.0, 0.0]),
         ];
         let heard: HashSet<u32> = [0x0010_4C3A].into();
-        let hidden = not_in_hosts_world(&drawn, &heard, [Some(host), None], HIDE_REACH);
+        let hidden = not_in_hosts_world(&drawn, &heard, [Some(host), None], |_| false);
         assert_eq!(hidden, [0x0010_4C1D, 0xFF00_0123].into());
     }
 
@@ -9002,12 +8996,23 @@ mod tests {
         let drawn = [(1, me), (2, me), (3, [100.0; 3]), (4, [8000.0; 3]), (PUPPET_REF, me)];
         let heard = [1].into();
         let mut since = None;
-        let mut missing = |now, space, nearby| not_in_hosts_world(&drawn, &heard, hide_centres(host, nearby, space, &mut since, now), HIDE_REACH);
+        let mut missing = |now, space, nearby| not_in_hosts_world(&drawn, &heard, hide_centres(host, nearby, space, &mut since, now), |_| false);
         assert_eq!(missing(0.0, 7, Some(me)), [3].into());
         assert_eq!(missing(HIDE_AFTER, 7, Some(me)), [2, 3].into());
         assert_eq!(missing(9.0, 8, Some(me)), [3].into());
         assert_eq!(missing(13.0, 8, None), [3].into());
         assert_eq!(missing(14.0, 8, Some(me)), [3].into());
+    }
+
+    #[test]
+    fn only_the_hosts_radius_can_hide_an_unheard_corpse() {
+        let me = [15_000.0, 0.0, 0.0];
+        let drawn = [(1, me), (2, me), (3, me)];
+        let heard = [1].into();
+        let missing = |host| not_in_hosts_world(&drawn, &heard, [host, Some(me)], |r| r == 2);
+        assert_eq!(missing(Some([0.0; 3])), [3].into());
+        assert_eq!(missing(None), [3].into());
+        assert_eq!(missing(Some(me)), [2, 3].into(), "the host's radius still applies in the overlap");
     }
 
     #[test]

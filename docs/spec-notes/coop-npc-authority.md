@@ -14,10 +14,11 @@ same tick, this only delays the first frame.
 
 [design] Outdoors, sharing a worldspace can still put the players many cells
 apart. Once the guest has heard nearby host actors for three seconds, it also
-checks within 3,000 units of its own feet. A drawn actor missing from that
-stream for another three seconds is hidden. The check around the settled host
-continues independently. A quiet area alone gives no evidence of a guest-side
-copy (#9773).
+checks within 3,000 units of its own feet. A living actor drawn here but missing
+from that stream for another three seconds is hidden. An undrawn corpse can
+have no walker to send, so this check leaves the dead alone. The check around
+the settled host still includes the dead, even where the two areas overlap.
+A quiet area alone gives no evidence of a guest-side copy (#9773).
 
 [design] Near the edge of the host's drawn cells the host also simulates
 undrawn cells within the guest's hide radius. Silence does not override a
