@@ -19,6 +19,8 @@ test = false
 [dependencies]
 bevy.workspace = true
 nvf-assets.workspace = true
+# The shared state this crate shows under its old names (lib.rs, sim.rs, pause.rs; #9334).
+nvf-base.workspace = true
 fnv-nif.workspace = true
 fnv-esm.workspace = true
 fnv-world.workspace = true
@@ -33,6 +35,7 @@ nvf-coop = { path = "../nvf-coop" }
 semver = "1"
 fnv-ui.workspace = true
 fnv-save.workspace = true
+fnv-save-convert.workspace = true
 infinitier_bik_decoder = { workspace = true, optional = true }
 fnv-install.workspace = true
 fnv-util.workspace = true

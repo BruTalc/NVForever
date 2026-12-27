@@ -165,6 +165,10 @@ dir = "crates/fnv-save"
 baseline = ["save-write", "save-load", "walkthrough-roundtrip"]
 
 [[crate]]
+dir = "crates/fnv-save-convert"
+baseline = ["save-write", "save-load"]
+
+[[crate]]
 dir = "crates/fnv-script"
 baseline = ["script-runner-tool", "console-compiled-source", "scripts-from-source", "script-sweep"]
 
@@ -253,6 +257,10 @@ dir = "engine/nvf-coop"
 baseline = ["coop-online-local-duo-browse"]
 
 [[crate]]
+dir = "engine/nvf-base"
+baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "save-load", "pipboy-menu-pause"]
+
+[[crate]]
 dir = "engine/nvf-play"
 baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "tiles-container", "save-write", "save-load", "pause-mods-page"]
 
@@ -263,6 +271,10 @@ baseline = ["rtgi-entry-start", "rtgi-window-goodsprings"]
 [[crate]]
 dir = "engine/nvf-rtgi-live"
 baseline = ["rtgi-entry-start", "rtgi-window-goodsprings"]
+
+[[crate]]
+dir = "engine/nvf-shader-types"
+baseline = ["water-volumetric-cloud-reflection"]
 
 [[crate]]
 dir = "engine/nvf-shader-tests"
