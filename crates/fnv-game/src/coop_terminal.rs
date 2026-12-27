@@ -109,9 +109,14 @@ impl Game<'_> {
     /// place.
     pub fn coop_terminal_choose(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, pick: TerminalPick) -> Result<(), Refusal> {
         let TerminalPick { reference, menu, item, password } = pick;
-        let entered = self.party.terminal_child.remove(&guest);
-        self.party_reach(guest, at, reference, TALK_REACH)?;
-        let base = self.world.placed.get(reference).map(|p| p.base).filter(|b| self.data.terminals.contains_key(b)).ok_or(Refusal::NotAvailable)?;
+        let entered = self.party.terminal_child.get(&guest).copied();
+        if let Err(reason) = self.party_reach(guest, at, reference, TALK_REACH) {
+            if entered.is_some_and(|(r, _)| r == reference) {
+                self.party.terminal_child.remove(&guest);
+            }
+            return Err(reason);
+        }
+        let base = crate::functions::base_of(self, reference).filter(|b| self.data.terminals.contains_key(b)).ok_or(Refusal::NotAvailable)?;
         let open = terminal::locked(self, reference) == 0
             || self.terminals.access.get(&reference) == Some(&Access::Hacked)
             || (password && terminal::password_note(self, base).is_some());
@@ -145,6 +150,8 @@ impl Game<'_> {
             g.party.terminal_unit = None;
             if let Some(child) = selected.submenu {
                 g.party.terminal_child.insert(guest, (reference, child));
+            } else if entered.is_some_and(|(r, _)| r != reference) {
+                g.party.terminal_child.remove(&guest);
             }
             true
         });

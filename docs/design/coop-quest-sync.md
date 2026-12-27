@@ -462,7 +462,8 @@ quest) is not told a second time:
    only the matching item list. Keep at most four choices per guest while loading. Drop them
    on departure, restart or loss of a usable pose. Check reach again at execution. A hidden
    link does not grant entry just because it has a script. A script that spends the key can
-   still open its child for the same guest's next choice at that terminal.
+   still open its child for the same guest at that terminal. A refused pick or another action
+   there without a new link keeps the entry. Leaving reach, a reset or a lost link clears it.
 5. **Paid once, sync on or off.** A stage the choice sets runs in both games: the guest's own run pays
    the guest, and the host's reward for that quest comes too (§3). What the guest's run gave (XP, caps)
    comes off the host's reward, and a quest it ended shows its line once

@@ -228,7 +228,9 @@ fn an_item_that_is_not_there_or_not_listed_is_refused() {
 fn a_far_guest_or_a_locked_terminal_is_refused() {
     let f = fixture();
     let mut g = game(&f, 5000.0);
+    g.party.terminal_child.insert(1, (FormId(R_TERM), FormId(SUB)));
     assert_eq!(g.coop_terminal_choose(1, None, &with_pass(), pick(TERM, 0)), Err(Refusal::OutOfReach));
+    assert!(g.party.terminal_child.is_empty(), "leaving reach ends the visit");
     assert_eq!(g.coop_terminal_choose(2, None, &with_pass(), pick(TERM, 0)), Err(Refusal::NoPlace), "a guest nobody has a place for");
     let mut g = game(&f, 100.0);
     g.terminals.access.clear();
@@ -236,6 +238,18 @@ fn a_far_guest_or_a_locked_terminal_is_refused() {
     assert!(locked(&g, R_DOOR));
     let told = TerminalPick { password: true, ..pick(TERM, 0) };
     assert_eq!(g.coop_terminal_choose(1, None, &with_pass(), told), Ok(()), "the guest holds its password note");
+    assert!(!locked(&g, R_DOOR));
+}
+
+#[test]
+fn the_host_can_run_a_choice_at_a_terminal_created_at_runtime() {
+    let f = fixture();
+    let mut g = game(&f, 100.0);
+    let reference = g.world.place(FormId(TERM), Some(FormId(CELL)), [0.0; 3], [0.0; 3], 1).unwrap();
+    let choice = TerminalPick { reference, ..pick(TERM, 0) };
+    assert_eq!(g.coop_terminal_choose(1, None, &with_pass(), choice), Err(Refusal::NotAvailable));
+    g.terminals.access.insert(reference, Access::Hacked);
+    assert_eq!(g.coop_terminal_choose(1, None, &with_pass(), choice), Ok(()));
     assert!(!locked(&g, R_DOOR));
 }
 
@@ -268,10 +282,14 @@ fn a_scripted_link_needs_a_listed_parent_or_the_same_guests_paid_entry() {
     assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), denied);
     assert_eq!(g.coop_terminal_choose(1, None, &with_pass(), pick(TERM, 0)), Ok(()));
     assert_eq!(g.coop_terminal_choose(2, None, &none, pick(SUB, 0)), denied);
+    let other = g.world.place(FormId(TERM), Some(FormId(CELL)), [0.0; 3], [0.0; 3], 1).unwrap();
+    g.terminals.access.insert(other, Access::Hacked);
+    assert_eq!(g.coop_terminal_choose(1, None, &none, TerminalPick { reference: other, ..pick(SUB, 0) }), denied);
     assert!(locked(&g, R_DOOR2));
+    assert_eq!(g.coop_terminal_choose(1, None, &none, pick(TERM, 0)), denied, "the pass was spent");
     assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), Ok(()));
     assert!(!locked(&g, R_DOOR2));
-    assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), denied);
+    assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), Ok(()));
 }
 
 #[test]
