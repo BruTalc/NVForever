@@ -164,7 +164,7 @@ pub fn split(text: &str, kind: Kind, other: u8, sender: u8, id: u16) -> Vec<Vec<
 /// byte order mark, the interlinear annotation marks).
 fn dropped(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{00AD}')
+        || matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{00AD}')
 }
 
 /// `text` as chat keeps it: whitespace controls as a space, other controls and the invisible
@@ -211,6 +211,7 @@ pub struct Message {
 #[derive(Default, Debug)]
 pub struct Assembler {
     partial: HashMap<u8, Partial>,
+    recent: HashMap<u8, std::collections::VecDeque<(u16, f64)>>,
 }
 
 #[derive(Debug)]
@@ -225,6 +226,11 @@ struct Partial {
 }
 
 impl Assembler {
+    fn forget(&mut self, id: u8) {
+        self.partial.retain(|&from, p| from != id && (p.kind == Kind::Public || p.other != id));
+        self.recent.remove(&id);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.partial.is_empty()
     }
@@ -234,6 +240,11 @@ impl Assembler {
     /// its message, or one that takes the message past [`WIRE_TEXT_MAX`] drops the message.
     pub fn push(&mut self, from: u8, part: Part, now: f64) -> Option<Message> {
         self.partial.retain(|_, p| now - p.at <= PARTIAL_SECS);
+        // A replay must neither produce a second line nor interrupt the next message.
+        let recent = self.recent.entry(from).or_default();
+        if recent.iter().any(|&(id, at)| id == part.id && now - at <= PARTIAL_SECS) {
+            return None;
+        }
         if part.index == 0 {
             self.partial.remove(&from);
         }
@@ -259,6 +270,10 @@ impl Assembler {
             return None;
         }
         let p = self.partial.remove(&from)?;
+        if recent.len() == 32 {
+            recent.pop_front();
+        }
+        recent.push_back((p.id, now));
         Some(Message { from, kind: p.kind, other: p.other, text: String::from_utf8_lossy(&p.bytes).into_owned() })
     }
 }
@@ -335,7 +350,7 @@ impl HostChat {
     /// host makes one), a whisper to nobody here or to oneself is dropped.
     pub fn take(&mut self, from: u8, blob: &[u8], now: f64, limit: usize, room: &Room) -> Vec<Delivery> {
         let Some(part) = Part::decode(blob) else { return Vec::new() };
-        if part.kind == Kind::Overheard {
+        if part.kind == Kind::Overheard || !room.players.contains(&from) {
             return Vec::new();
         }
         let Some(msg) = self.assembler.push(from, part, now) else { return Vec::new() };
@@ -359,9 +374,7 @@ impl HostChat {
                     return Vec::new();
                 }
                 let mut out = vec![self.delivery(msg.other, from, Kind::Whisper, msg.other, &text)];
-                if room.players.contains(&from) {
-                    out.push(self.delivery(from, from, Kind::Whisper, msg.other, &text));
-                }
+                out.push(self.delivery(from, from, Kind::Whisper, msg.other, &text));
                 for &near in room.players.iter().filter(|&&n| n != from && n != msg.other && (room.near(n, from) || room.near(n, msg.other))) {
                     out.push(self.delivery(near, from, Kind::Overheard, msg.other, &text));
                 }
@@ -482,7 +495,7 @@ pub struct Chat {
     bubbles: BTreeMap<u8, Bubble>,
     next_id: u16,
     inbound: Assembler,
-    /// Messages received since the last [`Chat::take_received`], oldest first.
+    /// Recent messages since the last [`Chat::take_received`], oldest first.
     received: Vec<Message>,
     /// Every message this player got this session, oldest first, at most [`HISTORY_MAX`].
     history: Vec<Message>,
@@ -518,6 +531,9 @@ impl Chat {
         }
         if msg.kind == Kind::Public {
             self.bubbles.insert(from, Bubble { text: msg.text.clone(), until: now + bubble_seconds(msg.text.chars().count()) as f64 });
+        }
+        if self.received.len() >= HISTORY_MAX {
+            self.received.remove(0);
         }
         self.received.push(msg.clone());
         if self.history.len() >= HISTORY_MAX {
@@ -566,7 +582,7 @@ impl Chat {
 // ---- in the game ----------------------------------------------------------------------
 
 /// The most messages kept for the chat line and the Social tab
-/// [design: a long evening's talk; the log file keeps every one].
+/// [design: a long evening's talk, independent of the daily file limit].
 pub const HISTORY_MAX: usize = 1000;
 /// The messages shown over the chat line while it is open [design].
 pub const LINE_HISTORY: usize = 6;
@@ -809,9 +825,11 @@ pub fn log_path(home: &std::path::Path, date: &str) -> std::path::PathBuf {
 /// `[21:04:09] Ann: hello`, `[21:04:12] Ann (whisper to Bo): psst`,
 /// `[21:04:15] Ann (overheard, whisper to Bo): psst`.
 pub fn log_line(time: &str, from: &str, kind: Kind, other: &str, text: &str) -> String {
-    let on_one_line = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
-    let from = from.replace(on_one_line, " ");
-    let other = other.replace(on_one_line, " ");
+    let on_one_line = |c: char| dropped(c) || matches!(c, '\u{2028}' | '\u{2029}');
+    let name = |s: &str| s.replace(on_one_line, " ").replace([':', '(', ')'], "_");
+    let from = name(from);
+    let other = name(other);
+    let text = text.replace(on_one_line, " ");
     match kind {
         Kind::Public => format!("[{time}] {from}: {text}"),
         Kind::Whisper => format!("[{time}] {from} (whisper to {other}): {text}"),
@@ -819,16 +837,29 @@ pub fn log_line(time: &str, from: &str, kind: Kind, other: &str, text: &str) -> 
     }
 }
 
+const DAILY_LOG_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Add `line` to the log of `date` under `home`, making the folder and file as needed.
 pub fn append_log(home: &std::path::Path, date: &str, line: &str) -> std::io::Result<()> {
     use std::io::Write;
+    if date.len() != 10 || !date.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
+        || line.contains(|c: char| dropped(c) || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid chat log entry"));
+    }
     let path = log_path(home, date);
     fnv_install::guard_write(&path, None).map_err(std::io::Error::other)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
-    writeln!(f, "{line}")
+    let mut f = std::fs::OpenOptions::new().create(true).read(true).append(true).open(path)?;
+    // Two local games can share a home. Check the actual file under the same lock as the write.
+    f.try_lock().map_err(std::io::Error::other)?;
+    let remaining = DAILY_LOG_BYTES.saturating_sub(f.metadata()?.len());
+    if line.len() as u64 >= remaining {
+        return Err(std::io::Error::other("daily chat log full"));
+    }
+    f.write_all(format!("{line}\n").as_bytes())
 }
 
 /// The time and date now, on this computer's clock (UTC when its zone can't be read): the log's
@@ -851,7 +882,7 @@ fn log_seen(m: &Message, tables: &crate::coop_tables::Tables, failed: &mut bool)
     match append_log(&home, &date, &line) {
         Ok(()) => *failed = false,
         Err(e) if !*failed => {
-            warn!("co-op chat: the chat log {} cannot be written: {e}", log_path(&home, &date).display());
+            warn!("co-op chat: the chat log for {date} cannot be written: {e}");
             *failed = true;
         }
         Err(_) => {}
@@ -873,12 +904,14 @@ fn net(
     (loc, player, state): ChatLocation,
     mut log_failed: Local<bool>,
     mut was_active: Local<bool>,
+    mut roster: Local<HashMap<u8, String>>,
 ) {
     let active = tables.as_deref().is_some_and(|t| t.on && t.chat);
     let active_before = std::mem::replace(&mut *was_active, active);
     if !active {
         let had_chat = !chat.is_empty();
         if active_before || had_chat {
+            roster.clear();
             chat.clear();
             if tables.as_deref().is_some_and(|t| t.on) {
                 info!("co-op chat: chat unnegotiated, chat cleared");
@@ -898,6 +931,25 @@ fn net(
         return;
     }
     let Some(mut tables) = tables else { return };
+    if !tables.chat_resets.is_empty() || *roster != tables.names {
+        let mut reset = std::mem::take(&mut tables.chat_resets);
+        for (&id, old) in roster.iter() {
+            if tables.names.get(&id) != Some(old) {
+                reset.insert(id);
+            }
+        }
+        for id in reset {
+            host.0.assembler.forget(id);
+            host.0.spam.budget.remove(&id);
+            chat.inbound.forget(id);
+            chat.bubbles.remove(&id);
+            if line.to == Some(id) || line.ask_whisper.as_ref().is_some_and(|p| p.0 == id) {
+                line.close();
+            }
+            line.sent.retain(|(_, to, _)| *to != Some(id));
+        }
+        roster.clone_from(&tables.names);
+    }
     let now = real.elapsed_secs_f64();
     let limit = lobby.as_deref().map_or(LIMIT_DEFAULT as u32, |l| l.number("chat-limit")) as usize;
     if line.limit != limit {
@@ -1709,6 +1761,81 @@ mod tests {
         assert_eq!(out[0].0, 2, "its table the target");
         let p = Part::decode(&out[0].2).unwrap();
         assert_eq!((p.kind, p.other), (Kind::Whisper, 2));
+    }
+
+    #[test]
+    fn repeated_whispers_are_relayed_and_logged_only_once() {
+        let mut host = HostChat::default();
+        let mut guest = Chat::default();
+        let request = split("x", Kind::Whisper, 2, NO_ONE, 7).remove(0);
+        let out = host.take(1, &request, 0.0, 256, &room());
+        let delivery = &out[0].blobs[0];
+        let dir = tempfile::tempdir().unwrap();
+        let date = "2026-12-12";
+        for now in [0.0, 0.5] {
+            if let Some(m) = guest.receive(delivery, now) {
+                append_log(dir.path(), date, &log_line("00:00:00", "1", m.kind, "2", &m.text)).unwrap();
+            }
+        }
+        assert_eq!(std::fs::read_to_string(log_path(dir.path(), date)).unwrap().lines().count(), 1);
+        assert_eq!(guest.history().len(), 1);
+        assert!(host.take(1, &request, 1.0, 256, &room()).is_empty());
+        assert!(host.take(3, &request, 1.0, 256, &room()).is_empty());
+        assert!(!host.take(0, &request, 1.0, 256, &room()).is_empty());
+    }
+
+    #[test]
+    fn a_slot_restart_drops_a_draft_and_an_unsent_whisper_but_keeps_public_chat() {
+        let mut app = net_app(false, 1);
+        app.update();
+        {
+            let mut line = app.world_mut().resource_mut::<ChatLine>();
+            line.open = true;
+            line.to = Some(2);
+            line.sent.push(("x".into(), Some(2), None));
+            line.sent.push(("y".into(), None, None));
+        }
+        app.world_mut().resource_mut::<Tables>().chat_resets.insert(2);
+        app.update();
+        assert!(!app.world().resource::<ChatLine>().open);
+        let out = &app.world().resource::<Tables>().actions_out;
+        assert_eq!(out.len(), 1);
+        assert_eq!(Part::decode(&out[0].2).unwrap().kind, Kind::Public);
+    }
+
+    #[test]
+    fn a_replacement_cannot_finish_or_receive_an_unfinished_whisper() {
+        for id in [1, 2] {
+            let mut app = net_app(true, 0);
+            let parts = split(&"x".repeat(PART_BYTES + 1), Kind::Whisper, 2, NO_ONE, 9);
+            app.world_mut().resource_mut::<Tables>().actions_in.push((1, 2, game::CHAT, parts[0].clone()));
+            app.update();
+            app.world_mut().resource_mut::<Tables>().names.insert(id, "replacement".into());
+            app.world_mut().resource_mut::<Tables>().actions_in.push((1, 2, game::CHAT, parts[1].clone()));
+            app.update();
+            assert!(app.world().resource::<Tables>().actions_out.is_empty());
+        }
+    }
+
+    #[test]
+    fn log_fields_cannot_redirect_or_split_an_entry_or_exceed_the_daily_limit() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let day = "2026-12-12";
+        let line = log_line("00:00:00", "../\r\n(whisper to x):", Kind::Public, "", "\u{061C}\u{202e}x\u{85}\u{2029}y");
+        assert!(!line.contains('\u{061C}'));
+        assert!(!line.contains("(whisper to"));
+        assert!(append_log(home, "../other", &line).is_err());
+        assert!(append_log(home, day, "x\ny").is_err());
+        append_log(home, day, &line).unwrap();
+        let path = log_path(home, day);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{line}\n"));
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(DAILY_LOG_BYTES - 3).unwrap();
+        assert!(append_log(home, day, "abc").is_err());
+        append_log(home, day, "ab").unwrap();
+        assert!(append_log(home, day, "x").is_err());
+        assert_eq!(std::fs::metadata(path).unwrap().len(), DAILY_LOG_BYTES);
+        append_log(home, "2026-12-13", "x").unwrap();
     }
 
     #[test]

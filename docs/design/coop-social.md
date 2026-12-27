@@ -138,8 +138,12 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 - [design] **Whisper** (X) on the Social tab addresses the selected player. The host sends
   the whisper to both participants. Other chat peers overhear it once if the host places them
   within 210 units (about 3 m) of either participant in the same cell or worldspace.
-- [design] Each game appends only messages its player saw to `<home>/logs/chat-YYYY-MM-DD.txt`
-  in local time, for example `[21:04:12] Ann (whisper to Bo): psst`. Previous days are kept.
+- [design] Each game logs every message its player receives, including whispers and overheard
+  lines, under `logs/chat-YYYY-MM-DD.txt` in its own home, by local date. Controls and line
+  separators cannot start another entry. At 16 MiB for the day, skip lines that no longer
+  fit and warn in the game log. Keep earlier days. Ignore repeats of the last 32 completed
+  message numbers per sender within 15 seconds and discard unfinished whispers on a
+  change of either participant's roster entry.
 - Negotiated per link as optional feature `8124` (`engine/nvf-coop/features/coop-chat.wire`):
   unpatched peers still join and play normally; `game::CHAT` is gated per peer on agreement.
 
