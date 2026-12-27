@@ -23,8 +23,9 @@ reads a button and does not open a separate screen menu. With feature
 9950 agreed, the guest gets the talk or box from the object's next GameMode run.
 The host can offer the same box again without trading, and keeps its own pending
 activation when the guest trades. A talk can lead straight to one more talk.
-The guest finishes the previous lines first. A load discards old screens while
-keeping item changes. See [the Party rules](../design/coop-quest-sync.md) §8.
+The guest finishes the previous lines first. A load discards old screens, trades
+and trait changes while keeping standalone item grants. See
+[the Party rules](../design/coop-quest-sync.md) §8.
 
 ## 1. What the data does [observed]
 
@@ -60,6 +61,11 @@ keeping item changes. See [the Party rules](../design/coop-quest-sync.md) §8.
   in GameMode once the message box is closed [observed: `fnvtool script decompile`], so
   it talks to the player after the module is installed (issue #1111; smoke
   `mq-old-world-blues-sink`). A reference never activated still does nothing.
+  In co-op a guest's game briefly runs that GameMode block after use if the script reads
+  no box's button. In Party mode the host looks for a matching activator near the guest
+  when the speaker is out of reach. The host plays the greeting and replies at that
+  activator, in the actor's voice, without running the lines' result scripts again
+  [design, #9917: coop-guest-services.md §3.1, coop-quest-sync.md §8].
 - **Who speaks**: the activator's talking actor while it lives, else the activator itself
   [documented: SetTalkingActivatorActor "makes a talking activator use the dialogue of a
   given actor; with no actor it reverts to normal behaviour"; hypothesis: a dead actor

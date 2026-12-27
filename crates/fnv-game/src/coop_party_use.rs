@@ -152,7 +152,7 @@ impl Game<'_> {
                     return;
                 }
                 let then = self.party_then(guest, conv.map(|c| *c), actor);
-                self.party_echo(guest, actor, at, &lines);
+                self.party_echo(guest, actor, through, at, &lines);
                 if previous.is_none() && matches!(then, Then::Ended) {
                     self.party_after_talk(guest, at, &now, &[], (actor, through));
                 }
@@ -181,7 +181,7 @@ impl Game<'_> {
             return;
         }
         let now = after(items, changed);
-        let (started, left, delta) = self.party_box_swap(guest, &now, None, |g| {
+        let (started, left, delta) = self.party_box_swap(guest, at, &now, None, |g| {
             let from = g.events.len();
             g.party_use_frame(reference);
             g.party_talk_started(from)
@@ -199,11 +199,11 @@ impl Game<'_> {
 
     /// Guest `guest` left its conversation ([`Game::party_leave`]), with `items` as it last
     /// told them: a talk through an object is over as any other is.
-    pub fn party_left(&mut self, guest: u8, items: &BTreeMap<FormId, i32>) -> bool {
+    pub fn party_left(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>) -> bool {
         let talk = self.party.talks.get(&guest).map(|t| (t.speaker, t.conv.through));
         let left = self.party_leave(guest);
         if let Some(talk) = talk {
-            self.party_after_talk(guest, None, items, &[], talk);
+            self.party_after_talk(guest, at, items, &[], talk);
         }
         left
     }
@@ -276,7 +276,7 @@ impl Game<'_> {
         let current = self.party.traits.insert(guest, traits);
         let mark = self.party.changed.len();
         tracing::info!("party mode: what guest {guest}'s use of {} had left to do is given up", self.data.name(reference));
-        self.party_box_swap(guest, &BTreeMap::new(), None, |g| {
+        self.party_box_swap(guest, None, &BTreeMap::new(), None, |g| {
             let from = g.events.len();
             g.party_use_frame(reference);
             g.party_talk_started(from);

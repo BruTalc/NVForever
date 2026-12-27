@@ -697,7 +697,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
                 g.party_set_traits(from, &fnv_game::coop_party::Told { stats, perks, reps });
             }
             // Nothing of the host's is open in that guest's game any more: the box too.
-            Msg::Leave { seq: SHOWN } => {
+            Msg::Leave { seq: SHOWN } if g.party.shows_to.contains(&from) => {
                 held.shown.remove(&from);
                 held.shown_boxes.remove(&from);
                 info!("party mode: {} has nothing of the host's open any more", tables.name(from));
@@ -709,7 +709,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             }
             // A guest that did not take a talk opened for it says so with that talk's
             // sequence: the one it asked for since stays.
-            Msg::Leave { seq } if seq & SHOWN != 0 => {
+            Msg::Leave { seq } if seq & SHOWN != 0 && g.party.shows_to.contains(&from) => {
                 // A refusal must not start yet another talk on a busy guest.
                 if held.shown.get(&from) == Some(&seq) {
                     held.shown.remove(&from);
@@ -719,7 +719,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             Msg::Leave { .. } => {
                 held.shown.remove(&from);
                 let items: std::collections::BTreeMap<FormId, i32> = held.items.get(&from).map(|(_, items, _)| items.iter().copied().collect()).unwrap_or_default();
-                if g.party_left(from, &items) {
+                if g.party_left(from, at, &items) {
                     info!("party mode: {} left its conversation", tables.name(from));
                 }
             }
@@ -1756,6 +1756,10 @@ mod tests {
         show_talk(&mut host);
         assert!(host.world().resource::<Tables>().actions_out.is_empty());
         assert!(play(&mut host, |g| g.party.shows.is_empty() && g.dialogue.is_none()));
+        // Before 9950 a plain Leave could use all 32 bits of the sequence.
+        host.world_mut().resource_mut::<Tables>().actions_in.push((1, 0, game::PARTY, Msg::Leave { seq: SHOWN | 1 }.encode()));
+        host.update();
+        assert!(!talk_open(&mut host));
     }
 
     #[test]

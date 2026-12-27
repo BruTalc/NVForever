@@ -59,7 +59,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// `GetButtonPressed`'s opcode (`crate::functions`): an object whose script calls it reads
 /// the player's button.
-const GET_BUTTON_PRESSED: u16 = 0x101F;
+pub(crate) const GET_BUTTON_PRESSED: u16 = 0x101F;
 /// Calls that act on the body of the player of the game that runs them: ResetHealth,
 /// CastImmediateOnSelf and DisablePlayerControls (`crate::functions`). A guest's run on the
 /// host carries its items and character, not its body ([`Game::party_button_in_menu`]).
@@ -399,12 +399,15 @@ impl Game<'_> {
     /// (`Game::party_swap`), the host's own message box put aside and no box shown on the
     /// host's screen. Returns `f`'s result, the box the script left waiting for the player (one
     /// shown in `f`: a choice, or a box with only OK), and the change to the guest's items.
-    pub(crate) fn party_box_swap<R>(&mut self, guest: u8, items: &BTreeMap<FormId, i32>, mine: Option<MessageBox>, f: impl FnOnce(&mut Self) -> R) -> (R, Option<LeftBox>, Vec<(FormId, i32)>) {
+    pub(crate) fn party_box_swap<R>(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, mine: Option<MessageBox>, f: impl FnOnce(&mut Self) -> R) -> (R, Option<LeftBox>, Vec<(FormId, i32)>) {
         let host_box = std::mem::replace(&mut self.message_box, mine);
         let host_vars = std::mem::take(&mut self.message_box_vars);
         let modal = std::mem::replace(&mut self.cfg.modal_message_boxes, false);
         let mark = self.events.len();
+        // A talk started inside the script asks about the guest's place just as an Open does.
+        let was = std::mem::replace(&mut self.party.acting_at, at);
         let (r, _, changed) = self.party_swap(guest, items, None, f);
+        self.party.acting_at = was;
         self.cfg.modal_message_boxes = modal;
         let left = std::mem::replace(&mut self.message_box, host_box).filter(|b| b.owner.is_some() && b.waiting());
         let vars = std::mem::replace(&mut self.message_box_vars, host_vars);
@@ -447,14 +450,19 @@ impl Game<'_> {
         if !self.party_host_object(reference) || self.activation_refused(reference) {
             return MenuReply::refused(Refusal::NotAvailable);
         }
-        self.party_box_dropped(guest);
         let shows = self.party_shows(guest, reference);
+        // A direct StartConversation can run the greeting's result before party_show_talk
+        // sees the conversation. Check the object's speaker before running its script.
+        if shows && self.party_speakers(guest).contains(&self.talker(reference).0) {
+            return MenuReply::refused(Refusal::Busy);
+        }
+        self.party_box_dropped(guest);
         // A guest that uses an object is in no talk: one it lost (it loaded a save) is over.
         if shows {
             self.party_talk_dropped(guest);
         }
         let mut started = None;
-        let (r, left, changed) = self.party_box_swap(guest, items, None, |g| {
+        let (r, left, changed) = self.party_box_swap(guest, if shows { at } else { None }, items, None, |g| {
             let from = g.events.len();
             let r = g.activate(FormId::PLAYER_REF, reference, ActMode::Hand);
             if shows {
@@ -494,7 +502,7 @@ impl Game<'_> {
             return MenuReply::refused(Refusal::NotAvailable);
         }
         self.party_box_dropped(guest);
-        let (ran, left, changed) = self.party_box_swap(guest, items, None, |g| {
+        let (ran, left, changed) = self.party_box_swap(guest, None, items, None, |g| {
             if !crate::terminal::items(g, reference, base).contains(&item) {
                 return false;
             }
@@ -555,7 +563,7 @@ impl Game<'_> {
         let in_menu = self.party_button_in_menu(hb.reference);
         let shows = self.party_shows(guest, hb.reference);
         let mut started = None;
-        let (ran, left, changed) = self.party_box_swap(guest, items, Some(pressed), |g| {
+        let (ran, left, changed) = self.party_box_swap(guest, if shows { at } else { None }, items, Some(pressed), |g| {
             let from = g.events.len();
             if in_menu {
                 g.ref_blocks(hb.reference, event::MENU_MODE, Some(Value::Num(f64::from(menus::MESSAGE))), None);

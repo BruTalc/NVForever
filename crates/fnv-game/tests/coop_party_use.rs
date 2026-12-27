@@ -297,6 +297,45 @@ fn the_last_choice_can_lead_straight_to_another_talk_for_the_same_guest() {
 }
 
 #[test]
+fn a_scripted_talk_checks_the_guests_cell_and_echoes_at_the_activator() {
+    use fnv_game::cond::{Cmp, Condition, Operand, RunOn};
+    use fnv_script::vm::{ArgValue, Value};
+
+    let mut f = fixture_with(&SOURCE.replace("\nActivate\n", "\nStartConversation player TestMenu\n"));
+    // GetInSameCell on the speaker, as in the Party story greeting fixture.
+    f.data.infos.get_mut(&FormId(I_MENU)).unwrap().conditions.push(Condition {
+        cmp: Cmp::Eq,
+        or: false,
+        run_on: RunOn::Subject,
+        function: 32,
+        params: vec![ArgValue::Value(Value::Ref(FormId::PLAYER_REF.0))],
+        rhs: Operand::Value(1.0),
+    });
+    let mut g = host(&f, true);
+    g.cfg.package_interval = Some(10.0);
+    g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL + 1));
+    let at = g.world.place(FormId::PLAYER_BASE, Some(FormId(CELL)), [0.0; 3], [0.0; 3], 1).unwrap();
+    g.party_activate(1, Some(at), &items(&[]), FormId(SINK));
+    assert_eq!(g.walk_up_pending(FormId(SINK)), None);
+    let echo = &g.party.echo[&1];
+    assert_eq!((echo.speaker, echo.through, echo.target), (FormId(NPC_REF), Some(FormId(SINK)), Some(at)));
+    assert_eq!(g.party.acting_at, None);
+    assert!(g.party.menu.boxes.contains_key(&1));
+}
+
+#[test]
+fn a_second_use_cannot_run_a_busy_speakers_line() {
+    let f = fixture_with(&SOURCE.replace("\nActivate\n", "\nStartConversation player TestMenu\n"));
+    let mut g = host(&f, true);
+    g.party.shows_to.insert(2);
+    g.party.spots.insert(2, g.party.spots[&1]);
+    assert!(matches!(g.party_open(1, None, &items(&[]), FormId(SINK)).then, Then::Choices { .. }));
+    assert_eq!(g.party_activate(2, None, &items(&[]), FormId(SINK)).then, MenuThen::Refused(Refusal::Busy));
+    assert!(!g.said.contains(&(FormId(NPC_REF), FormId(I_MENU))));
+    assert!(g.party.talks.contains_key(&1) && g.party.shows.is_empty());
+}
+
+#[test]
 fn a_direct_talk_that_ends_at_once_gets_one_follow_up_frame() {
     let source = SOURCE.replace("\nActivate\n", "\nStartConversation player TestMenu\n");
     let f = fixture_with(&source);
@@ -484,7 +523,7 @@ fn what_a_talk_set_is_spent_when_its_box_cannot_be_shown() {
     let (mut g, _) = in_the_talk(&f);
     assert!(g.set_stage(FormId(QUEST), ASKED));
     g.loading = true;
-    assert!(g.party_left(1, &items(&[])));
+    assert!(g.party_left(1, None, &items(&[])));
     assert_eq!(var(&g, "iMenu"), 0.0, "no script runs under a loading screen");
     g.loading = false;
     assert!(!opens_here(&mut g), "it waits to be given up");
@@ -495,7 +534,7 @@ fn what_a_talk_set_is_spent_when_its_box_cannot_be_shown() {
     let (mut g, _) = in_the_talk(&f);
     assert!(g.set_stage(FormId(QUEST), ASKED));
     g.party.menu.boxes.insert(1, panel_box());
-    assert!(g.party_left(1, &items(&[])));
+    assert!(g.party_left(1, None, &items(&[])));
     assert_eq!(var(&g, "iMenu"), 1.0);
     assert!(g.party.shows.is_empty() && !opens_here(&mut g));
     assert_eq!(g.party.menu.boxes.get(&1), Some(&panel_box()), "the box it answers stays");
@@ -571,14 +610,14 @@ fn a_guest_that_leaves_in_the_middle_leaves_nothing_open_on_the_host() {
     talk(&mut g);
     assert!(g.set_stage(FormId(QUEST), ASKED));
     g.party.spots.get_mut(&1).unwrap().1[0] += 5000.0;
-    assert!(g.party_left(1, &none));
+    assert!(g.party_left(1, None, &none));
     assert_eq!(var(&g, "iMenu"), 1.0);
     assert!(g.party.shows.is_empty() && g.party.menu.boxes.is_empty() && !opens_here(&mut g));
     // It walks away from the talk: over, and the sink is free for the host again.
     let mut g = host(&f, true);
     g.party_activate(1, None, &none, FormId(SINK));
     talk(&mut g);
-    assert!(g.party_left(1, &none));
+    assert!(g.party_left(1, None, &none));
     assert!(!opens_here(&mut g));
     g.activate(FormId::PLAYER_REF, FormId(SINK), ActMode::Hand).unwrap();
     g.tick();
