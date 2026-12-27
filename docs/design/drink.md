@@ -40,10 +40,12 @@ The unit test `the_contest_view_sees_every_drinker_across_the_counter_and_none_f
 (`drink_world.rs`) checks these against the counter's outline.
 
 **Sips.** [design] `drink_stage.rs` reads each slot's `DrinkEvent::event` after the screen
-has applied the whole tick. A shrink plays one pass on `PlayerIdles::third` or the NPC's or
-puppet's `ActorIdle`. The standing drink object's link supplies the IDLE number, so
-`anim_objects::hold` attaches the prop and removes it when the sip ends. A hit, a fall,
-getting up, a lost puppet or the end of play cuts that sip even during a cross-fade.
+has applied the whole tick. During loading or outside the bar's interior it cuts active
+sips and skips new ones. Otherwise an eligible drinker's shrink plays one pass on
+`PlayerIdles::third` or the NPC's or puppet's `ActorIdle`. The standing drink object's link
+supplies the IDLE number, so `anim_objects::hold` attaches the prop and removes it when
+the sip ends. A hit, a fall, getting up, a lost puppet or the end of play cuts that sip
+even during a cross-fade.
 The roster and seed already reach each participant. No item is consumed or sent.
 
 **Passing out.** A drinker who passes out is tipped straight backwards, away from the counter, onto

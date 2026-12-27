@@ -36,7 +36,8 @@ use nvf_play::combat::{ActorHit, CombatStats, ForcedHitReaction};
 use nvf_play::drink_contest::{Drink, DrinkEvent, DrinkScreen, Page};
 use nvf_play::drink_world::DrinkWorld;
 use nvf_play::extra_games::{self, ExtraGames};
-use nvf_play::{space, PlayerCamera};
+use nvf_play::loading::Loading;
+use nvf_play::{space, Location, PlayerCamera};
 use std::sync::Arc;
 
 /// The fill light's full brightness (a LIGH fade) and reach (game units) [design: under the
@@ -68,6 +69,18 @@ impl Plugin for DrinkStagePlugin {
             .add_systems(Update, (light, camera.after(nvf_play::PlaySet::Physics).after(crate::player_knockdown::follow)))
             .add_systems(Update, sips.after(nvf_play::PlaySet::Ui).after(idles::drive).before(crate::anim_objects::hold).before(crate::locomotion::drive));
     }
+}
+
+/// [design, #5997] A contest screen can outlast a trip. The bottle's number
+/// stays the same, and loading can begin while the old cell is still current.
+fn at_bar(bottle: u32, here: Option<&Location>, loading: Option<&Loading>, by_edid: impl FnOnce(&str) -> Option<FormId>) -> bool {
+    // The trip ends before the optional wait for a click to uncover the view.
+    if loading.is_some_and(|l| l.active() || l.waiting_click) {
+        return false;
+    }
+    let Some(bar) = fnv_game::drink_table::bar_of_bottle(FormId(bottle)) else { return false };
+    let Some(cell) = by_edid(bar.cell) else { return false };
+    here.and_then(|loc| loc.interior) == Some(cell.0)
 }
 
 /// [design, #5997] Every participating screen runs the same shrink plan. Use the
@@ -128,7 +141,8 @@ fn sips(
     mut commands: Commands,
     mut events: MessageReader<DrinkEvent>,
     (screen, extra): (Res<DrinkScreen>, Option<Res<ExtraGames>>),
-    (coop, here): (Option<Res<crate::coop::Coop>>, Option<Res<nvf_play::Location>>),
+    (coop, here): (Option<Res<crate::coop::Coop>>, Option<Res<Location>>),
+    loading: Option<Res<Loading>>,
     script: Option<Res<nvf_play::script::ScriptState>>,
     (mut hits, mut forced): (MessageReader<ActorHit>, MessageReader<ForcedHitReaction>),
     (stats, mut last_hits): (Option<Res<CombatStats>>, Local<u32>),
@@ -149,7 +163,10 @@ fn sips(
     }
     let struck: Vec<_> = hits.read().map(|h| h.form_id).chain(forced.read().map(|h| h.form_id)).collect();
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
-    let contest = screen.0.as_ref().filter(|d| extra_games::enabled(extra.as_deref()) && fnv_game::drink_table::bar_of_bottle(FormId(d.bottle)).is_some());
+    // Keep running while away to release our idles and drain missed shrinks.
+    let contest = screen.0.as_ref().filter(|d| {
+        extra_games::enabled(extra.as_deref()) && at_bar(d.bottle, here.as_deref(), loading.as_deref(), |edid| game?.data.by_edid(edid))
+    });
     let target = |slot| {
         let r = drinker(contest?, slot, |id| coop.as_deref()?.drinking_puppet(id, here.as_deref()?))?;
         let player_down = r == FormId::PLAYER_REF.0 && (hit || down.as_ref().is_some_and(|k| k.active()));
@@ -264,7 +281,41 @@ fn light(mut commands: Commands, time: Res<Time>, world: Option<Res<DrinkWorld>>
 mod tests {
     use super::*;
     use fnv_game::drink_contest::{Drinker, Why};
+    use fnv_game::drink_table::BARS;
     use nvf_play::drink_contest::{DrinkLink, DrinkStart};
+
+    #[test]
+    fn a_known_bottle_only_allows_sips_in_its_own_interior() {
+        let bar = &BARS[0];
+        let here = Location { world: 7, interior: Some(41) };
+        let allowed = |loc: Option<&Location>| at_bar(bar.bottle().0, loc, None, |edid| (edid == bar.cell).then_some(FormId(41)));
+        assert!(allowed(Some(&here)));
+        assert!(!allowed(Some(&Location { interior: Some(42), ..here })));
+        assert!(!allowed(Some(&Location { interior: None, ..here })));
+        assert!(!allowed(None));
+        assert!(!at_bar(bar.bottle().0, Some(&here), None, |_| None));
+    }
+
+    #[test]
+    fn loading_cuts_a_sip_even_before_the_cell_changes() {
+        let here = Location { world: 7, interior: Some(41) };
+        let mut loading = Loading::default();
+        let allowed = |loading: &Loading| at_bar(BARS[0].bottle().0, Some(&here), Some(loading), |_| Some(FormId(41)));
+        assert!(allowed(&loading));
+        let mut slot = IdleSlot::default();
+        let keys = IdleKeys { length: 1.0, loop_range: None, blend_in: 0.1, blend_out: 0.1 };
+        let serial = start_sip(&mut slot, 42, (), keys);
+        let sip = Sip { slot: 0, reference: FormId::PLAYER_REF.0, actor: None, idle: 42, serial };
+        loading.cover = true;
+        assert!(!keep_sip(&mut slot, &sip, allowed(&loading)));
+        assert!(slot.is_empty());
+        loading.cover = false;
+        loading.waiting_click = true;
+        assert!(!allowed(&loading));
+        loading.waiting_click = false;
+        assert!(allowed(&loading));
+        assert!(slot.is_empty());
+    }
 
     #[test]
     fn the_local_slot_can_follow_a_puppet_and_a_fall_beats_the_drink() {

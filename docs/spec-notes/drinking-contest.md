@@ -62,7 +62,9 @@ or off is followed while the game runs.
   [hypothesis] The objects named in #5997, `aoDrinkingStandingA` and
   `aoDrinkingStandingB`, supply the hand prop. Check the links and grip in the win run.
 - [design] With Extra co-op games on, each participating screen uses its own shrink events
-  from the shared seed and roster. Play one pass of the standing drink on the local
+  from the shared seed and roster. While loading or outside the bottle's bar interior,
+  stop existing sips and discard shrinks. Back at the bar, wait for a fresh shrink.
+  For an eligible drinker, play one pass of the standing drink on the local
   third-person body, the NPC reference or the other player's puppet. Keep the IDLE number
   so the usual animated object follows the hand. No inventory use, effect or extra packet.
 - [design] A fall or result takes precedence even on the drink tick. Getting up, a hit,
