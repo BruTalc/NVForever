@@ -458,7 +458,11 @@ quest) is not told a second time:
    with the host's own perks, karma and reputation (`Game::terminal_stage`; VES34Vault's stage 30 changes a
    reputation [observed: FalloutNV.esm, QUST stage scripts, read with `fnvtool script decode`]); the items such a
    stage gives go to the guests as hand-outs, and the host's own items never change.
-4. **Once**: the items sent with a choice are used up by it, so the same message again does nothing.
+4. **Once** [design]. Check the sequence per guest, require a fresh character report and consume
+   only the matching item list. Keep at most four choices per guest while loading. Drop them
+   on departure, restart or loss of a usable pose. Check reach again at execution. A hidden
+   link does not grant entry just because it has a script. A script that spends the key can
+   still open its child for the same guest's next choice at that terminal.
 5. **Paid once, sync on or off.** A stage the choice sets runs in both games: the guest's own run pays
    the guest, and the host's reward for that quest comes too (§3). What the guest's run gave (XP, caps)
    comes off the host's reward, and a quest it ended shows its line once

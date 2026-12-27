@@ -109,15 +109,17 @@ impl Game<'_> {
     /// place.
     pub fn coop_terminal_choose(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, pick: TerminalPick) -> Result<(), Refusal> {
         let TerminalPick { reference, menu, item, password } = pick;
+        let entered = self.party.terminal_child.remove(&guest);
         self.party_reach(guest, at, reference, TALK_REACH)?;
-        let base = crate::functions::base_of(self, reference).filter(|b| self.data.terminals.contains_key(b)).ok_or(Refusal::NotAvailable)?;
+        let base = self.world.placed.get(reference).map(|p| p.base).filter(|b| self.data.terminals.contains_key(b)).ok_or(Refusal::NotAvailable)?;
         let open = terminal::locked(self, reference) == 0
             || self.terminals.access.get(&reference) == Some(&Access::Hacked)
             || (password && terminal::password_note(self, base).is_some());
         if !self.present(reference) || !open {
             return Err(Refusal::NotAvailable);
         }
-        let unit = terminal::item(self, menu, item).and_then(|i| i.unit).ok_or(Refusal::NotAvailable)?;
+        let selected = terminal::item(self, menu, item).ok_or(Refusal::NotAvailable)?;
+        let unit = selected.unit.ok_or(Refusal::NotAvailable)?;
         let key = self.data.unit(unit).shared_key().clone();
         self.party.acting_at = at;
         let p = &self.player;
@@ -132,13 +134,18 @@ impl Game<'_> {
         let known = self.party.traits.contains_key(&guest);
         let (ran, ..) = self.party_swap(guest, items, None, |g| {
             // The guest's notes are not known here: its game listed the item with them.
-            if !g.terminal_leads_to(reference, base, menu) || !terminal::listed(g, reference, menu, item, true) {
+            let reached = g.terminal_leads_to(reference, base, menu)
+                || entered.is_some_and(|(at, child)| at == reference && g.terminal_leads_to(reference, child, menu));
+            if !reached || !terminal::listed(g, reference, menu, item, true) {
                 return false;
             }
             g.emit(EventKind::ResultScript { unit: key.to_string(), on: Some(reference) });
             g.party.terminal_unit = Some(key);
             g.run_result(unit, RunCtx { self_ref: Some(reference), action_ref: Some(FormId::PLAYER_REF), quest: None });
             g.party.terminal_unit = None;
+            if let Some(child) = selected.submenu {
+                g.party.terminal_child.insert(guest, (reference, child));
+            }
             true
         });
         self.party.acting_at = None;
@@ -206,9 +213,8 @@ impl Game<'_> {
             for i in 0..terminal::item_count(self, t) {
                 let Some(link) = terminal::item(self, t, i) else { continue };
                 let Some(child) = link.submenu else { continue };
-                // A scripted parent may already have consumed its key on entry.
-                // For a plain link check its conditions with the guest standing in.
-                if (link.unit.is_some() || terminal::listed(self, reference, t, i, true)) && seen.insert(child) {
+                if !seen.contains(&child) && terminal::listed(self, reference, t, i, true) {
+                    seen.insert(child);
                     todo.push(child);
                 }
             }
@@ -222,7 +228,7 @@ impl Game<'_> {
         if self.party.terminal_unit.as_ref().is_none_or(|u| *u != ctx.unit) {
             return false;
         }
-        if USERS_OWN.contains(&ctx.opcode) {
+        if USERS_OWN.contains(&ctx.opcode) || crate::coop_party::SCREEN_MENUS.contains(&ctx.opcode) {
             return true;
         }
         if ctx.opcode == START_CONVERSATION {

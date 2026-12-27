@@ -704,7 +704,7 @@ fn take_inbox(
                 // XP, caps and loose script XP (docs/design/coop-quest-sync.md §3).
                 if !rt.game.coop_takes_quest_reward((FormId(quest) != fnv_game::coop_rewards::SCRIPT_XP).then_some(FormId(quest))) {
                     info!("co-op: the host's reward for {name} ({xp} XP, {caps} caps): not taken, this player does not sync it");
-                    rt.game.coop_rewards.choice.left(rt.game.frame, FormId(quest), xp as f64, caps as i32);
+                    rt.game.coop_rewards.choice.left(rt.game.frame, FormId(quest), xp as f64, caps.min(i32::MAX as u32) as i32);
                     continue;
                 }
                 // Completed in this player's own game: its reward was this player's then

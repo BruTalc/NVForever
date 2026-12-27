@@ -215,38 +215,51 @@ pub struct ChoicePay {
 }
 
 impl ChoicePay {
+    fn expire(&mut self, frame: u64) {
+        self.paid.retain(|p| frame.saturating_sub(p.0) <= CHOICE_KEPT);
+        self.ended.retain(|e| frame.saturating_sub(e.0) <= CHOICE_KEPT);
+    }
+
     pub(crate) fn quest_ended(&mut self, frame: u64, quest: FormId, failed: bool) {
         if self.unit.is_some() {
+            self.expire(frame);
             self.ended.push((frame, quest, failed));
         }
     }
 
     /// Whether this player's own choice ended `quest` this way just now: its line was shown.
     pub fn told(&self, frame: u64, quest: FormId, failed: bool) -> bool {
-        self.ended.iter().any(|&(f, q, how)| q == quest && how == failed && f + CHOICE_KEPT >= frame)
+        self.ended.iter().any(|&(f, q, how)| q == quest && how == failed && frame.saturating_sub(f) <= CHOICE_KEPT)
     }
 
     // A completed stage's payment belongs to that completion, even if an
     // unrelated loose award gets here before its full reward.
-    fn matches_payment(ended: &[(u64, FormId, bool)], frame: u64, quest: FormId, source: Option<FormId>) -> bool {
-        let completed = |q| ended.iter().any(|&(f, id, failed)| !failed && id == q && f + CHOICE_KEPT >= frame);
-        source == Some(quest) || (!source.is_some_and(completed) && (quest == SCRIPT_XP || completed(quest)))
+    fn matches_payment(ended: &[(u64, FormId, bool)], frame: u64, quest: FormId, paid: u64, source: Option<FormId>) -> bool {
+        if source == Some(quest) {
+            return true;
+        }
+        let completed = |f, failed: bool| !failed && frame.saturating_sub(f) <= CHOICE_KEPT;
+        // A stage's own quest can claim it even after the cross-quest window closed.
+        if ended.iter().any(|&(f, id, failed)| Some(id) == source && completed(f, failed)) {
+            return false;
+        }
+        quest == SCRIPT_XP || ended.iter().any(|&(f, id, failed)| {
+            id == quest && completed(f, failed) && f.saturating_sub(paid) <= BEFORE && paid.saturating_sub(f) <= AFTER
+        })
     }
 
     /// Whether the choices paid something that comes off the host's reward for `quest`
     /// ([`Self::left`]): its early part waits for the full amount then.
     pub fn pays(&self, frame: u64, quest: FormId) -> bool {
-        let kept = |f: u64| f + CHOICE_KEPT >= frame;
-        self.paid.iter().any(|p| kept(p.0) && Self::matches_payment(&self.ended, frame, quest, p.1))
+        self.paid.iter().any(|p| frame.saturating_sub(p.0) <= CHOICE_KEPT && Self::matches_payment(&self.ended, frame, quest, p.0, p.1))
     }
 
     /// What is left of the host's reward for `quest` after what the choices paid already: their
     /// own quest's, that of a quest they ended, or script XP no completion claimed. Used up by it.
     pub fn left(&mut self, frame: u64, quest: FormId, mut xp: f64, mut caps: i32) -> (f64, i32) {
-        self.paid.retain(|p| p.0 + CHOICE_KEPT >= frame);
-        self.ended.retain(|e| e.0 + CHOICE_KEPT >= frame);
-        for (_, q, had_xp, had_caps) in &mut self.paid {
-            if Self::matches_payment(&self.ended, frame, quest, *q) {
+        self.expire(frame);
+        for (paid, q, had_xp, had_caps) in &mut self.paid {
+            if Self::matches_payment(&self.ended, frame, quest, *paid, *q) {
                 let (x, c) = ((*had_xp).min(xp), (*had_caps).min(caps));
                 *had_xp -= x;
                 *had_caps -= c;
@@ -745,7 +758,8 @@ impl Game<'_> {
         let done = stage.is_some_and(|(q, s)| {
             !self.data.quests.get(&q).is_some_and(|d| d.repeated_stages()) && self.coop_host_story.quests.get(&q).is_some_and(|h| h.stage_done(s))
         });
-        if !done {
+        if !done && (xp > 0.0 || caps > 0) {
+            self.coop_rewards.choice.expire(self.frame);
             self.coop_rewards.choice.paid.push((self.frame, stage.map(|(q, _)| q), xp.max(0.0), caps.max(0)));
         }
     }
@@ -1314,6 +1328,23 @@ mod tests {
         l.completed(12, Q2);
         l.gain(13, 200.0, 0);
         assert_eq!(l.due(12 + AFTER), [QuestReward { quest: Q1, award: 1, xp: 100.0, caps: 30 }, QuestReward { quest: Q2, award: 2, xp: 200.0, caps: 0 }]);
+    }
+
+    #[test]
+    fn a_later_terminal_completion_cannot_consume_an_unrelated_stages_pay() {
+        let mut choice = ChoicePay::default();
+        choice.paid.push((1, Some(Q1), 10.0, 5));
+        let now = BEFORE + 2;
+        choice.ended.push((now, Q2, false));
+        assert!(!choice.pays(now, Q2));
+        assert_eq!(choice.left(now, Q2, 25.0, 3), (25.0, 3));
+        assert_eq!(choice.left(now, SCRIPT_XP, 10.0, 0), (0.0, 0));
+        assert_eq!(choice.left(now, Q1, 0.0, 5), (0.0, 0));
+        assert!(choice.paid.is_empty());
+        choice.paid.push((1, Some(Q1), 10.0, 0));
+        choice.ended.push((now, Q1, false));
+        assert!(!choice.pays(now, SCRIPT_XP));
+        assert_eq!(choice.left(now, Q1, 10.0, 0), (0.0, 0));
     }
 
     #[test]

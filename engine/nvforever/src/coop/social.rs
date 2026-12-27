@@ -557,7 +557,11 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     if tables.terminals != terminals {
         tables.terminals = terminals;
     }
-    let terminal_peers: Vec<u8> = coop.peers.keys().copied().filter(|&id| host && link.supports_peer(id, nvf_coop::net::TERMINAL_CHOICE_FEATURE)).collect();
+    // The last place seen before a loading screen or a lost link is no proof of reach.
+    let mut terminal_peers: Vec<u8> = coop.peers.iter().filter_map(|(&id, peer)| {
+        (host && !peer.lost && !peer.newest()?.loading() && link.supports_peer(id, nvf_coop::net::TERMINAL_CHOICE_FEATURE)).then_some(id)
+    }).collect();
+    terminal_peers.sort_unstable();
     if tables.terminal_peers != terminal_peers {
         tables.terminal_peers = terminal_peers;
     }

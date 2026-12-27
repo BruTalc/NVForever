@@ -255,6 +255,43 @@ fn a_menu_cycle_cannot_hide_a_sibling_or_reach_an_unlinked_menu() {
 }
 
 #[test]
+fn a_scripted_link_needs_a_listed_parent_or_the_same_guests_paid_entry() {
+    let mut f = fixture();
+    let items = &mut f.data.terminals.get_mut(&FormId(TERM)).unwrap().items;
+    items[0].submenu = Some(FormId(SUB));
+    items[1].submenu = None;
+    let mut g = game(&f, 100.0);
+    let spot = g.party.spots[&1];
+    g.party.spots.insert(2, spot);
+    let none = BTreeMap::new();
+    let denied = Err(Refusal::NotAvailable);
+    assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), denied);
+    assert_eq!(g.coop_terminal_choose(1, None, &with_pass(), pick(TERM, 0)), Ok(()));
+    assert_eq!(g.coop_terminal_choose(2, None, &none, pick(SUB, 0)), denied);
+    assert!(locked(&g, R_DOOR2));
+    assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), Ok(()));
+    assert!(!locked(&g, R_DOOR2));
+    assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), denied);
+}
+
+#[test]
+fn the_host_rechecks_space_presence_and_lockout_before_running_a_choice() {
+    let f = fixture();
+    let mut g = game(&f, 100.0);
+    let spot = g.party.spots[&1];
+    g.party.spots.insert(1, (FormId(spot.0.0 + 1), spot.1));
+    let choose = |g: &mut Game| g.coop_terminal_choose(1, None, &with_pass(), pick(TERM, 0));
+    assert_eq!(choose(&mut g), Err(Refusal::OutOfReach));
+    g.party.spots.insert(1, spot);
+    g.terminals.access.insert(FormId(R_TERM), Access::LockedOut);
+    assert_eq!(choose(&mut g), Err(Refusal::NotAvailable));
+    g.terminals.access.insert(FormId(R_TERM), Access::Hacked);
+    g.world.set_deleted(FormId(R_TERM), true).unwrap();
+    assert_eq!(choose(&mut g), Err(Refusal::NotAvailable));
+    assert!(locked(&g, R_DOOR));
+}
+
+#[test]
 fn a_plain_link_to_a_submenu_must_be_listed_for_the_guest() {
     let mut f = fixture();
     let items = &mut f.data.terminals.get_mut(&FormId(TERM)).unwrap().items;

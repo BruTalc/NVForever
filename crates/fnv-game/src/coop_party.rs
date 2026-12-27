@@ -475,6 +475,8 @@ pub struct PartyState {
     /// The host: the terminal item's result script it runs for a guest (its unit's key), whose
     /// calls on its user are the guest's own (`crate::coop_terminal`).
     pub terminal_unit: Option<std::sync::Arc<str>>,
+    /// A scripted link just followed by each guest (terminal reference, child menu).
+    pub terminal_child: BTreeMap<u8, (FormId, FormId)>,
     /// The host: its own character while [`PartyState::terminal_unit`] runs, for the stages the
     /// script sets ([`Game::terminal_stage`]).
     pub(crate) host_self: Option<crate::coop_terminal::HostSelf>,
@@ -625,7 +627,7 @@ pub fn within(a: Option<(FormId, [f32; 3])>, b: Option<(FormId, [f32; 3])>, reac
 /// ShowLoveTesterMenuParams, ShowRaceMenu, ShowTraitMenu and ShowSPECIALBookMenuParams
 /// (`crate::functions`). ShowBarterMenu and ShowCaravanMenu are not here: a guest runs those
 /// itself ([`Game::guest_lines`]).
-const SCREEN_MENUS: [u16; 11] = [0x117A, 0x1250, 0x1254, 0x1256, 0x1252, 0x11F1, 0x11F2, 0x1245, 0x10DA, 0x1268, 0x11EE];
+pub(crate) const SCREEN_MENUS: [u16; 11] = [0x117A, 0x1250, 0x1254, 0x1256, 0x1252, 0x11F1, 0x11F2, 0x1245, 0x10DA, 0x1268, 0x11EE];
 
 /// Whether a program with these `calls` (`crate::intro::calls`) opens one of [`SCREEN_MENUS`].
 pub(crate) fn opens_screen_menu(calls: &BTreeMap<u16, u64>) -> bool {
