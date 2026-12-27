@@ -72,6 +72,7 @@
 //!
 //! Solo: every system returns at once without a lobby (R1).
 
+use nvf_play::sim::RefNames as _;
 use super::*;
 use fnv_extender::nvse_data::is_clone_alias;
 use nvf_coop::repl::{self, comp, ActorPose, Blast, Change, Digest, Effect, Impact, ItemData, Loose, PoseBone, Shadow, Shot, ShotGate, Value};
@@ -1592,10 +1593,13 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                 info!("replication: the host's stream starts again");
                 r.hit_companions_in = None;
                 r.early_acts.clear();
-                // Its NPCs' attack counts may start again with it.
-                for t in coop.npcs.values_mut() {
-                    t.acts = acts::CopyActs::default();
-                }
+                // A pose from the old world must not undo a hide in the new one.
+                // Wait for the new stream's Anim before accepting poses again.
+                coop.npcs.clear();
+                r.slow.clear();
+                coop.streamed_since = None;
+                coop.unheard.clear();
+                r.enabled_heard.clear();
                 // What it said of its hurt actors is said again.
                 if let Some(g) = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game) {
                     g.coop_vitals.clear();
@@ -2692,7 +2696,7 @@ pub(super) fn blasts_out(mut coop: ResMut<Coop>, mut booms: MessageReader<nvf_pl
     let sent: Vec<(Option<u8>, Blast)> = booms
         .read()
         .filter(|b| blast_goes(host, b.remote, b.shared, b.own))
-        .map(|b| (b.cause.and_then(|c| coop.peers.iter().find(|(_, p)| p.actor == Some(c)).map(|(&id, _)| id)), Blast { explosion: b.explosion.0, pos: b.point, look: wire_look(b.look) }))
+        .map(|b| (b.cause.and_then(|c| coop.peers.iter().find(|(_, p)| p.actor == Some(c)).map(|(&id, _)| id)), Blast { explosion: b.explosion.0, pos: b.point, look: wire_look(b.look), turn: b.turn }))
         .collect();
     if sent.is_empty() {
         return;
@@ -2846,7 +2850,7 @@ fn shown_blast(b: &Blast, forms: Option<&fnv_combat::CombatForms>) -> nvf_play::
     };
     let id = FormId(b.explosion);
     let gore = forms.is_some_and(|f| f.body_part_blast(id));
-    nvf_play::combat::ExplosionFx { explosion: id, point: b.pos, cause: None, normal: None, look, gore, shared: false, own: false, remote: true, stump: None }
+    nvf_play::combat::ExplosionFx { explosion: id, point: b.pos, cause: None, normal: None, turn: b.turn, look, gore, shared: false, own: false, remote: true, stump: None }
 }
 
 /// Shots waiting to be drawn here at most (a guest's); the rest are not kept [design].
@@ -3163,6 +3167,55 @@ mod tests {
 
     fn npc(reference: u32, flags: u8, attacks: u8) -> NpcState {
         NpcState { reference, feet: [0.0; 3], heading: 0.0, pitch: 0.0, flags, weapon: 0, attacks, blocks: 0, furniture: 0, base: 0, level: 0, all_levels: false, rolls: 0, hostile: false, space: 7 }
+    }
+
+    #[test]
+    fn a_hidden_created_actor_needs_a_fresh_live_match() {
+        let mut sim = gun_world();
+        let id = sim.world.place(FormId(PLAYER_BASE), None, [5.0; 3], [0.0; 3], 1).unwrap();
+        sim.world.set_enabled(id, false).unwrap();
+        let mut coop = Coop::new(String::new());
+        coop.hidden.insert(id);
+        coop.unheard.insert(id.0, 1.0);
+        let live = NpcState { base: PLAYER_BASE, feet: [5.0; 3], ..npc(id.0, 0, 0) };
+        for (at, sample) in [
+            (1.0, live),
+            (9.8, NpcState { base: GUN, ..live }),
+            (9.8, NpcState { flags: npc_flag::DEAD, ..live }),
+            (9.8, NpcState { feet: [0.0; 3], ..live }),
+        ] {
+            coop.npcs.entry(id.0).or_default().samples.push_back((at, sample));
+            assert!(restore_hidden(&mut coop, &mut sim.world, vec![], 2.0, 10.0).is_empty());
+            assert!(!sim.world.present(id));
+        }
+        coop.npcs.get_mut(&id.0).unwrap().samples.push_back((10.0, live));
+        assert_eq!(restore_hidden(&mut coop, &mut sim.world, vec![], 2.0, 10.0), [id]);
+        assert!(sim.world.present(id) && coop.hidden.is_empty() && coop.unheard.is_empty());
+        assert!(restore_hidden(&mut coop, &mut sim.world, vec![], 2.0, 10.1).is_empty());
+    }
+
+    #[test]
+    fn a_restarted_stream_can_release_a_hide_without_a_pose() {
+        let mut sim = gun_world();
+        let id = sim.world.place(FormId(PLAYER_BASE), None, [5.0; 3], [0.0; 3], 1).unwrap();
+        sim.world.set_enabled(id, false).unwrap();
+        let mut coop = Coop::new(String::new());
+        let session = net::Session::host_on(Box::new(crate::coop::tests::NoTransport), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()));
+        coop.link = Some(Link::new(session).unwrap());
+        coop.hidden.insert(id);
+        coop.streamed_since = Some((7, 0.0));
+        coop.unheard.insert(id.0, 0.0);
+        coop.npcs.entry(id.0).or_default().samples.push_back((0.9, npc(id.0, 0, 0)));
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        let enable = Change { reference: id.0, value: Value::Enabled { enabled: true, deleted: false } };
+        for item in repl::pack_changes(&[enable.clone(), enable], ITEM) {
+            coop.repl.inbox.push(Event::Reliable { id: 0, item });
+        }
+        let (mut queue, world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
+        guest_side(&mut Commands::new(&mut queue, &world), &mut coop, &mut sim, None, None, (None, None, None), 1.0);
+        assert!(coop.npcs.is_empty() && coop.streamed_since.is_none());
+        assert!(sim.world.present(id) && coop.hidden.is_empty() && coop.unheard.is_empty());
+        assert_eq!(coop.repl.refreshed, [id.0]);
     }
 
     /// A fighter standing still is told as often as one on the move, so the guest does not
@@ -3789,7 +3842,7 @@ mod tests {
     /// shows on the ground under it here too (#6477).
     #[test]
     fn another_players_blast_strikes_the_ground_under_it() {
-        let hits = received_ground_impacts(&[Blast { explosion: 0x700, pos: [100.0, 200.0, 40.0], look: Blast::OWN }]);
+        let hits = received_ground_impacts(&[Blast { explosion: 0x700, pos: [100.0, 200.0, 40.0], look: Blast::OWN, turn: None }]);
         assert_eq!(hits.len(), 1);
         let h = hits[0];
         assert_eq!((h.impact, h.actor, h.no_spray, h.no_decal), (FormId(0x711), None, false, false));
@@ -3800,7 +3853,7 @@ mod tests {
     /// None for a blast that throws up water, one without a data set, or one high up.
     #[test]
     fn a_blast_over_water_or_far_above_the_ground_strikes_none() {
-        let b = Blast { explosion: 0x700, pos: [100.0, 200.0, 5.0], look: Blast::OWN };
+        let b = Blast { explosion: 0x700, pos: [100.0, 200.0, 5.0], look: Blast::OWN, turn: None };
         let hits = received_ground_impacts(&[
             Blast { look: Blast::HIDDEN, ..b },
             Blast { look: Blast::SURFACE, ..b },
@@ -3814,7 +3867,7 @@ mod tests {
 
     #[test]
     fn a_blast_goes_to_the_guests_in_its_place_and_in_sight_not_back_to_its_sender() {
-        let b = Blast { explosion: 0x0001_540D, pos: [0.0, 0.0, 0.0], look: Blast::OWN };
+        let b = Blast { explosion: 0x0001_540D, pos: [0.0, 0.0, 0.0], look: Blast::OWN, turn: None };
         let here = Place::Exterior(0xDA726);
         let guests: Vec<GuestAt> = vec![
             (0, here, [100.0, 0.0, 0.0], 0.0),
@@ -3849,7 +3902,7 @@ mod tests {
 
     #[test]
     fn a_guests_meltdown_follows_the_guests_place_and_reaches_the_guest_itself() {
-        let b = Blast { explosion: 0x0001_540D, pos: [0.0, 0.0, 0.0], look: Blast::OWN };
+        let b = Blast { explosion: 0x0001_540D, pos: [0.0, 0.0, 0.0], look: Blast::OWN, turn: None };
         let (hosts, elsewhere) = (Place::Exterior(0xDA726), Place::Interior(0x1555FD));
         let guests: Vec<GuestAt> = vec![
             (0, elsewhere, [100.0, 0.0, 0.0], 0.0), // the killer, away from the host
@@ -3877,6 +3930,14 @@ mod tests {
         assert!(!impact_goes(false, npc, false, &[]), "...and not another actor's");
     }
 
+    /// #10059: a guest sees a placed explosion turned as the host does.
+    #[test]
+    fn a_placed_blast_keeps_its_angles_in_the_other_games() {
+        let b = Blast { explosion: 0x2222, pos: [1.0, 2.0, 3.0], look: Blast::OWN, turn: Some([0.0, 0.0, 0.9]) };
+        assert_eq!(shown_blast(&repl::unpack_blast(&repl::pack_blast(&b)).unwrap(), None).turn, b.turn);
+        assert_eq!(shown_blast(&Blast { turn: None, ..b }, None).turn, None);
+    }
+
     /// #9442: a body part's blast that came from another game is shown as one, so Gore
     /// Shake covers it; a real explosion's, and one with no forms loaded, is not.
     #[test]
@@ -3886,7 +3947,7 @@ mod tests {
         forms.body_parts.insert(FormId(0x900), BodyPartData { parts: vec![BodyPart { explodable_explosion: Some(FormId(0x1111)), ..Default::default() }], edid: None, model: None, ragdoll: None });
         forms.explosions.insert(FormId(0x2222), ExplosionStats::default());
         // Over the wire as it is: nothing in the item says so.
-        let sent = |explosion| repl::unpack_blast(&repl::pack_blast(&Blast { explosion, pos: [1.0, 2.0, 3.0], look: Blast::OWN })).unwrap();
+        let sent = |explosion| repl::unpack_blast(&repl::pack_blast(&Blast { explosion, pos: [1.0, 2.0, 3.0], look: Blast::OWN, turn: None })).unwrap();
         let gore = shown_blast(&sent(0x1111), Some(&forms));
         assert!(gore.gore && gore.remote && !gore.shared, "{gore:?}");
         assert!(!shown_blast(&sent(0x2222), Some(&forms)).gore, "a grenade's");

@@ -82,11 +82,7 @@ pub(super) fn coop_areas(
                 let same_world = here == s.place && w == world.world && streamer.interior.is_none();
                 // Even a guest standing in a drawn cell can see across its edge.
                 let drawn = same_world && streamer.loaded.contains_key(&centre);
-                let reach = if drawn { super::HIDE_REACH } else { super::replication::REACH };
-                let around: BTreeSet<_> = exterior_cells_within_reach(s.feet, reach)
-                    .into_iter()
-                    .filter(|c| !same_world || !streamer.loaded.contains_key(c))
-                    .collect();
+                let around = undrawn_cells(s.feet, drawn, |c| same_world && streamer.loaded.contains_key(c));
                 if around.is_empty() {
                     continue;
                 }
@@ -163,6 +159,11 @@ pub(super) fn coop_areas(
     }
 }
 
+fn undrawn_cells(feet: [f32; 3], drawn: bool, loaded: impl Fn(&(i32, i32)) -> bool) -> BTreeSet<(i32, i32)> {
+    let reach = if drawn { super::HIDE_REACH } else { super::replication::REACH };
+    exterior_cells_within_reach(feet, reach).into_iter().filter(|c| !loaded(c)).collect()
+}
+
 // The log zips the away guests with the prefix of this list.
 fn append_edges(areas: &mut Vec<fnv_ai::LoadedArea>, edges: Vec<fnv_ai::LoadedArea>) {
     areas.extend(edges);
@@ -225,7 +226,10 @@ mod tests {
 
     #[test]
     fn an_edge_area_does_not_take_an_away_guests_count() {
-        let edge = fnv_ai::LoadedArea { space: Space::World(8), cells: [(2, 3)].into() };
+        let feet = [fnv_world::CELL_SIZE - 1.0, 0.0, 0.0];
+        let cells = undrawn_cells(feet, true, |c| *c == (0, 0));
+        assert!(cells.contains(&(1, 0)) && !cells.contains(&(0, 0)) && !cells.contains(&(2, 0)));
+        let edge = fnv_ai::LoadedArea { space: Space::World(8), cells };
         let mut areas = vec![fnv_ai::LoadedArea { space: Space::Interior(9), cells: Default::default() }];
         append_edges(&mut areas, vec![edge]);
         assert_eq!(areas[0].space, Space::Interior(9));

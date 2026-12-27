@@ -17,7 +17,20 @@ apart. Once the guest has heard nearby host actors for three seconds, it also
 checks within 3,000 units of its own feet. A drawn actor missing from that
 stream for another three seconds is hidden. The check around the settled host
 continues independently. A quiet area alone gives no evidence of a guest-side
-copy. See [follow_npcs](../../engine/nvforever/src/coop.rs) (#9773).
+copy (#9773).
+
+[design] Near the edge of the host's drawn cells the host also simulates
+undrawn cells within the guest's hide radius. Silence does not override a
+private actor, a companion the guest leads, a local clone or an enable parent.
+A fresh, live pose can undo the guest's hide. A reliable enable can do so
+even without a pose. Both changes refresh the actor and its enable children.
+A restarted stream must establish nearby actors again.
+
+[design] Within one exterior worldspace, a guest brings a placed actor without
+a walker from an unloaded cell to the host's position only if the grid maps
+that position to a loaded cell. It reports the move so the resident system can
+take the actor in. An existing walker follows the delayed pose even when the
+newest sample has already crossed into a loaded cell.
 
 [documented in `engine/nvforever/src/coop.rs` and `engine/nvforever/src/coop/replication.rs`]
 `NVF_COOP_NPC_TRACE` takes comma-separated hex reference IDs. It also logs the
