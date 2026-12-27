@@ -407,6 +407,114 @@ fn an_npc_blow_sends_its_limb_and_the_one_dose_it_spent() {
 }
 
 #[test]
+fn guest_limbs_use_the_hosts_part_pool_and_weapon() {
+    let mut a = blast_app(&[]);
+    guest_capsule(&mut a);
+    a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&GUN).unwrap().limb_dmg_mult = 0.5;
+    let limb = LimbHit { condition: fnv_game::combat::HEAD, health_percent: 0.01, damage: 10.0, points: false };
+    let hit = RelayedHit { target: TARGET, limb: Some(limb), ..player_relay(10.0, 1) };
+    let send = |a: &mut App, hit| {
+        a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+        a.update();
+    };
+    for bad in [
+        RelayedHit { limb: Some(LimbHit { points: true, ..limb }), ..hit },
+        RelayedHit { limb: Some(LimbHit { condition: fnv_game::actor_values::HEALTH, ..limb }), ..hit },
+        RelayedHit { location: 3, ..hit },
+        RelayedHit { weapon: Some(GRENADE), more: HitMore { blast: Some(BLAST), ..Default::default() }, ..hit },
+        RelayedHit { weapon: Some(FormId(0xb99)), ..hit },
+    ] {
+        send(&mut a, bad);
+        let (_, sent) = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
+        assert_eq!(sent.dealt, 10.0);
+        assert!(sent.limb.is_none());
+    }
+    send(&mut a, hit);
+    let kept = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap().1.limb.unwrap();
+    assert_eq!((kept.damage, kept.health_percent), (5.0, 20.0));
+
+    {
+        let mut c = a.world_mut().resource_mut::<Combat>();
+        c.forms.weapons.get_mut(&CLUB).unwrap().limb_dmg_mult = 1.0;
+        c.guarding.insert(TARGET, [0.0, -1.0]);
+        c.tuning.block = 0.5;
+    }
+    a.world_mut().resource_mut::<SimState>().world.get(SHOOTER).unwrap().pos = [0.0, -100.0, 0.0];
+    send(&mut a, RelayedHit { weapon: Some(CLUB), ..hit });
+    let blocked = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap().1;
+    assert_eq!((blocked.dealt, blocked.limb.unwrap().damage), (5.0, 5.0));
+
+    // The same hit on an NPC goes through Game::hit here, including the host's limb pool.
+    a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_actors.remove(&TARGET);
+    let mut posed = ActorParts::default();
+    posed.by_ref.insert(TARGET.0, crate::hitvol::PosedParts { data: BODY, segments: Vec::new(), weapon: None });
+    a.insert_resource(posed);
+    send(&mut a, hit);
+    a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
+        let mut sim = world.resource_mut::<SimState>();
+        with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
+            assert_eq!(rt.game.jip.hits[&TARGET].limb_damage, 5.0);
+            assert!(!rt.game.is_crippled(TARGET, limb.condition));
+        });
+    });
+}
+
+#[test]
+fn npc_body_hits_keep_the_floor_after_resistance() {
+    with_god_mode_off("npc_body_hits_keep_the_floor_after_resistance", |a| {
+        equip_armor(a, VEST);
+        {
+            let mut c = a.world_mut().resource_mut::<Combat>();
+            c.forms.armor.get_mut(&VEST).unwrap().dr_raw = 5000;
+            c.tuning.dt_floor = 0.2;
+        }
+        let limb = LimbHit { condition: fnv_game::combat::TORSO, health_percent: 20.0, damage: 5.0, points: false };
+        land_player_relay(a, RelayedHit { limb: Some(limb), ..player_relay(5.0, 0) });
+        assert_eq!(a.world().resource::<CombatStats>().player_damage, 1.0);
+        let game = &a.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+        assert!((game.jip.hits[&FormId::PLAYER_REF].limb_damage - 1.0).abs() < 1e-6);
+    });
+}
+
+#[test]
+fn an_npc_arm_shot_multiplies_health_after_armour_only() {
+    with_god_mode_off("an_npc_arm_shot_multiplies_health_after_armour_only", |a| {
+        guest_capsule(a);
+        equip_armor(a, VEST);
+        let arm = BodyPart { part_type: Some("Left Arm 1".into()), damage_mult: 0.5, ..Default::default() };
+        a.world_mut().resource_mut::<Combat>().forms.body_parts.get_mut(&BODY).unwrap().parts.push(arm);
+        let limb = LimbHit { condition: fnv_game::combat::LEFT_ARM, health_percent: 20.0, damage: 10.0, points: false };
+        land_player_relay(a, RelayedHit { limb: Some(limb), ..player_relay(5.0, 3) });
+        assert_eq!(a.world().resource::<CombatStats>().player_damage, 2.5, "(10 - 5) × 0.5");
+        let game = &a.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+        assert_eq!(game.jip.hits[&FormId::PLAYER_REF].limb_damage, 5.0);
+
+        let torso = BodyPart { part_type: Some("Torso".into()), damage_mult: 0.5, ..Default::default() };
+        a.world_mut().resource_mut::<Combat>().forms.body_parts.get_mut(&BODY).unwrap().parts.push(torso);
+        let torso = LimbHit { condition: fnv_game::combat::TORSO, ..limb };
+        land_player_relay(a, RelayedHit { limb: Some(torso), ..player_relay(5.0, 0) });
+        assert_eq!(a.world().resource::<CombatStats>().player_damage, 5.0, "same loss for an identified torso");
+    });
+}
+
+#[test]
+fn an_npc_head_blow_wears_body_armour_without_a_head_multiplier() {
+    with_god_mode_off("an_npc_head_blow_wears_body_armour_without_a_head_multiplier", |a| {
+        guest_capsule(a);
+        equip_armor(a, VEST);
+        equip_armor(a, HELMET);
+        a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.tweaks.npc_melee_part_damage = false;
+        land_player_relay(a, RelayedHit { weapon: Some(CLUB), ..player_relay(8.0, 1) });
+        let expected = condition::armor_wear(&a.world().resource::<Combat>().rules, 3.0, 5.0);
+        let stats = a.world().resource::<CombatStats>();
+        assert_eq!(stats.player_damage, 3.0);
+        assert!((stats.armor_wear - expected).abs() < 1e-4);
+        assert!(armor_condition(a, VEST) < 1.0);
+        assert_eq!(armor_condition(a, HELMET), 1.0);
+    });
+}
+
+#[test]
 fn an_npc_headshot_on_a_guest_multiplies_after_armour() {
     with_god_mode_off("an_npc_headshot_on_a_guest_multiplies_after_armour", |a| {
         guest_capsule(a);

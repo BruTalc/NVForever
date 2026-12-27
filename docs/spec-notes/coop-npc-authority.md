@@ -23,6 +23,22 @@ newest sample has already crossed into a loaded cell.
 host's sent pose and the guest's horizontal drift from its newest host sample,
 with the sample's age. Each new line is limited to once per second per reference.
 
+## Limb damage on a relayed hit
+
+[design] A guest may report a direct limb share only for a matching location
+and condition in the host's body data. Use the host's pool, cap the share by
+the hit and the weapon's limb multiplier, and reduce it with damage stopped
+here. Drop raw points, unmatched shares and direct limbs on blasts. The host
+calculates blast shares separately.
+
+[design] For [direct NPC hits](coop-npc-hits.md) the guest subtracts DT,
+applies DR, enforces the damage floor and then applies the part multiplier,
+as in `fnv-combat` `damage::hit`. Armour wear uses the amount before that
+multiplier. As in `actor_attacks`, melee wears body armour even when the
+head supplied localized protection. This assumes matching melee settings
+and an identifiable part. A torso share distinguishes a hit at location
+zero from a hit with no part.
+
 ## Companion defense while a leader is down
 
 [design] In co-op, while the host or a companion's leader is down, the companion

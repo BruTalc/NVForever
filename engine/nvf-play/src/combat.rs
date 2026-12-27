@@ -6448,7 +6448,7 @@ fn remote_hits(
     mut messages: MessageWriter<ActorHit>,
     (mut combat, mut phys, mut pushes, guard, parts): RemoteHitContext,
 ) {
-    for RemoteHit { by, hit, from_guest } in remote.read().copied() {
+    for RemoteHit { by, mut hit, from_guest } in remote.read().copied() {
         // A shot on a placed object (not an actor): its hit blocks run, as `by`'s, and it
         // takes the damage, as a shot of this game's own does (the projectile branch).
         if hit.location == OBJECT_LOCATION && !sim.is_actor(hit.target.0) {
@@ -6479,6 +6479,19 @@ fn remote_hits(
         // ammunition alone must not run an impact script or go on to a guest.
         if from_guest {
             more.ammo = more.ammo.filter(|_| hit.weapon.zip(combat.as_deref()).is_some_and(|(w, c)| c.forms.weapons.contains_key(&w)));
+            // Validate before a limb can select an armour zone or reach another game.
+            hit.limb = hit.limb.filter(|l| !l.points && more.blast.is_none() && (0..=13).contains(&hit.location)).and_then(|mut limb| {
+                let c = combat.as_deref()?;
+                let player = hit.target == FormId::PLAYER_REF || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(hit.target));
+                let data = if player { c.forms.body_parts_for(FormId::PLAYER_BASE, HUMAN_SKELETON)? } else { parts.as_deref()?.data_of(hit.target.0)? };
+                let part = c.forms.body_parts.get(&data)?.parts.iter().find(|p| {
+                    p.location() == hit.location && p.actor_value.as_deref().and_then(fnv_game::combat::limb_condition) == Some(limb.condition)
+                })?;
+                let weapon = c.forms.weapons.get(&hit.weapon.or(c.fists)?)?;
+                limb.health_percent = f64::from(part.health_percent);
+                limb.damage = limb.damage.min(f64::from(hit.dealt * weapon.limb_dmg_mult.max(0.0)));
+                (limb.damage > 0.0 && limb.health_percent > 0.0).then_some(limb)
+            });
         }
         let fatigue = match (combat.as_deref(), hit.weapon, more.ammo) {
             (Some(c), Some(w), Some(a)) if more.blast.is_none() => ammo_fatigue(&c.forms, w, a),
@@ -6513,6 +6526,8 @@ fn remote_hits(
             note_hit_point(script.as_deref_mut(), hit.target, point);
         }
         let mut dealt = hit.dealt;
+        let npc = hit.target == FormId::PLAYER_REF && !from_guest && by.0 != 0 && !crate::coop_downed::is_player_actor(by.0, false) && more.blast.is_none();
+        let npc_blow = npc && combat.as_deref().is_some_and(|c| is_blow(&c.forms, hit.weapon));
         // What the armour wears from: without the body part's multiplier (`Damage::through_armour`).
         let mut through = 0.0;
         let mut guard_broken = false;
@@ -6524,11 +6539,12 @@ fn remote_hits(
             let zone = relayed_zone(&hit);
             let (dt, dr) = target_armor_for_zone(c, script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, Some(zone));
             let scale = 1.0 - dr.clamp(0.0, c.rules.max_armor_rating) / 100.0;
-            let npc = !from_guest && by.0 != 0 && !crate::coop_downed::is_player_actor(by.0, false) && more.blast.is_none();
-            let mult = relayed_part_multiplier(c, parts.as_deref(), &hit);
-            if npc && zone == Zone::Head && !is_blow(&c.forms, hit.weapon) {
-                // The host already included the head multiplier. As in damage::hit,
-                // subtract armour from the ordinary shot before multiplying it.
+            let mult = relayed_part_multiplier(c, parts.as_deref(), &hit, npc);
+            if npc {
+                // As in actor_attacks, a blow can name a limb without multiplying health damage.
+                let located = !npc_blow
+                    || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.npc_melee_part_damage);
+                let mult = if located { mult } else { 1.0 };
                 let raw = hit.dealt / mult;
                 through = ((raw - dt) * scale).max(raw * c.tuning.dt_floor);
                 dealt = through * mult;
@@ -6536,9 +6552,6 @@ fn remote_hits(
                 let mitigate = |damage: f32| (damage - dt).max(damage * c.tuning.dt_floor) * scale;
                 dealt = mitigate(hit.dealt);
                 through = mitigate(hit.dealt / mult);
-            }
-            if let Some(limb) = info.limb.as_mut().filter(|l| npc && !l.points && hit.dealt > 0.0) {
-                limb.damage *= f64::from(dealt / hit.dealt);
             }
         }
         if from_guest {
@@ -6561,6 +6574,10 @@ fn remote_hits(
                     info.blocking = !broken;
                 }
             }
+        }
+        // Preserve the share left after this game's armour and blocking.
+        if let Some(limb) = info.limb.as_mut().filter(|l| (from_guest || npc) && !l.points && hit.dealt > 0.0) {
+            limb.damage *= f64::from(dealt / hit.dealt);
         }
         // A blast's limb damage and knockdown are this game's to decide, by its own records
         // and on this target as it is here, as for a blast of its own (`fly`).
@@ -6593,7 +6610,9 @@ fn remote_hits(
         // wears nothing, so the hit's wear is done here, on the guest's own inventory [design].
         if hit.target == FormId::PLAYER_REF && hit_deals_damage(r.as_ref(), dealt) {
             if let Some(c) = combat.as_deref() {
-                wear_armor(c, script.as_deref_mut(), &mut sim, &mut stats, FormId::PLAYER_REF, relayed_zone(&hit), through);
+                // actor_attacks uses the struck zone for protection but wears body armour.
+                let wear_zone = if npc_blow { Zone::Body } else { relayed_zone(&hit) };
+                wear_armor(c, script.as_deref_mut(), &mut sim, &mut stats, FormId::PLAYER_REF, wear_zone, through);
             }
         }
         if more.blast.is_none() {
@@ -6623,10 +6642,11 @@ fn relayed_zone(hit: &RelayedHit) -> Zone {
 }
 
 /// The body part's damage multiplier that the relayed damage holds, from this player's
-/// own body part data [design]. 1 for a blast, for location 0 (also what a hit with no
-/// location sends) and where the location is not one part of the data.
-fn relayed_part_multiplier(c: &Combat, parts: Option<&ActorParts>, hit: &RelayedHit) -> f32 {
-    if hit.more.blast.is_some() || !(1..=13).contains(&hit.location) {
+/// own body part data [design]. An NPC's torso share distinguishes location 0
+/// from a hit with no part. Keep 1 for blasts and ambiguous locations.
+fn relayed_part_multiplier(c: &Combat, parts: Option<&ActorParts>, hit: &RelayedHit, npc: bool) -> f32 {
+    let located = (1..=13).contains(&hit.location) || (npc && hit.location == 0 && hit.limb.is_some_and(|l| l.condition == fnv_game::combat::TORSO));
+    if hit.more.blast.is_some() || !located {
         return 1.0;
     }
     let data = parts.and_then(|p| p.data_of(FormId::PLAYER_REF.0)).or_else(|| c.forms.body_parts_for(FormId::PLAYER_BASE, HUMAN_SKELETON));
