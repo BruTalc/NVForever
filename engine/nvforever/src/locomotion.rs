@@ -10,11 +10,12 @@
 use fnv_extender::traits::*;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
+use fnv_actor::clip_names::{self, Fit};
 use fnv_actor::locomotion::{choose_with_speed, hurt_move_in, wrap01, Blend, Body, Choice, ClipInfo, Dir, LocomotionSet, Move, Slot, HURT_FOLDER, RATE_MAX, RATE_MIN};
 use fnv_nav::follow::{heading_delta, SPOT_TURN_RATE, SPOT_TURN_START};
 use nvf_assets::actor::{bind_clip, clip_binding, ClipSource, PreparedSkeleton};
 use nvf_assets::anim_play::{BlendPlayer, BoundClip, Layer, PoseMask, MAX_LAYERS};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
@@ -216,10 +217,10 @@ impl ClipSet {
     }
 
     /// This set with script replacements (kNVSE's SetActorAnimationPath): a file whose
-    /// stem is the standing stance's name of a move (`mtidle.kf` for Idle) takes that
-    /// move [hypothesis: the move by the file's name; observed: `h2hidle.kf`, group
-    /// H2HIdle, did not change Idle]. Paths are under meshes. Also returns how many moves
-    /// were replaced.
+    /// stem is the standing stance's name of a move (`mtidle.kf` for Idle), or that name
+    /// with more after it ([`replacement_files`]), takes that move [hypothesis: the move by
+    /// the file's name; observed: `h2hidle.kf`, group H2HIdle, did not change Idle]. Paths
+    /// are under meshes. Also returns how many moves were replaced.
     pub fn with_replacements(&self, ctx: &mut impl ClipSource, skel: &PreparedSkeleton, paths: &[String]) -> (ClipSet, usize) {
         self.with_replacements_for_stances(ctx, skel, paths, &[STANCE])
     }
@@ -414,22 +415,29 @@ impl ClipSet {
 
 /// The files among `paths` (script replacements, under meshes) that take a move of one of
 /// `stances` in [`ClipSet::with_replacements_for_stances`], with that move, as `meshes\…`
-/// paths: those it reads.
+/// paths: those it reads. In the order they apply, a later one over an earlier: the stack's,
+/// except that beside the last file of a folder for a move those with more in their name than
+/// the move's (`mtForward v2.kf`, #9842) come before one of its name
+/// (`fnv_actor::clip_names::replacement`, in the form of a list so that a file that does not
+/// load leaves the one under it). The game's own longer names of moves are the limping and
+/// toddler clips, which `clip_names` knows [observed: `fnvtool bsa list` of `Fallout - Meshes.bsa`],
+/// so no file list is asked.
 pub fn replacement_files(paths: &[String], stances: &[&str]) -> Vec<(Move, String)> {
-    let stances: Vec<String> = stances.iter().map(|s| s.to_ascii_lowercase()).collect();
-    paths
+    let moves: HashMap<String, Move> = stances.iter().flat_map(|s| Move::ALL.into_iter().map(move |m| (format!("{s}{}", m.group()).to_ascii_lowercase(), m))).collect();
+    let found: Vec<(Move, String, bool, &String)> = paths
         .iter()
-        .filter_map(|p| {
-            let p = p.replace('/', "\\");
-            let stem = p.rsplit('\\').next().unwrap_or("").to_ascii_lowercase();
-            let stem = stem.strip_suffix(".kf").unwrap_or(&stem);
-            let m = Move::ALL.into_iter().find(|m| {
-                let group = m.group().to_ascii_lowercase();
-                stances.iter().any(|stance| stem == format!("{stance}{group}"))
-            })?;
-            Some((m, format!("meshes\\{p}")))
-        })
-        .collect()
+        .filter_map(|p| clip_names::find(p, |n| moves.get(n).copied(), |_| false).map(|(fit, m)| (m, clip_names::folder(p), fit == Fit::Exact, p)))
+        .collect();
+    // Each file at the place of the last one of its folder for the move.
+    let mut order: Vec<usize> = (0..found.len()).collect();
+    order.sort_by_cached_key(|&i| (found.iter().rposition(|f| (f.0, &f.1) == (found[i].0, &found[i].1)), found[i].2));
+    let meshes = |p: &str| {
+        let p = p.replace('/', "\\");
+        let p = p.trim_start_matches('\\');
+        // A script may name the file from `meshes\` on.
+        if p.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("meshes\\")) { p.to_string() } else { format!("meshes\\{p}") }
+    };
+    order.into_iter().map(|i| (found[i].0, meshes(found[i].3))).collect()
 }
 
 /// Apply the in-place policy for the selected move, including script replacements
@@ -570,8 +578,8 @@ pub struct Locomotion {
     /// in `step_body`. A local person waits for the fade to end to avoid dropping
     /// the old set's pose (half crouched, say) in one frame [design, #3670].
     pub set_off_across_sets: bool,
-    /// Both delayed poses say the host is standing (#9588).
-    pub(crate) remote_idle_span: bool,
+    /// The host reports movement at either end of the drawn step (#9588).
+    pub(crate) remote_walk: bool,
 }
 
 /// [design, #2352] The creature set's pose-only idle below movement, stance, aim,
@@ -614,7 +622,7 @@ fn under_clip(idle: &BoundClip) -> BoundClip {
             cycle_type: c.cycle_type, tracks: Vec::new(), priorities: Vec::new(),
             skipped: 0, accum_root: None, text_keys: Vec::new(), visibility: Vec::new(),
             emitters: Vec::new(), materials: c.materials.clone(), free: Vec::new(),
-            free_visibility: Vec::new(), lights: Vec::new(),
+            head_track: None, free_visibility: Vec::new(), lights: Vec::new(),
         }),
         tracks: idle.tracks.iter().filter(|(i, _, _)| Some(*i) != idle.root).map(|(i, t, _)| (*i, t.clone(), UNDER_PRIORITY)).collect(),
         root: None,
@@ -633,7 +641,7 @@ impl Locomotion {
     pub fn new(set: Arc<ClipSet>, phase: f32) -> Locomotion {
         let mut blend = Blend::new(Move::Idle, phase);
         blend.set_off_at_once = true;
-        Locomotion { stand: set.clone(), set, blend, prev_set: None, velocity: [0.0; 2], turn: 0.0, hold: false, sneak: None, hurt: None, hurt_alert: None, sneaking: false, limping: false, swim: None, swimming: false, alert: None, alerted: false, pace: 1.0, gait_speed: 0.0, in_air: false, jump: Default::default(), armed: None, armed_on: false, armed_logged: Vec::new(), idle_under: false, under: Under::default(), clipless_logged: 0, baseless_logged: false, bed_fade: false, set_off_across_sets: false, remote_idle_span: false }
+        Locomotion { stand: set.clone(), set, blend, prev_set: None, velocity: [0.0; 2], turn: 0.0, hold: false, sneak: None, hurt: None, hurt_alert: None, sneaking: false, limping: false, swim: None, swimming: false, alert: None, alerted: false, pace: 1.0, gait_speed: 0.0, in_air: false, jump: Default::default(), armed: None, armed_on: false, armed_logged: Vec::new(), idle_under: false, under: Under::default(), clipless_logged: 0, baseless_logged: false, bed_fade: false, set_off_across_sets: false, remote_walk: false }
     }
 
     /// The standing set now (kNVSE's SetActorAnimationPath swaps it, anim_paths.rs).
@@ -839,10 +847,8 @@ impl Locomotion {
         // [design, #9588] A followed step already cleared the correction
         // threshold in world units. Scale and pace can put it below the
         // standing threshold in clip units. A rejected step has zero speed.
-        // A push can also clear that threshold. Don't start a new gait
-        // solely on the floor if neither pose reports movement.
-        let promote = remote && speed > 0.0 && (!self.remote_idle_span || self.blend.cur.mv.is_moving());
-        let speed = if promote { speed.max(fnv_actor::locomotion::STAND_SPEED) } else { speed };
+        // A standing push can clear it too, so require a host walk.
+        let speed = if remote && self.remote_walk && speed > 0.0 { speed.max(fnv_actor::locomotion::STAND_SPEED) } else { speed };
         let (mut choice, mut dir) = choose_with_speed(|m| set.info(m), v, speed, self.turn);
         // [design, docs/spec-notes/guest-npc-gait.md] A remote strafe
         // without a matching clip still needs a gait under the moving body.
@@ -863,7 +869,7 @@ impl Locomotion {
         self.bed_fade &= self.prev_set.is_some();
         // A short correction can end before the gait has faded in. Reverse
         // that same-set fade at its current weight instead of finishing it.
-        if remote && speed == 0.0 && self.prev_set.is_none() && cur.is_moving()
+        if remote && dir.is_none() && self.prev_set.is_none() && cur.is_moving()
             && self.blend.prev.is_some_and(|p| p.mv == choice.mv)
         {
             self.reverse_fade();
@@ -1356,7 +1362,10 @@ fn drive_one(item: &mut ActorAnimItem<'_, '_>, written: bool, dt: f32, now: f32,
     }
     // A fighter's aim and attack (`attack_anims.rs`) over all of it; a creature's blow
     // shows on its head and neck while it moves.
-    let moving = lo.velocity[0].hypot(lo.velocity[1]) >= fnv_actor::locomotion::STAND_SPEED;
+    // A scaled guest walker can be below the threshold even with a gait
+    // playing. Keep its legs free under a creature's blow too (#9588).
+    let speed = lo.velocity[0].hypot(lo.velocity[1]);
+    let moving = speed >= fnv_actor::locomotion::STAND_SPEED || (*remote && lo.remote_walk && speed > 0.0 && lo.blend.cur.mv.is_moving());
     if let Some(p) = pose.as_mut() {
         p.moving = moving;
         p.layers(player, drawn, dt);
@@ -1993,6 +2002,7 @@ mod tests {
         let mut lo = Locomotion::new(set(), 0.0);
         lo.velocity = [0.0, 18.0 / 2.0];
         lo.pace = 2.0;
+        lo.remote_walk = true;
         lo.step_body(dt, false);
         assert_eq!(lo.blend.cur.mv, Move::Idle);
         lo.step_body(dt, true);
@@ -2003,16 +2013,47 @@ mod tests {
     }
 
     #[test]
-    fn guest_npc_floor_does_not_start_a_walk_for_a_standing_push() {
+    fn guest_npc_scaled_creature_keeps_its_only_gait_under_attacks() {
+        use crate::attack_anims::CombatPose;
+        let mut clips = (*set()).clone();
+        let gait = clips.clips.remove(&Move::Forward).unwrap();
+        clips.clips.remove(&Move::Backward);
+        clips.clips.insert(Move::FastForward, gait);
+        let mut lo = Locomotion::new(Arc::new(clips), 0.0);
+        lo.remote_walk = true;
+        lo.velocity = [18.0 / 4.0, 0.0];
+        let player = BlendPlayer::new(vec![], Arc::new(vec![]));
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.init_resource::<ActorAnimCost>();
+        let actor = world.spawn((crate::coop::Remote, lo, player, CombatPose::default())).id();
+        let id = world.register_system(drive);
+        frame(&mut world, id, 0.02);
+        assert_eq!(world.get::<Locomotion>(actor).unwrap().blend.cur.mv, Move::FastForward);
+        assert!(world.get::<CombatPose>(actor).unwrap().moving);
+        {
+            let mut lo = world.get_mut::<Locomotion>(actor).unwrap();
+            lo.velocity = [0.0; 2];
+            lo.turn = 2.0;
+        }
+        frame(&mut world, id, 0.3);
+        assert_eq!(world.get::<Locomotion>(actor).unwrap().blend.cur.mv, Move::TurnLeft);
+        assert!(!world.get::<CombatPose>(actor).unwrap().moving);
+    }
+
+    #[test]
+    fn guest_npc_floor_neither_starts_nor_extends_a_walk_for_a_standing_push() {
         let mut lo = Locomotion::new(set(), 0.0);
         lo.velocity = [0.0, 17.5 / 2.0];
         lo.pace = 2.0;
-        lo.remote_idle_span = true;
         lo.step_body(0.02, true);
         assert_eq!(lo.blend.cur.mv, Move::Idle);
-        lo.remote_idle_span = false;
+        lo.remote_walk = true;
         lo.step_body(0.02, true);
         assert_eq!(lo.blend.cur.mv, Move::Forward);
+        lo.remote_walk = false;
+        lo.step_body(0.02, true);
+        assert_eq!(lo.blend.cur.mv, Move::Idle, "pushed during the walk fade");
     }
 
     #[test]
@@ -2111,7 +2152,7 @@ mod tests {
         use fnv_nif::anim::{Channel, TransformTrack};
         let track = Arc::new(TransformTrack { translation: Channel::Static(Some([x, 0.0, 0.0])), rotation: Channel::Static(None), euler: None, scale: Channel::Static(None), per_cycle: None });
         let clip = nvf_assets::anim_play::Clip {
-            name: String::new(), start: 0.0, stop: 1.0, frequency: 1.0, cycle_type: 0, tracks: Vec::new(), priorities: Vec::new(), skipped: 0, accum_root: None, text_keys: Vec::new(), visibility: Vec::new(), emitters: Vec::new(), materials: Vec::new(), free: Vec::new(), free_visibility: Vec::new(), lights: Vec::new(),
+            name: String::new(), start: 0.0, stop: 1.0, frequency: 1.0, cycle_type: 0, tracks: Vec::new(), priorities: Vec::new(), skipped: 0, accum_root: None, text_keys: Vec::new(), visibility: Vec::new(), emitters: Vec::new(), materials: Vec::new(), free: Vec::new(), head_track: None, free_visibility: Vec::new(), lights: Vec::new(),
         };
         Arc::new(BoundClip { clip: Arc::new(clip), tracks: vec![(0, track, 30)], root: None, root_track: None, carried: None, hold_xy: None, unbound: Default::default() })
     }
@@ -2123,6 +2164,49 @@ mod tests {
         world.run_system(id).unwrap();
         let c = world.resource::<ActorAnimCost>();
         (c.tracks, c.held_frames, c.finished_sampled_frames, c.dead_tracks)
+    }
+
+    /// An actor (reference 7) killed without a hit, by KillActor or the console, has the
+    /// bones of its death pose's end by the end of that frame, where its ragdoll starts from
+    /// (`ragdoll::start`, in PostUpdate): not those it stood in (#10151). One that is drawn
+    /// dead has them in its first frame.
+    #[test]
+    fn one_killed_without_a_hit_is_in_its_death_pose_before_its_ragdoll_starts() {
+        use nvf_play::script::ScriptState;
+        let dead = |app: &mut App| {
+            let mut s = app.world_mut().resource_mut::<ScriptState>();
+            s.rt.as_mut().unwrap().game.extra.entry(fnv_sim::FormId(7)).or_default().dead = true;
+        };
+        for drawn_dead in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<Time>().init_resource::<ActorAnimCost>()
+                .init_resource::<crate::ragdoll::Ragdolls>()
+                .insert_resource(ScriptState::over_plugins(&[]))
+                .add_message::<nvf_play::combat::ActorHit>()
+                .add_message::<nvf_play::combat::ForcedHitReaction>()
+                .add_message::<nvf_play::dismember::Dismembered>()
+                .add_systems(Update, (walk_test, drive).chain())
+                .add_plugins(crate::deaths::DeathsPlugin);
+            let mut clips = (*set()).clone();
+            clips.death = vec![death_clip(9.0)];
+            let bone = app.world_mut().spawn(Transform::IDENTITY).id();
+            let rig = crate::limbs::ActorRig { reference: 7, base: 8, body: 8, skeleton: String::new(), skel: default(), nodes: vec![bone], base_scale: 1.0 };
+            let player = BlendPlayer::new(vec![bone], Arc::new(vec![Transform::IDENTITY]));
+            if drawn_dead {
+                dead(&mut app);
+            }
+            let actor = app.world_mut().spawn((rig, nvf_play::RefVisual(7), Transform::IDENTITY, GlobalTransform::IDENTITY, Locomotion::new(Arc::new(clips), 0.0), player)).id();
+            let frame = |app: &mut App| {
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+                app.update();
+                (app.world().get::<Dying>(actor).is_some(), app.world().get::<Transform>(bone).unwrap().translation.x)
+            };
+            if !drawn_dead {
+                assert_eq!(frame(&mut app), (false, 0.0), "alive");
+                dead(&mut app);
+            }
+            assert_eq!(frame(&mut app), (true, 9.0), "drawn dead: {drawn_dead}");
+        }
     }
 
     #[test]
@@ -2220,7 +2304,7 @@ mod tests {
     fn set() -> Arc<ClipSet> {
         // Infos only (no bound tracks are needed to choose and blend).
         let bound = Arc::new(BoundClip { clip: Arc::new(nvf_assets::anim_play::Clip {
-            name: String::new(), start: 0.0, stop: 1.0, frequency: 1.0, cycle_type: 0, tracks: Vec::new(), priorities: Vec::new(), skipped: 0, accum_root: None, text_keys: Vec::new(), visibility: Vec::new(), emitters: Vec::new(), materials: Vec::new(), free: Vec::new(), free_visibility: Vec::new(), lights: Vec::new(),
+            name: String::new(), start: 0.0, stop: 1.0, frequency: 1.0, cycle_type: 0, tracks: Vec::new(), priorities: Vec::new(), skipped: 0, accum_root: None, text_keys: Vec::new(), visibility: Vec::new(), emitters: Vec::new(), materials: Vec::new(), free: Vec::new(), head_track: None, free_visibility: Vec::new(), lights: Vec::new(),
         }), tracks: Vec::new(), root: None, root_track: None, carried: None, hold_xy: None, unbound: Default::default() });
         let mut s = ClipSet::default();
         for (m, duration, speed) in [(Move::Idle, 4.0, 0.0), (Move::Forward, 1.2, 85.26), (Move::Backward, 1.133, 67.44), (Move::TurnLeft, 1.0, 0.0), (Move::TurnRight, 1.0, 0.0)] {
@@ -2657,6 +2741,7 @@ mod tests {
             materials: vec![],
             free: vec![],
             free_visibility: vec![],
+            head_track: None,
             lights: vec![],
         })
     }
@@ -2728,5 +2813,39 @@ mod tests {
         assert_eq!(replaced.clips[&Move::Forward].path, "meshes\\custom\\swimmtforward.kf");
         assert_eq!(replaced.clips[&Move::Idle].path, "meshes\\custom\\swimidle.kf");
         assert!(!replaced.clips.contains_key(&Move::Backward));
+    }
+
+    /// #9842: `mtForward v2.kf` stands for `mtforward.kf`, a limping clip does not; beside it a
+    /// file of the move's own name wins, over another folder's the later one.
+    #[test]
+    fn a_move_takes_a_replacement_with_more_in_its_name() {
+        let paths: Vec<String> = [
+            "x\\mtForward.kf", "x/mtForward v2.kf", "x\\mtBackward_a.kf", "x\\mtBackward_b.KF", "x\\mtLeft_hurt.kf", "x\\mtFastForward_partial.kf", "x\\mtForwardWalk.kf", "x\\mtRight.kf",
+            "y\\mtRight v2.kf",
+        ]
+        .map(String::from)
+        .to_vec();
+        let found = replacement_files(&paths, &[STANCE]);
+        assert_eq!(
+            found,
+            [
+                (Move::Forward, "meshes\\x\\mtForward v2.kf".to_string()),
+                (Move::Forward, "meshes\\x\\mtForward.kf".to_string()),
+                (Move::Backward, "meshes\\x\\mtBackward_a.kf".to_string()),
+                (Move::Backward, "meshes\\x\\mtBackward_b.KF".to_string()),
+                (Move::Right, "meshes\\x\\mtRight.kf".to_string()),
+                (Move::Right, "meshes\\y\\mtRight v2.kf".to_string()),
+            ]
+        );
+        for named in ["Meshes/x/mtForward v2.kf", "\\Meshes\\x\\mtForward v2.kf"] {
+            let found = replacement_files(&[named.to_string()], &[STANCE]);
+            assert_eq!(found, [(Move::Forward, "Meshes\\x\\mtForward v2.kf".to_string())], "named from `meshes\\` on: not put before it twice");
+        }
+        let mut src = MockClips { clips: found.iter().map(|(_, p)| (p.to_ascii_lowercase(), dummy_clip("x"))).collect() };
+        let (set, _) = ClipSet::default().with_replacements(&mut src, &PreparedSkeleton::default(), &paths);
+        assert_eq!(set.clips[&Move::Forward].path, "meshes\\x\\mtForward.kf");
+        assert_eq!(set.clips[&Move::Backward].path, "meshes\\x\\mtBackward_b.KF");
+        assert_eq!(set.clips[&Move::Right].path, "meshes\\y\\mtRight v2.kf");
+        assert_eq!(set.clips.len(), 3);
     }
 }

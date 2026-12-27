@@ -161,9 +161,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `vats-style`: V.A.T.S. style
 
-- On the page: What the V.A.T.S. key starts. Classic: the world stops while you pick body
-  parts. Mark and Fire: time runs very slowly while you mark. Real Time: you move and your
-  attacks auto-aim at the lit part.
+- On the page: Classic: the world stops while you pick body parts. Mark and Fire: time
+  crawls while you mark. Real Time: you move, and your attacks auto-aim at the lit part.
 - In full: What the V.A.T.S. key starts. Classic (the default): the world stops, you pick a
   target and its body parts from their chances to hit, then the queued attacks play. Mark and Fire:
   time runs very slowly while you mark targets under the crosshair. Real Time: the
@@ -1589,8 +1588,8 @@ in `engine/nvf-play/src/pause.rs` (`row_note`, `AUTOMATIC_INPUT_NOTE`) and
 
 ### Match Hip-Fire Speed
 
-- On the page: Enter or a click: match dead-center pixel velocity while aiming using Monitor Distance 0% (scales with weapon and scope wheel zoom). Disables Aim Sensitivity.
-- In full: each device's own On/Off switch above Aim Sensitivity. When on, angular look while aiming scales by `tan(current_vfov / 2) / tan(base_vfov / 2)` (tracking iron sights, scopes, and `Wheel Zooms Scopes` notches) and greys out the Aim Sensitivity slider while preserving its percentage. Kept as "Mouse Aim Pixel Velocity Match" in [Controls] and "Stick Aim Pixel Velocity Match" in [Controller] of NVForever.ini.
+- On the page: Enter or a click: while you aim, the picture moves with the mouse (or the stick) as far as it does unzoomed, so a scope turns in smaller steps (Monitor Distance 0%, follows the zoom). Disables Aim Sensitivity.
+- In full: each device's own On/Off switch above Aim Sensitivity. When on, angular look while aiming scales by `tan(current_vfov / 2) / tan(base_vfov / 2)` (tracking iron sights, scopes, and `Wheel Zooms Scopes` notches; worth turning on if the mouse feels jumpy through a scope, #8269) and greys out the Aim Sensitivity slider while preserving its percentage. Kept as "Mouse Aim Pixel Velocity Match" in [Controls] and "Stick Aim Pixel Velocity Match" in [Controller] of NVForever.ini.
 
 ### Aim Sensitivity
 
@@ -2835,13 +2834,15 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - Its choices: Anyone, Vote, Host only (the default). A list of three.
 - In full: what can be skipped is the host's: a film (a script's PlayBink, or the intro) or a
   script scene that holds the host's movement (an add-on's opening slideshow, the endings'
-  slides). Anyone: the first player's press skips it for the whole party. Vote: each press is
+  slides); an open conversation is none, and Jump's key there skips the spoken line only
+  (#8972). Anyone: the first player's press skips it for the whole party. Vote: each press is
   a vote and it is skipped once more than half the players in the session have pressed; every
   player sees the count ("Skip: 1 of 2"), and a player who leaves takes its vote with it.
   Host only: only the host's press. The press is Jump while the scene holds the player (Esc
   too, on the host's own film). A film ends at once; a script scene is not cut but runs ten
-  times as fast until it lets the players go, so the game ends up where the scene would have
-  left it. The host's row decides for its session; a guest's row is kept for when it hosts.
+  times as fast (less while the host's frames take over 50 ms, down to its own pace) until it
+  lets the players go, so the game ends up where the scene would have left it. The host's row
+  decides for its session; a guest's row is kept for when it hosts.
 - Greyed while Co-op is off.
 - Registered in `engine/nvf-play/src/coop_skip.rs`
 
@@ -2849,7 +2850,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `advanced-movement`: Global Toggle
 
-- On the page: On: the movement switches below act. Off: they don't, as in the original, and each keeps its own choice. Weapon Inertia and Advanced Recoil go by their own switches alone.
+- On the page: On: the movement switches below act. Off: they don't, as in the original, but keep their choices. Weapon Inertia and Advanced Recoil are separate.
 - Command-line switches: `--no-advanced-movement`
 - On by default; with the parts' own defaults none of those under it acts.
 - Until 2026-12-23 it switched Weapon Inertia and Advanced Recoil off too (#9744). An INI saved
@@ -3124,9 +3125,8 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `seamless-door-transition`: Door transition
 
-- On the page: Instant: a ready door cuts at once; an unready one fades to black. Fade:
-  every door fades to black and back. Fade, door opens a little: the door opens a little
-  as it fades.
+- On the page: Instant: a ready door cuts at once, others fade to black. Fade: every door
+  fades. Fade, door opens a little: it also opens a little as it fades.
 - In full: How a seamless door crossing looks, in three choices. Instant (the default):
   as before the row — a door whose far side is loaded ahead and drawn before takes you
   there at once in the next frame, and any other door fades to black over 0.18 s, stays

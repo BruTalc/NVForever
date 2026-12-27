@@ -26,20 +26,36 @@ guest can still be drawing up to 0.6 s behind. Dropping the older poses then
 advances the body only when a packet arrives. A one-frame step starts a gait
 at zero weight and the next still frame can reverse it before it shows.
 
-[design] Keep the sample before the draw time too, while estimating the rate
-from the newest eight as before. Bound the history even for a burst of packets. Poses heard
-together are spaced back from the time they were heard, never into the future, so a stop
-after a stall is drawn on time and a pause still counts as one [design].
+[design] Keep the sample before the draw time, up to 18 poses (0.6 s at
+the minimum spacing of 0.0375 s plus two ends). Estimate the rate from
+the newest eight. End a batch at receipt so a stop cannot be dated in
+the future. For a walker already in motion, spread a batch over the time
+since the last receipt, unless that was a gap longer than `NPC_GAP`.
+Keep the minimum spacing when there is less room or no previous pose.
+
+[observed: coop.rs, NpcTrack::carried_on and pose] At 60 units/s, 0.1 s
+behind, a guest projects the walker 12 units past its last pose after
+0.3 s. Packing six 3-unit steps at minimum spacing puts that same frame
+only 10 units on. Even a steady walk can then go backwards.
+
 [hypothesis] This can explain a short slide on approach in #9588. The later
 reports have no frame trace to establish which transition the guests saw.
 
-[design] Two more ways to a body that moves on a standing clip are closed. Only the host sets a
-followed NPC's stance: the guest's own packages no longer crouch it, which could pick a set
-without a walk. A step that counted as walking keeps a gait when the NPC's size or pace puts it
-under the standing speed in the clip's own units.
+[observed: sneaking.rs, OwnStance and coop.rs, follow_npcs] Main already
+leaves a followed NPC's stance and another player's stance to the network.
 
-The host sends the stance of an NPC it does not draw from its own sneak rule, so the guest's
-copy stays crouched when the host walks away [design].
+[design] For an NPC without a drawn body, send the host's sneak decision
+in the existing stance flag. This includes guest-led companions. The
+host's sneak rule excludes dead actors.
 
-A push moves an NPC whose poses both say it stands. The speed floor does not start a walk for
-it. A walk already playing keeps the floor until its last interval is drawn [design].
+[design] For an accepted horizontal step, use at least the standing
+threshold in clip units if either end of the drawn interval reports
+movement. This covers scale and pace, including the interval into a stop
+and catch-up after the last pose. A single standing pose or two standing
+ends give no such boost, even if a previous walk is still fading.
+
+[observed: locomotion.rs, drive_one and attack_anims.rs, CombatPose::layers]
+A creature's attack can use a head-only clip while moving. At four times
+scale, a step of 18 units/s reads as 4.5, below the standing threshold of
+5. [design] Count the followed gait for this choice too, so the attack
+leaves the legs free. Keep the usual attack when the feet stop.

@@ -15,7 +15,9 @@
 //! ([`Session::send_actors`], [`ActorPose`]). A guest's hits on NPCs go to the host
 //! ([`Session::send_hit`], [`HitView`]), which applies them in its world; what they do
 //! comes back in the states. The NPCs' hits on a guest go the other way
-//! ([`Session::send_hit_to`]). The host's game clock goes to the guests ([`ClockView`],
+//! ([`Session::send_hit_to`]). What its NPCs know of each guest's player (who fights it,
+//! who searches for it, who has it Detected: its sneak word) goes to that guest alone, on an
+//! optional lane ([`Session::send_sneak`], [`SneakView`], #8176). The host's game clock goes to the guests ([`ClockView`],
 //! [`CLOCK_EVERY`]), so do the lines its NPCs are saying ([`LineView`], every
 //! [`LINES_EVERY`] and at once when they change), what its scripts do to its player
 //! ([`SceneView`]), its world's presence and its doors' open flags, page by page
@@ -30,7 +32,8 @@
 //! **Who may join.** A guest's Hello carries the lobby's proof ([`Admission`]; the
 //! lobby's secret, [`crate::seam::SharedSecret`]); the host drops a Hello without it
 //! before anything else, a returning guest's token included. The host's answer proves the
-//! secret back, and a guest takes as its host only an address whose answer does.
+//! secret back, and a guest takes as its host only an address whose answer does. A protected
+//! host asks for a password proof after negotiation, before assigning a slot (#7452).
 //!
 //! **The host checks every guest's message** ([`crate::guard`]) before acting on it or
 //! passing it on: a rate per sender and kind, bounds, movement, forms, and the rules a
@@ -67,6 +70,9 @@ use std::time::{Duration, Instant};
 use crate::acts::{self, Act, Receiver as ActsReceiver, Who};
 use crate::guard::{FormCheck, Guard, Kind, Rate, Reason, Rule, Stats, Verdict};
 use crate::item_use::{self, ItemUse, Receiver as ItemUseReceiver, Sender as ItemUseSender};
+use crate::sneak::{self, Receiver as SneakReceiver, Sender as SneakSender, SneakView};
+use crate::stealth::{self, Cloaked, Fields as StealthFields, Receiver as StealthReceiver};
+use crate::out_cold::{self, Downed, Fields as OutColdFields, Receiver as OutColdReceiver};
 use crate::rel::{Frame, Reliable, ITEM_MAX, PACKET_BUDGET};
 use crate::reward_early::{self, Receiver as RewardEarlyReceiver, RewardEarly};
 use crate::seam::{Admission, Admit, Transport};
@@ -126,9 +132,13 @@ pub const FAMILY: u32 = 256;
 // lobby settings, carried by [`crate::repl::Effect::Lobby`] (tag 11), not an effect of its own.
 // 201: the voice lane, an unreliable kind 32 packet ([`crate::voice`]) beside the reliable
 // stream; an older host drops it as an unknown kind.
+// Since the negotiated family, lanes are features (`features/*.wire`): the host's sneak view
+// of each guest ([`crate::sneak`], feature 8176, optional) is one.
 
 /// Negotiated optional text chat lane (`engine/nvf-coop/features/coop-chat.wire`).
 pub const CHAT_FEATURE: u32 = features::CHAT;
+/// Negotiated optional Party-mode box numbers (`engine/nvf-coop/features/party-box-vars.wire`, #8621).
+pub const PARTY_BOX_VARS_FEATURE: u32 = features::PARTY_BOX_VARS;
 /// Negotiated optional early quest reward lane (`engine/nvf-coop/features/reward-early.wire`).
 pub const REWARD_EARLY_FEATURE: u32 = features::REWARD_EARLY;
 
@@ -367,6 +377,10 @@ fn door_key(reference: u32, open: bool) -> (u8, u32, u8) {
     (1, reference, u8::from(open))
 }
 
+fn lockout_key(reference: u32) -> (u8, u32, u8) {
+    (4, reference, 0)
+}
+
 fn revive_key(target: u8, by: u8, perks: u8) -> (u8, u32, u8) {
     (2, u32::from(target) | u32::from(by) << 8, perks)
 }
@@ -497,13 +511,16 @@ pub struct ClockView {
 /// [`SCENE_MODS_MAX`]; and, while a group is held, the textures its scripts swapped on
 /// references' shapes (`swaps`: reference FormID, shape name, texture path; a
 /// slideshow's slides), at most [`SCENE_SWAPS_MAX`], each string at most
-/// [`SWAP_TEXT_MAX`] bytes.
+/// [`SWAP_TEXT_MAX`] bytes. The host sends `waiting` separately to guests that agreed
+/// ([`Event::StoryWait`]): the story NPC and the ids of the players still far from it
+/// (at most [`MAX_GUESTS`]). Each of those is offered a teleport to the host.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneView {
     pub locks: u8,
     pub mods: Vec<(u32, f32)>,
     pub worn: Vec<(u32, bool)>,
     pub swaps: Vec<(u32, String, String)>,
+    pub waiting: Option<(u32, Vec<u8>)>,
 }
 
 /// A line one of the host's NPCs is saying, as the host's game has it: the guests say it
@@ -731,12 +748,19 @@ pub enum Msg {
     /// lobby number ([`Session::set_lobby`]) answers only Hellos naming it, or none. `proof`
     /// is the guest's [`Admission::hello`].
     Hello { token: u64, lobby: u32, proof: u64, name: String, offer: Offer },
+    /// A protected host proves its identity before asking for the password proof.
+    PasswordRequest { proof: u64 },
+    /// Repeat the join fields so the host need not store unauthenticated joins.
+    PasswordReply { token: u64, lobby: u32, proof: u64, name: String, offer: Offer, pw_proof: u64 },
     /// The host lets the guest in as `id`; `proof` is the host's [`Admission::answer`].
     Welcome { id: u8, proof: u64, agreed: Offer },
     /// An admitted peer cannot play under this lobby's rules.
     Incompatible { proof: u64, reason: Mismatch },
     /// The host has no free slot; `proof` as a Welcome's.
     Full { proof: u64 },
+    /// The host has a password and this guest's proof was wrong; `proof` as a Full's, so
+    /// the guest knows the refusal came from the lobby's host (#7452).
+    WrongPassword { proof: u64 },
     /// The host does not know the sender: say Hello again.
     Who,
     /// The host removed this guest (Kick); with `banned` it will not let its key in again
@@ -768,10 +792,15 @@ pub enum Msg {
     Hit { id: u16, by: u32, hit: HitView },
     /// A door, container or terminal (`terminal`) was unlocked.
     Unlock { reference: u32, terminal: bool },
+    /// A terminal's hacking game was lost: it is locked out for good (#9277). Its own
+    /// optional lane ([`features::LOCKOUT`]): a build without it is not told.
+    Lockout { reference: u32 },
     /// The host's game clock.
     Clock(ClockView),
     /// What the host's scripts do to the host's player now ([`SceneView`]).
     Scene(SceneView),
+    /// The host's story NPC and the guests still far from it, or no wait.
+    StoryWait(Option<(u32, Vec<u8>)>),
     /// The lines the host's NPCs are saying now (the newest `seq` wins).
     Lines { seq: u32, lines: Vec<LineView> },
     /// Page `page` of `pages` of one of the host's lists (`list`: [`LIST_ENABLED`], each
@@ -813,15 +842,25 @@ pub enum Msg {
     /// What some actors did ([`crate::acts`]), optional kind-32 lane: the host's NPCs' to
     /// each guest near them, and a player's to every other player.
     Acts(Vec<Act>),
+    /// What the host's NPCs know of the receiving guest's player ([`crate::sneak`]),
+    /// optional kind-32 lane: from the host to that guest only, the newest wins.
+    Sneak(SneakView),
+    /// The host's cloaked actors near one guest ([`crate::stealth`]), optional kind-32 lane
+    /// (#9147): host to guest only.
+    Stealth(StealthFields),
+    /// The host's out-cold and compass-hidden actors near one guest ([`crate::out_cold`]),
+    /// optional kind-32 lane (#9276): host to guest only.
+    OutCold(OutColdFields),
 }
 
 impl Msg {
     /// Its kind, as the guard counts and limits it.
     pub fn kind(&self) -> Kind {
         match self {
-            Msg::Hello { .. } => Kind::Hello,
+            Msg::Hello { .. } | Msg::PasswordReply { .. } => Kind::Hello,
             Msg::Welcome { .. } => Kind::Welcome,
-            Msg::Full { .. } | Msg::Incompatible { .. } => Kind::Full,
+            // Host answers before Welcome share the Full budget.
+            Msg::PasswordRequest { .. } | Msg::Full { .. } | Msg::Incompatible { .. } | Msg::WrongPassword { .. } => Kind::Full,
             Msg::Who => Kind::Who,
             Msg::Kicked { .. } => Kind::Kicked,
             Msg::State { .. } => Kind::State,
@@ -833,9 +872,10 @@ impl Msg {
             Msg::Rel { .. } => Kind::Rel,
             Msg::Npcs { .. } => Kind::Npcs,
             Msg::Hit { .. } => Kind::Hit,
-            Msg::Unlock { .. } => Kind::Unlock,
+            // A lockout ends a terminal's hacking the other way: the same rate as an unlock.
+            Msg::Unlock { .. } | Msg::Lockout { .. } => Kind::Unlock,
             Msg::Clock(_) => Kind::Clock,
-            Msg::Scene(_) => Kind::Scene,
+            Msg::Scene(_) | Msg::StoryWait(_) => Kind::Scene,
             Msg::Lines { .. } => Kind::Lines,
             Msg::Presence { .. } => Kind::Presence,
             Msg::Wear { .. } => Kind::Wear,
@@ -849,6 +889,9 @@ impl Msg {
             Msg::ItemUse(_) => Kind::ItemUse,
             Msg::RewardEarly(_) => Kind::RewardEarly,
             Msg::Acts(_) => Kind::Acts,
+            Msg::Sneak(_) => Kind::Sneak,
+            Msg::Stealth(_) => Kind::Stealth,
+            Msg::OutCold(_) => Kind::OutCold,
         }
     }
 }
@@ -861,11 +904,16 @@ pub enum Event {
     /// The host had no free slot (guests only).
     Refused,
     Incompatible(Mismatch),
+    /// The host refused this guest's lobby password (guests only); the link stops
+    /// asking, as at [`Event::HostGone`].
+    WrongPassword,
     /// Pre-join version or load-order mismatch reported via [`features::JOIN_DIAG`] (guests only).
     JoinRejected(crate::join_error::JoinError),
     /// A peer joined (`name` is empty when only its state has been seen).
     Joined { id: u8, name: String },
-    State { id: u8, state: PlayerState },
+    /// A player's newest state. `seq`: its number in the order that player's game sent them
+    /// (one that is missing was lost, or replaced by this one before the game took it).
+    State { id: u8, seq: u32, state: PlayerState },
     /// A peer went quiet; it keeps its slot for [`GRACE`].
     Lost(u8),
     /// A lost peer is back.
@@ -907,10 +955,16 @@ pub enum Event {
     /// (`terminal`). Each comes once ([`COPY_WINDOW`]). On the host, a guest's reaches the other
     /// guests only through [`Session::relay_unlock`], once the game's checks pass.
     Unlocked { id: u8, reference: u32, terminal: bool },
+    /// Player `id` (0 on a guest: whoever it was) was locked out of terminal `reference`
+    /// (#9277). Each comes once ([`COPY_WINDOW`]); on the host, a guest's reaches the other
+    /// guests only through [`Session::relay_lockout`], once the game's checks pass.
+    LockedOut { id: u8, reference: u32 },
     /// The host's game clock, each time it comes (guests only).
     Clock(ClockView),
     /// The host's [`SceneView`], each time it comes (guests only).
     Scene(SceneView),
+    /// The host's story NPC and the guests still far from it, or no wait.
+    StoryWait(Option<(u32, Vec<u8>)>),
     /// The lines the host's NPCs are saying now, each time they come (guests only).
     Lines(Vec<LineView>),
     /// A page of one of the host's lists, each time it comes (guests only;
@@ -953,6 +1007,16 @@ pub enum Event {
     /// What some actors did, each act taken once: from the host (`from` 0), or on the host
     /// from guest `from`, whose own player's they are (the other guests have been told).
     Acts { from: u8, acts: Vec<Act> },
+    /// What the host's NPCs know of this guest's player (guests only; [`Msg::Sneak`]), the
+    /// newest taken.
+    Sneak(SneakView),
+    /// The host's newest snapshot of its cloaked actors near this guest (guests only, on the
+    /// optional lane, #9147): it replaces the last one whole. Late and repeated ones dropped.
+    Stealth(StealthFields),
+    /// The host's newest snapshot of its out-cold and compass-hidden actors near this guest
+    /// (guests only, on the optional lane, #9276): it replaces the last one whole. Late and
+    /// repeated ones dropped.
+    OutCold(OutColdFields),
 }
 
 impl Event {
@@ -962,14 +1026,14 @@ impl Event {
         match self {
             Event::Welcomed(id) | Event::Lost(id) | Event::Back(id) | Event::Left(id) => Some(*id),
             Event::Joined { id, .. } | Event::State { id, .. } | Event::Look { id, .. } | Event::Named { id, .. } | Event::Reliable { id, .. } | Event::RelReset { id } | Event::Restarted { id } | Event::CodemodUnreliable { id, .. } => Some(*id),
-            Event::Incompatible(_) | Event::JoinRejected(_) | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
-            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::RewardEarly(_) => None,
+            Event::Incompatible(_) | Event::JoinRejected(_) | Event::WrongPassword | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
+            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::StoryWait(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::Sneak(_) | Event::Stealth(_) | Event::LockedOut { .. } | Event::OutCold(_) | Event::RewardEarly(_) => None,
         }
     }
 
     /// One the game needs only the newest of: a newer replaces the one still waiting.
     fn newest_only(&self) -> bool {
-        matches!(self, Event::Clock(_) | Event::Scene(_) | Event::Lines(_))
+        matches!(self, Event::Clock(_) | Event::Scene(_) | Event::StoryWait(_) | Event::Lines(_) | Event::Sneak(_) | Event::Stealth(_) | Event::OutCold(_))
     }
 }
 
@@ -1033,6 +1097,9 @@ enum Role {
         host: Option<SocketAddr>,
         token: u64,
         lobby: u32,
+        /// The proof this guest returns of the lobby password typed (of none,
+        /// until [`Session::set_password`] says otherwise).
+        pw_proof: u64,
         name: String,
         id: Option<u8>,
         last_heard: Instant,
@@ -1127,11 +1194,17 @@ pub struct Session {
     peers: Vec<Peer>,
     state: Option<PlayerState>,
     seq: u32,
+    /// The host said its game starts again ([`Session::restarting`]): this run hears and
+    /// answers nobody any more, so a guest is welcomed by the new run alone.
+    handed_over: bool,
     last_send: Option<Instant>,
     look: Option<Vec<u8>>,
     last_look: Option<Instant>,
     /// A host's lobby number, once it has one: Hellos for another lobby are not answered.
     lobby: Option<u32>,
+    /// A host's lobby password key, once set ([`Session::set_password`]): guests proving
+    /// anything else are refused. None: no password.
+    pw_key: Option<u64>,
     /// The host's own name, and when every player's names last went.
     own_name: String,
     last_names: Option<Instant>,
@@ -1168,6 +1241,15 @@ pub struct Session {
     reward_early_in: RewardEarlyReceiver,
     /// The optional lane of acts: each act heard is taken once.
     acts_in: ActsReceiver,
+    /// The optional sneak lane: the host's view numbers, and a guest's order check.
+    sneak_out: SneakSender,
+    sneak_in: SneakReceiver,
+    /// The stealth-field lane (#9147): the host's snapshot numbers, a guest's order check.
+    stealth_seq: u16,
+    stealth_in: StealthReceiver,
+    /// The out-cold lane (#9276): the host's snapshot numbers, a guest's order check.
+    out_cold_seq: u16,
+    out_cold_in: OutColdReceiver,
 }
 
 impl Session {
@@ -1186,6 +1268,7 @@ impl Session {
             host: None,
             token,
             lobby,
+            pw_proof: crate::seam::password_proof("", token),
             name: crate::guard::clean_name(name),
             id: None,
             last_heard: Instant::now(),
@@ -1208,10 +1291,12 @@ impl Session {
             peers: Vec::new(),
             state: None,
             seq: 0,
+            handed_over: false,
             last_send: None,
             look: None,
             last_look: None,
             lobby: None,
+            pw_key: None,
             own_name: String::new(),
             last_names: None,
             events: Vec::new(),
@@ -1235,6 +1320,12 @@ impl Session {
             item_use_in: ItemUseReceiver::default(),
             reward_early_in: RewardEarlyReceiver::default(),
             acts_in: ActsReceiver::default(),
+            sneak_out: SneakSender::default(),
+            sneak_in: SneakReceiver::default(),
+            stealth_seq: 0,
+            stealth_in: StealthReceiver::default(),
+            out_cold_seq: 0,
+            out_cold_in: OutColdReceiver::default(),
         }
     }
 
@@ -1252,6 +1343,9 @@ impl Session {
         self.item_use_in.clear();
         self.reward_early_in.clear();
         self.acts_in.clear();
+        self.sneak_in.clear();
+        self.stealth_in.clear();
+        self.out_cold_in.clear();
         self.world.hit_copies.clear();
         *candidates = vec![to];
         *host = Some(to);
@@ -1317,6 +1411,14 @@ impl Session {
     /// A host's lobby number: from now on only Hellos naming it (or none) are answered.
     pub fn set_lobby(&mut self, key: u32) {
         self.lobby = Some(key);
+    }
+
+    /// Empty disables the host check. Guests retain only the token-bound response.
+    pub fn set_password(&mut self, password: &str) {
+        match &mut self.role {
+            Role::Host => self.pw_key = (!password.is_empty()).then(|| crate::seam::password_key(password)),
+            Role::Guest { token, pw_proof, .. } => *pw_proof = crate::seam::password_proof(password, *token),
+        }
     }
 
     /// What the host's game knows of forms ([`FormCheck`]), for its checks on the guests'
@@ -1415,23 +1517,40 @@ impl Session {
     /// ([`Event::RelReset`]).
     #[must_use = "a full stream refuses the item"]
     pub fn send_reliable(&mut self, to: Option<u8>, item: Vec<u8>) -> bool {
+        // Filter before numbering items, including targeted relays. Skipping a
+        // feature must never leave a hole in another peer's reliable stream.
+        let radio = crate::action::is_audio(&item);
         let spawn = crate::progress::is_spawn(&item);
         if self.is_host() {
             // A guest that did not agree to award numbers gets the reward without one.
             let plain = crate::progress::reward_without_award(&item);
+            // One that did not agree to a placed blast's angles gets the blast without them.
+            let unturned = crate::repl::blast_without_turn(&item);
             let mut all = true;
             for p in self.peers.iter_mut().filter(|p| to.is_none_or(|t| t == p.id)) {
+                if radio && !p.agreed.as_ref().is_some_and(|a| a.has(features::RADIO_SYNC)) {
+                    continue;
+                }
                 if spawn && !p.agreed.as_ref().is_some_and(|a| a.has(features::GUEST_PLACE)) {
                     continue;
                 }
                 let numbered = p.agreed.as_ref().is_some_and(|a| a.has(features::REWARD_EARLY));
-                let item = plain.as_ref().filter(|_| !numbered).unwrap_or(&item);
+                let turned = p.agreed.as_ref().is_some_and(|a| a.has(features::BLAST_TURN));
+                let item = plain.as_ref().filter(|_| !numbered).or(unturned.as_ref().filter(|_| !turned)).unwrap_or(&item);
                 all &= p.rel.push(item.clone());
             }
             all
+        } else if radio && !self.radio_sync() {
+            true
         } else {
             !spawn && self.rel.push(item)
         }
+    }
+
+    fn radio_sync(&self) -> bool {
+        // Pre-stream items survive repeated Welcomes. Wait for the agreed
+        // stream so a new host agreement cannot inherit queued radio actions.
+        self.is_host() || (self.host_epoch.is_some() && self.host_agreement.as_ref().is_some_and(|a| a.has(features::RADIO_SYNC)))
     }
 
     /// Send an unreliable code-mod datagram: host to guest `to` (None: every guest),
@@ -1519,8 +1638,9 @@ impl Session {
         self.world.hit_copies = pending;
     }
 
-    /// The host's NPC `by`'s hit on guest `id`'s player (0: none dealt it), for that
-    /// guest to take (as [`Session::send_hit`]; host only).
+    /// The hit of `by` on guest `id`'s player, for that guest to take (as
+    /// [`Session::send_hit`]; host only). `by` is an NPC's reference, a player as
+    /// [`LineView::HOST`] or [`LineView::guest`] names it, or 0: none dealt it.
     pub fn send_hit_to(&mut self, id: u8, by: u32, hit: HitView) {
         if !self.is_host() {
             return;
@@ -1593,6 +1713,12 @@ impl Session {
     /// host to every guest ([`COPIES`] times).
     pub fn send_unlock(&mut self, reference: u32, terminal: bool) {
         self.to_all_copies(&Msg::Unlock { reference, terminal });
+    }
+
+    /// This player was locked out of terminal `reference`: to the host, or from the host to
+    /// every guest ([`COPIES`] times).
+    pub fn send_lockout(&mut self, reference: u32) {
+        self.to_all_copies(&Msg::Lockout { reference });
     }
 
     /// This player revives player `target` (down): to the host (its game passes another
@@ -1685,6 +1811,19 @@ impl Session {
         true
     }
 
+    /// What the host's NPCs know of guest `to`'s player ([`crate::sneak`]): to that guest
+    /// alone, once, numbered here, when it negotiated the lane (host only; the game sends it
+    /// every [`sneak::EVERY`]). The detectors past [`sneak::DETECTORS_MAX`] are left out.
+    pub fn send_sneak(&mut self, to: u8, mut view: SneakView) {
+        if !self.is_host() {
+            return;
+        }
+        let Some(addr) = self.peers.iter().find(|p| p.id == to).and_then(|p| p.addr) else { return };
+        view.detected_by.truncate(sneak::DETECTORS_MAX);
+        view.seq = self.sneak_out.number();
+        self.sock_send(&Msg::Sneak(view), addr);
+    }
+
     /// Guest `except`'s [`Event::ItemUse`], once taken: to every other guest that negotiated
     /// the lane ([`COPIES`] times; host only).
     pub fn relay_item_use(&self, except: u8, item: ItemUse) {
@@ -1739,6 +1878,12 @@ impl Session {
         self.relay_from(except, &Msg::Unlock { reference, terminal });
     }
 
+    /// Guest `except`'s lockout [`Event::LockedOut`], once the game's own checks passed: to
+    /// every other guest ([`COPIES`] times; host only).
+    pub fn relay_lockout(&mut self, except: u8, reference: u32) {
+        self.relay_from(except, &Msg::Lockout { reference });
+    }
+
     /// Guest `by`'s revive of guest `target` [`Event::ReviveAsked`], once the game's own
     /// checks passed: to that guest only, `by` kept ([`COPIES`] times; host only).
     pub fn relay_revive(&mut self, target: u8, by: u8, perks: u8) {
@@ -1760,6 +1905,31 @@ impl Session {
         }
     }
 
+    /// The host's out-cold and compass-hidden actors near guest `to` ([`crate::out_cold`],
+    /// #9276): the whole snapshot, numbered anew, once or [`COPIES`] times (`copies`: it
+    /// differs from the last one sent). Host only, and only to a guest that negotiated the
+    /// lane. False when it was not sent (not the host, no such guest, the lane not agreed,
+    /// over the bounds).
+    pub fn send_out_cold(&mut self, to: u8, actors: Vec<Downed>, copies: bool) -> bool {
+        if !self.is_host() {
+            return false;
+        }
+        let Some(addr) = self.peers.iter().find(|p| p.id == to).and_then(|p| p.addr) else { return false };
+        if !self.supports(addr, features::OUT_COLD) {
+            return false;
+        }
+        self.out_cold_seq = self.out_cold_seq.wrapping_add(1);
+        let fields = OutColdFields { seq: self.out_cold_seq, actors };
+        if out_cold::encode(&fields).is_none() {
+            return false;
+        }
+        let msg = Msg::OutCold(fields);
+        for _ in 0..if copies { COPIES } else { 1 } {
+            self.sock_send(&msg, addr);
+        }
+        true
+    }
+
     /// The host's moving actors for guest `to`, sent now (host only).
     pub fn send_actors(&mut self, to: u8, poses: &[ActorPose]) {
         if !self.is_host() {
@@ -1771,6 +1941,30 @@ impl Session {
         for chunk in poses.chunks(ACTORS_PER_PACKET) {
             self.sock_send(&Msg::Actors { seq: self.world.actor_seq, ms, poses: chunk.to_vec() }, addr);
         }
+    }
+
+    /// The host's cloaked actors near guest `to` ([`crate::stealth`], #9147): the whole
+    /// snapshot, numbered anew, once or [`COPIES`] times (`copies`: it differs from the last
+    /// one sent). Host only, and only to a guest that negotiated the lane. False when it was
+    /// not sent (not the host, no such guest, the lane not agreed, over the bounds).
+    pub fn send_stealth(&mut self, to: u8, actors: Vec<Cloaked>, copies: bool) -> bool {
+        if !self.is_host() {
+            return false;
+        }
+        let Some(addr) = self.peers.iter().find(|p| p.id == to).and_then(|p| p.addr) else { return false };
+        if !self.supports(addr, features::STEALTH) {
+            return false;
+        }
+        self.stealth_seq = self.stealth_seq.wrapping_add(1);
+        let fields = StealthFields { seq: self.stealth_seq, actors };
+        if stealth::encode(&fields).is_none() {
+            return false;
+        }
+        let msg = Msg::Stealth(fields);
+        for _ in 0..if copies { COPIES } else { 1 } {
+            self.sock_send(&msg, addr);
+        }
+        true
     }
 
     /// Bytes sent to and heard from each player (the host: 0) so far, with the items
@@ -1812,6 +2006,9 @@ impl Session {
     /// Read every waiting packet, send this game's state when it is due, say Hello while
     /// a guest has no answer, and mark quiet peers lost or gone.
     pub fn tick(&mut self, now: Instant) {
+        if self.handed_over {
+            return;
+        }
         self.receive(now);
         self.check_peers(now);
         self.send_due_hit_copies(now);
@@ -1832,6 +2029,9 @@ impl Session {
                 self.item_use_in.clear();
                 self.reward_early_in.clear();
                 self.acts_in.clear();
+                self.sneak_in.clear();
+                self.stealth_in.clear();
+                self.out_cold_in.clear();
                 self.world.hit_copies.clear();
                 self.events.push(Event::HostLost);
             }
@@ -1933,7 +2133,15 @@ impl Session {
             w.last_clock = Some(now);
         }
         if w.last_scene.as_ref().is_none_or(|(t, sent)| *sent != w.scene || since(*t) >= SCENE_EVERY) {
-            out.push(Msg::Scene(w.scene.clone()));
+            let mut scene = w.scene.clone();
+            let waiting = scene.waiting.take();
+            // A wait goes with every scene while it lasts; its end once (a lost end goes
+            // stale on the guest's side); no wait, nothing (review on #6240).
+            let ended = w.last_scene.as_ref().is_some_and(|(_, s)| s.waiting.is_some());
+            out.push(Msg::Scene(scene));
+            if waiting.is_some() || ended {
+                out.push(Msg::StoryWait(waiting));
+            }
             w.last_scene = Some((now, w.scene.clone()));
         }
         if w.last_presence.is_none_or(|t| since(t) >= PRESENCE_EVERY) {
@@ -2053,7 +2261,22 @@ impl Session {
         if matches!(msg, Msg::RewardEarly(_)) && !self.supports(to, features::REWARD_EARLY) {
             return;
         }
+        if matches!(msg, Msg::StoryWait(_)) && !self.supports(to, features::STORY_WAIT) {
+            return;
+        }
         if matches!(msg, Msg::Acts(_)) && !self.supports(to, features::ACTS) {
+            return;
+        }
+        if matches!(msg, Msg::Sneak(_)) && !self.supports(to, features::SNEAK) {
+            return;
+        }
+        if matches!(msg, Msg::Stealth(_)) && !self.supports(to, features::STEALTH) {
+            return;
+        }
+        if matches!(msg, Msg::Lockout { .. }) && !self.supports(to, features::LOCKOUT) {
+            return;
+        }
+        if matches!(msg, Msg::OutCold(_)) && !self.supports(to, features::OUT_COLD) {
             return;
         }
         let bytes = encode(msg);
@@ -2199,15 +2422,21 @@ impl Session {
 
     /// A guest's message the guard accepted.
     fn host_take(&mut self, msg: Msg, peer: Option<u8>, from: SocketAddr, now: Instant) {
+        let response = match &msg {
+            Msg::PasswordReply { pw_proof, .. } => Some(*pw_proof),
+            _ => None,
+        };
         match msg {
-            Msg::Hello { token, lobby, proof, name, offer } => {
+            Msg::Hello { token, lobby, proof, name, offer }
+            | Msg::PasswordReply { token, lobby, proof, name, offer, .. } => {
                 // Another lobby's guest asking around its network.
                 if lobby != 0 && self.lobby.is_some_and(|k| k != lobby) {
                     return;
                 }
                 // The lobby's proof before anything else, a known token's too.
-                match self.admission.admits_from(proof, token, from) {
-                    Admit::Yes => {}
+                let local = match self.admission.admits_from(proof, token, from) {
+                    Admit::Yes => false,
+                    Admit::SplitScreen => true,
                     Admit::No => {
                         self.guard.note(Kind::Hello, Reason::Secret, peer);
                         return;
@@ -2217,7 +2446,7 @@ impl Session {
                         self.sock_send(&Msg::Kicked { banned: true }, from);
                         return;
                     }
-                }
+                };
                 let agreed = match self.offer.select(&offer) {
                     Ok(agreed) => agreed,
                     Err(reason) => {
@@ -2232,6 +2461,19 @@ impl Session {
                         return;
                     }
                 };
+                // Negotiate first so an older guest gets Incompatible. No slot or
+                // pending state is needed until the response passes the same checks.
+                if let Some(key) = self.pw_key.filter(|_| !local) {
+                    let Some(answer) = response else {
+                        self.sock_send(&Msg::PasswordRequest { proof: self.admission.answer(token, None) }, from);
+                        return;
+                    };
+                    if crate::seam::proof_from_key(key, token) != answer {
+                        self.guard.note(Kind::Hello, Reason::Secret, peer);
+                        self.sock_send(&Msg::WrongPassword { proof: self.admission.answer(token, None) }, from);
+                        return;
+                    }
+                }
                 // A known token is a guest coming back, from wherever it now is; a guest
                 // already at this address with a new token is the same guest started again
                 // (it keeps its slot: one address never holds two).
@@ -2344,7 +2586,7 @@ impl Session {
                 for addr in self.peers.iter().filter(|o| o.id != id).filter_map(|o| o.addr) {
                     self.sock_send(&relay, addr);
                 }
-                self.push_event(Event::State { id, state });
+                self.push_event(Event::State { id, seq, state });
             }
             Msg::Ping => {
                 let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == peer) else {
@@ -2388,6 +2630,9 @@ impl Session {
                 p.last_heard = now;
                 let id = p.id;
                 for item in p.rel.receive_at(frame, now) {
+                    if crate::action::is_audio(&item) && !self.supports(from, features::RADIO_SYNC) {
+                        continue;
+                    }
                     // Each item passes the host's rules for its kind before the game has it.
                     match self.guard.admit_item(id, &item, now) {
                         Verdict::Accept => self.push_event(Event::Reliable { id, item }),
@@ -2424,6 +2669,14 @@ impl Session {
                 }
                 let id = p.id;
                 self.push_event(Event::Unlocked { id, reference, terminal });
+            }
+            Msg::Lockout { reference } => {
+                let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == peer) else { return };
+                if !p.copies.first(lockout_key(reference), now) {
+                    return;
+                }
+                let id = p.id;
+                self.push_event(Event::LockedOut { id, reference });
             }
             Msg::Door { reference, open } => {
                 let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == peer) else { return };
@@ -2466,8 +2719,8 @@ impl Session {
                 }
             }
             // Dropped by the guard: only the host sends these.
-            Msg::Welcome { .. } | Msg::Full { .. } | Msg::Incompatible { .. } | Msg::Who | Msg::Kicked { .. } | Msg::Names { .. } | Msg::Restarting | Msg::RewardEarly(_) => {}
-            Msg::Npcs { .. } | Msg::Lines { .. } | Msg::Presence { .. } | Msg::Wear { .. } | Msg::Clock(_) | Msg::Scene(_) | Msg::Actors { .. } => {}
+            Msg::Welcome { .. } | Msg::PasswordRequest { .. } | Msg::WrongPassword { .. } | Msg::Full { .. } | Msg::Incompatible { .. } | Msg::Who | Msg::Kicked { .. } | Msg::Names { .. } | Msg::Restarting | Msg::RewardEarly(_) => {}
+            Msg::Npcs { .. } | Msg::Lines { .. } | Msg::Presence { .. } | Msg::Wear { .. } | Msg::Clock(_) | Msg::Scene(_) | Msg::StoryWait(_) | Msg::Actors { .. } | Msg::Sneak(_) | Msg::Stealth(_) | Msg::OutCold(_) => {}
             // Checked by the guard (size, the sender's own id, rate); late and repeated
             // frames end here, the rest wait for [`Session::relay_voice`].
             Msg::Voice(f) => {
@@ -2546,7 +2799,7 @@ impl Session {
     }
 
     fn guest_handle(&mut self, msg: Msg, from: SocketAddr, now: Instant) {
-        let Role::Guest { host, token, id, last_heard, host_lost, restarting, gone, .. } = &mut self.role else { return };
+        let Role::Guest { host, token, id, last_heard, host_lost, restarting, gone, lobby, name, pw_proof, .. } = &mut self.role else { return };
         if *gone {
             return;
         }
@@ -2556,7 +2809,7 @@ impl Session {
         if *restarting
             && !matches!(
                 msg,
-                Msg::Welcome { .. } | Msg::Full { .. } | Msg::Bye { id: 0 } | Msg::Kicked { .. }
+                Msg::Welcome { .. } | Msg::PasswordRequest { .. } | Msg::WrongPassword { .. } | Msg::Full { .. } | Msg::Bye { id: 0 } | Msg::Kicked { .. }
                     | Msg::Incompatible { .. } | Msg::JoinDiag(DiagPacket::HostBuild { .. })
             )
         {
@@ -2569,7 +2822,7 @@ impl Session {
                     && (1..=MAX_GUESTS as u8).contains(given)
                     && agreed.select(&self.offer).as_ref() == Ok(agreed)
             }
-            Msg::Full { proof }
+            Msg::PasswordRequest { proof } | Msg::WrongPassword { proof } | Msg::Full { proof }
             | Msg::Incompatible { proof, .. }
             | Msg::JoinDiag(DiagPacket::HostBuild { proof, .. }) => self.admission.answered(*token, None, *proof),
             _ => true,
@@ -2585,7 +2838,7 @@ impl Session {
             None if matches!(
                 msg,
                 Msg::Welcome { .. }
-                    | Msg::Full { .. }
+                    | Msg::PasswordRequest { .. } | Msg::WrongPassword { .. } | Msg::Full { .. }
                     | Msg::Incompatible { .. }
                     | Msg::Kicked { banned: true }
                     | Msg::JoinDiag(DiagPacket::HostBuild { .. })
@@ -2596,6 +2849,17 @@ impl Session {
             None => return,
         }
         match &msg {
+            Msg::PasswordRequest { .. } => {
+                if self.host_agreement.is_none() {
+                    let reply = Msg::PasswordReply {
+                        token: *token, lobby: *lobby, proof: self.admission.hello(),
+                        name: name.clone(), offer: self.offer.clone(), pw_proof: *pw_proof,
+                    };
+                    // Like Hello, this precedes the gameplay send gate.
+                    let _ = self.transport.send_to(&encode(&reply), from);
+                }
+                return;
+            }
             Msg::Incompatible { reason, .. } => {
                 *gone = true;
                 *id = None;
@@ -2605,11 +2869,33 @@ impl Session {
                 self.item_use_in.clear();
                 self.reward_early_in.clear();
                 self.acts_in.clear();
+                self.sneak_in.clear();
+                self.stealth_in.clear();
+                self.out_cold_in.clear();
                 self.world.hit_copies.clear();
                 for p in std::mem::take(&mut self.peers) {
                     self.push_event(Event::Left(p.id));
                 }
                 self.push_event(Event::Incompatible(*reason));
+                return;
+            }
+            Msg::WrongPassword { .. } => {
+                self.pending_welcome = None;
+                *gone = true;
+                *id = None;
+                *restarting = false;
+                self.host_agreement = None;
+                self.item_use_in.clear();
+                self.reward_early_in.clear();
+                self.acts_in.clear();
+                self.sneak_in.clear();
+                self.stealth_in.clear();
+                self.out_cold_in.clear();
+                self.world.hit_copies.clear();
+                for p in std::mem::take(&mut self.peers) {
+                    self.push_event(Event::Left(p.id));
+                }
+                self.push_event(Event::WrongPassword);
                 return;
             }
             Msg::JoinDiag(DiagPacket::HostBuild { build, .. }) => {
@@ -2633,6 +2919,9 @@ impl Session {
                 self.host_agreement = None;
                 self.item_use_in.clear();
                 self.acts_in.clear();
+                self.sneak_in.clear();
+                self.stealth_in.clear();
+                self.out_cold_in.clear();
                 self.world.hit_copies.clear();
                 if id.is_some() {
                     *host_lost = true;
@@ -2684,6 +2973,7 @@ impl Session {
                 self.pending_welcome = None;
                 self.push_event(Event::Refused);
             }
+            Msg::WrongPassword { .. } => {}
             Msg::Kicked { banned } => {
                 let Role::Guest { gone, .. } = &mut self.role else { return };
                 *gone = true;
@@ -2700,6 +2990,9 @@ impl Session {
                 self.item_use_in.clear();
                 self.reward_early_in.clear();
                 self.acts_in.clear();
+                self.sneak_in.clear();
+                self.stealth_in.clear();
+                self.out_cold_in.clear();
                 self.world.hit_copies.clear();
                 *asked = true;
                 *last_hello = None;
@@ -2733,7 +3026,7 @@ impl Session {
                     self.push_event(Event::Back(peer));
                 }
                 if !stale {
-                    self.push_event(Event::State { id: peer, state });
+                    self.push_event(Event::State { id: peer, seq, state });
                 }
             }
             Msg::Look { id: peer, look } => {
@@ -2797,6 +3090,9 @@ impl Session {
                     }
                 }
                 for item in self.rel.receive_at(frame, now) {
+                    if crate::action::is_audio(&item) && !self.supports(from, features::RADIO_SYNC) {
+                        continue;
+                    }
                     if crate::progress::is_spawn(&item) && !self.supports(from, features::GUEST_PLACE) {
                         continue;
                     }
@@ -2851,6 +3147,11 @@ impl Session {
                     self.push_event(Event::Unlocked { id: 0, reference, terminal });
                 }
             }
+            Msg::Lockout { reference } => {
+                if self.world.heard_copies.first(lockout_key(reference), now) {
+                    self.push_event(Event::LockedOut { id: 0, reference });
+                }
+            }
             Msg::Door { reference, open } => {
                 if self.world.heard_copies.first(door_key(reference, open), now) {
                     self.push_event(Event::Door { id: 0, reference, open });
@@ -2858,6 +3159,7 @@ impl Session {
             }
             Msg::Clock(c) => self.push_event(Event::Clock(c)),
             Msg::Scene(v) => self.push_event(Event::Scene(v)),
+            Msg::StoryWait(waiting) => self.push_event(Event::StoryWait(waiting)),
             Msg::Presence { list, serial, page, pages, refs } => self.push_event(Event::Presence { list, serial, page, pages, refs }),
             Msg::Wear { npcs } => self.push_event(Event::Wear(npcs)),
             Msg::Revive { target, by, perks } => {
@@ -2893,8 +3195,26 @@ impl Session {
                 acts.retain(|a| me.is_none_or(|id| a.who != Who::Player(id)));
                 self.heard_acts(0, acts, now);
             }
+            // From the host: about this guest's player; a late one is dropped.
+            Msg::Sneak(v) => {
+                if self.sneak_in.take(v.seq, now) {
+                    self.push_event(Event::Sneak(v));
+                }
+            }
+            // From the host: its snapshot of the cloaked actors near this guest.
+            Msg::Stealth(f) => {
+                if self.stealth_in.take(f.seq, now) {
+                    self.push_event(Event::Stealth(f));
+                }
+            }
+            // From the host: its snapshot of the out-cold actors near this guest.
+            Msg::OutCold(f) => {
+                if self.out_cold_in.take(f.seq, now) {
+                    self.push_event(Event::OutCold(f));
+                }
+            }
             // A guest's messages, for the host only; the host's restart is taken above.
-            Msg::Incompatible { .. } | Msg::Hello { .. } | Msg::Ping | Msg::Restarting => {}
+            Msg::Incompatible { .. } | Msg::Hello { .. } | Msg::PasswordRequest { .. } | Msg::PasswordReply { .. } | Msg::Ping | Msg::Restarting => {}
         }
     }
 
@@ -3005,10 +3325,13 @@ impl Session {
     /// Tell every guest this host's game starts again to load a save
     /// ([`Msg::Restarting`]), [`BYE_COPIES`] times, [`BYE_GAP`] apart, as a goodbye goes.
     /// Nothing on a guest.
-    fn restarting(&self) {
+    fn restarting(&mut self) {
         if !self.is_host() {
             return;
         }
+        // A guest told so says Hello again at once: this run, still up for a moment, would
+        // welcome it back and the guest would set off after a game that is ending (#10056).
+        self.handed_over = true;
         for i in 0..BYE_COPIES {
             if i > 0 {
                 std::thread::sleep(BYE_GAP);
@@ -3128,6 +3451,11 @@ impl Link {
         self.with(|s| s.is_host())
     }
 
+    /// Hosts publish their timeline. Guests follow only an agreed radio stream.
+    pub fn radio_sync(&self) -> bool {
+        self.with(|s| s.radio_sync())
+    }
+
     /// [`Session::kick`].
     pub fn kick(&self, id: u8, ban: bool) -> bool {
         self.with(|s| s.kick(id, ban))
@@ -3135,6 +3463,11 @@ impl Link {
 
     pub fn id(&self) -> Option<u8> {
         self.with(|s| s.id())
+    }
+
+    /// This guest's id only while the current host and guest agree on story waits.
+    pub fn story_guest(&self) -> Option<u8> {
+        self.with(|s| s.id().filter(|&id| id != 0 && s.supports_peer(0, features::STORY_WAIT)))
     }
 
     /// [`Session::supports_peer`].
@@ -3178,14 +3511,27 @@ impl Link {
         self.with(|s| s.set_lobby(key));
     }
 
-    /// [`Session::open_network`].
-    pub fn open_network(&self, transport: Box<dyn Transport>, admission: Box<dyn Admission>) -> bool {
-        self.with(|s| s.open_network(transport, admission))
+    /// Attach and set the password under one lock, before the network thread
+    /// can accept a guest on the new transport.
+    pub fn open_network(&self, transport: Box<dyn Transport>, admission: Box<dyn Admission>, password: &str) -> bool {
+        self.with(|s| {
+            if !s.open_network(transport, admission) {
+                return false;
+            }
+            s.set_password(password);
+            true
+        })
     }
 
     /// [`Session::close_network`].
     pub fn close_network(&self) -> bool {
-        self.with(|s| s.close_network())
+        self.with(|s| {
+            let closed = s.close_network();
+            if closed {
+                s.set_password("");
+            }
+            closed
+        })
     }
 
     pub fn set_name(&self, name: &str) {
@@ -3326,6 +3672,11 @@ impl Link {
         self.with(|s| s.send_item_use(kind))
     }
 
+    /// [`Session::send_sneak`].
+    pub fn send_sneak(&self, to: u8, view: SneakView) {
+        self.with(|s| s.send_sneak(to, view));
+    }
+
     /// [`Session::relay_item_use`].
     pub fn relay_item_use(&self, except: u8, item: ItemUse) {
         self.with(|s| s.relay_item_use(except, item));
@@ -3357,6 +3708,16 @@ impl Link {
         self.with(|s| s.relay_unlock(except, reference, terminal));
     }
 
+    /// [`Session::send_lockout`].
+    pub fn send_lockout(&self, reference: u32) {
+        self.with(|s| s.send_lockout(reference));
+    }
+
+    /// [`Session::relay_lockout`].
+    pub fn relay_lockout(&self, except: u8, reference: u32) {
+        self.with(|s| s.relay_lockout(except, reference));
+    }
+
     /// [`Session::relay_revive`].
     pub fn relay_revive(&self, target: u8, by: u8, perks: u8) {
         self.with(|s| s.relay_revive(target, by, perks));
@@ -3377,9 +3738,19 @@ impl Link {
         self.with(|s| s.note_bad(id));
     }
 
+    /// [`Session::send_out_cold`].
+    pub fn send_out_cold(&self, to: u8, actors: Vec<Downed>, copies: bool) -> bool {
+        self.with(|s| s.send_out_cold(to, actors, copies))
+    }
+
     /// [`Session::send_actors`].
     pub fn send_actors(&self, to: u8, poses: &[ActorPose]) {
         self.with(|s| s.send_actors(to, poses));
+    }
+
+    /// [`Session::send_stealth`].
+    pub fn send_stealth(&self, to: u8, actors: Vec<Cloaked>, copies: bool) -> bool {
+        self.with(|s| s.send_stealth(to, actors, copies))
     }
 
     /// Stop without saying Bye: the game starts again (to load a save) and comes back
@@ -3455,13 +3826,21 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
     let mut b = Vec::with_capacity(64);
     b.extend_from_slice(&MAGIC);
     match msg {
-        Msg::Hello { token, lobby, proof, name, offer } => {
-            b.push(1);
+        Msg::Hello { token, lobby, proof, name, offer }
+        | Msg::PasswordReply { token, lobby, proof, name, offer, .. } => {
+            b.push(if matches!(msg, Msg::Hello { .. }) { 1 } else { 44 });
             b.extend_from_slice(&token.to_le_bytes());
             b.extend_from_slice(&lobby.to_le_bytes());
             b.extend_from_slice(&proof.to_le_bytes());
             put_name(&mut b, name);
             offer.write(&mut b);
+            if let Msg::PasswordReply { pw_proof, .. } = msg {
+                b.extend_from_slice(&pw_proof.to_le_bytes());
+            }
+        }
+        Msg::PasswordRequest { proof } => {
+            b.push(43);
+            b.extend_from_slice(&proof.to_le_bytes());
         }
         Msg::Welcome { id, proof, agreed } => {
             b.extend_from_slice(&[2, *id]);
@@ -3479,6 +3858,10 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
         }
         Msg::Full { proof } => {
             b.push(3);
+            b.extend_from_slice(&proof.to_le_bytes());
+        }
+        Msg::WrongPassword { proof } => {
+            b.push(42);
             b.extend_from_slice(&proof.to_le_bytes());
         }
         Msg::Who => b.push(6),
@@ -3691,6 +4074,18 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
                 }
             }
         }
+        Msg::StoryWait(waiting) => {
+            b.push(32);
+            b.extend_from_slice(&features::STORY_WAIT.to_le_bytes());
+            if let Some((npc, far)) = waiting {
+                let far = &far[..far.len().min(MAX_GUESTS)];
+                b.extend_from_slice(&((4 + far.len()) as u16).to_le_bytes());
+                b.extend_from_slice(&npc.to_le_bytes());
+                b.extend_from_slice(far);
+            } else {
+                b.extend_from_slice(&0u16.to_le_bytes());
+            }
+        }
         Msg::Voice(f) => {
             if let Some(body) = voice::encode(f) {
                 b.push(32);
@@ -3706,6 +4101,12 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
                 b.extend_from_slice(&(body.len() as u16).to_le_bytes());
                 b.extend_from_slice(&body);
             }
+        }
+        Msg::Lockout { reference } => {
+            b.push(32);
+            b.extend_from_slice(&features::LOCKOUT.to_le_bytes());
+            b.extend_from_slice(&4u16.to_le_bytes());
+            b.extend_from_slice(&reference.to_le_bytes());
         }
         Msg::ItemUse(u) => {
             if let Some(body) = item_use::encode(u) {
@@ -3730,6 +4131,29 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
                 b.extend_from_slice(&(body.len() as u16).to_le_bytes());
                 b.extend_from_slice(&body);
             }
+        }
+        Msg::OutCold(f) => {
+            if let Some(body) = out_cold::encode(f) {
+                b.push(32);
+                b.extend_from_slice(&features::OUT_COLD.to_le_bytes());
+                b.extend_from_slice(&(body.len() as u16).to_le_bytes());
+                b.extend_from_slice(&body);
+            }
+        }
+        Msg::Stealth(f) => {
+            if let Some(body) = stealth::encode(f) {
+                b.push(32);
+                b.extend_from_slice(&features::STEALTH.to_le_bytes());
+                b.extend_from_slice(&(body.len() as u16).to_le_bytes());
+                b.extend_from_slice(&body);
+            }
+        }
+        Msg::Sneak(v) => {
+            let body = sneak::encode(v);
+            b.push(32);
+            b.extend_from_slice(&features::SNEAK.to_le_bytes());
+            b.extend_from_slice(&(body.len() as u16).to_le_bytes());
+            b.extend_from_slice(&body);
         }
         Msg::Actors { seq, ms, poses } => {
             b.push(31);
@@ -3766,9 +4190,16 @@ pub(crate) fn decode(b: &[u8]) -> Option<Msg> {
     let (&kind, rest) = rest.split_first()?;
     let mut r = Reader(rest);
     let msg = match kind {
-        1 => {
+        43 => Msg::PasswordRequest { proof: r.u64()? },
+        1 | 44 => {
             let (token, lobby, proof) = (r.u64()?, r.u32()?, r.u64()?);
-            Msg::Hello { token, lobby, proof, name: r.name()?, offer: Offer::read(&mut r)? }
+            let name = r.name()?;
+            let offer = Offer::read(&mut r)?;
+            if kind == 1 {
+                Msg::Hello { token, lobby, proof, name, offer }
+            } else {
+                Msg::PasswordReply { token, lobby, proof, name, offer, pw_proof: r.u64()? }
+            }
         }
         2 => Msg::Welcome { id: r.u8()?, proof: r.u64()?, agreed: Offer::read(&mut r)? },
         41 => {
@@ -3780,6 +4211,7 @@ pub(crate) fn decode(b: &[u8]) -> Option<Msg> {
             Msg::Incompatible { proof, reason }
         }
         3 => Msg::Full { proof: r.u64()? },
+        42 => Msg::WrongPassword { proof: r.u64()? },
         4 => {
             let id = r.u8()?;
             let seq = r.u32()?;
@@ -3978,7 +4410,7 @@ pub(crate) fn decode(b: &[u8]) -> Option<Msg> {
                 let (shape, texture) = (r.text(SWAP_TEXT_MAX)?, r.text(SWAP_TEXT_MAX)?);
                 swaps.push((on, shape, texture));
             }
-            Msg::Scene(SceneView { locks, mods, worn, swaps })
+            Msg::Scene(SceneView { locks, mods, worn, swaps, waiting: None })
         }
         31 => {
             let (seq, ms) = (r.u32()?, r.u32()?);
@@ -3995,9 +4427,22 @@ pub(crate) fn decode(b: &[u8]) -> Option<Msg> {
                 (features::VOICE, body) => Msg::Voice(voice::decode(body)?),
                 (features::JOIN_DIAG, body) => Msg::JoinDiag(join_diag::decode(body)?),
                 (features::RESTART, []) => Msg::Restarting,
+                (features::STORY_WAIT, []) => Msg::StoryWait(None),
+                (features::STORY_WAIT, body) => {
+                    let mut r = Reader(body);
+                    let npc = r.u32()?;
+                    if npc == 0 || r.0.is_empty() || r.0.len() > MAX_GUESTS || r.0.iter().any(|&id| id == 0 || id as usize > MAX_GUESTS) {
+                        return None;
+                    }
+                    Msg::StoryWait(Some((npc, r.0.to_vec())))
+                }
                 (features::ITEM_USE, body) => Msg::ItemUse(item_use::decode(body)?),
                 (features::REWARD_EARLY, body) => Msg::RewardEarly(reward_early::decode(body)?),
                 (features::ACTS, body) => Msg::Acts(acts::decode(body)?),
+                (features::SNEAK, body) => Msg::Sneak(sneak::decode(body)?),
+                (features::STEALTH, body) => Msg::Stealth(stealth::decode(body)?),
+                (features::LOCKOUT, &[a, b, c, d]) => Msg::Lockout { reference: u32::from_le_bytes([a, b, c, d]) },
+                (features::OUT_COLD, body) => Msg::OutCold(out_cold::decode(body)?),
                 _ => return None,
             };
             r.0 = &[];
@@ -4128,6 +4573,22 @@ mod tests {
         assert!(c.first(door_key(0x00AB_C001, true), t + COPY_WINDOW), "after the window");
     }
 
+    /// Every kind of copy key has its own tag: a lockout of a low reference is not taken
+    /// as a copy of a revive whose target and reviver pack to the same number.
+    #[test]
+    fn a_lockout_and_a_revive_have_different_keys() {
+        let (target, by) = (3u8, 1u8);
+        let packed = u32::from(target) | u32::from(by) << 8;
+        assert_ne!(lockout_key(packed), revive_key(target, by, 0));
+        assert_ne!(lockout_key(packed), answer_key(target, by, 0));
+        assert_ne!(lockout_key(packed), unlock_key(packed, false));
+        assert_ne!(lockout_key(packed), door_key(packed, false));
+        let mut c = Copies::default();
+        let t = Instant::now();
+        assert!(c.first(revive_key(target, by, 0), t));
+        assert!(c.first(lockout_key(packed), t), "a lockout is not a revive's copy");
+    }
+
     /// A door that goes open, close, open inside the window is three events: the second
     /// open is not a copy of the first.
     #[test]
@@ -4155,6 +4616,9 @@ mod tests {
             Msg::Hello { token: 0xDEAD_BEEF_0123, lobby: 0x1234_5678, proof: 0x0123_4567_89AB_CDEF, name: "Courier".into(), offer: Default::default() },
             Msg::Welcome { id: 2, proof: u64::MAX, agreed: Default::default() },
             Msg::Full { proof: 7 },
+            Msg::PasswordRequest { proof: 7 },
+            Msg::PasswordReply { token: 1, lobby: 2, proof: 3, name: "A".into(), offer: Default::default(), pw_proof: 4 },
+            Msg::WrongPassword { proof: 9 },
             Msg::Names { names: vec![(0, "Alpha".into()), (2, "Bravo".into()), (3, String::new())] },
             Msg::Who,
             Msg::Ping,
@@ -4189,6 +4653,11 @@ mod tests {
             Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1D, award: 100, xp: 250, caps: 50 }),
             Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1E, award: 101, xp: 0, caps: 10 }),
             Msg::Acts(vec![Act { who: Who::Npc(0x0010_A2B3), count: 300, what: acts::What::Reload { round: true } }]),
+            Msg::Sneak(SneakView { seq: 4, fighting: 0x0010_4F0A, searching: 0x0001_0203, detected_by: vec![0x0010_4F0A, 7] }),
+            Msg::Stealth(StealthFields { seq: 9, actors: vec![Cloaked { reference: 0x000B_9A2D, chameleon: 75, shaders: vec![0x0015_8A64] }, Cloaked { reference: 0x000B_9A40, chameleon: 0, shaders: Vec::new() }] }),
+            Msg::Stealth(StealthFields { seq: u16::MAX, actors: Vec::new() }),
+            Msg::OutCold(OutColdFields { seq: 9, actors: vec![Downed { reference: 0x000F_3D6D, flags: out_cold::flag::UNCONSCIOUS }, Downed { reference: 0x000F_3D74, flags: out_cold::flag::KNOWN }] }),
+            Msg::OutCold(OutColdFields { seq: u16::MAX, actors: Vec::new() }),
             Msg::Bye { id: 3 },
             Msg::Restarting,
         ] {
@@ -4282,7 +4751,7 @@ mod tests {
     }
 
     fn scene() -> SceneView {
-        SceneView { locks: 0x7F, mods: vec![(0x0101_013B, 0.25), (0x00AB_C101, 3.5)], worn: vec![(0x0100_F3A4, true), (0x0100_6E8F, false)], swaps: vec![(0x0101_38B2, "screen01:0".into(), "textures/slide03.dds".into())] }
+        SceneView { locks: 0x7F, mods: vec![(0x0101_013B, 0.25), (0x00AB_C101, 3.5)], worn: vec![(0x0100_F3A4, true), (0x0100_6E8F, false)], swaps: vec![(0x0101_38B2, "screen01:0".into(), "textures/slide03.dds".into())], waiting: None }
     }
 
     fn pose(reference: u32) -> ActorPose {
@@ -4298,9 +4767,12 @@ mod tests {
             Msg::Hit { id: 1, by: 0x00AB_C105, hit: HitView { target: 7, dealt: 0.0, weapon: 0, location: HitView::OBJECT, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0x0001_540D, poison: 0, at: None } },
             Msg::Hit { id: 2, by: 0x00AB_C106, hit: HitView { power: true, blast: 0x0001_540D, ..hit(0x00AB_C104) } },
             Msg::Unlock { reference: 0x0001_2345, terminal: true },
+            Msg::Lockout { reference: 0x0001_2346 },
             Msg::Clock(ClockView { year: 2281.0, month: 9.0, day: 19.0, hour: 13.25, days_passed: 6.05 }),
             Msg::Scene(SceneView::default()),
             Msg::Scene(scene()),
+            Msg::StoryWait(Some((0x0100_9E7C, vec![1, 3]))),
+            Msg::StoryWait(None),
             Msg::Lines { seq: 3, lines: Vec::new() },
             Msg::Lines { seq: u32::MAX, lines: vec![line(); LINES_MAX] },
             Msg::Presence { list: LIST_ENABLED, serial: 7, page: 0, pages: 1, refs: Vec::new() },
@@ -4318,6 +4790,18 @@ mod tests {
             let bytes = encode(&msg);
             assert!(bytes.len() <= 1500, "{} bytes: {msg:?}", bytes.len());
             assert_eq!(decode(&bytes), Some(msg));
+        }
+    }
+
+    #[test]
+    fn the_story_wait_is_bounded_by_the_lobby() {
+        let mut bytes = encode(&Msg::StoryWait(Some((7, vec![1; MAX_GUESTS + 1]))));
+        assert_eq!(decode(&bytes), Some(Msg::StoryWait(Some((7, vec![1; MAX_GUESTS])))));
+        bytes.push(1);
+        bytes[10] += 1;
+        assert!(decode(&bytes).is_none());
+        for wait in [(0, vec![1]), (7, vec![]), (7, vec![0]), (7, vec![MAX_GUESTS as u8 + 1])] {
+            assert!(decode(&encode(&Msg::StoryWait(Some(wait)))).is_none());
         }
     }
 
@@ -4471,6 +4955,7 @@ mod tests {
             Msg::Wear { npcs: vec![(1, vec![2])] },
             Msg::Clock(ClockView::default()),
             Msg::Scene(scene()),
+            Msg::StoryWait(Some((7, vec![1]))),
             Msg::Actors { seq: 1, ms: 0, poses: vec![pose(1)] },
         ];
         for msg in &msgs {
@@ -4479,11 +4964,12 @@ mod tests {
         clock += Duration::from_millis(10);
         host.tick(clock);
         let events = host.take_events();
-        assert!(!events.iter().any(|e| matches!(e, Event::Npcs(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Clock(_) | Event::Scene(_) | Event::Actors { .. })), "{events:?}");
+        assert!(!events.iter().any(|e| matches!(e, Event::Npcs(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Clock(_) | Event::Scene(_) | Event::StoryWait(_) | Event::Actors { .. })), "{events:?}");
         let stats = host.guard_stats();
-        for kind in [Kind::Npcs, Kind::Lines, Kind::Presence, Kind::Wear, Kind::Clock, Kind::Scene, Kind::Actors] {
+        for kind in [Kind::Npcs, Kind::Lines, Kind::Presence, Kind::Wear, Kind::Clock, Kind::Actors] {
             assert!(stats.dropped.contains(&(kind, Reason::HostOnly, 1)), "{kind:?}: {stats:?}");
         }
+        assert!(stats.dropped.contains(&(Kind::Scene, Reason::HostOnly, 2)), "{stats:?}");
         assert_eq!(host.bad_messages(1), msgs.len() as u64);
     }
 
@@ -4534,6 +5020,70 @@ mod tests {
         b.relay_door(0, 0x0BAD, true);
         seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
         assert!(!seen[1].iter().any(|e| matches!(e, Event::Unlocked { .. } | Event::Door { .. })), "{:?}", seen[1]);
+    }
+
+    /// A guest's terminal lockout (#9277) reaches the host's game once, and the other guests
+    /// only once the game passes it on; the host's own reaches every guest.
+    #[test]
+    fn a_lockout_goes_both_ways_like_an_unlock() {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut a = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(secret()), &[addr(1)], 0, "A", 1);
+        let mut b = Session::join_on(Box::new(hub.endpoint(addr(3))), Box::new(secret()), &[addr(1)], 0, "B", 2);
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        run(&mut [&mut host, &mut a, &mut b], &mut clock, step, |seen| welcomed(&seen[1]) && welcomed(&seen[2]));
+        let ida = a.id().unwrap();
+        // A guest's: the host has it once (sent COPIES times), the other guest not yet.
+        a.send_lockout(0x0001_7A11);
+        let mut seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+        assert_eq!(seen[0].iter().filter(|e| **e == Event::LockedOut { id: ida, reference: 0x0001_7A11 }).count(), 1, "{:?}", seen[0]);
+        assert!(!seen[2].iter().any(|e| matches!(e, Event::LockedOut { .. })), "{:?}", seen[2]);
+        // The game's checks passed: the other guest has it, the sender does not hear its own.
+        host.relay_lockout(ida, 0x0001_7A11);
+        seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+        assert_eq!(seen[2].iter().filter(|e| **e == Event::LockedOut { id: 0, reference: 0x0001_7A11 }).count(), 1, "{:?}", seen[2]);
+        assert!(!seen[1].iter().any(|e| matches!(e, Event::LockedOut { .. })), "{:?}", seen[1]);
+        // The host's own lockout: every guest has it, once.
+        host.send_lockout(0x0001_7A12);
+        seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+        for g in [1, 2] {
+            assert_eq!(seen[g].iter().filter(|e| **e == Event::LockedOut { id: 0, reference: 0x0001_7A12 }).count(), 1, "{:?}", seen[g]);
+        }
+        // A guest cannot pass anything on.
+        b.relay_lockout(0, 0x0001_7A13);
+        seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+        assert!(!seen[1].iter().any(|e| matches!(e, Event::LockedOut { reference: 0x0001_7A13, .. })), "{:?}", seen[1]);
+    }
+
+    /// The lockout lane is optional (#9277): a guest without it joins all the same and hears
+    /// of no lockout, and the others still do.
+    #[test]
+    fn the_lockout_lane_is_optional() {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut new = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(secret()), &[addr(1)], 0, "New", 1);
+        let mut old = Session::join_on(Box::new(hub.endpoint(addr(3))), Box::new(secret()), &[addr(1)], 0, "Old", 2);
+        old.offer.without_feature(features::LOCKOUT);
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        run(&mut [&mut host, &mut new, &mut old], &mut clock, step, |seen| welcomed(&seen[1]) && welcomed(&seen[2]));
+        host.send_lockout(0x0001_7A14);
+        old.send_lockout(0x0001_7A15);
+        let seen = settle(&mut [&mut host, &mut new, &mut old], &mut clock, step);
+        assert_eq!(seen[1].iter().filter(|e| **e == Event::LockedOut { id: 0, reference: 0x0001_7A14 }).count(), 1, "{:?}", seen[1]);
+        for s in [&seen[0], &seen[2]] {
+            assert!(!s.iter().any(|e| matches!(e, Event::LockedOut { .. })), "{s:?}");
+        }
+        // Its body is exactly a reference: a longer or shorter one does not parse.
+        let mut long = encode(&Msg::Lockout { reference: 7 });
+        long[5 + 1 + 4] = 5;
+        long.push(0);
+        assert!(decode(&long).is_none());
+        let mut short = encode(&Msg::Lockout { reference: 7 });
+        short[5 + 1 + 4] = 3;
+        short.pop();
+        assert!(decode(&short).is_none());
     }
 
     /// A guest's revive of another guest reaches the host's game, and its target only once
@@ -5281,6 +5831,125 @@ mod tests {
         assert!(host.guard_stats().dropped.iter().any(|&(k, r, n)| k == Kind::Hello && r == Reason::Secret && n > 0));
     }
 
+    /// A lobby password is checked on every transport: a guest whose password proof is
+    /// wrong, or made with none, is refused with [`Msg::WrongPassword`] and stops
+    /// asking; the right password is welcomed. The admission here lets everyone in
+    /// (as a proven Noise key does on the network), so only the password decides:
+    /// this is the LAN/direct-IP path the matchmaking service never sees (#7452).
+    #[test]
+    fn a_wrong_or_missing_lobby_password_is_refused() {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(AnyKey));
+        host.set_password("s3cret");
+        // Wrong password.
+        let mut wrong = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(AnyKey), &[addr(1)], 0, "Wrong", 11);
+        wrong.set_password("nope");
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        let seen = run(&mut [&mut host, &mut wrong], &mut clock, step, |seen| seen[1].iter().any(|e| matches!(e, Event::WrongPassword)));
+        assert!(seen[1].contains(&Event::WrongPassword), "{:?}", seen[1]);
+        assert_eq!(wrong.id(), None);
+        assert!(host.peers.is_empty(), "a refused guest takes no slot");
+        // It stops asking: no further Hellos reach the host's checks.
+        let drops = |host: &Session| host.guard_stats().dropped.iter().filter(|&&(k, r, _)| k == Kind::Hello && r == Reason::Secret).map(|&(_, _, n)| n).sum::<u64>();
+        let was = drops(&host);
+        for _ in 0..100 {
+            clock += step;
+            host.tick(clock);
+            wrong.tick(clock);
+        }
+        assert_eq!(drops(&host), was, "a refused guest asks no more");
+        assert!(wrong.take_events().iter().all(|e| !matches!(e, Event::Welcomed(_))));
+        // No password typed: refused the same way.
+        let mut none = Session::join_on(Box::new(hub.endpoint(addr(3))), Box::new(AnyKey), &[addr(1)], 0, "None", 12);
+        none.set_password("");
+        let seen = run(&mut [&mut host, &mut none], &mut clock, step, |seen| seen[1].iter().any(|e| matches!(e, Event::WrongPassword)));
+        assert!(seen[1].contains(&Event::WrongPassword), "{:?}", seen[1]);
+        assert!(host.peers.is_empty());
+        // The right password is welcomed.
+        let mut right = Session::join_on(Box::new(hub.endpoint(addr(4))), Box::new(AnyKey), &[addr(1)], 0, "Right", 13);
+        right.set_password("s3cret");
+        let seen = run(&mut [&mut host, &mut right], &mut clock, step, |seen| welcomed(&seen[1]));
+        assert!(seen[1].contains(&Event::Welcomed(1)), "{:?}", seen[1]);
+        assert_eq!(host.peers.len(), 1);
+    }
+
+    /// A WrongPassword that does not prove the lobby's secret (like a forged Full) is
+    /// dropped; the guest stays unanswered, and the proven refusal stops it asking
+    /// (#7452).
+    #[test]
+    fn a_forged_wrong_password_is_dropped() {
+        let hub = Hub::new();
+        let forger = hub.endpoint(addr(9));
+        let mut guest = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(secret()), &[addr(1)], 0, "A", 77);
+        let other = SharedSecret::new(1).unwrap();
+        let mut clock = Instant::now();
+        for proof in [0, 12345, other.answer(77, None), secret().answer(78, None), secret().answer(77, Some(1))] {
+            forger.send_to(&encode(&Msg::WrongPassword { proof }), addr(2)).unwrap();
+            clock += Duration::from_millis(10);
+            guest.tick(clock);
+        }
+        assert_eq!(guest.id(), None);
+        assert_eq!(guest.host_addr(), None);
+        assert!(guest.take_events().is_empty());
+        // The real proof is taken.
+        forger.send_to(&encode(&Msg::WrongPassword { proof: secret().answer(77, None) }), addr(2)).unwrap();
+        guest.tick(clock + Duration::from_millis(10));
+        assert_eq!(guest.take_events(), vec![Event::WrongPassword]);
+        guest.tick(clock + Duration::from_millis(20));
+        assert!(guest.take_events().is_empty(), "it asks no more");
+    }
+
+    #[test]
+    fn password_revision_mismatch_precedes_the_password_request() {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(AnyKey));
+        host.set_password("secret");
+        let mut guest = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(AnyKey), &[addr(1)], 0, "Guest", 11);
+        guest.offer.bump_revision(7452);
+        let refusal = Event::Incompatible(Mismatch::Required(7452));
+        let seen = run(&mut [&mut host, &mut guest], &mut Instant::now(), Duration::from_millis(10),
+            |seen| seen[1].contains(&refusal));
+        assert!(seen[1].contains(&refusal));
+        assert!(host.peers.is_empty());
+    }
+
+    #[test]
+    fn a_network_guest_on_loopback_still_needs_the_password() {
+        let hub = Hub::new();
+        let local = SocketAddr::from(([127, 0, 0, 1], 47961));
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(AnyKey));
+        host.set_password("secret");
+        let mut guest = Session::join_on(Box::new(hub.endpoint(local)), Box::new(AnyKey), &[addr(1)], 0, "Local", 11);
+        let seen = run(&mut [&mut host, &mut guest], &mut Instant::now(), Duration::from_millis(10),
+            |seen| seen[1].contains(&Event::WrongPassword));
+        assert!(seen[1].contains(&Event::WrongPassword));
+        assert!(host.peers.is_empty());
+    }
+
+    /// Split screen's player 2 (this PC's loopback) is not asked for the lobby
+    /// password; a network guest with none is refused (#7452).
+    #[test]
+    fn split_screens_player_2_is_not_asked_for_the_password() {
+        use crate::seam::{Together, TogetherAdmission};
+        let local_host: SocketAddr = "127.0.0.1:47960".parse().unwrap();
+        let p2: SocketAddr = "127.0.0.1:47961".parse().unwrap();
+        let net_host: SocketAddr = "10.0.0.1:47960".parse().unwrap();
+        let online: SocketAddr = "10.0.0.5:47961".parse().unwrap();
+        let (lan, net) = (Hub::new(), Hub::new());
+        let mut host = Session::host_on(Box::new(Together::new(Box::new(lan.endpoint(local_host)))), Box::new(TogetherAdmission::new(Box::new(secret()))));
+        host.set_password("s3cret");
+        assert!(host.open_network(Box::new(net.endpoint(net_host)), Box::new(SharedSecret::new(1).unwrap())));
+        let mut p2s = Session::join_on(Box::new(lan.endpoint(p2)), Box::new(secret()), &[local_host], 0, "Bruiser", 11);
+        p2s.set_password("wrong");
+        let mut online_guest = Session::join_on(Box::new(net.endpoint(online)), Box::new(AnyKey), &[net_host], 0, "Online", 22);
+        let mut clock = Instant::now();
+        let seen = run(&mut [&mut host, &mut p2s, &mut online_guest], &mut clock, Duration::from_millis(10), |seen| welcomed(&seen[1]) && seen[2].iter().any(|e| matches!(e, Event::WrongPassword)));
+        assert!(seen[1].contains(&Event::Welcomed(1)), "player 2: {:?}", seen[1]);
+        assert!(seen[2].contains(&Event::WrongPassword), "online guest: {:?}", seen[2]);
+        assert_eq!(host.peers.len(), 1, "only player 2 is in");
+    }
+
     /// A Welcome that does not prove the secret (from a stranger, or a host of another
     /// lobby) is dropped; the guest stays unanswered and takes no host.
     #[test]
@@ -5377,8 +6046,8 @@ mod tests {
         clock += Duration::from_millis(10);
         host.tick(clock);
         let events = host.take_events();
-        assert!(events.contains(&Event::State { id: 1, state: state(5.0) }), "{events:?}");
-        assert!(!events.iter().any(|e| matches!(e, Event::State { id, state } if *id == 2 || state.feet[0] > 1000.0)), "{events:?}");
+        assert!(events.contains(&Event::State { id: 1, seq: 1001, state: state(5.0) }), "{events:?}");
+        assert!(!events.iter().any(|e| matches!(e, Event::State { id, state, .. } if *id == 2 || state.feet[0] > 1000.0)), "{events:?}");
         assert_eq!(host.bad_messages(1), 6, "{:?}", host.guard_stats());
         assert_eq!(host.bad_messages(2), 0);
         clock += Duration::from_millis(10);
@@ -5484,16 +6153,16 @@ mod tests {
         let (h, _) = pair(addr(1), addr(2));
         let mut s = Session::host_on(Box::new(h), Box::new(secret()));
         s.push_event(Event::Joined { id: 1, name: String::new() });
-        for i in 0..10_000 {
-            s.push_event(Event::State { id: 1, state: state(i as f32) });
+        for i in 0..10_000u32 {
+            s.push_event(Event::State { id: 1, seq: i, state: state(i as f32) });
             s.push_event(Event::Look { id: 1, look: vec![i as u8] });
         }
         assert_eq!(s.events.len(), 3);
-        assert_eq!(s.events[1], Event::State { id: 1, state: state(9_999.0) });
+        assert_eq!(s.events[1], Event::State { id: 1, seq: 9_999, state: state(9_999.0) });
         // After the player left and came back, a new state does not jump ahead of that.
         s.push_event(Event::Left(1));
-        s.push_event(Event::State { id: 1, state: state(1.0) });
-        assert_eq!(s.events.last(), Some(&Event::State { id: 1, state: state(1.0) }));
+        s.push_event(Event::State { id: 1, seq: 10_000, state: state(1.0) });
+        assert_eq!(s.events.last(), Some(&Event::State { id: 1, seq: 10_000, state: state(1.0) }));
         for _ in 0..EVENTS_MAX * 2 {
             s.push_event(Event::Lost(2));
         }
@@ -5637,7 +6306,7 @@ mod tests {
         observer.guest_handle(Msg::State { id: 2, seq: 5000, state: state(1.0) }, addr(1), now);
         observer.take_events();
         observer.guest_handle(Msg::State { id: 2, seq: 1, state: state(2.0) }, addr(1), now);
-        assert_eq!(observer.take_events(), vec![Event::State { id: 2, state: state(2.0) }]);
+        assert_eq!(observer.take_events(), vec![Event::State { id: 2, seq: 1, state: state(2.0) }]);
     }
 
     /// A guest whose packets stop is lost, not dropped, and gets its own id back when it
@@ -5664,7 +6333,7 @@ mod tests {
         let mut back = Session::join(&[addr], 0, secret(), "G0", token).unwrap();
         drop(a);
         back.set_state(state(2.0));
-        let seen = run(&mut [&mut host, &mut back], &mut clock, step, |seen| seen[0].contains(&Event::Back(id)) && seen[0].contains(&Event::State { id, state: state(2.0) }));
+        let seen = run(&mut [&mut host, &mut back], &mut clock, step, |seen| seen[0].contains(&Event::Back(id)) && seen[0].iter().any(|e| matches!(e, Event::State { id: i, state: s, .. } if *i == id && *s == state(2.0))));
         assert_eq!(back.id(), Some(id), "same slot");
         assert!(!seen[0].iter().any(|e| matches!(e, Event::Joined { .. })), "not a new guest: {:?}", seen[0]);
     }
@@ -5688,7 +6357,7 @@ mod tests {
         // The next run says Hello at once: the last run's slot is still held, not lost.
         let mut next = Session::join(&[addr], 0, secret(), "G0", token).unwrap();
         next.set_state(state(2.0));
-        let seen = run(&mut [&mut host, &mut next], &mut clock, step, |seen| seen[0].contains(&Event::State { id, state: state(2.0) }));
+        let seen = run(&mut [&mut host, &mut next], &mut clock, step, |seen| seen[0].iter().any(|e| matches!(e, Event::State { id: i, state: s, .. } if *i == id && *s == state(2.0))));
         assert_eq!(next.id(), Some(id), "the held slot");
         assert!(!seen[0].iter().any(|e| matches!(e, Event::Joined { .. } | Event::Lost(_))), "{:?}", seen[0]);
         assert!(seen[0].contains(&Event::Restarted { id }), "a new run, on a new local port: {:?}", seen[0]);
@@ -5809,6 +6478,75 @@ mod tests {
         clock += LOST_AFTER + Duration::from_secs(1);
         a.tick(clock);
         assert!(a.take_events().contains(&Event::HostLost));
+    }
+
+    /// A password-protected host that restarts to load a save answers with `PasswordRequest`,
+    /// which the waiting guest must answer (and `WrongPassword` must end the wait).
+    #[test]
+    fn a_password_host_restarting_for_a_load_is_waited_for_and_comes_back() {
+        let (mut host, mut g, addr) = host_and(1);
+        let mut a = g.pop().unwrap();
+        host.set_password("s3cret");
+        a.set_password("s3cret");
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        host.set_state(state(5.0));
+        run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].iter().any(|e| matches!(e, Event::State { .. })));
+        let id = a.id().unwrap();
+
+        host.restarting();
+        drop(host);
+        run(&mut [&mut a], &mut clock, step, |seen| seen[0].contains(&Event::HostRestarting));
+
+        let mut host = Session::host(addr.port(), secret()).unwrap();
+        host.set_password("s3cret");
+        let seen = run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].contains(&Event::HostBack) && seen[0].iter().any(|e| matches!(e, Event::Joined { .. })));
+        assert_eq!(a.id(), Some(id), "the same player again");
+        assert!(!seen[1].iter().any(|e| matches!(e, Event::HostGone | Event::WrongPassword)), "{:?}", seen[1]);
+
+        host.restarting();
+        drop(host);
+        run(&mut [&mut a], &mut clock, step, |seen| seen[0].contains(&Event::HostRestarting));
+
+        let mut host = Session::host(addr.port(), secret()).unwrap();
+        host.set_password("changed");
+        let seen = run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].contains(&Event::WrongPassword));
+        assert!(seen[1].contains(&Event::WrongPassword));
+        assert_eq!(a.id(), None);
+    }
+
+    /// A host that said its game starts again welcomes nobody, however long this run stays up:
+    /// the guest's Hello goes unanswered and the guest is back with the new run only (#10056).
+    #[test]
+    fn a_host_that_said_it_restarts_welcomes_nobody() {
+        let (mut host, mut g, addr) = host_and(1);
+        let mut a = g.pop().unwrap();
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        host.set_state(state(5.0));
+        run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].iter().any(|e| matches!(e, Event::State { .. })));
+
+        // The old run goes on ticking for 5 s of the game's clock after its word; a newcomer asks too.
+        host.restarting();
+        host.take_events();
+        let mut late = Session::join(&[addr], 0, secret(), "Late", new_token()).unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..250 {
+            clock += Duration::from_millis(20);
+            host.tick(clock);
+            a.tick(clock);
+            late.tick(clock);
+            seen.extend(a.take_events());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(seen.contains(&Event::HostRestarting), "{seen:?}");
+        assert!(!seen.contains(&Event::HostBack), "welcomed by the run that is ending: {seen:?}");
+        assert_eq!(late.id(), None, "a newcomer waits for the new run too");
+        assert!(host.take_events().is_empty(), "the old run hears nothing more");
+
+        drop(host);
+        let mut host = Session::host(addr.port(), secret()).unwrap();
+        run(&mut [&mut host, &mut a, &mut late], &mut clock, step, |seen| seen[1].contains(&Event::HostBack));
     }
 
     /// A host whose new run never comes (the load failed and nothing hosts again): the guest
