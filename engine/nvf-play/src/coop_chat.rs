@@ -211,7 +211,6 @@ pub struct Message {
 #[derive(Default, Debug)]
 pub struct Assembler {
     partial: HashMap<u8, Partial>,
-    recent: HashMap<u8, std::collections::VecDeque<(u16, f64)>>,
 }
 
 #[derive(Debug)]
@@ -228,7 +227,6 @@ struct Partial {
 impl Assembler {
     fn forget(&mut self, id: u8) {
         self.partial.retain(|&from, p| from != id && (p.kind == Kind::Public || p.other != id));
-        self.recent.remove(&id);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -240,11 +238,6 @@ impl Assembler {
     /// its message, or one that takes the message past [`WIRE_TEXT_MAX`] drops the message.
     pub fn push(&mut self, from: u8, part: Part, now: f64) -> Option<Message> {
         self.partial.retain(|_, p| now - p.at <= PARTIAL_SECS);
-        // A replay must neither produce a second line nor interrupt the next message.
-        let recent = self.recent.entry(from).or_default();
-        if recent.iter().any(|&(id, at)| id == part.id && now - at <= PARTIAL_SECS) {
-            return None;
-        }
         if part.index == 0 {
             self.partial.remove(&from);
         }
@@ -270,10 +263,6 @@ impl Assembler {
             return None;
         }
         let p = self.partial.remove(&from)?;
-        if recent.len() == 32 {
-            recent.pop_front();
-        }
-        recent.push_back((p.id, now));
         Some(Message { from, kind: p.kind, other: p.other, text: String::from_utf8_lossy(&p.bytes).into_owned() })
     }
 }
@@ -349,8 +338,13 @@ impl HostChat {
     /// sender's budget; none otherwise. A guest's [`Kind::Overheard`] is refused (only the
     /// host makes one), a whisper to nobody here or to oneself is dropped.
     pub fn take(&mut self, from: u8, blob: &[u8], now: f64, limit: usize, room: &Room) -> Vec<Delivery> {
+        self.take_queued(from, blob, now, limit, room, false)
+    }
+
+    fn take_queued(&mut self, from: u8, blob: &[u8], now: f64, limit: usize, room: &Room, left: bool) -> Vec<Delivery> {
         let Some(part) = Part::decode(blob) else { return Vec::new() };
-        if part.kind == Kind::Overheard || !room.players.contains(&from) {
+        // A public line admitted before its sender left still goes to the current room.
+        if part.kind == Kind::Overheard || !(room.players.contains(&from) || left && part.kind == Kind::Public) {
             return Vec::new();
         }
         let Some(msg) = self.assembler.push(from, part, now) else { return Vec::new() };
@@ -582,7 +576,7 @@ impl Chat {
 // ---- in the game ----------------------------------------------------------------------
 
 /// The most messages kept for the chat line and the Social tab
-/// [design: a long evening's talk, independent of the daily file limit].
+/// [design: a long evening's talk in memory. The file keeps every received line].
 pub const HISTORY_MAX: usize = 1000;
 /// The messages shown over the chat line while it is open [design].
 pub const LINE_HISTORY: usize = 6;
@@ -837,8 +831,6 @@ pub fn log_line(time: &str, from: &str, kind: Kind, other: &str, text: &str) -> 
     }
 }
 
-const DAILY_LOG_BYTES: u64 = 16 * 1024 * 1024;
-
 /// Add `line` to the log of `date` under `home`, making the folder and file as needed.
 pub fn append_log(home: &std::path::Path, date: &str, line: &str) -> std::io::Result<()> {
     use std::io::Write;
@@ -852,13 +844,7 @@ pub fn append_log(home: &std::path::Path, date: &str, line: &str) -> std::io::Re
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut f = std::fs::OpenOptions::new().create(true).read(true).append(true).open(path)?;
-    // Two local games can share a home. Check the actual file under the same lock as the write.
-    f.try_lock().map_err(std::io::Error::other)?;
-    let remaining = DAILY_LOG_BYTES.saturating_sub(f.metadata()?.len());
-    if line.len() as u64 >= remaining {
-        return Err(std::io::Error::other("daily chat log full"));
-    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
     f.write_all(format!("{line}\n").as_bytes())
 }
 
@@ -931,14 +917,15 @@ fn net(
         return;
     }
     let Some(mut tables) = tables else { return };
+    let mut reset = std::collections::BTreeSet::new();
     if !tables.chat_resets.is_empty() || *roster != tables.names {
-        let mut reset = std::mem::take(&mut tables.chat_resets);
+        reset = std::mem::take(&mut tables.chat_resets);
         for (&id, old) in roster.iter() {
             if tables.names.get(&id) != Some(old) {
                 reset.insert(id);
             }
         }
-        for id in reset {
+        for &id in &reset {
             host.0.assembler.forget(id);
             host.0.spam.budget.remove(&id);
             chat.inbound.forget(id);
@@ -992,7 +979,7 @@ fn net(
     }
     for (from, _, blob) in incoming {
         if tables.host {
-            deliveries.extend(host.0.take(from, &blob, now, limit, &room));
+            deliveries.extend(host.0.take_queued(from, &blob, now, limit, &room, reset.contains(&from)));
         } else if let Some(m) = chat.receive(&blob, now) {
             info!("co-op chat: a message from player {} ({} characters)", m.from as u32 + 1, m.text.chars().count());
             log_seen(&m, &tables, &mut log_failed);
@@ -1393,6 +1380,26 @@ mod tests {
     }
 
     #[test]
+    fn the_host_relays_a_queued_goodbye_after_the_sender_leaves() {
+        let mut app = net_app(true, 0);
+        {
+            let mut t = app.world_mut().resource_mut::<Tables>();
+            t.names.remove(&1);
+            t.chat_peers.retain(|&id| id != 1);
+            t.chat_resets.insert(1);
+            let public = split("bye", Kind::Public, NO_ONE, NO_ONE, 1).remove(0);
+            t.actions_in.push((1, game::EVERYONE, game::CHAT, public));
+            t.actions_in.push((1, 2, game::CHAT, split("x", Kind::Whisper, 2, NO_ONE, 2).remove(0)));
+        }
+        app.update();
+        let out = &app.world().resource::<Tables>().actions_out;
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, 2);
+        assert_eq!(Part::decode(&out[0].2).unwrap().text, b"bye");
+        assert_eq!(app.world().resource::<Chat>().history()[0].text, "bye");
+    }
+
+    #[test]
     fn the_hosts_own_line_goes_to_every_negotiated_guest_from_the_host() {
         let mut app = net_app(true, 0);
         // Guest 2 unpatched (excluded from chat_peers): only guest 1 receives deliveries.
@@ -1764,24 +1771,17 @@ mod tests {
     }
 
     #[test]
-    fn repeated_whispers_are_relayed_and_logged_only_once() {
+    fn a_new_whisper_can_reuse_a_completed_number() {
         let mut host = HostChat::default();
         let mut guest = Chat::default();
-        let request = split("x", Kind::Whisper, 2, NO_ONE, 7).remove(0);
-        let out = host.take(1, &request, 0.0, 256, &room());
-        let delivery = &out[0].blobs[0];
-        let dir = tempfile::tempdir().unwrap();
-        let date = "2026-12-12";
-        for now in [0.0, 0.5] {
-            if let Some(m) = guest.receive(delivery, now) {
-                append_log(dir.path(), date, &log_line("00:00:00", "1", m.kind, "2", &m.text)).unwrap();
-            }
+        for text in ["first", "second"] {
+            let request = split(text, Kind::Whisper, 2, NO_ONE, 7).remove(0);
+            assert!(host.take(3, &request, 0.0, 256, &room()).is_empty());
+            host.next_id = 0;
+            let out = host.take(1, &request, 0.0, 256, &room());
+            assert_eq!(guest.receive(&out[0].blobs[0], 0.0).unwrap().text, text);
         }
-        assert_eq!(std::fs::read_to_string(log_path(dir.path(), date)).unwrap().lines().count(), 1);
-        assert_eq!(guest.history().len(), 1);
-        assert!(host.take(1, &request, 1.0, 256, &room()).is_empty());
-        assert!(host.take(3, &request, 1.0, 256, &room()).is_empty());
-        assert!(!host.take(0, &request, 1.0, 256, &room()).is_empty());
+        assert_eq!(guest.history().len(), 2);
     }
 
     #[test]
@@ -1818,7 +1818,7 @@ mod tests {
     }
 
     #[test]
-    fn log_fields_cannot_redirect_or_split_an_entry_or_exceed_the_daily_limit() {
+    fn log_fields_cannot_redirect_or_split_an_entry() {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
         let day = "2026-12-12";
@@ -1830,12 +1830,38 @@ mod tests {
         append_log(home, day, &line).unwrap();
         let path = log_path(home, day);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{line}\n"));
-        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(DAILY_LOG_BYTES - 3).unwrap();
-        assert!(append_log(home, day, "abc").is_err());
-        append_log(home, day, "ab").unwrap();
-        assert!(append_log(home, day, "x").is_err());
-        assert_eq!(std::fs::metadata(path).unwrap().len(), DAILY_LOG_BYTES);
-        append_log(home, "2026-12-13", "x").unwrap();
+    }
+
+    #[test]
+    fn a_full_day_keeps_whispers_and_overheard_lines_past_the_old_limit() {
+        use std::io::{Read, Seek, SeekFrom};
+        let home = tempfile::tempdir().unwrap();
+        let day = "2026-12-12";
+        append_log(home.path(), day, "first").unwrap();
+        let mut file = std::fs::File::options().read(true).write(true).open(log_path(home.path(), day)).unwrap();
+        let old_limit = 16 * 1024 * 1024;
+        file.set_len(old_limit).unwrap();
+        file.seek(SeekFrom::Start(old_limit)).unwrap();
+        let whisper = log_line("00:00:01", "1", Kind::Whisper, "2", "x");
+        let heard = log_line("00:00:02", "1", Kind::Overheard, "2", "y");
+        append_log(home.path(), day, &whisper).unwrap();
+        append_log(home.path(), day, &heard).unwrap();
+        let mut tail = String::new();
+        file.read_to_string(&mut tail).unwrap();
+        assert_eq!(tail, format!("{whisper}\n{heard}\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_handles_advisory_lock_does_not_skip_a_line() {
+        let home = tempfile::tempdir().unwrap();
+        let day = "2026-12-12";
+        append_log(home.path(), day, "first").unwrap();
+        let path = log_path(home.path(), day);
+        let other = std::fs::File::open(&path).unwrap();
+        other.lock().unwrap();
+        append_log(home.path(), day, "second").unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "first\nsecond\n");
     }
 
     #[test]

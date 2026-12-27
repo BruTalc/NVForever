@@ -3010,17 +3010,29 @@ fn forget_station(id: u8, host: bool, audio: &mut nvf_play::coop_audio::SharedAu
 }
 
 fn forget_chat(id: u8, host: bool, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
-    use nvf_play::{coop_chat::Part, coop_tables::game};
+    use nvf_play::{coop_chat::{Kind, Part, NO_ONE}, coop_tables::game};
     tables.chat_resets.insert(id);
     // A guest addresses a whisper by table. The host also queues separate copies
     // for each listener, with both participants named inside the part.
     let old = |from, table, kind, blob: &[u8]| {
-        kind == game::CHAT && (from == id || table == u32::from(id)
-            || Part::decode(blob).is_some_and(|part| part.sender == id || part.other == id))
+        kind == game::CHAT && Part::decode(blob).is_some_and(|part| {
+            part.kind != Kind::Public && (from == id || table == u32::from(id) || part.sender == id || part.other == id)
+        })
     };
-    tables.actions_out.retain(|(table, kind, blob)| !old(nvf_play::coop_chat::NO_ONE, *table, *kind, blob));
+    tables.actions_out.retain(|(table, kind, blob)| !old(NO_ONE, *table, *kind, blob));
     tables.actions_in.retain(|(from, table, kind, blob)| !old(*from, *table, *kind, blob));
-    inbox.retain(|(from, item)| !nvf_coop::action::Action::decode(item).is_some_and(|a| old(if host { *from } else { a.from }, a.table, a.game, &a.blob)));
+    inbox.retain(|(from, item)| {
+        let Some(a) = nvf_coop::action::Action::decode(item) else { return true };
+        // The link has already forgotten the leaver's agreement by the time the pump runs.
+        // Admit only public parts queued before departure under the previous agreement.
+        if host && *from == id && a.game == game::CHAT && a.table == game::EVERYONE && tables.chat_peers.contains(&id)
+            && Part::decode(&a.blob).is_some_and(|p| p.kind == Kind::Public)
+        {
+            tables.actions_in.push((id, a.table, a.game, a.blob));
+            return false;
+        }
+        !old(if host { *from } else { a.from }, a.table, a.game, &a.blob)
+    });
 }
 
 fn forget_throw(id: u8, host: bool, social: &mut nvf_play::coop_social::Social, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
@@ -7974,6 +7986,22 @@ mod tests {
         assert!(g.knockout(FormId(EDE)).is_none() && !g.extra.get(&FormId(EDE)).is_some_and(|e| e.out_cold()));
         // And nothing more happens while the host's stays up.
         assert!(follow_knockdowns(&mut g, &npcs).is_empty());
+    }
+
+    #[test]
+    fn leaving_keeps_queued_public_chat_for_the_remaining_players() {
+        use nvf_play::{coop_chat::{split, Kind, NO_ONE}, coop_tables::{game, Tables}};
+        let mut tables = Tables::default();
+        tables.chat_peers.push(1);
+        let public = split("bye", Kind::Public, NO_ONE, 1, 1).remove(0);
+        tables.actions_out.push((2, game::CHAT, public.clone()));
+        tables.actions_in.push((1, game::EVERYONE, game::CHAT, public.clone()));
+        let action = nvf_coop::action::Action { game: game::CHAT, from: NO_ONE, table: game::EVERYONE, blob: split("bye", Kind::Public, NO_ONE, NO_ONE, 2).remove(0) };
+        let mut inbox = vec![(1, action.encode().unwrap())];
+        forget_chat(1, true, &mut tables, &mut inbox);
+        assert!(inbox.is_empty());
+        assert_eq!(tables.actions_in, [(1, game::EVERYONE, game::CHAT, public.clone()), (1, game::EVERYONE, game::CHAT, action.blob)]);
+        assert_eq!(tables.actions_out, [(2, game::CHAT, public)]);
     }
 
     #[test]
