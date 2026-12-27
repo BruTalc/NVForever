@@ -27,26 +27,23 @@ advances the body only when a packet arrives. A one-frame step starts a gait
 at zero weight and the next still frame can reverse it before it shows.
 
 [design] Keep the sample before the draw time, up to 18 poses (0.6 s at
-the minimum spacing of 0.0375 s plus two ends). Estimate the rate from
+the usual spacing of 0.0375 s plus two ends). Estimate the rate from
 the newest eight. End a batch at receipt so a stop cannot be dated in
 the future. For a walker already in motion, spread a batch over the time
 since the last receipt, unless that was a gap longer than `NPC_GAP`.
-Keep the minimum spacing when there is less room or no previous pose.
+Drawing closes the batch even if the clock stops. Only retime poses in
+the current batch. If two poses arrive just 20 ms
+after the last one, give them 10 ms each. Moving the earlier poses back
+to make room would change the step the guest is already drawing. Use
+37.5 ms spacing when there is no earlier pose.
 
 [observed: coop.rs, NpcTrack::carried_on and pose] At 60 units/s, 0.1 s
 behind, a guest projects the walker 12 units past its last pose after
-0.3 s. Packing six 3-unit steps at minimum spacing puts that same frame
+0.3 s. Packing six 3-unit steps 37.5 ms apart puts that same frame
 only 10 units on. Even a steady walk can then go backwards.
 
 [hypothesis] This can explain a short slide on approach in #9588. The later
 reports have no frame trace to establish which transition the guests saw.
-
-[observed: sneaking.rs, OwnStance and coop.rs, follow_npcs] Main already
-leaves a followed NPC's stance and another player's stance to the network.
-
-[design] For an NPC without a drawn body, send the host's sneak decision
-in the existing stance flag. This includes guest-led companions. The
-host's sneak rule excludes dead actors.
 
 [design] For an accepted horizontal step, use at least the standing
 threshold in clip units if either end of the drawn interval reports

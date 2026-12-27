@@ -1014,13 +1014,13 @@ const NPC_FIGHT_DELAY: f32 = 2.0 / nvf_coop::repl::FIGHT_HZ;
 /// The time (seconds) a guest takes to go over to [`NPC_FIGHT_DELAY`] or back, quicker than
 /// [`NPC_DELAY_EASE`]: a hit has to look as if it came from where the NPC is drawn [design].
 const NPC_FIGHT_EASE: f32 = 0.25;
-/// The least time between two of an NPC's states on a guest, in rounds of the host's
+/// Preferred spacing between two of an NPC's states on a guest, in rounds of the host's
 /// top pose rate (`repl::FIGHT_HZ`) [design: under one round, so stamps on time do not
 /// drift later than they came, whatever rate the host sends at; [`NPC_FIGHT_DELAY`] is two
 /// rounds, so a spaced state is still blended to].
 const NPC_SPACING: f32 = 0.75;
 /// Estimate the send rate over the newest eight states, even when the drawing
-/// still needs older ones. Bound a burst by a full delay at minimum spacing
+/// still needs older ones. Bound a burst by a full delay at the preferred spacing
 /// plus the states either side of the draw time [design, guest-npc-gait.md].
 const NPC_RATE_SAMPLES: usize = 8;
 const NPC_HISTORY: usize = (NPC_DELAY_MAX * nvf_coop::repl::FIGHT_HZ / NPC_SPACING) as usize + 2;
@@ -1133,29 +1133,30 @@ impl NpcTrack {
     }
 
     /// A state heard at `now`. States heard in one frame (one late, the next on time) are
-    /// spaced at least [`NPC_SPACING`] of a round apart: blended over no
+    /// spaced [`NPC_SPACING`] of a round apart when there is room: blended over no
     /// time, the second was put on at once, and a runner at about 516 units/s on a guest
     /// was put 48-56 units on in one frame again and again [observed: buckallobill, in game, FNV 1.4.0.525].
     fn heard(&mut self, now: f32, n: NpcState) {
         self.first_heard.get_or_insert(now);
         // [design] Space a late batch back from receipt. A future stamp would
         // delay the stop, hide a real gap and extend the track's lifetime.
-        let minimum = NPC_SPACING / nvf_coop::repl::FIGHT_HZ;
         let together = self.samples.back().is_some_and(|(at, _)| *at == now);
         self.batch_len = if together { (self.batch_len + 1).min(NPC_HISTORY) } else { 1 };
-        // A walker may already have been carried on through the wait. Packing
-        // all the steps at the end of it pulls the copy back (#9588).
-        let step = match self.samples.iter().rev().nth(self.batch_len - 1) {
-            Some((at, was)) if together && was.has(npc_flag::MOVING) && now - at <= NPC_GAP => minimum.max((now - at) / self.batch_len as f32),
-            _ => minimum,
-        };
-        let mut limit = now;
-        for (i, (at, _)) in self.samples.iter_mut().rev().enumerate() {
-            limit -= if i < self.batch_len - 1 { step } else { minimum };
-            if *at <= limit {
-                break;
+        if self.batch_len > 1 {
+            // Fit only this batch into the wait. Moving older stamps changes
+            // the step already being drawn. Use the whole wait for a walker
+            // carried on past the previous receipt so it does not go back.
+            let spacing = NPC_SPACING / nvf_coop::repl::FIGHT_HZ;
+            let step = match self.samples.iter().rev().nth(self.batch_len - 1) {
+                Some((at, was)) if self.batch_len < NPC_HISTORY => {
+                    let room = (now - at) / self.batch_len as f32;
+                    if was.has(npc_flag::MOVING) && now - at <= NPC_GAP { room } else { room.min(spacing) }
+                }
+                _ => spacing,
+            };
+            for (i, (at, _)) in self.samples.iter_mut().rev().take(self.batch_len - 1).enumerate() {
+                *at = now - (i + 1) as f32 * step;
             }
-            *at = limit;
         }
         self.acts.counted(n.attacks, now);
         self.samples.push_back((now, n));
@@ -1167,6 +1168,13 @@ impl NpcTrack {
         while self.samples.len() > NPC_HISTORY || (self.samples.len() > keep && self.samples[1].0 <= now - self.delay) {
             self.samples.pop_front();
         }
+    }
+
+    fn draw_pose(&mut self, now: f32, dt: f32, top: f32) -> Option<([f32; 3], f32, bool)> {
+        // Close the batch even if the next frame has the same clock reading.
+        self.batch_len = 0;
+        self.delay = eased_npc_delay(self.delay, self.spacing(), dt, self.fighting(now));
+        self.pose(now - self.delay, top)
     }
 
     /// [design] Either end of the drawn interval reports a walk. After
@@ -4167,9 +4175,10 @@ fn stand_in_flags(state: PlayerState, in_world: bool, lost: bool) -> (bool, bool
     (live, hittable, live && state.has(flag::SNEAKING))
 }
 
-/// The host's stance without a drawn body, including a guest-led companion.
-fn undrawn_sneak_flag(game: Option<&fnv_game::Game<'_>>, reference: u32) -> u8 {
-    if game.is_some_and(|g| g.sneaks(FormId(reference))) {
+/// The stance to send for a guest-led companion without a body drawn on the host.
+fn undrawn_companion_sneak_flag(game: Option<&fnv_game::game::Game<'_>>, reference: u32) -> u8 {
+    let actor = FormId(reference);
+    if game.is_some_and(|g| g.coop_led(actor) && g.sneaks(actor)) {
         npc_flag::SNEAKING
     } else {
         0
@@ -4427,7 +4436,7 @@ fn share_npcs(
             let dead = game.is_some_and(|g| g.is_dead(FormId(r)));
             let level = actor_world.as_deref().map_or(fnv_sim::zones::LevelAt::plain(0), |w| w.level(r));
             let mut flags = if walking { npc_flag::MOVING } else { 0 };
-            flags |= undrawn_sneak_flag(game, r);
+            flags |= undrawn_companion_sneak_flag(game, r);
             flags |= if dead { npc_flag::DEAD } else { 0 };
             flags |= if knocked(r) { npc_flag::KNOCKED } else { 0 };
             flags |= if fighters.weapon(r).is_some() && fighters.pitch(r).is_some() { npc_flag::AIMING } else { 0 };
@@ -4494,7 +4503,7 @@ fn share_npcs(
                 feet,
                 heading,
                 pitch: 0.0,
-                flags: flags | undrawn_sneak_flag(game, r),
+                flags: flags | undrawn_companion_sneak_flag(game, r),
                 weapon: 0,
                 attacks: coop.npc_attacks.get(&r).map_or(0, |n| n.attacks as u8),
                 blocks: 0,
@@ -4918,8 +4927,7 @@ fn follow_npcs(
             // first states were blended from where they were placed at 1165-1399 units/s
             // otherwise [observed: buckallobill, in game, FNV 1.4.0.525].
             let top = residents.as_deref().and_then(|res| res.top_speed(r)).map_or(NPC_JUMP_SPEED, |run| (run * NPC_RUN_ROOM).min(NPC_JUMP_SPEED));
-            t.delay = eased_npc_delay(t.delay, t.spacing(), dt, t.fighting(now));
-            let pose = t.pose(now - t.delay, top);
+            let pose = t.draw_pose(now, dt, top);
             if let (true, Some((feet, _, moving))) = (traced(r), pose) {
                 info!("co-op trace: {r:08X} drawn at {now:.3} for {:.3} (top {top:.0}): ({:.0}, {:.0}, {:.0}) moving {moving}", now - t.delay, feet[0], feet[1], feet[2]);
                 if drift_traced_at.get(&r).is_none_or(|at| now - at >= 1.0) {
@@ -7888,22 +7896,6 @@ mod tests {
     }
 
     #[test]
-    fn guest_npc_keeps_forced_crouch_without_a_host_rig() {
-        let mut g = bare_game();
-        let r = FormId(EDE);
-        assert_eq!(undrawn_sneak_flag(Some(&g), r.0), 0);
-        g.extra.entry(r).or_default().force_sneak = true;
-        let flags = npc_flag::MOVING | undrawn_sneak_flag(Some(&g), r.0);
-        let state = ede_state([0.0; 3], flags);
-        assert!(state.has(npc_flag::MOVING) && state.has(npc_flag::SNEAKING));
-        g.extra.entry(r).or_default().dead = true;
-        assert_eq!(undrawn_sneak_flag(Some(&g), r.0), 0);
-        g.extra.entry(r).or_default().dead = false;
-        g.extra.entry(r).or_default().force_sneak = false;
-        assert_eq!(undrawn_sneak_flag(Some(&g), r.0), 0);
-    }
-
-    #[test]
     fn guest_npc_walks_into_a_stop_even_when_the_new_pose_says_idle() {
         let mut track = NpcTrack::default();
         track.heard(0.0, ede_state([0.0; 3], npc_flag::MOVING));
@@ -8292,6 +8284,46 @@ mod tests {
     }
 
     #[test]
+    fn guest_npc_short_batch_keeps_the_step_already_being_drawn() {
+        // A 20 Hz runner, drawn 100 ms behind. Two more poses arrive
+        // together only 20 ms after the last one.
+        let run = 516.0;
+        let state = |i: u32| ede_state([i as f32 * 0.05 * run, 0.0, 0.0], npc_flag::MOVING | npc_flag::AIMING);
+        for fps in [60, 240] {
+            let dt = 1.0 / fps as f32;
+            let mut track = NpcTrack::default();
+            for i in 0..=5 {
+                track.heard(i as f32 * 0.05, state(i));
+            }
+            let now = 0.27;
+            let top = run * NPC_RUN_ROOM;
+            let before = track.draw_pose(now - dt, dt, top).unwrap().0[0];
+            track.heard(now, state(6));
+            track.heard(now, state(7));
+            let after = track.draw_pose(now, dt, top).unwrap().0[0];
+            assert!((after - before - run * dt).abs() < 1e-4, "{fps} fps: {before} to {after}");
+            for i in 0..=5 {
+                assert_eq!(track.samples[i].0, i as f32 * 0.05);
+            }
+            assert!((track.samples[6].0 - 0.26).abs() < 1e-6);
+            assert_eq!(track.samples[7].0, now);
+        }
+    }
+
+    #[test]
+    fn guest_npc_drawing_closes_the_batch_even_when_time_stands_still() {
+        let mut track = NpcTrack::default();
+        let state = ede_state([0.0; 3], 0);
+        track.heard(1.0, state);
+        track.heard(1.0, state);
+        let first = track.samples[0].0;
+        track.draw_pose(1.0, 0.0, 400.0).unwrap();
+        track.heard(1.0, state);
+        assert_eq!(track.samples[0].0, first);
+        assert_eq!(track.samples[1].0, 1.0);
+    }
+
+    #[test]
     fn guest_npc_late_batch_continues_the_extrapolated_walk() {
         // Six 20 Hz poses arrive together after 300 ms. During the wait
         // the guest has been drawing the same walk past the newest pose.
@@ -8306,8 +8338,7 @@ mod tests {
             for i in 2..=7 {
                 track.heard(now, state(i));
             }
-            track.delay = eased_npc_delay(track.delay, track.spacing(), dt, track.fighting(now));
-            let after = track.pose(now - track.delay, 400.0).unwrap().0[0];
+            let after = track.draw_pose(now, dt, 400.0).unwrap().0[0];
             assert!((after - before - 60.0 * dt).abs() < 1e-4, "{fps} fps: {before} to {after}");
         }
     }
@@ -8869,9 +8900,9 @@ mod tests {
         let companion = FormId(0x100);
         game.coop_party.claim(companion, 7).unwrap();
         game.extra.entry(companion).or_default().force_sneak = true;
-        assert_eq!(undrawn_sneak_flag(Some(game), companion.0), npc_flag::SNEAKING);
+        assert_eq!(undrawn_companion_sneak_flag(Some(game), companion.0), npc_flag::SNEAKING);
         game.extra.entry(companion).or_default().force_sneak = false;
-        assert_eq!(undrawn_sneak_flag(Some(game), companion.0), 0);
+        assert_eq!(undrawn_companion_sneak_flag(Some(game), companion.0), 0);
     }
 
     /// A creature killed on the host gets its death item in the real simulation world,
