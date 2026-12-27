@@ -117,7 +117,8 @@ docs/design/coop-social.md), what a guest took stays taken for that guest:
 - A respawning container in a resettable cell loses its ceiling on a return after
   `iHoursToRespawnCell` since the take on the host clock. Normal cell resets govern
   actual refill. Taking another item while the cell stays loaded keeps earlier
-  limits. A refill, including ResetInventory, clears only that container's history. If the frozen
+  limits. An unchanged receipt does not restart the timer. A refill, including ResetInventory,
+  clears only that container's history even on the frame sharing starts or the link ends. If the frozen
   solo game already had the cell unloaded, the first entry keeps recent or undated
   restored contents through a timed reset. Other containers and actors reset as
   usual. A scripted reset still wins. No cell timestamp changes. If the clock is

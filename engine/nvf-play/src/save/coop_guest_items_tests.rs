@@ -127,6 +127,23 @@ fn visit(world: &mut World, host: &str) -> Schedule {
 }
 
 #[test]
+fn a_refill_between_the_pickup_reader_and_the_save_removes_the_last_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut world = run(dir.path(), None);
+    on_game(&mut world, |g| g.world.add_item(BOX, ROUNDS, 3).unwrap());
+    let mut frame = visit(&mut world, "peer");
+    on_game(&mut world, |g| assert_eq!(g.world.transfer(BOX, ME, ROUNDS, 3), Ok(3)));
+    world.write_message(ItemsTaken { container: BOX, items: vec![(ROUNDS, 3)] });
+    frame.run(&mut world);
+    assert!(engine_snapshot(&world).extra.contains_key(guest_loot::KEY));
+    on_game(&mut world, |g| assert!(g.world.reset_inventory(BOX).unwrap()));
+    let path = save(&mut world, "refill");
+    let mut next = run(dir.path(), Some(&path));
+    visit(&mut next, "peer");
+    assert_eq!(next.resource_mut::<SimState>().world.item_count(BOX, ROUNDS), Ok(3));
+}
+
+#[test]
 fn flags_set_after_pickup_survive_story_undo_as_source_protection() {
     let dir = std::env::temp_dir().join(format!("nvf-late-flags-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

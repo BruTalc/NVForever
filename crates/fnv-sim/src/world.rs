@@ -2838,8 +2838,7 @@ impl<'a> World<'a> {
             std::mem::take(self.guest_refills.get_or_insert_with(BTreeSet::new))
         } else {
             self.guest_kept.clear();
-            self.guest_refills = None;
-            BTreeSet::new()
+            self.guest_refills.take().unwrap_or_default()
         }
     }
 

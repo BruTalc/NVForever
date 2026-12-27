@@ -3983,10 +3983,10 @@ mod tests {
     }
 
     fn private_visit(record: serde_json::Value, stable: bool, quest: bool, carried: bool, shared: bool) -> App {
-        visit_world(record, stable, quest, carried, shared, false)
+        visit_world(record, stable, quest, carried, Some(shared), false)
     }
 
-    fn visit_world(record: serde_json::Value, stable: bool, quest: bool, carried: bool, shared: bool, respawns: bool) -> App {
+    fn visit_world(record: serde_json::Value, stable: bool, quest: bool, carried: bool, shared: Option<bool>, respawns: bool) -> App {
         use nvf_play::coop_progress::{CoopProgress, Role};
         use nvf_play::lobby_settings::LobbySettings;
         use nvf_play::save::{remember_guest_loot, GuestLoot, Solo, SoloBase};
@@ -4017,7 +4017,7 @@ mod tests {
         assert!(sim.world.peek(safe).is_some());
         sim.world.add_item(safe, FormId(0x33), 2).unwrap();
         let mut lobby = LobbySettings::default();
-        lobby.set_host(Some(vec![("shared-loot".into(), (if shared { "1" } else { "0" }).into())]));
+        lobby.set_host(shared.map(|on| vec![("shared-loot".into(), (if on { "1" } else { "0" }).into())]));
         let mut app = App::new();
         app.insert_resource(sim)
             .insert_resource(serde_json::from_value::<GuestLoot>(record).unwrap())
@@ -4033,7 +4033,7 @@ mod tests {
     }
 
     fn return_to_safe(record: serde_json::Value) -> App {
-        visit_world(record, true, false, false, false, true)
+        visit_world(record, true, false, false, Some(false), true)
     }
 
     fn save_visit(app: &App) -> serde_json::Value {
@@ -4148,6 +4148,45 @@ mod tests {
     }
 
     #[test]
+    fn private_refills_survive_a_switch_or_disconnect_in_the_same_frame() {
+        use nvf_play::coop_progress::{CoopProgress, Role};
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        for disconnect in [false, true] {
+            let mut app = private_visit(empty_safe(0, serde_json::json!({})), true, false, false, false);
+            let w = app.world_mut();
+            assert!(w.resource_mut::<SimState>().world.reset_inventory(FormId(SAFE)).unwrap());
+            if disconnect {
+                w.resource_mut::<CoopProgress>().role = Role::Solo;
+            } else {
+                w.resource_mut::<LobbySettings>().set_host(Some(vec![("shared-loot".into(), "1".into())]));
+            }
+            app.update();
+            let saved = save_visit(&app);
+            assert_eq!(saved["visits"]["peer"]["containers"], serde_json::json!({}));
+            assert_eq!(saved["visits"]["peer"]["loose"], serde_json::json!([FormId(PLATE)]));
+        }
+    }
+
+    #[test]
+    fn a_take_before_first_attachment_survives_and_a_repeat_does_not_redate_it() {
+        use nvf_play::sim::SimState;
+        let (safe, cell, item) = (FormId(SAFE), FormId(WORLD_CELL), FormId(0x30));
+        let mut app = return_to_safe(serde_json::json!({"visits": {}}));
+        take_from_safe(&mut app, item, 2);
+        let saved = save_visit(&app);
+        {
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            assert_eq!(sim.world.attach_cell(cell).unwrap(), vec![FormId(NEIGHBOUR)]);
+            assert_eq!(sim.world.item_count(safe, item), Ok(1));
+            sim.world.advance_hours(24.0).unwrap();
+        }
+        app.world_mut().write_message(nvf_play::crime::ItemsTaken { container: safe, items: vec![(item, 2)] });
+        app.update();
+        assert_eq!(save_visit(&app), saved);
+    }
+
+    #[test]
     fn resetting_one_inventory_forgets_only_that_take() {
         let mut app = private_visit(empty_safe(0, serde_json::json!({})), true, false, false, false);
         assert!(app.world_mut().resource_mut::<nvf_play::sim::SimState>().world.reset_inventory(FormId(SAFE)).unwrap());
@@ -4259,6 +4298,24 @@ mod tests {
             let dated = serde_json::to_value(app.world().resource::<GuestLoot>()).unwrap();
             assert_eq!(dated["visits"]["peer"]["containers"][safe.to_string()]["day"], 10.0);
         }
+    }
+
+    #[test]
+    fn a_late_private_row_replays_once_and_deposits_cannot_raise_the_limit() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x30));
+        let mut app = visit_world(empty_safe(1, serde_json::json!({})), true, false, false, None, false);
+        let count = |app: &mut App| app.world_mut().resource_mut::<SimState>().world.item_count(safe, item).unwrap();
+        assert_eq!(count(&mut app), 3);
+        app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![("shared-loot".into(), "0".into())]));
+        app.update();
+        assert_eq!(count(&mut app), 1);
+        app.world_mut().resource_mut::<SimState>().world.add_item(safe, item, 5).unwrap();
+        take_from_safe(&mut app, item, 1);
+        assert_eq!(count(&mut app), 5);
+        let mut next = private_visit(save_visit(&app), true, false, false, false);
+        assert_eq!(count(&mut next), 1);
     }
 
     /// Items lying in the world, shared loot on: what one player took is gone for every other

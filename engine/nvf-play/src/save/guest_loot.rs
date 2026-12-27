@@ -152,6 +152,10 @@ impl Takes {
             warn!("guest loot: invalid or oversized take from {id}, keeping prior history");
             return;
         }
+        // A second notice of the same remainder must not postpone a refill.
+        if old.is_some_and(|l| l.least == entry.least && l.left == entry.left) {
+            return;
+        }
         self.containers.insert(id, entry);
     }
 }
@@ -171,6 +175,19 @@ pub struct GuestLoot {
 }
 
 impl GuestLoot {
+    fn forget_refills(&mut self, ids: BTreeSet<FormId>) {
+        if ids.is_empty() {
+            return;
+        }
+        let Some(host) = self.last_private_host.as_deref() else { return };
+        if let Some(takes) = self.visits.get_mut(host) {
+            takes.containers.retain(|id, _| !ids.contains(id));
+            if takes.len() == 0 {
+                self.visits.remove(host);
+            }
+        }
+    }
+
     /// The earlier shared-loot reader already claimed this receipt.
     pub fn submitted_pickup(&mut self, reference: u32) {
         self.submitted.insert(reference);
@@ -264,6 +281,12 @@ pub(super) fn protect_visit(world: &mut World) {
         return;
     }
     world.resource_scope(|world, mut loot: Mut<GuestLoot>| {
+        // SaveGame handlers ran after the frame's normal pickup reader.
+        if loot.private == Some(true) {
+            if let Some(mut sim) = world.get_resource_mut::<SimState>() {
+                loot.forget_refills(sim.world.guest_refills(true));
+            }
+        }
         let Some(solo) = world.get_resource::<SoloBase>().and_then(|s| s.0.as_deref()) else { return };
         let Some(sim) = world.get_resource::<SimState>() else { return };
         let GuestLoot { last_private_host, visits, .. } = &mut *loot;
@@ -325,7 +348,7 @@ pub fn remember_guest_loot(
     if loot.private != private {
         if loot.private == Some(true) {
             if let Some(sim) = sim.as_deref_mut() {
-                sim.world.guest_refills(false);
+                loot.forget_refills(sim.world.guest_refills(false));
             }
         }
         loot.private = private;
@@ -341,12 +364,7 @@ pub fn remember_guest_loot(
     // Read the IDs where the simulation actually removed the inventories.
     // A take from a new roll in this frame starts a new history.
     let sim = &mut *sim;
-    let refilled = sim.world.guest_refills(true);
-    for id in refilled {
-        if let Some(takes) = loot.visits.get_mut(host) {
-            takes.containers.remove(&id);
-        }
-    }
+    loot.forget_refills(sim.world.guest_refills(true));
     // A delayed clock must never trigger a second restore over this visit's edits.
     let day = if progress.host_clock && (first || loot.awaiting_clock || !taken.is_empty()) {
         sim.world.calendar().ok().map(|c| c.days_passed).filter(|d| d.is_finite() && *d >= 0.0)
@@ -389,8 +407,13 @@ pub fn remember_guest_loot(
         }
         if let Some(takes) = loot.visit(host) {
             takes.record(sim, t, base, day);
+            if let Some(entry) = takes.containers.get(&t.container) {
+                if let Some(cell) = sim.refs.get(t.container).and_then(|p| p.cell) {
+                    sim.world.keep_guest_container(cell, t.container);
+                }
+                sim.world.date_guest_container(t.container, entry.day);
+            }
         }
-        sim.world.date_guest_container(t.container, day);
         loot.awaiting_clock |= day.is_none();
     }
     if loot.visits.get(host).is_some_and(|t| t.len() == 0) {
