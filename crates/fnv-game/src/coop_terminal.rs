@@ -167,6 +167,7 @@ impl Game<'_> {
         let Some(unit) = self.party.terminal_unit.take() else { return self.set_stage(quest, stage) };
         self.swap_host_self();
         let (acting, stats) = (self.party.acting.take(), self.party.stats.take());
+        let body = std::mem::take(&mut self.party.body);
         self.party.terminal_staging = true;
         let karma = actor_value(self, FormId::PLAYER_REF, KARMA).unwrap_or(0.0);
         let set = self.set_stage(quest, stage);
@@ -178,6 +179,7 @@ impl Game<'_> {
         self.party.terminal_staging = false;
         self.party.acting = acting;
         self.party.stats = stats;
+        self.party.body = body;
         self.swap_host_self();
         self.party.terminal_unit = Some(unit);
         set

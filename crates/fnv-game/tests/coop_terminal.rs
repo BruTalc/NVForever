@@ -337,6 +337,31 @@ fn take(g: &mut Game, rewards: &[QuestReward]) {
 }
 
 #[test]
+fn a_terminal_stage_checks_the_hosts_radiation() {
+    use fnv_game::aid::RAD_LEVEL;
+    use fnv_game::cond::{Cmp, Condition, Operand, RunOn};
+    use fnv_script::vm::ArgValue;
+
+    let mut f = fixture();
+    let quest = f.data.quests.get_mut(&FormId(QUEST)).unwrap();
+    quest.stages.get_mut(&10).unwrap()[0].conditions.push(Condition {
+        cmp: Cmp::Lt,
+        or: false,
+        run_on: RunOn::Subject,
+        function: 14, // GetActorValue
+        params: vec![ArgValue::Enum(RAD_LEVEL)],
+        rhs: Operand::Value(100.0),
+    });
+    let mut h = game(&f, 100.0);
+    h.coop_rewards.on = true;
+    fnv_game::functions::set_actor_value_current(&mut h, FormId::PLAYER_REF, RAD_LEVEL, 0.0).unwrap();
+    h.party.traits.insert(1, Traits { body: BTreeMap::from([(RAD_LEVEL, 500.0)]), ..Default::default() });
+    let before = h.player.xp;
+    assert_eq!(h.coop_terminal_choose(1, None, &BTreeMap::new(), pick(STAGE_ITEM.0, STAGE_ITEM.1)), Ok(()));
+    assert_eq!(h.player.xp, before + 40.0);
+}
+
+#[test]
 fn the_host_shares_a_stages_pay_and_keeps_its_own_items() {
     let f = fixture();
     let mut h = game(&f, 100.0);

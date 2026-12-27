@@ -730,12 +730,18 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             // The items that came with it are used up: the same message again finds none.
             Msg::TerminalChoice { seq, reference, menu, item, password } => match held.items.remove(&from) {
                 Some((s, items, true)) if s == seq && tables.terminal_peers.contains(&from) => {
-                    let Some(traits) = g.party.traits.get(&from).cloned() else { continue };
+                    let Some(traits) = g.party.traits.get(&from) else { continue };
                     // The reliable stream is ordered. A replay can include the items too.
                     if held.last_terminal.get(&from).is_some_and(|&last| seq.wrapping_sub(last) as i32 <= 0) {
                         continue;
                     }
                     held.last_terminal.insert(from, seq);
+                    // [design] Keep the first four in order per guest during a load.
+                    // Consume later sequences too, so a replay cannot run them after it.
+                    if g.loading && held.terminals.iter().filter(|t| t.from == from).count() >= 4 {
+                        continue;
+                    }
+                    let traits = traits.clone();
                     let pick = TerminalPick { reference: FormId(reference), menu: FormId(menu), item: usize::from(item), password };
                     held.terminals.push(TerminalAsk { from, at, traits, items: items.into_iter().collect(), pick });
                 }
@@ -1238,6 +1244,26 @@ mod tests {
         host_talks(&mut g, &mut tables, false, &mut held);
         assert!(held.terminals.is_empty(), "the same message a second time");
         assert!(tables.actions_out.is_empty());
+
+        // During a load the queue survives frames. Each guest gets its own allowance.
+        g.loading = true;
+        tables.names.insert(2, String::new());
+        tables.terminal_peers.push(2);
+        for from in [1, 2] {
+            tables.actions_in.push((from, 0, game::PARTY, stats(20.0)));
+            for seq in 5..=10 {
+                tables.actions_in.push((from, 0, game::PARTY, Msg::Items { seq, last: true, entries: vec![] }.encode()));
+                let pick = Msg::TerminalChoice { seq, reference: 0xB00, menu: 0x910, item: seq as u8, password: false };
+                tables.actions_in.push((from, 0, game::PARTY, pick.encode()));
+                host_talks(&mut g, &mut tables, false, &mut held);
+            }
+            let kept: Vec<_> = held.terminals.iter().filter(|t| t.from == from).map(|t| t.pick.item).collect();
+            assert_eq!(kept, [5, 6, 7, 8]);
+            assert_eq!(held.last_terminal[&from], 10);
+        }
+        g.loading = false;
+        host_terminals(&mut g, &tables, &mut held);
+        assert!(held.terminals.is_empty());
 
         // 5. The guest sends its choice with its items to a host that takes it, else nothing.
         let mut guest_tables = Tables { on: true, me: Some(1), ..Default::default() };
