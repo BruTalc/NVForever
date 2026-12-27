@@ -56,6 +56,14 @@ the bullet and note the ruling in the spec it links to.
   knew it to be, and goes on firing at one in its plain view that it does not detect (a
   Stealth Boy, the dark; #9213). What the original does with such a hit is observer check
   9215-fighter-that-turns-its-back ([alert](design/alert.md) §2).
+- **Should a cloaked foe who does not sneak start and hold a fight (#10085)?** Ours: being
+  detected under a cloak starts no fight, and a foe that keeps quiet is lost 10 s after its
+  last shot (#9149, #9881, #9213; from player reports and captures with a Stealth Boy).
+  [observed: #9907, det_11 and det_12] In 48 of 48 later trials (Chameleon 75, set on the
+  player or an NPC by script) a hostile attacked such a target, and the cloak alone ended no
+  fight within 28 s; only with sneaking did it hide them. The two sets of captures
+  contradict each other, and why is not known; both sides are on the issue. Until you rule,
+  nothing changes ([detection](design/detection.md) §9).
 - **Automatic device switching (#2200).** [design, #2200] Switch the saved two-device
   choice on fresh use, default ON with a Controls/INI opt-out; ignore only the switching
   press edge, preserve all releases, and require the old device idle at frame start with
@@ -404,12 +412,17 @@ the bullet and note the ruling in the spec it links to.
     share of the distance, or the old stop at the distance?
     ([actor-behaviour §5.1](design/actor-behaviour.md), `FOLLOW_STOP_INSET`)
 
-- **In the Pip-Boy a controller's B puts it away; only Start pauses over it (#8986).**
-  [design] Esc on the keyboard and Start open the pause menu over the Pip-Boy, as you asked.
-  B presses Esc in every menu, so it would have paused too; it stays the back button that
-  puts the Pip-Boy away. The container and barter menus still close on Esc (#8995 asks
-  whether they should pause too). Rule otherwise and B pauses as Esc does
-  ([pipboy.md §6](spec-notes/pipboy.md)).
+- **In the Pip-Boy, the container and the barter menu a controller's B closes; only Start
+  pauses over them (#8986, #8995).** [design] Esc on the keyboard and Start open the pause
+  menu over them, as you asked. B presses Esc in every menu, so it would have paused too;
+  it stays the back button that closes them. Rule otherwise and B pauses as Esc does
+  ([pipboy.md §6](spec-notes/pipboy.md), [barter-menu.md §5](spec-notes/barter-menu.md)).
+- **Save from the pause menu over a barter saves the world without the trade (#8995).**
+  [design] Items put up are the menu's alone until Accept, so the save has them where they
+  were, as if never put up; after Continue the trade is still put together in the menu.
+  Over a barter in a conversation Save is refused, as in any conversation. "How many?"
+  over the container and barter menus is now cancelled by E (or B), as Esc pauses over it
+  ([barter-menu.md §5, §7](spec-notes/barter-menu.md)).
 
 ## Tier 3: rules where we chose to differ, or that the original has no answer for
 
@@ -424,6 +437,15 @@ the bullet and note the ruling in the spec it links to.
   the console. ([shared progress §6](design/coop-shared-progress.md),
   `crates/fnv-game/src/story_guards.rs`)
 
+- **A package's end idle that ends in a held pose plays out before the next walk (#9506): an
+  exception to your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as
+  it has somewhere to go. It cut Dad's death at Project Purity after 0.57 s. Chosen, for end
+  idles of 15 s or less only: one whose clip ends in a held pose plays to it and holds it up
+  to 15 s [design]. Combat, a hit, a talk, a script's move or Disable still end it. Without
+  it, Dad stands up again before he dies. **Waiting, not built:** that the end idle of any
+  Must Complete package plays through once [documented: GECK wiki]. It reaches many more
+  NPCs and Dad does not need it, so it waits for observer check
+  9506-package-end-idle-walk ([idles §15.1](spec-notes/idles.md)).
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
@@ -1146,7 +1168,8 @@ the bullet and note the ruling in the spec it links to.
   the blend on (#9542), and they lose it as well unless they set the key. (3) The key: it is the
   ray-traced rows' `rt-ignore-known-crash`, so on a Radeon 780M it admits both.
   (4) Surface weather (#8632), left out of the shaders under the same rule: its loss was seen on
-  an RX 9070 XT alone, so the rule could name that card only.
+  an RX 9070 XT alone, so the rule could name that card only. (5) Subsurface scattering in a
+  multisampled view (#9948), the same: seen on that card alone.
   [graphics-enhanced](design/graphics-enhanced.md) §3.14 "The known-crash rule".
 
 - **Quick Loot on a scripted body: its OnActivate block runs at the first take, once per
@@ -1162,15 +1185,16 @@ the bullet and note the ruling in the spec it links to.
 
 - **An actor whose direct way is cut walks any distance round (#9535).** [design, #9535] In
   Tale of Two Wastelands a quest actor set out on 208,000 units for a place 10,800 away.
-  What cuts his direct way is a vertibird that comes and goes, 0x0A07FC3B [observed: fnvtool nav path, 2026-12-24]. Nothing refuses such a walk today;
-  the log now names what cuts the direct way. *Rule otherwise
+  That case is settled: the walk was the wrong one, taken because parked vertibirds cut the
+  ground of the right one by their rotor tips; they now cut by a box round what is solid
+  ([navmesh.md §4c](spec-notes/navmesh.md)). Nothing refuses a walk like it today;
+  the log names what cuts the direct way. *Rule otherwise
   on:* where an obstacle that comes and goes, or a closed door, cuts a direct way at most a
   quarter as long, the actor goes up to it and waits there until it opens, then goes on. Its
   effect on ordinary travel: none where nothing of that kind is on the direct way, so long
   walks round mountains, rivers and walls stay; but an actor would then wait for ever at an
-  obstacle no script ever takes away, where today it arrives late. Not known: whether a
-  script takes this vertibird away while he would wait. Recommended: check that before
-  ruling. [navmesh](design/navmesh.md) §3.
+  obstacle no script ever takes away, where today it arrives late. Recommended: leave it as
+  it is until another case turns up. [navmesh](design/navmesh.md) §3.
 
 - **A quest target on another map: its marker stands at the door out (#9772).** [design,
   #9772] With a Mojave quest looked at from Zion, the original's World Map puts the marker
@@ -1262,11 +1286,16 @@ by runtime-compiled queries (tools/capture/jip_probes.py), results in the jip-* 
 - **xNVSE choices made while you were away (branch claude/ext-compiler, 2026-10-26).**
   *Check* any you would rather have differently:
   - The base-form setters (SetWeapon…, SetWeight, SetBaseItemValue, SetName …) change
-    what the getters read for the session only. Combat, the menus and saves keep the
-    record's values. Whether the original saves them was not observed.
+    what the getters read for the session only; saves keep the record's values. The weapon
+    stats among them reach combat and the Pip-Boy's weapon card since #2272
+    (docs/spec-notes/weapon-stat-bridge.md). Whether the original saves them was not
+    observed.
   - DisableKey/DisableControl hide a key from the player's controls (the engine's
     ControlInput) and from IsKeyPressed. GetControl of an unbound control gives 255
     (the INI's "none"). Neither is observed.
+  - Armour's DT, DR, full health and slots set by scripts reach combat, the Pip-Boy and the
+    repair menu, for the session only (docs/spec-notes/armor-stat-bridge.md, #2272), unlike
+    what the first entry of this list says of the other setters.
   - The delayed calls count game seconds, which stop while a menu is open, so a
     CallAfterSeconds with runWhen 1 does not count down in a menu. The page says
     the time counts there too.
