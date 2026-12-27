@@ -8302,8 +8302,8 @@ mod tests {
             track.heard(now, state(7));
             let after = track.draw_pose(now, dt, top).unwrap().0[0];
             assert!((after - before - run * dt).abs() < 1e-4, "{fps} fps: {before} to {after}");
-            for i in 0..=5 {
-                assert_eq!(track.samples[i].0, i as f32 * 0.05);
+            for (i, sample) in track.samples.iter().enumerate().take(6) {
+                assert_eq!(sample.0, i as f32 * 0.05);
             }
             assert!((track.samples[6].0 - 0.26).abs() < 1e-6);
             assert_eq!(track.samples[7].0, now);
