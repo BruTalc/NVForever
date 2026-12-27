@@ -158,6 +158,9 @@ the world (its casino when the script gives none).
   ball**: it picks the pocket and the spin sequence and tells both. Every game plays the
   same sequence and pays **its own player's** bets against that pocket; a player with no
   bets down watches the spin [design: being at a wheel is being in its spin].
+- A first view with the ball already rolling shows that spin [design]. A seat outside
+  the spin watches for free, even if it placed a bet locally before that view arrived.
+  When the host reopens betting, a watcher goes straight to the resting pocket.
 - **Asks (guest to host).** Little-endian, a tag byte first: 1 walk up (casino, least bet,
   most bet), 2 bets (up to 24 pairs of bet-point index and stake: the player's whole set,
   shown to the others), 3 spin, 4 get up.
