@@ -1743,7 +1743,7 @@ mod tests {
         assert!(o.take_events().contains(&OnlineEvent::JoinAskOver(2)), "unanswered: turned away");
         o.on_text(&format!(r#"{{"type":"join","peer":1,"name":"G","key":"{key}","candidates":[{{"kind":"host","addr":"192.168.1.3:50000"}}]}}"#), now);
         assert!(o.take_events().contains(&OnlineEvent::JoinAsk { peer: 1, name: "G (abab)".into() }));
-        o.admit(1, true);
+        assert_eq!(o.admit(1, true), unhex32(&key));
         assert!(o.take_events().contains(&OnlineEvent::JoinAskOver(1)));
         o.on_text(r#"{"type":"go","peer":1}"#, now);
         let sent = o.tick(now, &[0; 32]);
