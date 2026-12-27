@@ -225,8 +225,8 @@ struct Partial {
 }
 
 impl Assembler {
-    fn forget(&mut self, id: u8) {
-        self.partial.retain(|&from, p| from != id && (p.kind == Kind::Public || p.other != id));
+    fn forget_whispers(&mut self, id: u8) {
+        self.partial.retain(|&from, p| p.kind == Kind::Public || (from != id && p.other != id));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -856,15 +856,19 @@ fn local_now() -> (String, String) {
     (now.strftime("%H:%M:%S").to_string(), now.strftime("%Y-%m-%d").to_string())
 }
 
+fn log_sender(id: u8, tables: &crate::coop_tables::Tables, roster: &HashMap<u8, String>) -> String {
+    tables.names.get(&id).or_else(|| roster.get(&id)).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| tables.name(id))
+}
+
 /// What this player saw goes into the day's chat log under the NVForever home ([`log_path`]);
 /// a log that cannot be written is said once in the game's log and the game goes on.
-fn log_seen(m: &Message, tables: &crate::coop_tables::Tables, failed: &mut bool) {
+fn log_seen(m: &Message, tables: &crate::coop_tables::Tables, roster: &HashMap<u8, String>, failed: &mut bool) {
     if cfg!(test) {
         return; // App tests must never append to the player's real log.
     }
     let Some(home) = fnv_install::EngineHome::default_root() else { return };
     let (time, date) = local_now();
-    let line = log_line(&time, &tables.name(m.from), m.kind, &tables.name(m.other), &m.text);
+    let line = log_line(&time, &log_sender(m.from, tables, roster), m.kind, &tables.name(m.other), &m.text);
     match append_log(&home, &date, &line) {
         Ok(()) => *failed = false,
         Err(e) if !*failed => {
@@ -876,6 +880,13 @@ fn log_seen(m: &Message, tables: &crate::coop_tables::Tables, failed: &mut bool)
 }
 
 type ChatLocation<'w> = (Option<Res<'w, crate::Location>>, Option<Res<'w, crate::player::Player>>, Option<Res<'w, State<crate::PlayState>>>);
+
+fn forget_sender(id: u8, host: &mut HostChat, chat: &mut Chat) {
+    host.assembler.partial.remove(&id);
+    host.spam.budget.remove(&id);
+    chat.inbound.partial.remove(&id);
+    chat.bubbles.remove(&id);
+}
 
 /// Each frame in a session: this player's lines out, the others' messages in; on the host,
 /// every message checked, cut and sent on to whoever negotiated chat (module notes).
@@ -918,7 +929,8 @@ fn net(
     }
     let Some(mut tables) = tables else { return };
     let mut reset = std::collections::BTreeSet::new();
-    if !tables.chat_resets.is_empty() || *roster != tables.names {
+    let changed = *roster != tables.names;
+    if !tables.chat_resets.is_empty() || changed {
         reset = std::mem::take(&mut tables.chat_resets);
         for (&id, old) in roster.iter() {
             if tables.names.get(&id) != Some(old) {
@@ -926,16 +938,17 @@ fn net(
             }
         }
         for &id in &reset {
-            host.0.assembler.forget(id);
-            host.0.spam.budget.remove(&id);
-            chat.inbound.forget(id);
-            chat.bubbles.remove(&id);
+            host.0.assembler.forget_whispers(id);
+            chat.inbound.forget_whispers(id);
+            // A replacement must never finish the previous occupant's message.
+            if tables.names.contains_key(&id) {
+                forget_sender(id, &mut host.0, &mut chat);
+            }
             if line.to == Some(id) || line.ask_whisper.as_ref().is_some_and(|p| p.0 == id) {
                 line.close();
             }
             line.sent.retain(|(_, to, _)| *to != Some(id));
         }
-        roster.clone_from(&tables.names);
     }
     let now = real.elapsed_secs_f64();
     let limit = lobby.as_deref().map_or(LIMIT_DEFAULT as u32, |l| l.number("chat-limit")) as usize;
@@ -982,7 +995,7 @@ fn net(
             deliveries.extend(host.0.take_queued(from, &blob, now, limit, &room, reset.contains(&from)));
         } else if let Some(m) = chat.receive(&blob, now) {
             info!("co-op chat: a message from player {} ({} characters)", m.from as u32 + 1, m.text.chars().count());
-            log_seen(&m, &tables, &mut log_failed);
+            log_seen(&m, &tables, &roster, &mut log_failed);
         }
     }
     for d in deliveries {
@@ -990,7 +1003,7 @@ fn net(
             for b in &d.blobs {
                 if let Some(m) = chat.receive(b, now) {
                     info!("co-op chat: a message from player {} ({} characters)", m.from as u32 + 1, m.text.chars().count());
-                    log_seen(&m, &tables, &mut log_failed);
+                    log_seen(&m, &tables, &roster, &mut log_failed);
                 }
             }
         } else {
@@ -998,6 +1011,15 @@ fn net(
                 tables.send(d.to as u32, crate::coop_tables::game::CHAT, b);
             }
         }
+    }
+    // Keep the leaver's public parts, budget and name through this frame's deliveries.
+    for id in reset {
+        if !tables.names.contains_key(&id) {
+            forget_sender(id, &mut host.0, &mut chat);
+        }
+    }
+    if changed {
+        roster.clone_from(&tables.names);
     }
     if chat.has_expired_bubbles(now) {
         chat.expire(now);
@@ -1397,6 +1419,36 @@ mod tests {
         assert_eq!(out[0].0, 2);
         assert_eq!(Part::decode(&out[0].2).unwrap().text, b"bye");
         assert_eq!(app.world().resource::<Chat>().history()[0].text, "bye");
+    }
+
+    #[test]
+    fn a_public_goodbye_can_start_a_frame_before_departure() {
+        let mut app = net_app(true, 0);
+        let roster = app.world().resource::<Tables>().names.clone();
+        let parts = split(&format!("start{}end", " ".repeat(PART_BYTES)), Kind::Public, NO_ONE, NO_ONE, 7);
+        app.world_mut().resource_mut::<Tables>().actions_in.push((1, game::EVERYONE, game::CHAT, parts[0].clone()));
+        app.update();
+        assert!(app.world().resource::<Chat>().history().is_empty());
+        {
+            let mut t = app.world_mut().resource_mut::<Tables>();
+            t.names.remove(&1);
+            t.chat_peers.retain(|&id| id != 1);
+            t.chat_resets.insert(1);
+            t.actions_in.push((1, game::EVERYONE, game::CHAT, parts[1].clone()));
+            t.actions_in.push((1, game::EVERYONE, game::CHAT, parts[0].clone()));
+        }
+        app.update();
+        let tables = app.world().resource::<Tables>();
+        assert_eq!(tables.actions_out.len(), 1);
+        assert_eq!(tables.actions_out[0].0, 2);
+        assert_eq!(Part::decode(&tables.actions_out[0].2).unwrap().text, b"start end");
+        let chat = app.world().resource::<Chat>();
+        assert_eq!(chat.history().len(), 1);
+        assert_eq!(chat.history()[0].text, "start end");
+        assert_eq!(log_sender(chat.history()[0].from, tables, &roster), roster[&1]);
+        let host = &app.world().resource::<HostSide>().0;
+        assert!(host.assembler.is_empty() && host.spam.budget.is_empty());
+        assert!(chat.bubble(1, 0.0).is_none());
     }
 
     #[test]
