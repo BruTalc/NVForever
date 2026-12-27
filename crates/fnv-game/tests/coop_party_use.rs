@@ -51,7 +51,7 @@ const ASKED: i32 = 10;
 const SOURCE: &str = "short iTalk\nshort iMenu\nshort iButton\nshort iCount\n\
      begin MenuMode 1001\nset iButton to GetButtonPressed\nif iButton == 1\nset iCount to player.GetItemCount TestScrap\n\
      player.AddItem TestPay iCount\nplayer.RemoveItem TestScrap iCount\nendif\nend\n\
-     begin GameMode\nif iTalk == 0 && iMenu == 0 && GetStage TestQuest >= 10\nShowMessage TestSinkMsg\nset iMenu to 1\nendif\n\
+     begin GameMode\nif iTalk == 0 && iMenu == 0 && GetStage TestQuest >= 10\nShowMessage TestSinkMsg iMenu\nset iMenu to 1\nendif\n\
      if iTalk > 0\nActivate\nset iTalk to iTalk - 1\nendif\nend\n\
      begin OnActivate\nif IsActionRef player\nset iTalk to 1\nendif\nend\n";
 const VARS: &[(u32, &str, u8)] = &[(1, "sSource", 0), (2, "iTalk", 1), (3, "iMenu", 1), (4, "iButton", 1), (5, "iCount", 1)];
@@ -83,7 +83,7 @@ fn plugin_bytes(source: &str) -> Vec<u8> {
     assert!(SOURCE.contains(&asked));
     let panel = SOURCE.replace(&asked, "GetStage TestQuest >= 20");
     let quest = [sub(b"EDID", z("TestQuest")), sub(b"DATA", [vec![1u8, 50, 0, 0], 0f32.to_le_bytes().to_vec()].concat()), sub(b"INDX", (ASKED as i16).to_le_bytes().to_vec()), sub(b"QSDT", vec![0])];
-    let mesg = [sub(b"EDID", z("TestSinkMsg")), sub(b"DESC", z("A sink.")), sub(b"ITXT", z("Leave")), sub(b"ITXT", z("Fill")), sub(b"DNAM", u32s(&[1]))];
+    let mesg = [sub(b"EDID", z("TestSinkMsg")), sub(b"DESC", z("A sink: %.0f.")), sub(b"ITXT", z("Leave")), sub(b"ITXT", z("Fill")), sub(b"DNAM", u32s(&[1]))];
     let misc = |form: u32, edid: &str| record(b"MISC", 0, form, &[sub(b"EDID", z(edid)), sub(b"DATA", [1i32.to_le_bytes(), 0f32.to_le_bytes()].concat())]);
     let npc = |form: u32, edid: &str| record(b"NPC_", 0, form, &[sub(b"EDID", z(edid))]);
     let none = || unit(0, &[], &[], &[]);
@@ -273,7 +273,7 @@ fn a_talk_a_guests_use_begins_opens_for_the_guest_and_its_box_trades_the_guests_
     assert!(matches!(r.then, Then::Choices { .. }) && g.party.shows.is_empty());
     assert_eq!(pick(&mut g, &r, &mine, I_MENU).then, Then::Ended);
     let shows = std::mem::take(&mut g.party.shows);
-    assert_eq!(shows, vec![(1, Shown::Box(MenuReply { then: MenuThen::Shown { message: FormId(MSG), buttons: 2, hidden: vec![] }, items: vec![] }))]);
+    assert_eq!(shows, vec![(1, Shown::Box(MenuReply { then: MenuThen::Shown { message: FormId(MSG), buttons: 2, hidden: vec![], vars: vec![0.0] }, items: vec![] }))]);
     assert!(!opens_here(&mut g), "nor the box");
     let mut r = g.party_button(1, None, &mine, 1);
     r.items.sort();
@@ -284,7 +284,7 @@ fn a_talk_a_guests_use_begins_opens_for_the_guest_and_its_box_trades_the_guests_
 
 #[test]
 fn the_last_choice_can_lead_straight_to_another_talk_for_the_same_guest() {
-    let f = fixture_with(&SOURCE.replace("ShowMessage TestSinkMsg", "Activate"));
+    let f = fixture_with(&SOURCE.replace("ShowMessage TestSinkMsg iMenu", "Activate"));
     let (mut g, r) = in_the_talk(&f);
     g.coop_talking.insert(FormId(NPC_REF));
     assert_eq!(pick(&mut g, &r, &items(&[]), I_MENU).then, Then::Ended);
@@ -465,7 +465,7 @@ fn a_button_during_loading_offers_the_box_again_and_trades_once() {
     let mine = items(&[(SCRAP, 3)]);
     g.loading = true;
     let retry = g.party_button(1, None, &mine, 1);
-    assert_eq!(retry, MenuReply { then: MenuThen::Shown { message: FormId(MSG), buttons: 2, hidden: vec![] }, items: vec![] });
+    assert_eq!(retry, MenuReply { then: MenuThen::Shown { message: FormId(MSG), buttons: 2, hidden: vec![], vars: vec![0.0] }, items: vec![] });
     assert_eq!(g.party_button_busy(1), retry);
     g.party.menu.boxes.insert(2, panel_box());
     assert_eq!(g.party_button_busy(2), MenuReply::refused(Refusal::Busy));
@@ -516,7 +516,7 @@ fn the_end_of_the_session_leaves_nothing_to_open_on_the_host() {
 }
 
 fn panel_box() -> HostBox {
-    HostBox { reference: FormId(PANEL), state: MessageBox { message: FormId(MSG), buttons: 2, pressed: None, owner: Some("panel".into()), hidden: vec![] } }
+    HostBox { reference: FormId(PANEL), vars: vec![], state: MessageBox { message: FormId(MSG), buttons: 2, pressed: None, owner: Some("panel".into()), hidden: vec![] } }
 }
 
 /// Such a script on an object that is no talking activator: as without the feature.
@@ -613,7 +613,7 @@ fn a_guests_game_takes_a_talk_only_when_it_is_free_and_knows_the_speaker() {
 #[test]
 fn a_box_waits_until_the_guest_is_free_and_a_newer_use_drops_it() {
     let f = fixture();
-    let boxed = MenuReply { then: MenuThen::Shown { message: FormId(MSG), buttons: 2, hidden: vec![] }, items: vec![(FormId(PAY), 2)] };
+    let boxed = MenuReply { then: MenuThen::Shown { message: FormId(MSG), buttons: 2, hidden: vec![], vars: vec![] }, items: vec![(FormId(PAY), 2)] };
     let mut g = guest(&f);
     g.menu = Some(menus::MESSAGE);
     g.party_box_shown(boxed.clone());

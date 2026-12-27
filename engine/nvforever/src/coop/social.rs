@@ -480,6 +480,8 @@ pub(super) fn host_rules(open: Open) -> Actions {
     );
     // The shared blackjack table's asks (`super::tables`).
     super::tables::register(&mut a);
+    // The shared roulette, slots and poker tables' asks (`super::casino_tables`).
+    super::casino_tables::register(&mut a);
     // [design: a request is a few messages (its character, its items, then the ask), a guest
     // asks at most one each `fnv_game::coop_party::MIN_GAP` (0.35 s), and a big inventory is
     // up to eight items messages: burst 40 / 24 per sec leaves room for normal inventories
@@ -557,11 +559,17 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     };
     chat_peers.sort_unstable();
     chat_peers.dedup();
+    // The guests a Party-mode box's numbers go to (#8621, optional feature 8621).
+    let mut box_vars_peers: Vec<u8> = if host { coop.peers.keys().copied().filter(|&id| link.supports_peer(id, nvf_coop::net::PARTY_BOX_VARS_FEATURE)).collect() } else { Vec::new() };
+    box_vars_peers.sort_unstable();
     let mut party_use_peers: Vec<u8> =
         if host { coop.peers.keys().copied().filter(|&id| id != 0 && link.supports_peer(id, nvf_coop::net::PARTY_USE_FEATURE)).collect() } else { Vec::new() };
     party_use_peers.sort_unstable();
     if tables.on != on || tables.me != me || tables.host != host || tables.names != names || tables.chat != chat || tables.chat_peers != chat_peers {
         (tables.on, tables.me, tables.host, tables.names, tables.chat, tables.chat_peers) = (on, me, host, names, chat, chat_peers);
+    }
+    if tables.box_vars_peers != box_vars_peers {
+        tables.box_vars_peers = box_vars_peers;
     }
     if tables.party_use_peers != party_use_peers {
         tables.party_use_peers = party_use_peers;

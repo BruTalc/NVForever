@@ -83,13 +83,18 @@ const FORCE_TERMINAL_BACK: u16 = 0x1223;
 pub const HOST_BOX: &str = "party:host";
 /// Buttons a message box has at most [design: more than any message of the game has].
 pub const BUTTONS_MAX: usize = 16;
+/// Numbers a relayed box's text takes at most: `ShowMessage` takes nine variables
+/// [documented: GECK wiki ShowMessage].
+pub const VARS_MAX: usize = 9;
 
 /// What follows a guest's use of an object or its button.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuThen {
     /// The script showed a message box: the guest picks one of its `buttons`; `hidden` are the
-    /// ones whose conditions failed for the guest.
-    Shown { message: FormId, buttons: u8, hidden: Vec<u8> },
+    /// ones whose conditions failed for the guest; `vars` are the numbers `ShowMessage` gave
+    /// for the text's `%` codes, which the guest's game formats as the host's did (#8621: a
+    /// trap's refusal, whose text takes the skill needed, showed its raw code). At most [`VARS_MAX`].
+    Shown { message: FormId, buttons: u8, hidden: Vec<u8>, vars: Vec<f64> },
     /// Nothing more to pick.
     Done,
     /// The request was not run.
@@ -110,11 +115,16 @@ impl MenuReply {
     }
 }
 
-fn shown(state: &MessageBox) -> MenuThen {
+/// A box the script left waiting for the guest, with the numbers its text was formatted
+/// with (#8621).
+type LeftBox = (MessageBox, Vec<f64>);
+
+fn shown(state: &MessageBox, vars: Vec<f64>) -> MenuThen {
     MenuThen::Shown {
         message: state.message,
         buttons: state.buttons.min(BUTTONS_MAX) as u8,
         hidden: state.hidden.iter().filter(|&&h| h < BUTTONS_MAX).map(|&h| h as u8).collect(),
+        vars,
     }
 }
 
@@ -124,6 +134,8 @@ pub struct HostBox {
     /// The object used.
     pub reference: FormId,
     pub state: MessageBox,
+    /// Keep the text's numbers when a busy host offers this box again.
+    pub vars: Vec<f64>,
 }
 
 /// Party mode's state for objects, in one game.
@@ -329,11 +341,13 @@ impl Game<'_> {
             self.party.menu.later = None;
         }
         match reply.then {
-            MenuThen::Shown { message, buttons, hidden } => {
+            MenuThen::Shown { message, buttons, hidden, vars } => {
                 self.party_menu_clear();
                 let (buttons, hidden): (usize, Vec<usize>) = (usize::from(buttons), hidden.into_iter().map(usize::from).collect());
                 let def = self.data.messages.get(&message);
-                let text = def.and_then(|d| d.text.clone()).map(|t| self.expand_codes(&t));
+                // Formatted with the host's numbers, as `ShowMessage` formats it; a text that
+                // wants more than were sent shows as written [design].
+                let text = def.and_then(|d| d.text.clone()).map(|t| crate::functions::misc::format_message(&t, &vars).unwrap_or(t)).map(|t| self.expand_codes(&t));
                 let names = def.map(|d| d.buttons.clone()).unwrap_or_default();
                 self.message_box = Some(MessageBox { message, buttons, pressed: None, owner: Some(HOST_BOX.into()), hidden: hidden.clone() });
                 self.emit(EventKind::MessageShown { message, text, buttons: names, hidden });
@@ -385,29 +399,32 @@ impl Game<'_> {
     /// (`Game::party_swap`), the host's own message box put aside and no box shown on the
     /// host's screen. Returns `f`'s result, the box the script left waiting for the player (one
     /// shown in `f`: a choice, or a box with only OK), and the change to the guest's items.
-    pub(crate) fn party_box_swap<R>(&mut self, guest: u8, items: &BTreeMap<FormId, i32>, mine: Option<MessageBox>, f: impl FnOnce(&mut Self) -> R) -> (R, Option<MessageBox>, Vec<(FormId, i32)>) {
+    pub(crate) fn party_box_swap<R>(&mut self, guest: u8, items: &BTreeMap<FormId, i32>, mine: Option<MessageBox>, f: impl FnOnce(&mut Self) -> R) -> (R, Option<LeftBox>, Vec<(FormId, i32)>) {
         let host_box = std::mem::replace(&mut self.message_box, mine);
+        let host_vars = std::mem::take(&mut self.message_box_vars);
         let modal = std::mem::replace(&mut self.cfg.modal_message_boxes, false);
         let mark = self.events.len();
         let (r, _, changed) = self.party_swap(guest, items, None, f);
         self.cfg.modal_message_boxes = modal;
         let left = std::mem::replace(&mut self.message_box, host_box).filter(|b| b.owner.is_some() && b.waiting());
+        let vars = std::mem::replace(&mut self.message_box_vars, host_vars);
         // The box is the guest's to see.
         let mut at = 0;
         self.events.retain(|e| {
             at += 1;
             at <= mark || !matches!(e.kind, EventKind::MessageShown { .. })
         });
-        (r, left, changed)
+        (r, left.map(|b| (b, vars)), changed)
     }
 
     /// What goes back to guest `guest` after its use or pick: the box left waiting, kept for
     /// the guest's button, or nothing more.
-    pub(crate) fn party_box_then(&mut self, guest: u8, reference: FormId, left: Option<MessageBox>) -> MenuThen {
+    pub(crate) fn party_box_then(&mut self, guest: u8, reference: FormId, left: Option<LeftBox>) -> MenuThen {
         match left {
-            Some(state) => {
-                let then = shown(&state);
-                self.party.menu.boxes.insert(guest, HostBox { reference, state });
+            Some((state, mut vars)) => {
+                vars.truncate(VARS_MAX);
+                let then = shown(&state, vars.clone());
+                self.party.menu.boxes.insert(guest, HostBox { reference, state, vars });
                 then
             }
             None => {
@@ -446,7 +463,7 @@ impl Game<'_> {
             }
             r
         });
-        tracing::info!("party mode: guest {guest} used {}: {r:?}, box {:?}", self.data.name(reference), left.as_ref().map(|b| b.message));
+        tracing::info!("party mode: guest {guest} used {}: {r:?}, box {:?}", self.data.name(reference), left.as_ref().map(|(b, _)| b.message));
         let then = self.party_box_then(guest, reference, left);
         if let Some(started) = started {
             self.party_show_talk(guest, at, items, &changed, started, None);
@@ -458,7 +475,7 @@ impl Game<'_> {
     /// so its script is not left waiting for a button nobody can press.
     pub fn party_button_busy(&self, guest: u8) -> MenuReply {
         match self.party.menu.boxes.get(&guest) {
-            Some(b) if self.party_shows(guest, b.reference) => MenuReply { then: shown(&b.state), items: Vec::new() },
+            Some(b) if self.party_shows(guest, b.reference) => MenuReply { then: shown(&b.state, b.vars.clone()), items: Vec::new() },
             _ => MenuReply::refused(Refusal::Busy),
         }
     }
@@ -551,7 +568,7 @@ impl Game<'_> {
             }
             ran
         });
-        tracing::info!("party mode: guest {guest} picked button {index} of {} on {}: MenuMode ran {in_menu}, GameMode ran {ran}, next box {:?}", self.data.name(hb.state.message), self.data.name(hb.reference), left.as_ref().map(|b| b.message));
+        tracing::info!("party mode: guest {guest} picked button {index} of {} on {}: MenuMode ran {in_menu}, GameMode ran {ran}, next box {:?}", self.data.name(hb.state.message), self.data.name(hb.reference), left.as_ref().map(|(b, _)| b.message));
         let then = self.party_box_then(guest, hb.reference, left);
         if let Some(started) = started {
             self.party_show_talk(guest, at, items, &changed, started, None);
