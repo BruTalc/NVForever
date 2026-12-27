@@ -1241,7 +1241,7 @@ mod tests {
         host_talks(&mut g, &mut tables, false, &mut held);
         assert!(held.terminals.is_empty(), "no agreement");
         tables.terminal_peers.push(1);
-        g.party.terminal_child.insert(1, (FormId(0xB00), FormId(0x910)));
+        g.party.terminal_child.insert(1, (FormId(0xB00), [FormId(0x910), FormId(0x911)].into()));
         tables.actions_in.push((1, 0, game::PARTY, stats(20.0)));
         tables.actions_in.push((1, 0, game::PARTY, Msg::Items { seq: 4, last: true, entries: vec![(0xF, 10)] }.encode()));
         tables.actions_in.push((1, 0, game::PARTY, choice.clone()));

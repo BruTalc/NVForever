@@ -228,7 +228,7 @@ fn an_item_that_is_not_there_or_not_listed_is_refused() {
 fn a_far_guest_or_a_locked_terminal_is_refused() {
     let f = fixture();
     let mut g = game(&f, 5000.0);
-    g.party.terminal_child.insert(1, (FormId(R_TERM), FormId(SUB)));
+    g.party.terminal_child.insert(1, (FormId(R_TERM), [FormId(SUB)].into()));
     assert_eq!(g.coop_terminal_choose(1, None, &with_pass(), pick(TERM, 0)), Err(Refusal::OutOfReach));
     assert!(g.party.terminal_child.is_empty(), "leaving reach ends the visit");
     assert_eq!(g.coop_terminal_choose(2, None, &with_pass(), pick(TERM, 0)), Err(Refusal::NoPlace), "a guest nobody has a place for");
@@ -290,6 +290,23 @@ fn a_scripted_link_needs_a_listed_parent_or_the_same_guests_paid_entry() {
     assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), Ok(()));
     assert!(!locked(&g, R_DOOR2));
     assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), Ok(()));
+}
+
+#[test]
+fn a_nested_scripted_link_keeps_the_paid_parent_menu_open() {
+    let mut f = fixture();
+    let items = &mut f.data.terminals.get_mut(&FormId(TERM)).unwrap().items;
+    items[0].submenu = Some(FormId(SUB));
+    items[1].submenu = None;
+    f.data.terminals.get_mut(&FormId(SUB)).unwrap().items[0].submenu = Some(FormId(OTHER));
+    let mut g = game(&f, 100.0);
+    let none = BTreeMap::new();
+    assert_eq!(g.coop_terminal_choose(1, None, &with_pass(), pick(TERM, 0)), Ok(()));
+    assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 0)), Ok(()));
+    assert_eq!(g.coop_terminal_choose(1, None, &none, pick(OTHER, 0)), Ok(()));
+    let xp = g.player.xp;
+    assert_eq!(g.coop_terminal_choose(1, None, &none, pick(SUB, 1)), Ok(()));
+    assert_eq!(g.player.xp, xp + 40.0);
 }
 
 #[test]

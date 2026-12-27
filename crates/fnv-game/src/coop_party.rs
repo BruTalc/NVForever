@@ -475,8 +475,8 @@ pub struct PartyState {
     /// The host: the terminal item's result script it runs for a guest (its unit's key), whose
     /// calls on its user are the guest's own (`crate::coop_terminal`).
     pub terminal_unit: Option<std::sync::Arc<str>>,
-    /// A scripted link just followed by each guest (terminal reference, child menu).
-    pub terminal_child: BTreeMap<u8, (FormId, FormId)>,
+    /// Menus each guest entered through scripted links at the current terminal.
+    pub terminal_child: BTreeMap<u8, (FormId, BTreeSet<FormId>)>,
     /// The host: its own character while [`PartyState::terminal_unit`] runs, for the stages the
     /// script sets ([`Game::terminal_stage`]).
     pub(crate) host_self: Option<crate::coop_terminal::HostSelf>,

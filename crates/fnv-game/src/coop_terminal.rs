@@ -109,9 +109,9 @@ impl Game<'_> {
     /// place.
     pub fn coop_terminal_choose(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, pick: TerminalPick) -> Result<(), Refusal> {
         let TerminalPick { reference, menu, item, password } = pick;
-        let entered = self.party.terminal_child.get(&guest).copied();
+        let entered = self.party.terminal_child.get(&guest).map(|&(r, _)| r);
         if let Err(reason) = self.party_reach(guest, at, reference, TALK_REACH) {
-            if entered.is_some_and(|(r, _)| r == reference) {
+            if entered == Some(reference) {
                 self.party.terminal_child.remove(&guest);
             }
             return Err(reason);
@@ -139,19 +139,19 @@ impl Game<'_> {
         let known = self.party.traits.contains_key(&guest);
         let (ran, ..) = self.party_swap(guest, items, None, |g| {
             // The guest's notes are not known here: its game listed the item with them.
-            let reached = g.terminal_leads_to(reference, base, menu)
-                || entered.is_some_and(|(at, child)| at == reference && g.terminal_leads_to(reference, child, menu));
-            if !reached || !terminal::listed(g, reference, menu, item, true) {
+            if !g.terminal_leads_to(guest, reference, base, menu) || !terminal::listed(g, reference, menu, item, true) {
                 return false;
             }
             g.emit(EventKind::ResultScript { unit: key.to_string(), on: Some(reference) });
             g.party.terminal_unit = Some(key);
             g.run_result(unit, RunCtx { self_ref: Some(reference), action_ref: Some(FormId::PLAYER_REF), quest: None });
             g.party.terminal_unit = None;
-            if let Some(child) = selected.submenu {
-                g.party.terminal_child.insert(guest, (reference, child));
-            } else if entered.is_some_and(|(r, _)| r != reference) {
+            if entered.is_some_and(|r| r != reference) {
                 g.party.terminal_child.remove(&guest);
+            }
+            if let Some(child) = selected.submenu {
+                let (_, menus) = g.party.terminal_child.entry(guest).or_insert_with(|| (reference, BTreeSet::new()));
+                menus.insert(child);
             }
             true
         });
@@ -210,9 +210,13 @@ impl Game<'_> {
         }
     }
 
-    /// Whether `menu` is terminal `base` or a sub menu its items lead to.
-    fn terminal_leads_to(&mut self, reference: FormId, base: FormId, menu: FormId) -> bool {
-        let (mut seen, mut todo) = (BTreeSet::from([base]), vec![base]);
+    /// Search from the terminal and every menu entered here, even after spending a pass.
+    fn terminal_leads_to(&mut self, guest: u8, reference: FormId, base: FormId, menu: FormId) -> bool {
+        let mut seen = BTreeSet::from([base]);
+        if let Some((_, menus)) = self.party.terminal_child.get(&guest).filter(|(r, _)| *r == reference) {
+            seen.extend(menus);
+        }
+        let mut todo: Vec<_> = seen.iter().copied().collect();
         while let Some(t) = todo.pop() {
             if t == menu {
                 return true;
