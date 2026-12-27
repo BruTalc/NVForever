@@ -4796,7 +4796,7 @@ fn follow_npcs(
     let nearby = mine.filter(|me| {
         my_space != 0 && coop.npcs.values().filter_map(|t| t.samples.back()).any(|(at, n)| now - at < NPC_FORGET && n.space == my_space && (n.feet[0] - me[0]).hypot(n.feet[1] - me[1]) <= HIDE_REACH)
     });
-    let host = settled.filter(|s| now - s >= HIDE_AFTER).and(coop.host.map(|h| h.feet));
+    let host = host_hide_centre(coop, settled, now);
     let centres = hide_centres(host, nearby, my_space, &mut coop.streamed_since, now);
     match sim.as_deref_mut() {
         Some(sim) if centres.iter().any(Option::is_some) && !coop.npcs.is_empty() => {
@@ -4804,16 +4804,9 @@ fn follow_npcs(
             let heard: HashSet<u32> = coop.npcs.keys().copied().collect();
             let mut missing = not_in_hosts_world(&drawn, &heard, centres, |r| g.is_dead(FormId(r)));
             missing.retain(|&r| !coop.repl.enabled_heard.contains_key(&r) && can_hide(&sim.world, g, FormId(r)));
-            coop.unheard.retain(|r, _| missing.contains(r));
-            let mut hidden = Vec::new();
-            for r in missing {
-                let since = *coop.unheard.entry(r).or_insert(now);
-                if now - since < HIDE_AFTER || coop.hidden.contains(&FormId(r)) || sim.world.set_enabled(FormId(r), false).is_err() {
-                    continue;
-                }
-                coop.hidden.insert(FormId(r));
-                hidden.push(FormId(r));
-                info!("co-op: {} is not in the host's world here: hidden{}", g.data.name(FormId(r)), if host.is_none() { " (away from the host)" } else { "" });
+            let hidden = hide_unheard(coop, &mut sim.world, missing, now);
+            for &id in &hidden {
+                info!("co-op: {} is not in the host's world here: hidden{}", g.data.name(id), if host.is_none() { " (away from the host)" } else { "" });
             }
             if !hidden.is_empty() {
                 for id in with_enable_children(sim.refs, hidden) {
@@ -5634,6 +5627,21 @@ fn undo_hides(coop: &mut Coop, world: &mut fnv_sim::World) -> Vec<FormId> {
     coop.presence_was.drain().filter_map(|(id, was)| world.set_enabled(id, was).ok().map(|_| id)).collect()
 }
 
+fn hide_unheard(coop: &mut Coop, world: &mut fnv_sim::World, missing: HashSet<u32>, now: f32) -> Vec<FormId> {
+    coop.unheard.retain(|r, _| missing.contains(r));
+    let mut hidden = Vec::new();
+    for r in missing {
+        let since = *coop.unheard.entry(r).or_insert(now);
+        let id = FormId(r);
+        if now - since < HIDE_AFTER || coop.hidden.contains(&id) || world.set_enabled(id, false).is_err() {
+            continue;
+        }
+        coop.hidden.insert(id);
+        hidden.push(id);
+    }
+    hidden
+}
+
 fn release_hide(hidden: &mut HashSet<FormId>, unheard: &mut HashMap<u32, f32>, id: FormId) -> bool {
     unheard.remove(&id.0);
     hidden.remove(&id)
@@ -5668,6 +5676,11 @@ fn restore_hidden(coop: &mut Coop, world: &mut fnv_sim::World, mut shown: Vec<Fo
         }
     }
     shown
+}
+
+/// A new stream restarts the wait for absence without delaying placement or rejoining.
+fn host_hide_centre(coop: &Coop, settled: Option<f32>, now: f32) -> Option<[f32; 3]> {
+    settled.filter(|&since| now - since.max(coop.repl.npc_stream_since) >= HIDE_AFTER).and(coop.host.map(|h| h.feet))
 }
 
 /// The host streams around the guest even when both are far apart in one worldspace.

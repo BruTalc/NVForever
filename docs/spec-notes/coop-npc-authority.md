@@ -25,7 +25,12 @@ undrawn cells within the guest's hide radius. Silence does not override a
 private actor, a companion the guest leads, a local clone or an enable parent.
 A fresh, live pose can undo the guest's hide. A reliable enable can do so
 even without a pose. Both changes refresh the actor and its enable children.
-A restarted stream must establish nearby actors again.
+
+[design] After a reliable stream restart, discard old tracks and both
+absence waits. The host radius needs three seconds in the same place on
+the current stream, even if the host never moved. The guest radius needs
+nearby samples in the current space again. Only then can a missing actor's
+three seconds begin. The restart does not delay placement of fresh poses.
 
 [design] Within one exterior worldspace, a guest brings a placed actor without
 a walker from an unloaded cell to the host's position only if the grid maps
