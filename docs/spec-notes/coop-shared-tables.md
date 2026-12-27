@@ -212,8 +212,9 @@ table (or the casino's).
 - **The host's table is the table.** Up to five players at the one table of the single menu,
   the seats nobody takes played by the opponents. A player that walks up sits at the next
   hand with its buy-in (100 to 200 caps, as alone); a player that leaves gets its stack back
-  in its own game, its seat is an opponent's from the next hand and the hand it is in is
-  folded for it. Each player's caps are its own; chips move only among the seats [design].
+  in its own game. The host leaves another seat's clock alone and folds a departed seat
+  on its next turn, even if it could check. A hand can end before that turn, and an
+  all-in seat has no more turns. An opponent can take the seat next hand [design].
 - **Waiting for a seat.** A waiting player watches the board, pot, bets, stacks and folds
   in the host's seat order. The menu gets no hole cards, deck or hand values, even at
   showdown. Only leaving is offered. Watching costs nothing and counts as no hand. If
@@ -230,9 +231,13 @@ table (or the casino's).
   3 get up. The guard drops numbers out of bounds, a casino there is not, any state of the
   host's own words, a choice at a table the guest has not walked up to, and asks faster than a
   burst of 12 and 6 a second.
-- **Getting up.** Exit gives up the seat before the menu fades. The host takes departures
-  before dealing. A guest stops taking new deals at Exit, even if a deal crosses its
-  request on the link. The host can exclude it once the request arrives [design].
+- **Getting up.** Exit cancels choices still in the menu queue and asks to leave before
+  the host's next deal. The host can exclude a guest once the request arrives. Through
+  the fade the menu still follows the host's play, including a blind already posted.
+  Close settles the stack then known locally. Until sharing ends, the menu remembers
+  one last deal across visits. On an immediate return it can show that deal to a
+  waiting player without taking the old seat again. There is no final receipt
+  for play reported after close or lost on disconnect [design].
 - **What a game can read.** The cards of the hand are in the log, so a modified game could read
   the others' hole cards [design: accepted, as the blackjack table's hole card].
 

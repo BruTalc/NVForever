@@ -599,12 +599,12 @@ fn buttons(screen: Res<PokerScreen>, pressed: Query<(&PointerState, &screen::Pok
     }
 }
 
-/// Get up before the host ticks its deal timer. The normal input reader starts the
-/// fade. Detaching here also keeps a deal already in flight out of the closing menu.
+/// Get up before the host ticks its deal timer. Keep following the host until close
+/// in case it already took a bet or posted a blind.
 fn leave_before_deal(mut input: MessageReader<PokerInput>, screen: Res<PokerScreen>, mut net: ResMut<PokerNet>) {
     let exit = input.read().any(|cmd| *cmd == PokerInput::Exit);
     if screen.0.as_ref().is_some_and(|s| s.coop.is_some() && (exit || s.leaving.is_some())) {
-        net.leave();
+        net.begin_leave();
     }
 }
 
@@ -742,10 +742,10 @@ fn follow(
 ) {
     let Some(s) = screen.0.as_mut() else { return };
     let Some(mut c) = s.coop.clone() else { return };
-    if s.leaving.is_some() {
-        return;
-    }
     if !crate::coop_tables::native_on(tables.as_deref(), extra.as_deref()) {
+        if s.leaving.is_some() {
+            return;
+        }
         // The session ended under the menu, or the host turned Extra Co-op Games off (the
         // shared tables are let go then, `shared::pump`): the copy plays on as the single
         // table [design]. A copy's own shuffle is always the same one (the host picks the
@@ -1216,6 +1216,19 @@ mod tests {
             self.app.world().resource::<PokerScreen>().0.as_ref().unwrap()
         }
 
+        fn cash_out(&mut self) -> u32 {
+            use bevy::ecs::system::RunSystemOnce;
+            let world = self.app.world_mut();
+            world.init_resource::<PokerStats>();
+            world.get_resource_or_insert_with(|| {
+                let mut sim = SimState::over_placed([]);
+                sim.world.get(FormId::PLAYER_REF).unwrap().inventory.get_or_insert_default().add(CAPS, 400);
+                sim
+            });
+            world.run_system_once(close).unwrap();
+            caps(&mut world.resource_mut::<SimState>())
+        }
+
         /// Frames until `done`, at most `secs`.
         fn until(&mut self, what: &str, secs: u32, done: impl Fn(&Session) -> bool) {
             for _ in 0..secs * 4 {
@@ -1367,7 +1380,8 @@ mod tests {
             r.frame();
             assert!(r.s().leaving.is_some());
             let net = r.app.world().resource::<PokerNet>();
-            assert!(net.at.is_none() && net.view.is_none());
+            assert!(net.at.is_none());
+            assert_eq!(net.view.as_ref().unwrap().start.as_ref().unwrap().hand, 1);
             let dealer = r.far.as_ref().unwrap_or(&net.host);
             let next = dealer.view(SHARED).unwrap().start.unwrap();
             assert_eq!(next.hand, 2);
@@ -1379,25 +1393,116 @@ mod tests {
     }
 
     #[test]
-    fn a_deal_already_in_flight_cannot_charge_the_closing_guest() {
+    fn exit_cancels_a_call_still_in_the_menu_queue() {
+        let mut r = Rig::new(true);
+        r.app.world_mut().resource_mut::<PokerNet>().host.handle(0.0, 1, SHARED, &Intent::Arrive { casino: 0, buy_in: BUY_IN });
+        r.until("first to act", 3, Session::players_turn);
+        r.app.world_mut().write_message(PokerInput::CheckCall);
+        r.frame();
+        assert_eq!(r.app.world().resource::<PokerNet>().out, [(SHARED, Intent::Act(Move::Call))]);
+        r.app.world_mut().write_message(PokerInput::Exit);
+        r.frame();
+        let net = r.app.world().resource::<PokerNet>();
+        assert_eq!(net.host.table(SHARED).unwrap().pot(), SMALL_BLIND + BIG_BLIND);
+        assert_eq!(r.cash_out(), 400);
+    }
+
+    #[test]
+    fn a_call_confirmed_on_exit_or_during_the_fade_costs_once() {
+        for delayed in [false, true] {
+            let mut r = Rig::new(false);
+            r.far.as_mut().unwrap().handle(0.0, 0, SHARED, &Intent::Arrive { casino: 0, buy_in: BUY_IN });
+            r.until("first to act", 3, Session::players_turn);
+            r.app.world_mut().write_message(PokerInput::CheckCall);
+            r.frame();
+            r.frame(); // The host took the call. Its reply is in the inbox.
+            assert_eq!(r.far.as_ref().unwrap().table(SHARED).unwrap().seats[3].stack, BUY_IN - BIG_BLIND);
+            assert_eq!(r.s().player().stack, BUY_IN);
+            r.app.world_mut().write_message(PokerInput::Exit);
+            if delayed {
+                let reply = std::mem::take(&mut r.app.world_mut().resource_mut::<Tables>().actions_in);
+                r.frame();
+                r.app.world_mut().resource_mut::<Tables>().actions_in.extend(reply);
+            }
+            r.frame();
+            assert_eq!(r.s().stack_on_leaving(), BUY_IN - BIG_BLIND);
+            r.frame(); // Leave also broadcasts the same call.
+            assert_eq!(r.cash_out(), 400 - BIG_BLIND);
+        }
+    }
+
+    fn blind_in_flight() -> Rig {
         let mut r = Rig::new(false);
         let dealer = r.far.as_mut().unwrap();
         for p in [0, 2] {
             dealer.handle(0.0, p, SHARED, &Intent::Arrive { casino: 0, buy_in: BUY_IN });
         }
-        // The third arrival gets seat 2. The host dealt but the guest has yet to hear it.
-        for _ in 0..4 {
+        r.frame(); // The third arrival gets seat 2. Fill the last two seats.
+        for p in [3, 4] {
+            r.far.as_mut().unwrap().handle(r.t, p, SHARED, &Intent::Arrive { casino: 0, buy_in: BUY_IN });
+        }
+        for _ in 1..4 {
             r.frame();
         }
         let dealer = r.far.as_ref().unwrap();
         assert_eq!(dealer.human(SHARED, 2), Some(1));
         assert_eq!(dealer.table(SHARED).unwrap().seats[2].bet, BIG_BLIND);
         assert_eq!(r.s().hands, 0);
+        r
+    }
+
+    #[test]
+    fn a_blind_already_in_the_hosts_pot_is_paid_on_exit() {
+        let mut r = blind_in_flight();
         r.app.world_mut().write_message(PokerInput::Exit);
         r.frame();
         r.frame();
         assert!(r.s().leaving.is_some());
+        assert_eq!((r.s().hands, r.s().stack_on_leaving()), (1, BUY_IN - BIG_BLIND));
+        assert_eq!(r.cash_out(), 400 - BIG_BLIND);
+    }
+
+    #[test]
+    fn a_win_before_the_departed_seats_turn_reaches_the_fading_menu() {
+        let mut r = blind_in_flight();
+        r.frame();
+        r.app.world_mut().write_message(PokerInput::Exit);
+        r.frame();
+        let dealer = r.far.as_mut().unwrap();
+        for seat in [3, 4, 0, 1] {
+            let p = dealer.human(SHARED, seat).unwrap();
+            dealer.handle(r.t, p, SHARED, &Intent::Act(Move::Fold));
+        }
+        assert_eq!(dealer.table(SHARED).unwrap().seats[2].stack, BUY_IN + SMALL_BLIND);
+        r.frame();
+        r.frame();
+        assert_eq!((r.s().won, r.s().stack_on_leaving()), (1, BUY_IN + SMALL_BLIND));
+    }
+
+    #[test]
+    fn returning_before_the_waiting_list_arrives_cannot_take_the_old_stack() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut r = blind_in_flight();
+        r.frame();
+        r.app.world_mut().write_message(PokerInput::Exit);
+        r.frame();
+        // Hold the host's broadcast after Leave until the next visit.
+        let stale = std::mem::take(&mut r.app.world_mut().resource_mut::<Tables>().actions_in);
+        assert!(!stale.is_empty());
+        let paid = r.cash_out();
+        assert_eq!(paid, 400 - BIG_BLIND);
+        r.app.init_resource::<Paused>().init_resource::<PokerAid>().insert_resource(State::new(PlayState::Playing)).add_message::<OpenPoker>();
+        let world = r.app.world_mut();
+        world.write_message(OpenPoker { casino: Casino::Tops, table: Some(FormId(SHARED)) });
+        world.run_system_once(open).unwrap();
+        world.resource_mut::<Tables>().actions_in = stale;
+        r.frame();
+        assert!(r.s().watching() && r.s().cues.is_empty());
         assert_eq!((r.s().hands, r.s().stack_on_leaving()), (0, BUY_IN));
+        r.frame(); // Now the waiting list names us. The same hand is public.
+        assert!(r.s().watching() && r.s().table.seats.iter().all(|s| s.hole.is_empty()));
+        assert_eq!(r.s().table.hand, 1);
+        assert_eq!(r.cash_out(), paid);
     }
 
     fn press_key_a(session: Session) -> Session {
