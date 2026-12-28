@@ -151,7 +151,7 @@ impl Game<'_> {
                     tracing::info!("party mode: the talk with {} that guest {guest}'s use began is dropped: too far, or in another talk", self.data.name(actor));
                     return;
                 }
-                let then = self.party_then(guest, conv.map(|c| *c), actor);
+                let then = self.party_then(guest, at, conv.map(|c| *c), actor);
                 self.party_echo(guest, actor, through, at, &lines);
                 if previous.is_none() && matches!(then, Then::Ended) {
                     self.party_after_talk(guest, at, &now, &[], (actor, through));
