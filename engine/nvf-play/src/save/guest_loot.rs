@@ -26,7 +26,7 @@ const MAX_COUNT: i32 = 1_000_000;
 type Counts = BTreeMap<FormId, i32>;
 
 fn persistent(item: FormId) -> bool {
-    !item.is_dynamic() && !fnv_extender::nvse_data::is_clone_alias(item)
+    !item.is_dynamic() && !fnv_game::ext_state::nvse_data::is_clone_alias(item)
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
