@@ -24,11 +24,9 @@
 //!   player;
 //!   the items it gives go to the guests as hand-outs (`crate::coop_rewards`), and the host's
 //!   items stay as they are.
-//! - **Matching stage rewards.** Its own run set the same stage and paid it, and the host's reward
-//!   for that quest comes too: what the guest's run gave comes off it
-//!   (`crate::coop_rewards::ChoicePay`). A guest whose game had done the stage was paid nothing by
-//!   its own run and takes the host's reward whole. See coop-quest-sync.md §9 for the limits
-//!   on rejoining before a receipt and matching loose XP.
+//! - **Matching stage rewards.** On numbered links each choice reports its own XP. The host
+//!   offsets only gains made while running that choice. Caps and the unnumbered fallback
+//!   use `crate::coop_rewards::ChoicePay` (coop-quest-sync.md §9).
 //!
 //! Not tied to Party mode: it holds for every guest. With Party mode on, an item that changes a
 //! story quest is not run by the guest at all but by the host in its place
@@ -98,7 +96,8 @@ impl Game<'_> {
         items.sort_by_key(|(i, _)| i.0);
         let told = self.party_my_traits();
         let password = crate::functions::base_of(self, reference).is_some_and(|b| terminal::has_password(self, b));
-        self.party.out.push(Request::TerminalChoice { pick: TerminalPick { reference, menu, item, password }, items, told });
+        let paid_xp = self.party.terminal_xp.then_some(0);
+        self.party.out.push(Request::TerminalChoice { pick: TerminalPick { reference, menu, item, password }, items, told, paid_xp });
     }
 
     // ---- the host ------------------------------------------------------------------
@@ -109,6 +108,17 @@ impl Game<'_> {
     /// leads to, and the item has a script and is listed now with the guest in the player's
     /// place.
     pub fn coop_terminal_choose(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, pick: TerminalPick) -> Result<(), Refusal> {
+        self.coop_terminal_prepaid(guest, at, items, pick, 0, 0)
+    }
+
+    /// As [`Self::coop_terminal_choose`], with the character from the host's join
+    /// record and the nominal XP reported on this request. Zero means unknown.
+    pub fn coop_terminal_prepaid(
+        &mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, pick: TerminalPick, character: u64, paid_xp: u32,
+    ) -> Result<(), Refusal> {
+        if paid_xp > 0 && character == 0 {
+            return Err(Refusal::NoPlace);
+        }
         let TerminalPick { reference, menu, item, password } = pick;
         let entered = self.party.terminal_child.get(&guest).map(|&(r, _)| r);
         if let Err(reason) = self.party_reach(guest, at, reference, TALK_REACH) {
@@ -145,7 +155,9 @@ impl Game<'_> {
             }
             g.emit(EventKind::ResultScript { unit: key.to_string(), on: Some(reference) });
             g.party.terminal_unit = Some(key);
+            g.coop_rewards.terminal_payment = (paid_xp > 0).then_some((character, paid_xp));
             g.run_result(unit, RunCtx { self_ref: Some(reference), action_ref: Some(FormId::PLAYER_REF), quest: None });
+            g.coop_rewards.terminal_payment = None;
             g.party.terminal_unit = None;
             if entered.is_some_and(|r| r != reference) {
                 g.party.terminal_child.remove(&guest);

@@ -334,6 +334,32 @@ fn terminal_choices_are_optional_and_need_both_sides() {
 }
 
 #[test]
+fn terminal_xp_requires_revision_two_on_each_link() {
+    for old_host in [false, true] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut current = guest(&hub, 2);
+        let mut old = guest(&hub, 3);
+        old.offer.terminal_revision_one();
+        if old_host {
+            host.offer.terminal_revision_one();
+        }
+        let now = Instant::now();
+        current.tick(now);
+        old.tick(now);
+        host.tick(now);
+        current.tick(now);
+        old.tick(now);
+        assert_eq!((current.id(), old.id()), (Some(1), Some(2)));
+        assert_eq!(host.supports_peer(1, 9684), !old_host);
+        assert_eq!(current.supports_peer(0, 9684), !old_host);
+        assert_eq!(host.supports_peer(2, 9684), old_host);
+        assert_eq!(old.supports_peer(0, 9684), old_host);
+        assert!(current.supports_peer(0, REWARD_EARLY_FEATURE));
+    }
+}
+
+#[test]
 fn guest_place_requires_matching_builds() {
     for missing_on_host in [false, true] {
         let hub = Hub::new();

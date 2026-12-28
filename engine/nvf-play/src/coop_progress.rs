@@ -118,6 +118,17 @@ pub enum Shared {
     For { to: u8, what: Box<Shared> },
 }
 
+impl Shared {
+    /// Live and catch-up use the same net amount under the same host award number.
+    pub fn less_prepaid(&self, prepaid: &fnv_game::coop_rewards::PrepaidXp, character: u64) -> Self {
+        let mut item = self.clone();
+        if let Self::Reward { xp, .. } = &mut item {
+            *xp = xp.saturating_sub(prepaid.get(&character).copied().unwrap_or(0));
+        }
+        item
+    }
+}
+
 /// The mailbox between this module and nvforever's `coop`.
 #[derive(Resource, Debug, Default)]
 pub struct CoopProgress {
@@ -130,6 +141,8 @@ pub struct CoopProgress {
     pub inbox: Vec<(u8, Shared)>,
     /// To send.
     pub outbox: Vec<Shared>,
+    /// Host only, keyed by award. Drained with the outbox, never part of a save.
+    pub prepaid: std::collections::BTreeMap<u64, fnv_game::coop_rewards::PrepaidXp>,
     /// Host: early quest completion rewards to send immediately on the optional kind-32 lane
     /// (`nvf_coop::reward_early`, feature 8652); drained by nvforever's `coop::progress`.
     pub early_outbox: Vec<nvf_coop::reward_early::RewardEarly>,
@@ -203,6 +216,20 @@ pub struct CoopProgress {
     /// a returning guest's catch-up stages were lost this way).
     pub held: Vec<Shared>,
     pub held_since: Option<std::time::Instant>,
+}
+
+impl CoopProgress {
+    /// A slot started over. Preserve the old character's backlog even if the
+    /// slot was never empty between two updates.
+    pub fn forget_join(&mut self, id: u8) {
+        self.inbox.retain(|(from, item)| *from != id || !matches!(item, Shared::JointChoice { .. }));
+        if let Some(join) = self.joint_peers.remove(&id) {
+            let left = [(id, join)].into();
+            self.returns.track(&left, &default(), &self.peer_names, std::time::Instant::now());
+            self.returns.note_sat_out(&left, &self.joint_sat_out);
+        }
+        self.joint_sat_out.remove(&id);
+    }
 }
 
 /// How long a guest holds the host's stage offers while its own game is not kept yet.
@@ -291,15 +318,22 @@ impl Returns {
     /// host's warnings: one per quest and player while that player dropped less than
     /// [`Returns::WARN_FOR`] ago. `quest_name` names a quest the Pip-Boy lists.
     pub fn record(&mut self, what: &Shared, quest_name: impl Fn(u32) -> Option<String>, now: std::time::Instant) -> Vec<String> {
+        self.record_for(what, quest_name, now, None)
+    }
+
+    fn record_for(
+        &mut self, what: &Shared, quest_name: impl Fn(u32) -> Option<String>, now: std::time::Instant,
+        prepaid: Option<&fnv_game::coop_rewards::PrepaidXp>,
+    ) -> Vec<String> {
         let quest = match what {
             Shared::Stage { quest, .. } | Shared::QuestEnded { quest, .. } => Some(*quest),
             Shared::Reward { quest, .. } | Shared::Gift { quest, .. } => Some(*quest).filter(|q| *q != 0),
             _ => return Vec::new(),
         };
         let mut warn = Vec::new();
-        for a in self.away.values_mut() {
+        for (&character, a) in &mut self.away {
             if a.backlog.len() < Self::KEEP_MAX {
-                a.backlog.push(what.clone());
+                a.backlog.push(prepaid.map_or_else(|| what.clone(), |paid| what.less_prepaid(paid, character)));
             }
             let Some(q) = quest else { continue };
             let since = now.saturating_duration_since(a.since);
@@ -1347,11 +1381,14 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         p.outbox.push(Shared::QuestEnded { quest: q.0, failed });
     }
     rt.game.coop_rewards.send_loose_now = !holds_script_xp(&p);
-    for r in rt.game.coop_rewards.due(rt.game.frame) {
+    for (r, prepaid) in rt.game.coop_rewards.due_with_prepaid(rt.game.frame) {
         if r.quest == fnv_game::coop_rewards::SCRIPT_XP {
             info!("co-op: {} XP from the host's scripts, no quest completed: to the guests", r.xp);
         } else {
             info!("co-op: {} completed: {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.xp, r.caps);
+        }
+        if !prepaid.is_empty() {
+            p.prepaid.insert(r.award, prepaid);
         }
         p.outbox.push(Shared::Reward { quest: r.quest.0, award: r.award, xp: r.xp.max(0.0) as u32, caps: r.caps.max(0) as u32 });
     }
@@ -1368,7 +1405,12 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         let sent: Vec<Shared> = p.outbox[before..].to_vec();
         let name = |q: u32| rt.game.data.quests.get(&FormId(q)).and_then(|d| d.name.clone()).filter(|n| !n.trim().is_empty());
         for w in &sent {
-            for line in p.returns.record(w, name, now) {
+            let p = &mut *p;
+            let prepaid = match w {
+                Shared::Reward { award, .. } => p.prepaid.get(award),
+                _ => None,
+            };
+            for line in p.returns.record_for(w, name, now, prepaid) {
                 say(&mut corner, line);
             }
         }
@@ -1557,6 +1599,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn terminal_payment_follows_the_character_through_catch_up() {
+        let mut returns = Returns::default();
+        let now = std::time::Instant::now();
+        let names = default();
+        let joint = [(1, (81, false)), (2, (82, true))].into();
+        returns.track(&joint, &default(), &names, now);
+        let full = Shared::Reward { quest: 0, award: 9, xp: 55, caps: 0 };
+        let prepaid = [(81, 40), (82, 5)].into();
+        returns.record_for(&full, |_| None, now, Some(&prepaid));
+        let rejoined = [(1, (82, true)), (3, (81, false))].into();
+        let (_, back) = returns.track(&rejoined, &[1, 3].into(), &names, now);
+        assert_eq!(back.len(), 2);
+        for (to, xp) in [(1, 50), (3, 15)] {
+            let delivery = back.iter().find(|b| b.id == to).unwrap();
+            let expected = Shared::Reward { quest: 0, award: 9, xp, caps: 0 };
+            assert_eq!(delivery.items, [Shared::For { to, what: Box::new(expected.clone()) }]);
+            assert_eq!(full.less_prepaid(&prepaid, rejoined[&to].0), expected);
+        }
+        assert_eq!(full.less_prepaid(&prepaid, 83), full);
+    }
+
+    #[test]
     fn a_terminal_payment_survives_the_gap_between_early_inbox_and_catch_up() {
         use fnv_script::vm::{ArgValue, Value};
         let mut script = ScriptState::over_no_plugins();
@@ -1589,6 +1653,27 @@ mod tests {
             app.update();
             assert_eq!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.player.xp, xp + 50.0);
         }
+    }
+
+    #[test]
+    fn a_reused_slot_does_not_inherit_the_old_characters_terminal_xp() {
+        let mut p = CoopProgress::default();
+        p.joint_peers.insert(1, (81, false));
+        p.joint_peers.insert(2, (82, true));
+        p.inbox.push((1, Shared::JointChoice { character: 81, on: false, sat_out: 0 }));
+        p.forget_join(1);
+        assert!(p.inbox.is_empty());
+        assert_eq!(p.joint_peers, [(2, (82, true))].into());
+        assert_eq!(p.returns.away(), 1);
+        p.joint_peers.insert(1, (83, true));
+        let r = Shared::Reward { quest: 0, award: 7, xp: 10, caps: 0 };
+        let paid = [(81, 10)].into();
+        assert_eq!(r.less_prepaid(&paid, p.joint_peers[&1].0), r);
+        let now = std::time::Instant::now();
+        p.returns.record_for(&r, |_| None, now, Some(&paid));
+        p.joint_peers.insert(3, (81, false));
+        let (_, back) = p.returns.track(&p.joint_peers, &[1, 2, 3].into(), &p.peer_names, now);
+        assert_eq!(back[0].items, [Shared::For { to: 3, what: Box::new(r.less_prepaid(&paid, 81)) }]);
     }
 
     /// The join choice goes to the host again on every new join, even when the role stays Guest.

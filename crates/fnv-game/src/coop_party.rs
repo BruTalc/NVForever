@@ -236,7 +236,7 @@ pub enum Request {
     /// An item chosen in a terminal, whose script the host runs in its world too
     /// (`crate::coop_terminal`): told, not asked, with Party mode on or off. `items` and
     /// `told`: what the guest carried and was before the script ran.
-    TerminalChoice { pick: crate::coop_terminal::TerminalPick, items: Vec<(FormId, i32)>, told: Told },
+    TerminalChoice { pick: crate::coop_terminal::TerminalPick, items: Vec<(FormId, i32)>, told: Told, paid_xp: Option<u32> },
 }
 
 /// The host's record of one guest's conversation.
@@ -489,6 +489,8 @@ pub struct PartyState {
     /// A guest: the host runs this player's terminal choices too (set by the engine), so what
     /// they pay is counted ([`crate::coop_rewards::ChoicePay`]).
     pub terminals_shared: bool,
+    /// Revision 2 with numbered rewards. Report XP on the request instead of matching by amount.
+    pub terminal_xp: bool,
     /// The host: what each guest said of its character (skills, S.P.E.C.I.A.L., karma, perks).
     pub traits: BTreeMap<u8, Traits>,
     /// The host: where each guest is by its own word (space, feet), from the pose the host heard

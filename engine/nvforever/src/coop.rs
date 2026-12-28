@@ -3044,6 +3044,7 @@ fn take_events(
     (mut opened, mut locked_out): (MessageReader<LockOpened>, MessageReader<nvf_play::terminal::TerminalLockedOut>),
     (solo, mut knock, creator, player): (Option<Res<nvf_play::save::SoloBase>>, Option<ResMut<crate::player_knockdown::PlayerKnockdown>>, Option<Res<nvf_play::creator::CreatorData>>, Option<Res<Player>>),
     loc: Option<Res<Location>>,
+    mut progress: Option<ResMut<nvf_play::coop_progress::CoopProgress>>,
     (mut social, mut audio, mut tables): (Option<ResMut<nvf_play::coop_social::Social>>, Option<ResMut<nvf_play::coop_audio::SharedAudio>>, Option<ResMut<nvf_play::coop_tables::Tables>>),
 ) {
     let now = time.elapsed_secs();
@@ -3089,6 +3090,14 @@ fn take_events(
         if let Some(id) = guest_started_over(&e, is_host) {
             forget_player(&coop.social_open, id);
             forget_party(id, tables.as_deref_mut(), &mut coop.actions_in);
+            // On a new occupant, retire a stale join even if no progress tick
+            // saw the empty slot. Ordinary departures still use Returns::track.
+            if !matches!(&e, Event::Left(_)) {
+                if let Some(p) = progress.as_deref_mut() {
+                    p.forget_join(id);
+                }
+                coop.progress.heard.retain(|(from, bytes)| *from != id || bytes.first() != Some(&nvf_coop::progress::kind::JOINT_CHOICE));
+            }
         }
         match e {
             Event::Welcomed(id) => {

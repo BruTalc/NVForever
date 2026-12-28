@@ -406,6 +406,7 @@ pub fn choose(g: &mut Game, reference: FormId, base: FormId, item: usize) -> Opt
     if let Some(u) = it.unit.filter(|_| asked.is_none()) {
         // A co-op guest's choice that runs here changes the host's world too
         // (`crate::coop_terminal`).
+        let request = g.party.out.len();
         if g.coop_guest {
             g.coop_ask_terminal(reference, base, item);
             if g.party.terminals_shared {
@@ -415,6 +416,10 @@ pub fn choose(g: &mut Game, reference: FormId, base: FormId, item: usize) -> Opt
         g.emit(EventKind::ResultScript { unit: data.unit(u).key(), on: Some(reference) });
         g.run_result(u, RunCtx { self_ref: Some(reference), action_ref: Some(FormId::PLAYER_REF), quest: None });
         g.coop_rewards.choice.unit = None;
+        let xp = std::mem::take(&mut g.coop_rewards.choice.request_xp);
+        if let Some(crate::coop_party::Request::TerminalChoice { paid_xp: Some(paid), .. }) = g.party.out.get_mut(request) {
+            *paid = xp;
+        }
     }
     if it.flags & 1 != 0 {
         if let Some(n) = it.note {
