@@ -1070,6 +1070,8 @@ struct NpcTrack {
     /// How far behind its newest state it is drawn (seconds; 0 until first drawn):
     /// [`eased_delay`].
     delay: f32,
+    /// Draw time at the start of this frame, before the delay changed.
+    draw_from: f32,
     /// When its first state was heard (seconds of `Time`): a new host's first states
     /// do not take it off its furniture here ([`furniture_here`]).
     first_heard: Option<f32>,
@@ -1173,6 +1175,7 @@ impl NpcTrack {
     fn draw_pose(&mut self, now: f32, dt: f32, top: f32) -> Option<([f32; 3], f32, bool)> {
         // Close the batch even if the next frame has the same clock reading.
         self.batch_len = 0;
+        self.draw_from = now - dt - self.delay;
         self.delay = eased_npc_delay(self.delay, self.spacing(), dt, self.fighting(now));
         self.pose(now - self.delay, top)
     }
@@ -1180,8 +1183,24 @@ impl NpcTrack {
     /// [design] Either end of the drawn interval reports a walk. After
     /// the last pose, keep the last interval for any remaining catch-up.
     fn walking_span(&self, t: f32) -> bool {
-        let end = self.samples.partition_point(|(at, _)| *at < t).min(self.samples.len().saturating_sub(1));
-        end > 0 && (self.samples[end - 1].1.has(npc_flag::MOVING) || self.samples[end].1.has(npc_flag::MOVING))
+        let mut end = self.samples.partition_point(|(at, _)| *at < t).min(self.samples.len().saturating_sub(1));
+        while end > 0 {
+            let (at, a) = &self.samples[end - 1];
+            let b = &self.samples[end].1;
+            if a.space != b.space {
+                return false;
+            }
+            if a.has(npc_flag::MOVING) || b.has(npc_flag::MOVING) {
+                return true;
+            }
+            // A fighter repeats its stop at 20 Hz. A slow frame can
+            // include the last step and finish between two copies of it.
+            if *at <= self.draw_from || a.feet[..2] != b.feet[..2] {
+                return false;
+            }
+            end -= 1;
+        }
+        false
     }
 
     /// Where to draw it at `t`: feet and heading blended between the states either side.
@@ -1201,7 +1220,10 @@ impl NpcTrack {
         if !b.has(npc_flag::MOVING) || a.space != b.space || span <= 1e-3 || span > NPC_GAP || gap / span > top {
             return None;
         }
-        let k = (t - tb).clamp(0.0, NPC_CARRY_ON) / span;
+        // [design, #9588] Two late poses can be drawn only 10 ms apart.
+        // Do not project that compressed interval past the last pose.
+        let round = 1.0 / nvf_coop::repl::FIGHT_HZ;
+        let k = (t - tb).clamp(0.0, NPC_CARRY_ON) / span.max(round);
         Some((std::array::from_fn(|i| b.feet[i] + (b.feet[i] - a.feet[i]) * k), b.heading, true))
     }
 
@@ -7927,6 +7949,35 @@ mod tests {
     }
 
     #[test]
+    fn guest_npc_slow_frame_walks_into_a_repeated_stop() {
+        // A 10 fps guest hears two 20 Hz poses each frame. The fighter
+        // stops on the first pose of the second batch.
+        let mut track = NpcTrack::default();
+        let walk = npc_flag::AIMING | npc_flag::MOVING;
+        let stop = ede_state([1.75, 0.0, 0.0], npc_flag::AIMING);
+        let dt = 0.1;
+        track.heard(0.0, ede_state([-1.75, 0.0, 0.0], walk));
+        track.heard(0.0, ede_state([0.0; 3], walk));
+        track.draw_pose(0.0, dt, 400.0).unwrap();
+        track.heard(0.1, stop);
+        track.heard(0.1, stop);
+        let before = track.draw_pose(0.1, dt, 400.0).unwrap().0[0];
+        track.heard(0.2, stop);
+        track.heard(0.2, stop);
+        let (feet, heading, moving) = track.draw_pose(0.2, dt, 400.0).unwrap();
+        let pose = RemotePose { feet, heading, moving, furniture: None, space: 7, in_air: false };
+        let step = feet[0] - before;
+        assert!(pose.walks(step, dt));
+        assert!(step / dt / 4.0 < fnv_actor::locomotion::STAND_SPEED);
+        assert!(track.walking_span(0.2 - track.delay), "the step ended inside this frame");
+        track.heard(0.3, stop);
+        track.heard(0.3, stop);
+        let still = track.draw_pose(0.3, dt, 400.0).unwrap().0;
+        assert_eq!(still, feet);
+        assert!(!track.walking_span(0.3 - track.delay), "no step in the next frame");
+    }
+
+    #[test]
     fn guest_npc_follows_again_after_leaving_view_without_walking_the_placement() {
         let mut track = NpcTrack::default();
         track.heard(0.0, ede_state([0.0; 3], npc_flag::MOVING));
@@ -8308,6 +8359,22 @@ mod tests {
             assert!((track.samples[6].0 - 0.26).abs() < 1e-6);
             assert_eq!(track.samples[7].0, now);
         }
+    }
+
+    #[test]
+    fn guest_npc_short_batch_does_not_speed_up_the_next_prediction() {
+        // A 60 units/s fighter. Two 20 Hz poses squeeze into 20 ms,
+        // then the next update takes 150 ms to reach the guest.
+        let state = |x| ede_state([x, 0.0, 0.0], npc_flag::MOVING | npc_flag::AIMING);
+        let mut track = NpcTrack::default();
+        for (at, x) in [(0.0, 0.0), (0.05, 3.0), (0.07, 6.0), (0.07, 9.0)] {
+            track.heard(at, state(x));
+        }
+        let before = track.draw_pose(0.21, 0.01, 400.0).unwrap().0[0];
+        track.heard(0.22, state(18.0));
+        let after = track.draw_pose(0.22, 0.01, 400.0).unwrap().0[0];
+        assert!((before - 11.4).abs() < 1e-4, "predicted {before}");
+        assert!((after - before - 0.6).abs() < 1e-4, "{before} to {after}");
     }
 
     #[test]
