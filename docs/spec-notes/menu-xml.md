@@ -1048,6 +1048,17 @@ named-before-built-in precedence, nested duplicate order, another-menu fallback,
 unloading, injection and menu reload. These are core implementation checks, not
 original-game captures or a measured installed-mod frame-rate result.
 
+**What the first operator works on.** Nearly every list starts with a `<copy>`. One that
+does not starts from 0, except `alpha` and `brightness` on a `<text>` or `<image>`, which
+start from their default there, 255 (above): `<brightness> <mul> 0.8 </mul> </brightness>`
+is 204. [hypothesis: Vanilla UI Plus (New Vegas) writes lone `<mul>`s on both traits in
+`message_menu.xml`, `item_mod_menu.xml`, `map_menu.xml`, `stats_menu.xml` and
+`texteditmenu.xml`, with notes such as "de-emphasized body text" and "emphasize the
+description"; from 0 those texts are black or unseen. Not checked in the original.] No
+stock menu file starts either trait without a `<copy>` [observed: a search of the XML
+files of `Fallout - Misc.bsa`]. A list nested in an operator starts from 0 whatever the
+trait.
+
 ### 4.3 `onlyif`
 
 `onlyif` never comes first: 196 are last in their list and 99 in the middle, always

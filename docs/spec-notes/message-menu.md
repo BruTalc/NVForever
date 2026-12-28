@@ -153,6 +153,15 @@ default, §4 stands. The panels of the other script menus (§4's placeholder) st
   measured width and height. The file's own expressions place everything else: the box
   centred on the screen, the title, the text under it, the list under the text, the
   bottom line under the list.
+- The title's and the text's `justify`, `&left;`, where the file gives them none. The stock
+  file writes `&left;` on the title with the comment "Set in code" [documented:
+  `message_menu.xml`] and places both texts by comparing the trait with `&left;` and with
+  `&center;`. Vanilla UI Plus leaves the trait out; a missing trait reads 0 and equals both
+  constants, so both places were added and the text ran past the box's right edge
+  [observed: NVForever 0.10.2 with Vanilla UI Plus, the Hardcore question, 2026-12-27].
+  That the original writes left for these boxes is a [hypothesis]; it centres a
+  `MessageBoxEx` box without a title (below), which NVForever still does not. A `justify`
+  the file writes is kept [design].
 - [hypothesis, fitted to §3's screenshot] The list is as wide as the widest button's text
   and the menu's two `_horbuf` (80): its highlight box, the list less 37 by
   `list_box.xml`, is then 72 outside around "OK" (29 wide), as measured. A row stands at

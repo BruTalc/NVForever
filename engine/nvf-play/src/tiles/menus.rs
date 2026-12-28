@@ -355,6 +355,8 @@ pub fn row_button(ui: &Ui, tile: TileId) -> Option<usize> {
 ///   `visible`; a box without a title has a whole top line, message-menu.md §2-§3];
 /// - `MM_MessageText`'s `string`; `MM_MessageIcon`'s `filename` and `visible` for a box
 ///   with a picture (the file makes room for it while it is visible) [documented];
+/// - the title's and the text's `justify`, `&left;`, where the file gives none
+///   ([`justify_left`]);
 /// - one row from `MM_ButtonTemplate` per button under `MM_ButtonList`, made or unloaded
 ///   to match, each with its `string`, `listindex` (the file shows a row with an index of 0
 ///   or more), `height` (its text's and the template's `_VerticalSpacing`, which the
@@ -399,8 +401,10 @@ pub fn write_message(ui: &mut Ui, view: &PanelView, selected: Option<usize>, fir
     if let Some(t) = ui.find_tile(&path("MM_Title")) {
         set(ui, t, "visible", Value::Num(f64::from(!title.is_empty())));
         set(ui, t, "string", Value::Str(title.clone()));
+        justify_left(ui, t);
     }
     if let Some(t) = ui.find_tile(&path("MM_MessageText")) {
+        justify_left(ui, t);
         set(ui, t, "string", Value::Str(view.text.trim_end().to_string()));
     }
     if let Some(t) = ui.find_tile(&path("MM_MessageIcon")) {
@@ -506,6 +510,18 @@ pub fn write_message(ui: &mut Ui, view: &PanelView, selected: Option<usize>, fir
     set(ui, main, "width", Value::Num(width));
     if let Some(bg) = ui.find_tile("MessageMenu/NOGLOW_BRANCH/MM_Background") {
         set(ui, bg, "alpha", Value::Num(background_alpha()));
+    }
+}
+
+/// Give `text` the `justify` the stock file marks as "set in code", `&left;`, where its file
+/// has none. The box's file places the title and the text by comparing it with `&left;` and
+/// with `&center;`; one that is missing reads 0, equals both, and both places were added
+/// together (Vanilla UI Plus leaves the trait out, so its text ran past the right edge)
+/// [documented: `message_menu.xml`'s comment; hypothesis: left for these boxes, as the stock
+/// file writes and message-menu.md §3 measures]. One a file writes is kept [design].
+fn justify_left(ui: &mut Ui, text: TileId) {
+    if ui.tile(text).get("justify").is_none() {
+        ui.set_trait(text, "justify", Value::Sym("left".into()));
     }
 }
 
@@ -1363,6 +1379,28 @@ mod tests {
         // (the text's place, its 50 and the buffer).
         assert_eq!(f(&ui, "MM_MessageText/x"), 120.0);
         assert_eq!(ui.get_float("MessageMenu/NOGLOW_BRANCH/MM_MainRect/width"), Some(30.0 + 90.0 + 50.0 + 30.0));
+    }
+
+    #[test]
+    fn a_file_without_a_justify_places_its_texts_from_the_left_only() {
+        // Made-up places in the shape of the file's: one for `&left;`, one for `&center;`.
+        let place = |own: u32| {
+            format!(
+                r#"<x><copy>0</copy><add><copy>{own}</copy><onlyif><copy src="me()" trait="justify"/><eq>&left;</eq></onlyif></add><add><copy>300</copy><onlyif><copy src="me()" trait="justify"/><eq>&center;</eq></onlyif></add></x>"#
+            )
+        };
+        let placed = |justify: &str| {
+            let mut ui = message_changed(|xml| {
+                xml.replace("<x>50</x>", &format!("{justify}{}", place(50)))
+                    .replace(r#"<x><copy src="sibling(MM_MessageIcon)" trait="visible"/><mul>90</mul><add>30</add></x>"#, &format!("{justify}{}", place(30)))
+            });
+            write_message(&mut ui, &view(Some("Title"), "Hello there", &["Yes"]), None, 0, true, &size);
+            ui.update();
+            (f(&ui, "MM_Title/x"), f(&ui, "MM_MessageText/x"))
+        };
+        assert_eq!(placed(""), (50.0, 30.0));
+        assert_eq!(placed("<justify>&left;</justify>"), (50.0, 30.0));
+        assert_eq!(placed("<justify>&center;</justify>"), (300.0, 300.0), "a file's own is kept");
     }
 
     #[test]

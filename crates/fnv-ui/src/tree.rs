@@ -3055,8 +3055,9 @@ impl Ui {
         sources.clear();
         struct_deps.clear();
         let v = {
+            let start = start_value(&self.tiles[id].kind, &self.tiles[id].traits[k].name);
             let ops = self.tiles[id].traits[k].expr.as_deref().expect("checked expr.is_some()");
-            self.eval_reading(tid, ops, &mut deps, sources, Some(struct_deps))
+            self.eval_reading_from(start, tid, ops, &mut deps, sources, Some(struct_deps))
         };
         if let Some(r) = root_slot {
             self.tiles[r].root_evaluated = true;
@@ -3449,9 +3450,23 @@ impl Ui {
         ops: &[Op],
         deps: &mut u64,
         sources: &mut Vec<(TileId, u32)>,
+        struct_deps: Option<&mut Vec<StructDep>>,
+    ) -> Value {
+        self.eval_reading_from(Value::default(), me, ops, deps, sources, struct_deps)
+    }
+
+    /// [`Ui::eval_reading`] with the value the first operator works on: a trait's own
+    /// list starts at [`start_value`], a list nested in an operator at 0.
+    fn eval_reading_from(
+        &self,
+        start: Value,
+        me: TileId,
+        ops: &[Op],
+        deps: &mut u64,
+        sources: &mut Vec<(TileId, u32)>,
         mut struct_deps: Option<&mut Vec<StructDep>>,
     ) -> Value {
-        let mut acc = Value::default();
+        let mut acc = start;
         for (k, op) in ops.iter().enumerate() {
             let arg = match &op.arg {
                 Arg::None => Value::default(),
@@ -3678,6 +3693,23 @@ fn integer_extra(kind: OpKind, acc: Value, arg: Value) -> Value {
         _ => None,
     };
     result.map(|value| Value::Num(f64::from(value))).unwrap_or(acc)
+}
+
+/// What a trait's operators start from when the first is no `<copy>`: the trait's default
+/// on that tile, so `<brightness><mul>0.8</mul></brightness>` on a text is 204, not 0.
+/// The defaults are the observed ones of `Ui::read_trait` (`alpha` and `brightness` 255 on
+/// `<text>` and `<image>`); every other trait starts at 0 as before. That the operators
+/// start there is [hypothesis: Vanilla UI Plus writes its message text's brightness and
+/// other texts' alpha as a lone `<mul>`, and its own notes call the result dimmer or
+/// bolder, not black or unseen; no stock file starts either trait without a `<copy>`,
+/// menu-xml.md §4.2].
+fn start_value(kind: &str, name: &str) -> Value {
+    let shown = kind.eq_ignore_ascii_case("text") || kind.eq_ignore_ascii_case("image");
+    if shown && (name.eq_ignore_ascii_case("alpha") || name.eq_ignore_ascii_case("brightness")) {
+        Value::Num(255.0)
+    } else {
+        Value::default()
+    }
 }
 
 fn apply(kind: OpKind, acc: Value, a: Value, me: TileId, k: usize) -> Value {
