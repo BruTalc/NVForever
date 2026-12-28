@@ -46,7 +46,10 @@ pub(crate) fn call(g: &mut Game, ctx: &Ctx, receiver: Option<Value>, name: &str,
                 XVal::Num(n) => Ok(*n),
                 _ => Err("TriggerHUDShudder expects numeric arguments"),
             }).collect::<Result<Vec<_>, _>>()?;
-            g.ui.hud_shudder.trigger(&numbers)?;
+            // Out-of-range values leave HUD shudder state untouched without aborting
+            // the calling script block [design]; interactive console calls still report
+            // the error message.
+            let _ = g.ui.hud_shudder.trigger(&numbers);
             return Ok(XVal::Num(0.0));
         }
         let args: Vec<ArgValue> = values.iter().map(|v| match v {

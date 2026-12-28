@@ -523,6 +523,17 @@ fn hud_shudder_source_and_console_share_transient_motion() {
         assert!(run(&mut g, &ctx, &words).is_err());
         assert_eq!(motion(&g), -1.0);
     }
+    // Out-of-range script arguments are ignored so the rest of the calling script
+    // block keeps running and existing shudder motion stays untouched.
+    for body in [
+        "TriggerHUDShudder -1\nSetFunctionValue 42",
+        "TriggerHUDShudder 1 -1\nSetFunctionValue 42",
+        "TriggerHUDShudder 1 2 -3\nSetFunctionValue 42",
+        "TriggerHUDShudder 1 2 3 1.5\nSetFunctionValue 42",
+    ] {
+        assert_eq!(success(&mut g, body), XVal::Num(42.0), "script aborted on: {body}");
+        assert_eq!(motion(&g), -1.0, "out-of-range script call mutated motion: {body}");
+    }
     g.ui.hud_shudder.advance(f64::NAN);
     g.ui.hud_shudder.advance(-1.0);
     assert_eq!(motion(&g), -1.0);

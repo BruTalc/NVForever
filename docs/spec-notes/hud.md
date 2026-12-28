@@ -1886,15 +1886,22 @@ unexecuted at authoring; actual results are qualified by their exact executed he
 ## TriggerHUDShudder
 
 [documented] [GECK](https://geckwiki.com/index.php?title=TriggerHUDShudder)
-describes a HUD effect with four optional floats. The catalogue calls them
-val1 through val4. Neither gives defaults. The command map lists 4483, but
-the catalogue supplies no native argument encoding. Use named dispatch.
+describes a HUD effect with four optional floats ("for intensity and
+duration"). The catalogue calls them val1 through val4. Neither gives
+defaults or parameter order. The command map lists 4483, but the catalogue
+supplies no native argument encoding. Use named dispatch.
 
-[design] Scripts and the console supply duration (1 second), power (4 HUD
-units), frequency (8 Hz) and fade (1, the final fraction of the duration
-over which amplitude falls linearly). Zero fade holds full power. Positive
-impulses add vertically on the hand-built and tile HUD roots, capped at
-64 units either way. Zero duration cancels all. Zero power or frequency
-adds nothing. Reject negative or non-finite inputs and fade above one.
+[hypothesis] The four arguments are read in the order duration, power,
+frequency and fade; original-game parity has not been verified and this
+order may differ (for example, intensity may come first).
+
+[design] The defaults are duration 1 second, power 4 HUD units, frequency
+8 Hz and fade 1 (the final fraction of the duration over which amplitude
+falls linearly). Zero fade holds full power. Positive impulses add
+vertically on the hand-built and tile HUD roots, capped at 64 units either
+way. Zero duration cancels all. Zero power or frequency adds nothing.
+Negative or non-finite inputs and fade above one leave existing shudder
+state untouched: script calls ignore them so the calling script block
+keeps running, while interactive console calls return an error message.
 Use real elapsed UI time, keep the newest 64 impulses and never change
 tile traits, camera position or save data. Original-game parity is unverified.
