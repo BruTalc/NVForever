@@ -556,6 +556,8 @@ struct ShownTalk {
 #[derive(Default)]
 struct Held {
     items: HashMap<u8, Snapshot>,
+    /// Last ordinary request that took effect for each guest on this stream.
+    handled: HashMap<u8, u32>,
     /// A guest: the next request's sequence.
     seq: u32,
     /// A guest: the open or pick it waits for the host's answer to, by sequence; an answer to
@@ -614,6 +616,7 @@ fn talks(
             rt.game.party = Default::default();
         }
         held.items.clear();
+        held.handled.clear();
         held.pending = None;
         held.menu_pending = None;
         held.box_shown = None;
@@ -706,6 +709,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
     // What a guest's use left open is given up before that guest is forgotten (#9950).
     let restarted = std::mem::take(&mut tables.party_restarted);
     let resets = std::mem::take(&mut tables.party_stream_resets);
+    held.handled.retain(|id, _| tables.names.contains_key(id) && !restarted.contains(id) && !resets.contains(id));
     g.party_use_tick(
         |id| tables.names.contains_key(&id) && !restarted.contains(&id) && !resets.contains(&id),
         |id| !tables.party_down.contains(&id),
@@ -737,6 +741,21 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
     send_shows(g, tables, held);
     for (from, table, blob) in tables.take_actions(game::PARTY) {
         let (0, Some(msg)) = (table, Msg::decode(&blob)) else { continue };
+        // [design] Two separately submitted actions can carry the same request.
+        // A repeated button or Leave must not act on the next screen.
+        // Only 9950 reserves the high bit. Older guests can use all 32 bits.
+        let screens = g.party.shows_to.contains(&from);
+        let ordinary = match &msg {
+            Msg::Items { seq, .. } | Msg::Open { seq, .. } | Msg::Pick { seq, .. }
+            | Msg::Activate { seq, .. } | Msg::Button { seq, .. } | Msg::Terminal { seq, .. } => Some(*seq),
+            Msg::Leave { seq } if !screens || seq & SHOWN == 0 => Some(*seq),
+            _ => None,
+        };
+        if let (Some(seq), Some(&last)) = (ordinary, held.handled.get(&from)) {
+            if seq == last || (screens && (seq.wrapping_sub(last) & !SHOWN) >= ASKED) {
+                continue;
+            }
+        }
         let at = tables.actors.get(&from).map(|r| FormId(*r));
         let reply = |seq: u32, reply: Reply| Msg::Reply { seq, reply }.encode();
         // A guest without optional feature 8621 gets a box without its numbers, which it
@@ -778,7 +797,8 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
                     g.party_talk_dropped(from);
                 }
             }
-            Msg::Leave { .. } => {
+            Msg::Leave { seq } => {
+                held.handled.insert(from, seq);
                 held.shown.remove(&from);
                 let items: std::collections::BTreeMap<FormId, i32> = held.items.get(&from).map(|(_, items, _)| items.iter().copied().collect()).unwrap_or_default();
                 if g.party_left(from, at, &items) {
@@ -872,6 +892,9 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
 }
 
 fn remember_talk(held: &mut Held, tables: &Tables, guest: u8, seq: u32, reply: &Reply) {
+    if !matches!(reply.then, Then::Refused(_)) {
+        held.handled.insert(guest, seq);
+    }
     if tables.party_use_peers.contains(&guest) {
         match reply.then {
             Then::Choices { .. } => { held.shown.insert(guest, declined(seq)); }
@@ -884,6 +907,9 @@ fn remember_talk(held: &mut Held, tables: &Tables, guest: u8, seq: u32, reply: &
 /// A Busy reoffer is a fresh answer to the button, even when the snapshot
 /// was incomplete. Keep the previous number only if the request was refused.
 fn answer_menu(held: &mut Held, tables: &mut Tables, guest: u8, seq: u32, reply: MenuReply) {
+    if !matches!(reply.then, MenuThen::Refused(_)) {
+        held.handled.insert(guest, seq);
+    }
     if tables.party_use_peers.contains(&guest) {
         match reply.then {
             MenuThen::Shown { .. } => { held.shown_boxes.insert(guest, declined(seq)); }
@@ -1853,6 +1879,37 @@ mod tests {
     }
 
     #[test]
+    fn a_button_sent_before_down_cannot_trade_after_revival() {
+        for agreed in [false, true] {
+            let (mut host, mut guest) = (player_app(true), player_app(false));
+            if agreed {
+                host.world_mut().resource_mut::<Tables>().party_use_peers.push(1);
+                guest.world_mut().resource_mut::<Tables>().party_use_peers.push(0);
+            }
+            give(&mut guest, TOKEN, 1);
+            play(&mut host, |g| g.world.get(DEVICE).unwrap().cell = Some(SHOP));
+            play(&mut guest, |g| g.party.out.push(Request::Activate { reference: DEVICE }));
+            guest.update();
+            deliver_messages(&mut guest, 1, &mut host);
+            deliver_messages(&mut host, 0, &mut guest);
+            play(&mut guest, |g| g.message_box.as_mut().unwrap().pressed = Some(0));
+            guest.update();
+
+            // The pose changes twice while the button is still in flight.
+            host.world_mut().resource_mut::<Tables>().party_down.push(1);
+            host.update();
+            let close = deliver_messages(&mut host, 0, &mut guest);
+            assert_eq!(close.len(), if agreed { 2 } else { 0 });
+            host.world_mut().resource_mut::<Tables>().party_down.clear();
+            assert!(matches!(deliver_messages(&mut guest, 1, &mut host).last(), Some(Msg::Button { .. })));
+            let answer = deliver_messages(&mut host, 0, &mut guest);
+            assert!(matches!(answer.as_slice(), [Msg::MenuReply { reply, .. }] if *reply == MenuReply::refused(Refusal::NoTalk)));
+            assert_eq!((carried(&mut guest, TOKEN), carried(&mut guest, PAY)), (1, 1));
+            assert!(play(&mut host, |g| !g.party_use_open()));
+        }
+    }
+
+    #[test]
     fn a_guests_own_items_reach_the_host_and_show_the_choice_they_open() {
         for tokens in [0, 2] {
             let (mut host, mut guest) = (player_app(true), player_app(false));
@@ -2008,6 +2065,59 @@ mod tests {
         assert!(!offered(&mut guest).is_empty());
         assert_eq!(carried(&mut guest, PAY), 2);
         assert!(guest.world().resource::<Tables>().actions_out.is_empty());
+    }
+
+    #[test]
+    fn a_repeated_leave_does_not_close_a_follow_up_even_at_wrap() {
+        let (mut host, _) = agreed();
+        let leave = |host: &mut App, seq| {
+            host.world_mut().resource_mut::<Tables>().actions_in.push((1, 0, game::PARTY, Msg::Leave { seq }.encode()));
+            host.update();
+        };
+        show_talk(&mut host);
+        leave(&mut host, SHOWN - 1);
+        assert!(!talk_open(&mut host));
+        show_talk(&mut host);
+        leave(&mut host, SHOWN - 1);
+        assert!(talk_open(&mut host));
+        leave(&mut host, 1);
+        assert!(!talk_open(&mut host));
+
+        // A guest without 9950 has no special Leave values.
+        let mut host = player_app(true);
+        for seq in [SHOWN, SHOWN | ASKED, u32::MAX, 0] {
+            show_talk(&mut host);
+            leave(&mut host, seq);
+            assert!(!talk_open(&mut host));
+        }
+    }
+
+    #[test]
+    fn a_repeated_button_cannot_spend_the_box_its_trade_opened() {
+        let (mut host, mut guest) = agreed();
+        let kiosk = FormId(0x351);
+        give(&mut guest, TOKEN, 2);
+        play(&mut host, |g| g.world.get(kiosk).unwrap().cell = Some(FormId(0x201)));
+        host.world_mut().resource_mut::<Tables>().spots.insert(1, (0x201, [0.0; 3]));
+        play(&mut guest, |g| g.party.out.push(Request::Activate { reference: kiosk }));
+        guest.update();
+        deliver_messages(&mut guest, 1, &mut host);
+        deliver_messages(&mut host, 0, &mut guest);
+
+        for left in [1, 0] {
+            play(&mut guest, |g| g.message_box.as_mut().unwrap().pressed = Some(0));
+            guest.update();
+            let mut t = guest.world_mut().resource_mut::<Tables>();
+            let button = t.actions_out.last().unwrap().clone();
+            assert!(matches!(Msg::decode(&button.2), Some(Msg::Button { .. })));
+            t.actions_out.push(button);
+            deliver_messages(&mut guest, 1, &mut host);
+            let sent = deliver_messages(&mut host, 0, &mut guest);
+            assert_eq!(sent.len(), 1);
+            assert_eq!((carried(&mut guest, TOKEN), carried(&mut guest, PAY)), (left, 2 * (2 - left)));
+            assert!(play(&mut guest, |g| g.message_box.is_some()));
+            assert_eq!(carried(&mut host, PAY), 0);
+        }
     }
 
     #[test]

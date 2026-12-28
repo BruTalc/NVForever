@@ -451,6 +451,9 @@ impl Game<'_> {
         if !self.party_host_object(reference) || self.activation_refused(reference) {
             return MenuReply::refused(Refusal::NotAvailable);
         }
+        if self.party_use_up_except(reference, Some(guest)) {
+            return MenuReply::refused(Refusal::Busy);
+        }
         let shows = self.party_shows(guest, reference);
         // A direct StartConversation can run the greeting's result before party_show_talk
         // sees the conversation. Check the object's speaker before running its script.
@@ -550,6 +553,11 @@ impl Game<'_> {
         if let Err(why) = self.party_reach(guest, at, hb.reference, PICK_REACH) {
             self.party_box_dropped(guest);
             return MenuReply::refused(why);
+        }
+        // An older guest can still have a button from before this use.
+        if self.party_use_up_except(hb.reference, Some(guest)) {
+            self.party_menu_forget(guest);
+            return MenuReply::refused(Refusal::Busy);
         }
         if self.loading {
             return self.party_button_busy(guest);

@@ -230,9 +230,16 @@ impl Game<'_> {
 
     /// A guest has `reference`'s box up, or talks through it.
     fn party_use_up(&self, reference: FormId) -> bool {
+        self.party_use_up_except(reference, None)
+    }
+
+    /// [design] A device has one script instance. Another guest cannot
+    /// change what its current user will run on a button or a talk's end.
+    pub(crate) fn party_use_up_except(&self, reference: FormId, except: Option<u8>) -> bool {
         let party = &self.party;
-        let boxed = party.menu.boxes.iter().any(|(g, b)| b.reference == reference && party.shows_to.contains(g));
-        let talked = party.talks.iter().any(|(g, t)| t.conv.through == Some(reference) && party.shows_to.contains(g));
+        let holds = |g: &u8| Some(*g) != except && party.shows_to.contains(g);
+        let boxed = party.menu.boxes.iter().any(|(g, b)| b.reference == reference && holds(g));
+        let talked = party.talks.iter().any(|(g, t)| t.conv.through == Some(reference) && holds(g));
         (boxed || talked) && self.party_use_object(reference)
     }
 
@@ -333,7 +340,11 @@ impl Game<'_> {
             }
         }
         let off = |g: &Self, guest: u8| !g.party.on || !here(guest);
-        let gone = |g: &Self, guest: u8, object: FormId| g.party_shows(guest, object) && (!up(guest) || g.party_out_of_reach(guest, object));
+        // [design] Even an older guest can trade with a talking device.
+        // Invalidate its old button on DOWN, before a revival can hide it.
+        let gone = |g: &Self, guest: u8, object: FormId| {
+            (!up(guest) && g.party_use_object(object)) || (g.party_shows(guest, object) && g.party_out_of_reach(guest, object))
+        };
         let boxes: Vec<u8> = self
             .party
             .menu
@@ -343,7 +354,7 @@ impl Game<'_> {
             .map(|(&g, _)| g)
             .collect();
         for guest in boxes {
-            let tell = !off(self, guest);
+            let tell = !off(self, guest) && self.party.shows_to.contains(&guest);
             self.party_box_dropped(guest);
             if tell {
                 self.party.shows.push((guest, Shown::Box(MenuReply { then: MenuThen::Done, items: Vec::new() })));

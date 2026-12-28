@@ -1182,7 +1182,7 @@ impl Game<'_> {
         }
         let already = previous == Some(speaker) || self.party.talks.get(&guest).is_some_and(|t| t.speaker == speaker);
         let heard: Vec<FormId> = self.coop_talking.iter().map(|t| self.talker(*t).0).collect();
-        if !talk_free(speaker, &self.party_speakers(guest), &heard, already) {
+        if !talk_free(speaker, &self.party_speakers(guest), &heard, already) || through.is_some_and(|r| self.party_use_up_except(r, Some(guest))) {
             return Reply::refused(Refusal::Busy);
         }
         if let Some(old) = self.party.talks.remove(&guest) {

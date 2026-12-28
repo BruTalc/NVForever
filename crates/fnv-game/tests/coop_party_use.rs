@@ -336,6 +336,35 @@ fn a_second_use_cannot_run_a_busy_speakers_line() {
 }
 
 #[test]
+fn another_guest_cannot_change_what_an_open_device_box_will_run() {
+    let f = fixture();
+    let device = FormId(SINK);
+    let mine = items(&[(SCRAP, 3)]);
+    for agreed in [false, true] {
+        let mut g = at_the_box(&f);
+        g.party.spots.insert(2, g.party.spots[&1]);
+        if agreed {
+            g.party.shows_to.insert(2);
+        }
+        assert_eq!(g.party_activate(2, None, &mine, device), MenuReply::refused(Refusal::Busy));
+        assert_eq!(var(&g, "iTalk"), 0.0);
+        assert_eq!(g.party_open(2, None, &mine, device).then, Then::Refused(Refusal::Busy));
+        if !agreed {
+            // A legacy box was already open when guest 1 took the device.
+            let old = g.party.menu.boxes[&1].clone();
+            g.party.menu.boxes.insert(2, old);
+            assert_eq!(g.party_button(2, None, &mine, 1), MenuReply::refused(Refusal::Busy));
+        }
+        let mut paid = g.party_button(1, None, &mine, 1);
+        paid.items.sort();
+        assert_eq!(paid.items, vec![(FormId(SCRAP), -3), (FormId(PAY), 3)]);
+        assert!(g.party.shows.is_empty() && !g.party_use_open());
+        assert_eq!(count(&mut g, PAY), 0);
+        assert!(matches!(g.party_open(2, None, &mine, device).then, Then::Choices { .. }));
+    }
+}
+
+#[test]
 fn a_direct_talk_that_ends_at_once_gets_one_follow_up_frame() {
     let source = SOURCE.replace("\nActivate\n", "\nStartConversation player TestMenu\n");
     let f = fixture_with(&source);

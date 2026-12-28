@@ -326,7 +326,8 @@ Off, everything above and the guest's limits are as they were.
    talk go. A successful replacement invalidates the old sequence. A box waits until the
    guest is free. An unknown message gets a Leave for just that box. If the host is loading
    or lacks the guest's snapshot, it offers the held box again without trading. While
-   the guest's talk or box is up, the object's GameMode does not run in the host's frames, as it
+   the guest's talk or box is up, another guest cannot use the same talking
+   device or answer an older box on it [design]. Its GameMode does not run in the host's frames, as it
    does not under a menu in a game of one player. If the guest leaves, starts its game again, is
    down or out of reach, or Party mode or the session ends, the block runs once with its talk or
    box dropped, so the host's screen never gets it (after a loading screen, when one is up); a
@@ -343,7 +344,9 @@ Off, everything above and the guest's limits are as they were.
    cannot be recovered this way.
    If the host uses the same object meanwhile, the block runs
    in the host's frames again until the guest is done. A guest without the feature still
-   gets the button change but no unasked screens [design].
+   gets the button change but no unasked screens [design]. DOWN also cancels
+   that guest's talking device on the host. A button still in flight when the
+   guest is revived cannot complete the old trade.
    Limits: what the swap does not carry (notes, health, actor values) is read from the host's
    player; a talk a script begins some frames later than the use is still the host's; when the host
    and a guest use one object at once its script has one set of variables, so the first answer to
