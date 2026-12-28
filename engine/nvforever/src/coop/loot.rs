@@ -123,6 +123,7 @@ pub(super) fn tick(
     mut active: Option<ResMut<ActiveMenu>>,
     lobby: Option<Res<LobbySettings>>,
     mut picked: MessageReader<nvf_play::RefChanged>,
+    mut taken: MessageReader<nvf_play::crime::ItemsTaken>,
     mut history: Option<ResMut<nvf_play::save::GuestLoot>>,
     time: Res<Time>,
 ) {
@@ -131,6 +132,14 @@ pub(super) fn tick(
     // The replication reads this for the world's items (`Repl::shared_items`).
     coop.repl.shared_items = on && coop.link.is_some();
     let picks: Vec<u32> = picked.read().filter(|c| c.taker == Some(FormId::PLAYER_REF.0) && !c.restored && !c.bought).map(|c| c.form_id).collect();
+    // Save only receipts already visible to this reader when the host turns
+    // sharing on. Keep this boundary by reference, as for submitted pickups.
+    if !on && (!picks.is_empty() || !taken.is_empty()) && coop.host_lobby.as_ref().is_some_and(|rows| rows.iter().any(|(k, v)| k == KEY && v == "1")) {
+        if let Some(loot) = history.as_deref_mut() {
+            loot.closing_pickups(picks.iter().copied().chain(taken.read().map(|t| t.container.0)));
+        }
+    }
+    taken.clear();
     let Some(link) = coop.link.as_ref() else {
         if !coop.repl.loot_in.is_empty() {
             coop.repl.loot_in.clear();

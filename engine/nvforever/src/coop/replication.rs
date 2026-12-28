@@ -4947,6 +4947,31 @@ mod tests {
     }
 
     #[test]
+    fn turning_sharing_on_keeps_the_last_private_pickups() {
+        use nvf_play::sim::SimState;
+        let mut app = private_visit(serde_json::json!({"visits": {}}), true, false, false, false);
+        let mut coop = Coop::new(String::new());
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1));
+        let session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        coop.link = Some(Link::new(session).unwrap());
+        coop.host_lobby = Some(vec![(loot::KEY.into(), "1".into())]);
+        app.insert_resource(coop)
+            .insert_resource(Time::<()>::default())
+            .add_systems(Update, (loot::tick, games::sync_lobby_settings).chain().before(nvf_play::save::remember_guest_loot));
+        let w = app.world_mut();
+        w.resource_mut::<SimState>().world.set_deleted(FormId(PLATE), true).unwrap();
+        w.write_message(nvf_play::RefChanged::picked_up(PLATE, FormId::PLAYER_REF.0));
+        let item = FormId(0x30);
+        take_from_safe(&mut app, item, 1);
+        assert!(loot::is_on(Some(app.world().resource::<nvf_play::lobby_settings::LobbySettings>())));
+        assert!(!app.world().resource::<Coop>().repl.shared_items);
+        let mut back = private_visit(save_visit(&app), true, false, false, false);
+        let mut sim = back.world_mut().resource_mut::<SimState>();
+        assert!(sim.world.peek(FormId(PLATE)).is_some_and(|s| s.deleted()));
+        assert_eq!(sim.world.item_count(FormId(SAFE), item).unwrap(), 2);
+    }
+
+    #[test]
     fn a_shared_take_all_on_the_switch_frame_leaves_the_private_safe_intact() {
         use nvf_play::menu::{model::{Command, MenuModel}, ActiveMenu};
         use nvf_play::sim::SimState;

@@ -172,6 +172,9 @@ pub struct GuestLoot {
     awaiting_clock: bool,
     #[serde(skip)]
     submitted: BTreeSet<u32>,
+    // Receipts already seen with sharing off, before the lobby turns it on.
+    #[serde(skip)]
+    closing: BTreeSet<u32>,
 }
 
 impl GuestLoot {
@@ -191,6 +194,11 @@ impl GuestLoot {
     /// The earlier shared-loot reader already claimed this receipt.
     pub fn submitted_pickup(&mut self, reference: u32) {
         self.submitted.insert(reference);
+    }
+
+    /// Only takes the guest handled privately before this frame's lobby update.
+    pub fn closing_pickups(&mut self, ids: impl Iterator<Item = u32>) {
+        self.closing.extend(ids);
     }
 
     pub(super) fn save(&self, engine: &mut EngineSnapshot) {
@@ -334,6 +342,7 @@ pub fn remember_guest_loot(
     mut taken: MessageReader<ItemsTaken>,
 ) {
     let submitted = std::mem::take(&mut loot.submitted);
+    let closing = std::mem::take(&mut loot.closing);
     let mode = lobby.as_deref().and_then(LobbySettings::host).and_then(|rows| rows.get("shared-loot")).map(String::as_str);
     let host = progress.host_key.as_deref().or(progress.loot_peer.as_deref()).unwrap_or("direct");
     let base = solo.as_deref().and_then(|s| s.0.as_deref()).filter(|_| progress.role == Role::Guest && sim.is_some());
@@ -345,6 +354,7 @@ pub fn remember_guest_loot(
         Some("1") => Some(false),
         _ => loot.private,
     });
+    let finishing = loot.private == Some(true) && private == Some(false) && !closing.is_empty();
     if loot.private != private {
         if loot.private == Some(true) {
             if let Some(sim) = sim.as_deref_mut() {
@@ -353,7 +363,7 @@ pub fn remember_guest_loot(
         }
         loot.private = private;
     }
-    let Some((base, mut sim)) = base.filter(|_| private == Some(true)).zip(sim) else {
+    let Some((base, mut sim)) = base.filter(|_| private == Some(true) || finishing).zip(sim) else {
         changes.p0().clear();
         taken.clear();
         return;
@@ -364,7 +374,9 @@ pub fn remember_guest_loot(
     // Read the IDs where the simulation actually removed the inventories.
     // A take from a new roll in this frame starts a new history.
     let sim = &mut *sim;
-    loot.forget_refills(sim.world.guest_refills(true));
+    if !finishing {
+        loot.forget_refills(sim.world.guest_refills(true));
+    }
     // A delayed clock must never trigger a second restore over this visit's edits.
     let day = if progress.host_clock && (first || loot.awaiting_clock || !taken.is_empty()) {
         sim.world.calendar().ok().map(|c| c.days_passed).filter(|d| d.is_finite() && *d >= 0.0)
@@ -374,7 +386,7 @@ pub fn remember_guest_loot(
     if first {
         loot.restore(host, base, sim, day, &mut changes.p1());
     }
-    if first || loot.awaiting_clock {
+    if !finishing && (first || loot.awaiting_clock) {
         if let Some(now) = day {
             if let Some(takes) = loot.visits.get_mut(host) {
                 for (&id, entry) in &mut takes.containers {
@@ -385,8 +397,9 @@ pub fn remember_guest_loot(
         }
         loot.awaiting_clock = day.is_none();
     }
+    let skip = |id: u32| submitted.contains(&id) || (finishing && !closing.contains(&id));
     for c in changes.p0().read() {
-        if submitted.contains(&c.form_id) {
+        if skip(c.form_id) {
             continue;
         }
         let id = FormId(c.form_id);
@@ -402,12 +415,12 @@ pub fn remember_guest_loot(
         }
     }
     for t in taken.read() {
-        if submitted.contains(&t.container.0) || !container(sim, t.container) || !t.items.iter().any(|&(item, n)| n > 0 && persistent(item)) {
+        if skip(t.container.0) || !container(sim, t.container) || !t.items.iter().any(|&(item, n)| n > 0 && persistent(item)) {
             continue;
         }
         if let Some(takes) = loot.visit(host) {
             takes.record(sim, t, base, day);
-            if let Some(entry) = takes.containers.get(&t.container) {
+            if let Some(entry) = takes.containers.get(&t.container).filter(|_| !finishing) {
                 if let Some(cell) = sim.refs.get(t.container).and_then(|p| p.cell) {
                     sim.world.keep_guest_container(cell, t.container);
                 }
