@@ -625,20 +625,26 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
         g.party.on = party;
     }
     g.party.spots = tables.spots.iter().map(|(&id, &(space, feet))| (id, (FormId(space), feet))).collect();
-    // A guest that left takes its talk with it; turning party mode off clears all open host boxes.
-    g.party.talks.retain(|id, _| tables.names.contains_key(id));
-    if !party {
-        g.party.menu.boxes.clear();
-    } else {
-        g.party.menu.boxes.retain(|id, _| tables.names.contains_key(id));
-    }
+    // [design] A replacement can already be present and start at the same sequence.
     for id in std::mem::take(&mut tables.party_resets) {
+        g.party_leave(id);
+        g.party_menu_forget(id);
+        g.party.echo.remove(&id);
+        g.party.changed.retain(|(guest, _)| *guest != id);
+        held.blasts.remove(&id);
         held.items.remove(&id);
         held.terminal_stats.remove(&id);
         g.party.terminal_child.remove(&id);
         held.last_terminal.remove(&id);
         held.terminals.retain(|t| t.from != id);
         g.party.traits.remove(&id);
+    }
+    // A guest that left takes its talk with it; turning party mode off clears all open host boxes.
+    g.party.talks.retain(|id, _| tables.names.contains_key(id));
+    if !party {
+        g.party.menu.boxes.clear();
+    } else {
+        g.party.menu.boxes.retain(|id, _| tables.names.contains_key(id));
     }
     held.last_terminal.retain(|id, _| tables.names.contains_key(id));
     held.terminal_stats.retain(|id, _| tables.terminal_peers.contains(id));
@@ -1637,6 +1643,24 @@ mod tests {
 
     fn carried(app: &mut App, item: FormId) -> i32 {
         app.world_mut().resource_mut::<SimState>().world.item_count(FormId::PLAYER_REF, item).unwrap()
+    }
+
+    #[test]
+    fn a_reused_slot_starts_without_the_old_talk_or_trait_change() {
+        let (mut host, mut guest) = (player_app(true), player_app(false));
+        open_talk(&mut guest, &mut host);
+        play(&mut host, |g| {
+            assert!(g.party.talks.contains_key(&1));
+            g.party.changed.push((1, fnv_game::coop_party::TraitChange { karma: 7.0, ..Default::default() }));
+        });
+        // Leave and rejoin between UI ticks. The replacement starts at sequence one.
+        let mut tables = host.world_mut().resource_mut::<Tables>();
+        tables.party_resets.insert(1);
+        tables.actions_in.push((1, 0, game::PARTY, Msg::Pick { seq: 1, index: 0, info: 42 }.encode()));
+        host.update();
+        let sent = &host.world().resource::<Tables>().actions_out;
+        assert_eq!(sent, &[(1, game::PARTY, Msg::Reply { seq: 1, reply: Reply::refused(Refusal::Busy) }.encode())]);
+        play(&mut host, |g| assert!(!g.party.talks.contains_key(&1)));
     }
 
     #[test]
