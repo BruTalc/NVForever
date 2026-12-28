@@ -42,6 +42,11 @@ struct Stats {
 }
 
 impl AnimObjects {
+    #[cfg(test)]
+    pub(crate) fn for_test(idle: u32, object: &str) -> Self {
+        Self { by_idle: HashMap::from([(idle, vec![(object.into(), "test.nif".into())])]), ..default() }
+    }
+
     /// Find the actual IDLE linked by an ANIO in this load order. Two records
     /// playing the same clip need not hold the same prop.
     pub(crate) fn idle_for_object(&self, edid: &str) -> Option<u32> {

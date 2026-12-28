@@ -65,7 +65,9 @@ or off is followed while the game runs.
   from the shared seed and roster. While loading or outside the bottle's bar interior,
   stop existing sips and discard shrinks. Back at the bar, wait for a fresh shrink.
   For an eligible drinker, play one pass of the standing drink on the local
-  third-person body, the NPC reference or the other player's puppet. Keep the IDLE number
+  third-person body, the NPC reference or the other player's puppet. Use the
+  puppet's exact root even if a second body shares its reference. Discard the
+  drink if that root is still unknown. Keep the IDLE number
   so the usual animated object follows the hand. No inventory use, effect or extra packet.
 - [design] A fall or result takes precedence even on the drink tick. Getting up, a hit,
   leaving, losing the screen or switching the games off cuts the sip and its prop. A new

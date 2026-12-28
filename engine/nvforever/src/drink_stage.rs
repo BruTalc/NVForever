@@ -86,14 +86,14 @@ fn at_bar(bottle: u32, here: Option<&Location>, loading: Option<&Loading>, by_ed
 /// [design, #5997] Every participating screen runs the same shrink plan. Use the
 /// screen's final roster (it can filter NPCs at open) and state after the tick:
 /// a shrink can also knock its drinker out or settle the contest.
-fn drinker(d: &Drink, slot: usize, puppet: impl FnOnce(u8) -> Option<u32>) -> Option<u32> {
+fn drinker(d: &Drink, slot: usize, puppet: impl FnOnce(u8) -> Option<(u32, Entity)>) -> Option<(u32, Option<Entity>)> {
     if d.page != Page::Play || d.contest.slots.get(slot)?.out.is_some() {
         return None;
     }
     match d.contest.drinkers.get(slot)?.who {
-        Who::Player(_) if d.me == Some(slot) => (!d.want_leave).then_some(FormId::PLAYER_REF.0),
-        Who::Player(id) => puppet(id),
-        Who::Npc(r) => Some(r),
+        Who::Player(_) if d.me == Some(slot) => (!d.want_leave).then_some((FormId::PLAYER_REF.0, None)),
+        Who::Player(id) => puppet(id).map(|(r, root)| (r, Some(root))),
+        Who::Npc(r) => Some((r, None)),
     }
 }
 
@@ -168,12 +168,12 @@ fn sips(
         extra_games::enabled(extra.as_deref()) && at_bar(d.bottle, here.as_deref(), loading.as_deref(), |edid| game?.data.by_edid(edid))
     });
     let target = |slot| {
-        let r = drinker(contest?, slot, |id| coop.as_deref()?.drinking_puppet(id, here.as_deref()?))?;
+        let (r, root) = drinker(contest?, slot, |id| coop.as_deref()?.drinking_puppet(id, here.as_deref()?))?;
         let player_down = r == FormId::PLAYER_REF.0 && (hit || down.as_ref().is_some_and(|k| k.active()));
-        (!player_down && !struck.contains(&r) && !idles::out_cold(game?, r)).then_some(r)
+        (!player_down && !struck.contains(&r) && !idles::out_cold(game?, r)).then_some((r, root))
     };
     active.retain(|sip| {
-        let keep = target(sip.slot) == Some(sip.reference);
+        let keep = target(sip.slot).is_some_and(|(r, root)| r == sip.reference && (root.is_none() || root == sip.actor));
         match sip.actor {
             None => keep_sip(&mut player.third, sip, keep),
             Some(e) => {
@@ -185,7 +185,7 @@ fn sips(
     for e in events.read() {
         let Event::Shrink { slot, step, .. } = e.event else { continue };
         let Some(game) = game.filter(|_| contest.is_some_and(|d| d.bottle == e.bottle)) else { continue };
-        let Some(reference) = target(slot) else { continue };
+        let Some((reference, root)) = target(slot) else { continue };
         let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
         let Some((idle, clip)) = ["aoDrinkingStandingA", "aoDrinkingStandingB"].into_iter().find_map(|name| {
             let idle = objects.idle_for_object(name)?;
@@ -199,7 +199,11 @@ fn sips(
         let (actor, serial) = if reference == FormId::PLAYER_REF.0 {
             (None, start_sip(&mut player.third, idle, clip, keys))
         } else {
-            let Some((entity, rig, current, seat)) = actors.iter_mut().find(|(_, rig, ..)| rig.reference == reference) else { continue };
+            let body = match root {
+                Some(e) => actors.get_mut(e).ok().filter(|(_, rig, ..)| rig.reference == reference),
+                None => actors.iter_mut().find(|(_, rig, ..)| rig.reference == reference),
+            };
+            let Some((entity, rig, current, seat)) = body else { continue };
             if interrupted.contains(entity) || seat.is_some_and(|s| s.leaving()) {
                 continue;
             }
@@ -324,17 +328,17 @@ mod tests {
         let start = DrinkStart { bottle: 1, drinkers, seed: 7, stake: 0 };
         let link = DrinkLink { on: true, local: Some(1), ..default() };
         let mut d = Drink::new(&start, &link, 0.0);
-        let puppet = |id| (id == 3).then_some(41);
-        assert_eq!(drinker(&d, 0, puppet), Some(41));
+        let puppet = |id| (id == 3).then_some((41, Entity::PLACEHOLDER));
+        assert_eq!(drinker(&d, 0, puppet), Some((41, Some(Entity::PLACEHOLDER))));
         assert_eq!(drinker(&d, 0, |_| None), None);
-        assert_eq!(drinker(&d, 1, puppet), Some(FormId::PLAYER_REF.0));
-        assert_eq!(drinker(&d, 2, puppet), Some(71));
+        assert_eq!(drinker(&d, 1, puppet), Some((FormId::PLAYER_REF.0, None)));
+        assert_eq!(drinker(&d, 2, puppet), Some((71, None)));
         assert_eq!(drinker(&d, 3, puppet), None);
         d.want_leave = true;
         assert_eq!(drinker(&d, 1, puppet), None, "no wait for the leader's answer");
         assert!(d.contest.mark_out(2, 1, Why::OffCentre).is_some());
         assert_eq!(drinker(&d, 2, puppet), None);
-        assert_eq!(drinker(&d, 0, puppet), Some(41));
+        assert_eq!(drinker(&d, 0, puppet), Some((41, Some(Entity::PLACEHOLDER))));
         d.page = Page::Result;
         assert_eq!(drinker(&d, 0, puppet), None);
     }
