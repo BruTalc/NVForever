@@ -1268,13 +1268,17 @@ fn write_container(
 /// it (`fnv_ui::Ui::update`). The scripts' gradual changes step first, on real time
 /// (`fnv_game::ui_gradients`, task T9).
 #[allow(clippy::too_many_arguments)]
-fn update(mut script: ResMut<ScriptState>, time: Res<Time<Real>>, mut offset: ResMut<HudOffset>, mut fonts: draw::FontKit, mut wait_check: ResMut<input::WaitSliderCheck>, mut tutorial_check: ResMut<TutorialScrollCheck>, mut container: ResMut<container_menu::ContainerTiles>, mut barter: ResMut<barter_menu::BarterTiles>, mut recipe: ResMut<recipe_menu::RecipeTiles>, mut traits: ResMut<trait_menu::TraitTiles>, mut tags: ResMut<tag_menu::TagTiles>) {
+fn update(mut script: ResMut<ScriptState>, time: Res<Time<Real>>, mut offset: Option<ResMut<HudOffset>>, mut fonts: draw::FontKit, mut wait_check: ResMut<input::WaitSliderCheck>, mut tutorial_check: ResMut<TutorialScrollCheck>, mut container: ResMut<container_menu::ContainerTiles>, mut barter: ResMut<barter_menu::BarterTiles>, mut recipe: ResMut<recipe_menu::RecipeTiles>, mut traits: ResMut<trait_menu::TraitTiles>, mut tags: ResMut<tag_menu::TagTiles>) {
     let Some(rt) = script.rt.as_mut() else {
-        offset.0 = 0.0;
+        if let Some(offset) = offset.as_deref_mut() {
+            offset.0 = 0.0;
+        }
         return;
     };
     rt.game.ui.hud_shudder.advance(time.delta_secs_f64());
-    offset.0 = rt.game.ui.hud_shudder.offset();
+    if let Some(offset) = offset.as_deref_mut() {
+        offset.0 = rt.game.ui.hud_shudder.offset();
+    }
     rt.game.ui_gradients.step(&mut rt.game.ui_tree, f64::from(time.delta_secs()));
     if rt.game.ui_files.is_some() {
         fonts.settle_after_scripts(&mut rt.game.ui_tree);
