@@ -590,6 +590,27 @@ fn an_npc_headshot_on_a_guest_multiplies_after_armour() {
 }
 
 #[test]
+fn a_stand_ins_reported_guard_counts_once_and_a_power_blow_opens_it() {
+    let mut a = app();
+    guest_capsule(&mut a);
+    {
+        let mut c = a.world_mut().resource_mut::<Combat>();
+        c.coop_guards.guests.insert(TARGET, [0.0, -1.0]);
+        c.tuning.block = 0.5;
+        c.tuning.guard_break = 1.0;
+    }
+    a.world_mut().resource_mut::<SimState>().world.get(SHOOTER).unwrap().pos = [0.0, -100.0, 0.0];
+    for (power, expected) in [(false, 10.0), (true, 20.0), (false, 20.0)] {
+        let hit = RelayedHit { target: TARGET, weapon: Some(CLUB), power, ..player_relay(20.0, 0) };
+        a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+        a.update();
+        let (_, sent) = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
+        assert_eq!(sent.dealt, expected);
+    }
+    assert_eq!(a.world().resource::<Combat>().coop_guards.blocked, [TARGET]);
+}
+
+#[test]
 fn a_relayed_guest_blow_counts_one_poison_and_each_defence_once() {
     with_god_mode_off("a_relayed_guest_blow_counts_one_poison_and_each_defence_once", |guest| {
         let mut host = app();
@@ -597,7 +618,7 @@ fn a_relayed_guest_blow_counts_one_poison_and_each_defence_once() {
         {
             let mut c = host.world_mut().resource_mut::<Combat>();
             c.forms.weapons.get_mut(&CLUB).unwrap().limb_dmg_mult = 1.0;
-            c.guarding.insert(TARGET, [0.0, -1.0]);
+            c.coop_guards.guests.insert(TARGET, [0.0, -1.0]);
             c.tuning.block = 0.5;
         }
         host.world_mut().resource_mut::<SimState>().world.get(SHOOTER).unwrap().pos = [0.0, -100.0, 0.0];

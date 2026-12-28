@@ -46,6 +46,10 @@ head supplied localized protection. This assumes matching melee settings
 and an identifiable part. A torso share distinguishes a hit at location
 zero from a hit with no part.
 
+[design] For a blow from another guest use the defending guest's reported
+guard, including its facing and the recovery time after a power attack.
+A successful block counts once for that guest. Blasts bypass the guard.
+
 [design] Each receiver scales a direct limb share only by the fraction of
 damage left here. On a friendly hit passed through a stand-in the host can
 block the blow and the receiving player can absorb more with armour. The

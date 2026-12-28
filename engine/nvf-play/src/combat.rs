@@ -6834,28 +6834,30 @@ fn is_blow(forms: &CombatForms, weapon: Option<FormId>) -> bool {
 /// goes from where `by` stands to where the target does. Records the stopped blow
 /// (`Combat::blocked_blows`) so the attacker recoils and the blocker plays its block hit.
 fn remote_blow_blocked(c: &mut Combat, sim: &SimState, by: FormId, hit: RelayedHit, guard: &Guard) -> Option<(f32, bool)> {
-    let (facing, to) = if hit.target == FormId::PLAYER_REF {
-        let (control, anim, player) = guard;
-        if c.time < c.guard_down_until || !c.player_blocks(control.as_deref()?.aiming, anim.as_deref()?.ready) {
-            return None;
-        }
-        let player = player.as_deref()?;
-        let look = player.look_dir();
-        ([look[0], look[1]], player.feet)
-    } else {
-        (*c.guarding.get(&hit.target)?, sim.world.peek(hit.target)?.pos)
-    };
-    // No weapon is fists.
-    let melee = hit.weapon.is_none_or(|w| c.forms.weapons.get(&w).is_some_and(|w| AttackKind::of(w) != AttackKind::Gun));
-    if !melee {
+    if hit.more.blast.is_some() || !is_blow(&c.forms, hit.weapon) {
         return None;
     }
     let from = sim.world.peek(by)?.pos;
-    let dir = vec::sub(to, from);
-    if !damage::from_front(facing, dir) {
-        return None;
-    }
-    let (left, broken) = damage::against_block(&c.tuning, hit.dealt, hit.power);
+    let (left, broken) = if c.coop_guards.guests.contains_key(&hit.target) {
+        let dir = vec::sub(sim.world.peek(hit.target)?.pos, from);
+        c.coop_guards.meet(&c.tuning, hit.target, dir, hit.dealt, hit.power, c.time)?
+    } else {
+        let (facing, to) = if hit.target == FormId::PLAYER_REF {
+            let (control, anim, player) = guard;
+            if c.time < c.guard_down_until || !c.player_blocks(control.as_deref()?.aiming, anim.as_deref()?.ready) {
+                return None;
+            }
+            let player = player.as_deref()?;
+            let look = player.look_dir();
+            ([look[0], look[1]], player.feet)
+        } else {
+            (*c.guarding.get(&hit.target)?, sim.world.peek(hit.target)?.pos)
+        };
+        if !damage::from_front(facing, vec::sub(to, from)) {
+            return None;
+        }
+        damage::against_block(&c.tuning, hit.dealt, hit.power)
+    };
     if hit.target == FormId::PLAYER_REF {
         if broken {
             c.guard_down_until = c.time + c.tuning.guard_break;
