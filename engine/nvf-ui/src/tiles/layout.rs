@@ -26,9 +26,10 @@ pub const HOTRECT_FILL: &str = "_NVFHotrectFill";
 /// The private trait of a text tile whose zoom scales its glyphs and its written box.
 /// [design] An engine-written mark, in no game file, mirroring CLIP_WINDOW_BY_CLIPS
 /// (fnv_ui::input, PR 7020): an ordinary trait to the tree, so generic trait dumps list
-/// it and a file naming it would be read too. Only mark_zoom_scaled_texts writes it, and
-/// only under a ConditionInfo carrying the mod-only ConditionLabel runs, so no stock
-/// file, whose zoom the original does not apply (menu-xml.md T12e), can trigger scaling.
+/// it and a file naming it would be read too. mark_zoom_scaled_texts writes it only on a
+/// text whose zoom a loose UIO include gave it and under a ConditionInfo carrying the
+/// mod-only ConditionLabel runs, so no stock file, whose zoom the original does not apply
+/// (menu-xml.md T12e), can trigger scaling.
 pub const ZOOM_SCALE_TEXT: &str = "_NVFZoomScaleText";
 
 /// Whether text_scale may scale this tile: it carries the engine mark above.
@@ -255,7 +256,10 @@ fn is_condition_run(tile: &Tile) -> bool {
         .any(|name| tile.name.eq_ignore_ascii_case(name))
 }
 
-/// Stamp [`ZOOM_SCALE_TEXT`] on each of `texts` standing under a `ConditionInfo` that
+/// Stamp [`ZOOM_SCALE_TEXT`] on each of `texts` whose zoom comes from a loose UIO include
+/// ([`Ui::zoom_from_uio`]; Pip-Boy UI Tweaks hides the weapon skill number with zoom 0.1)
+/// [hypothesis: Vanilla UI Plus's `textscale.xml` says that scaling a text by its zoom needs
+/// UIO 2.30 or later, so with UIO the original applies it], and on each standing under a `ConditionInfo` that
 /// carries a live mod-only `ConditionLabel` run ([design]: the engine identifies the
 /// mod's subtree by those names the way `modern_minimap::mark_window` finds its window,
 /// then writes its own mark; written once, guarded like that mark).
@@ -264,6 +268,10 @@ fn is_condition_run(tile: &Tile) -> bool {
 pub fn mark_zoom_scaled_texts(ui: &mut Ui, texts: &[TileId]) {
     for &t in texts {
         if zoom_scaled_text(ui.tile(t)) {
+            continue;
+        }
+        if ui.zoom_from_uio(t) {
+            ui.set_trait(t, ZOOM_SCALE_TEXT, Value::Num(1.0));
             continue;
         }
         let mut ancestor = ui.tile(t).parent;

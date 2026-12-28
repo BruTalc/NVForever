@@ -722,8 +722,15 @@ stands unchanged: every picture stretched, the shared atlas only.
   (`tiles::draw::FontKit::write_mod_widths`) retains its own `#5471`/`#5803` `[design]`
   zero-on-empty rule (hud.md §14.10).
 - [design] NVForever opts mod text into scaling with its
-  `_NVFZoomScaleText` marker. `layout::mark_zoom_scaled_texts` marks a text tile
-  under a `ConditionInfo` with a live `ConditionLabel`, `ConditionLabelDiv`, or
+  `_NVFZoomScaleText` marker. `layout::mark_zoom_scaled_texts` marks two kinds of text.
+  One is a text whose `zoom` a loose file included by UIO gave it
+  (`Ui::zoom_from_uio`): written onto one of the menu's own texts, or on a text the include
+  made. Pip-Boy UI Tweaks hides the weapon skill number so, with zoom 0.1, and shows a
+  card of its own; at full size the number stood over the CHC card (#7024) [observed:
+  NVForever 0.10.2, 2026-12-27]. That the original applies it is a [hypothesis]: Vanilla UI
+  Plus's `textscale.xml` says that scaling a text by its zoom needs UIO 2.30 or later. A
+  zoom in the menu's own file, a loose replacement too, is not marked, nor is one an
+  include puts into a template's body. The other is a text under a `ConditionInfo` with a live `ConditionLabel`, `ConditionLabelDiv`, or
   `ConditionLabelMax` child. For a marked tile, the base scale is positive
   finite zoom / 100, otherwise 1.0. An unmarked tile keeps scale 1.0, including
   the stock Hardcore words at zoom 75.
