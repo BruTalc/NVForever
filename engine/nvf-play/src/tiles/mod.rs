@@ -1268,8 +1268,13 @@ fn write_container(
 /// it (`fnv_ui::Ui::update`). The scripts' gradual changes step first, on real time
 /// (`fnv_game::ui_gradients`, task T9).
 #[allow(clippy::too_many_arguments)]
-fn update(mut script: ResMut<ScriptState>, time: Res<Time<Real>>, mut fonts: draw::FontKit, mut wait_check: ResMut<input::WaitSliderCheck>, mut tutorial_check: ResMut<TutorialScrollCheck>, mut container: ResMut<container_menu::ContainerTiles>, mut barter: ResMut<barter_menu::BarterTiles>, mut recipe: ResMut<recipe_menu::RecipeTiles>, mut traits: ResMut<trait_menu::TraitTiles>, mut tags: ResMut<tag_menu::TagTiles>) {
-    let Some(rt) = script.rt.as_mut() else { return };
+fn update(mut script: ResMut<ScriptState>, time: Res<Time<Real>>, mut offset: ResMut<HudOffset>, mut fonts: draw::FontKit, mut wait_check: ResMut<input::WaitSliderCheck>, mut tutorial_check: ResMut<TutorialScrollCheck>, mut container: ResMut<container_menu::ContainerTiles>, mut barter: ResMut<barter_menu::BarterTiles>, mut recipe: ResMut<recipe_menu::RecipeTiles>, mut traits: ResMut<trait_menu::TraitTiles>, mut tags: ResMut<tag_menu::TagTiles>) {
+    let Some(rt) = script.rt.as_mut() else {
+        offset.0 = 0.0;
+        return;
+    };
+    rt.game.ui.hud_shudder.advance(time.delta_secs_f64());
+    offset.0 = rt.game.ui.hud_shudder.offset();
     rt.game.ui_gradients.step(&mut rt.game.ui_tree, f64::from(time.delta_secs()));
     if rt.game.ui_files.is_some() {
         fonts.settle_after_scripts(&mut rt.game.ui_tree);
@@ -1306,10 +1311,42 @@ fn update(mut script: ResMut<ScriptState>, time: Res<Time<Real>>, mut fonts: dra
     // MenuTapKey's keys stay queued unless a menu takes tile input (`input::feed`) [design].
 }
 
+#[derive(Resource, Default)]
+struct HudOffset(f32);
+
+#[derive(Component)]
+struct TileHudRoot;
+
+// Only top-level gameplay drawings. Moving a child too would double its displacement.
+type ShudderRoots = Or<(
+    With<TileHudRoot>, With<crate::hud::HudRoot>, With<crate::hud::EnemyRoot>,
+    With<vanilla::WordsRoot>, With<vanilla::LimbRoot>, With<vanilla::MeterRoot>,
+    With<vanilla::BreathRoot>, With<vanilla::MessagesArea>, With<vanilla::QuestArea>,
+    With<vanilla::SubtitlesArea>,
+)>;
+
+fn apply_hud_shudder(offset: Res<HudOffset>, mut moved: Local<bool>, mut roots: Query<&mut UiTransform, ShudderRoots>) {
+    // Leave idle HUDs alone. Restore the rest position once when motion ends.
+    if offset.0 == 0.0 && !*moved {
+        return;
+    }
+    *moved = offset.0 != 0.0;
+    let _units = crate::interface::hud_units();
+    let y = if offset.0 == 0.0 { Val::ZERO } else { crate::interface::u(offset.0) };
+    for mut transform in &mut roots {
+        if transform.translation.y != y {
+            transform.translation.y = y;
+        }
+    }
+}
+
 pub struct TilesPlugin;
 
 impl Plugin for TilesPlugin {
     fn build(&self, app: &mut App) {
+        // Rebuilt and cached roots alike, after deferred UI spawns and before layout.
+        app.init_resource::<HudOffset>()
+            .add_systems(Update, apply_hud_shudder.after(PlaySet::Ui).before(PlaySet::Sync));
         crate::ScriptStep::Dialogue.configure(app);
         crate::ScriptStep::Tutorial.configure(app);
         // Writes run after physics, before activation's scripts and PlaySet::Scripts;
@@ -1418,6 +1455,27 @@ pub(crate) fn install_quantity_writer_for_touch_tests(app:&mut App) {
 mod tests {
     use super::*;
     use fnv_ui::{MemSource, Ui};
+
+    #[test]
+    fn hud_shudder_moves_cached_roots_once_and_restores_them() {
+        let mut app = App::new();
+        app.insert_resource(HudOffset(4.0)).add_systems(Update, apply_hud_shudder);
+        let tiled = app.world_mut().spawn((TileHudRoot, UiTransform::IDENTITY)).id();
+        let built = app.world_mut().spawn((crate::hud::HudRoot, UiTransform::IDENTITY)).id();
+        let menu = app.world_mut().spawn(UiTransform::IDENTITY).id();
+        let y = |app: &App, id| app.world().get::<UiTransform>(id).unwrap().translation.y;
+        app.update();
+        let initial = y(&app, tiled);
+        assert_ne!(initial, Val::ZERO);
+        app.update();
+        assert_eq!(y(&app, tiled), initial);
+        assert_eq!(y(&app, built), initial);
+        assert_eq!(y(&app, menu), Val::ZERO);
+        app.world_mut().resource_mut::<HudOffset>().0 = 0.0;
+        app.update();
+        assert_eq!(y(&app, tiled), Val::ZERO);
+        assert_eq!(y(&app, built), Val::ZERO);
+    }
 
     /// `tm` hides the crippled limbs and the need words of the tile HUD with the rest of
     /// what the hand-built `tm` hides; the menu root and the subtitles stay (#9271).

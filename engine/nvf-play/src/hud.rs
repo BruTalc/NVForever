@@ -800,7 +800,7 @@ pub(crate) struct HudRoot;
 
 /// The enemy's health piece's own root (made again with [`HudRoot`] when the HUD's scale changes).
 #[derive(Component)]
-struct EnemyRoot;
+pub(crate) struct EnemyRoot;
 
 /// The health and compass pieces, bottom left (separately scaled, hidden together).
 #[derive(Component)]

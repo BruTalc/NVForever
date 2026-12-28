@@ -164,6 +164,7 @@ pub fn registry() -> &'static [(&'static str, ConsoleImpl)] {
         ("ClearScreenBlood", clear_screen_blood),
         ("SetDefaultOpen", set_default_open),
         ("ModScale", mod_scale),
+        ("TriggerHUDShudder", trigger_hud_shudder),
         ("SkipAnim", skip_anim),
     ]
 }
@@ -1062,6 +1063,13 @@ pub fn set_default_open(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<
     Ok(vec![format!("SetDefaultOpen >> {r} default_open = {}", usize::from(open))])
 }
 
+fn trigger_hud_shudder(g: &mut Game, _ctx: &ConsoleCtx, args: &[String]) -> Result<Vec<String>, String> {
+    let numbers = args.iter().map(|s| s.parse::<f64>().map_err(|_| format!("TriggerHUDShudder: {s:?} is not a number")))
+        .collect::<Result<Vec<_>, _>>()?;
+    g.ui.hud_shudder.trigger(&numbers)?;
+    Ok(Vec::new())
+}
+
 /// `ref.ModScale delta`: add `delta` to the calling reference's scale, clamped to `[0.5, 2.0]`
 /// [documented: GECK wiki ModScale; observed: `w6d10_06_scale_get_set_modscale_xscl_and_clamps`].
 pub fn mod_scale(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<String>, String> {
@@ -1189,9 +1197,10 @@ unhandled other vanilla functions: {other:?}");
             "SameRace",
             "SameRaceAsPC",
             "GetPCIsClass",
+            "TriggerHUDShudder",
         ]
             .into_iter()
-            .filter(|name| super::super::lookup_name(name).is_some())
+            .filter(|name| super::super::lookup_name(name).is_some() || lookup(name).is_some())
             .count();
         assert_eq!((console.len(), other.len()), (33, 74 - implemented), "docs/design/console.md, What the console does not handle, sorts them");
         // `killall` reaches KillAllActors by its alias.

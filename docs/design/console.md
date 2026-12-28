@@ -207,6 +207,9 @@ menu words `delete`, `depth`, `front`, `iso`, `reload`, `stack`,
 `use`, `usz`, `visible` [hypothesis for each: from its catalogue summary; revisit one
 when a player or a capture campaign asks for it].
 
+`TriggerHUDShudder` runs by name through the same HUD state as scripts
+([HUD spec](../spec-notes/hud.md#triggerhudshudder)).
+
 **The other 75 before #5258** are script functions no master calls, many listed by the wiki as
 unused in New Vegas (`ModPCSkill`, `GetFactionReaction`, …) or as conditions with an opcode
 (`GetGold`, …). `GetCurrentWeatherPercent`, `IsSnowing`,

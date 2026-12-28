@@ -2304,7 +2304,11 @@ pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: V
     // The HUD at the UI scale (#1631): its places are written for a view 960 / scale units
     // high (`fnv_game::ui_hud::write`), a unit `scale` times the size it is in the menus.
     let _hud = crate::interface::hud_units();
+    let previous = drawn.root;
     hud(&mut commands, &script, &view, &mut kit, &mut drawn, &mut nodes, scale * interface::ui_scale(), heading, &glyphs);
+    if let Some(root) = drawn.root.filter(|&root| Some(root) != previous) {
+        commands.entity(root).insert(super::TileHudRoot);
+    }
 }
 
 /// How bright the Pip-Boy's pages drawn from their files are painted: the hand-built pages'

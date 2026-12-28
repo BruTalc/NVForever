@@ -490,3 +490,54 @@ fn get_pc_in_faction_reads_the_players_membership() {
     success(&mut g, "player.RemoveFromFaction ExpelledFaction");
     assert_eq!(success(&mut g, "SetFunctionValue (GetPCInFaction ExpelledFaction)"), XVal::Num(0.0));
 }
+
+#[test]
+fn hud_shudder_source_and_console_share_transient_motion() {
+    let f = fixture();
+    let mut g = game(&f);
+    let (_, run) = functions::console::lookup_word(&g.data.table, "triggerhudshudder").unwrap();
+    let ctx = functions::console::ConsoleCtx::default();
+    let motion = |g: &Game<'_>| g.ui.hud_shudder.offset();
+    assert_eq!(motion(&g), 0.0);
+    success(&mut g, "TriggerHUDShudder");
+    assert_eq!(motion(&g), 4.0);
+    g.ui.hud_shudder.advance(0.5);
+    assert_eq!(motion(&g), 2.0);
+    success(&mut g, "TriggerHUDShudder 2 3 1 0");
+    assert_eq!(motion(&g), 5.0);
+    g.ui.hud_shudder.advance(0.5);
+    assert_eq!(motion(&g), -3.0);
+    run(&mut g, &ctx, &["1".into(), "2".into()]).unwrap();
+    assert_eq!(motion(&g), -1.0);
+    for bad in ["NaN", "inf", "-1", "bad"] {
+        assert!(run(&mut g, &ctx, &[bad.into()]).is_err());
+        assert_eq!(motion(&g), -1.0);
+    }
+    for args in [
+        vec!["1", "-1"],
+        vec!["1", "2", "NaN"],
+        vec!["0", "2", "3", "1.1"],
+        vec!["1"; 5],
+    ] {
+        let words: Vec<_> = args.into_iter().map(String::from).collect();
+        assert!(run(&mut g, &ctx, &words).is_err());
+        assert_eq!(motion(&g), -1.0);
+    }
+    g.ui.hud_shudder.advance(f64::NAN);
+    g.ui.hud_shudder.advance(-1.0);
+    assert_eq!(motion(&g), -1.0);
+    run(&mut g, &ctx, &["0".into()]).unwrap();
+    assert_eq!(motion(&g), 0.0);
+    success(&mut g, "TriggerHUDShudder 1 0");
+    success(&mut g, "TriggerHUDShudder 1 2 0");
+    assert_eq!(motion(&g), 0.0);
+    success(&mut g, "TriggerHUDShudder 1 2 1");
+    g.ui.hud_shudder.advance(0.5);
+    assert_eq!(motion(&g), -1.0);
+    success(&mut g, "TriggerHUDShudder 0");
+    success(&mut g, "TriggerHUDShudder 2 8 2 0.5");
+    g.ui.hud_shudder.advance(1.5);
+    assert_eq!(motion(&g), 4.0);
+    g.ui.hud_shudder.advance(0.5);
+    assert_eq!(motion(&g), 0.0);
+}

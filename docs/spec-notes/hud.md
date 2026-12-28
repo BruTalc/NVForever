@@ -1882,3 +1882,19 @@ GetUIFloatAlt/SetUIFloatAlt forwarding and actual tile layout with nonempty titl
 and row strings. They cover omitted alpha, explicit zero/expression and later
 foreign hiding, parent opacity/visibility and the missing-path sentinel. They are
 unexecuted at authoring; actual results are qualified by their exact executed head.
+
+## TriggerHUDShudder
+
+[documented] [GECK](https://geckwiki.com/index.php?title=TriggerHUDShudder)
+describes a HUD effect with four optional floats. The catalogue calls them
+val1 through val4. Neither gives defaults. The command map lists 4483, but
+the catalogue supplies no native argument encoding. Use named dispatch.
+
+[design] Scripts and the console supply duration (1 second), power (4 HUD
+units), frequency (8 Hz) and fade (1, the final fraction of the duration
+over which amplitude falls linearly). Zero fade holds full power. Positive
+impulses add vertically on the hand-built and tile HUD roots, capped at
+64 units either way. Zero duration cancels all. Zero power or frequency
+adds nothing. Reject negative or non-finite inputs and fade above one.
+Use real elapsed UI time, keep the newest 64 impulses and never change
+tile traits, camera position or save data. Original-game parity is unverified.
