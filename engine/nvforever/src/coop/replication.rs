@@ -239,6 +239,8 @@ pub(super) fn vitals_reading(dead: bool, was_hurt: bool, cur: f32, full: f32) ->
 
 #[derive(Default)]
 pub(super) struct Repl {
+    /// Replication ran with a link. A stream reset can empty all NPC tracks before disconnect.
+    linked: bool,
     /// A guest's: where the host's script moved the host's player (interior cell or 0,
     /// worldspace, feet, yaw): this guest goes there too (`coop::leash`).
     pub summon: Option<(u32, u32, [f32; 3], f32)>,
@@ -836,7 +838,7 @@ pub(super) fn replicate(
         if let Some(s) = sim.as_deref_mut().filter(|_| !coop.repl.held.is_empty()) {
             return_held(s, &mut coop.repl);
         }
-        if !coop.repl.shadows.is_empty() || !coop.repl.slow.is_empty() || !coop.repl.held.is_empty() {
+        if coop.repl.linked || !coop.repl.shadows.is_empty() || !coop.repl.slow.is_empty() || !coop.repl.held.is_empty() {
             coop.repl = Repl::default();
         }
         if let Some(p) = phys.as_deref_mut().filter(|p| !p.follow_only.is_empty()) {
@@ -847,6 +849,7 @@ pub(super) fn replicate(
         }
         return;
     };
+    coop.repl.linked = true;
     let host = link.is_host();
     let Some(sim) = sim.as_deref_mut() else { return };
     // What this game's physics carries goes to the other players: a guest's to the host,
@@ -1944,7 +1947,7 @@ fn apply_heard(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &Change, resi
 /// Whether `reference` is a live temporary clone of this game's own: another game's
 /// reference of the same number is not it (#9436). A retired clone's number is free
 /// (`World::place_as`).
-fn local_clone_ref(world: &fnv_sim::World, reference: u32) -> bool {
+pub(super) fn local_clone_ref(world: &fnv_sim::World, reference: u32) -> bool {
     world.peek(FormId(reference)).is_some_and(|state| is_clone_alias(state.base))
 }
 
@@ -3202,6 +3205,45 @@ mod tests {
         let session = net::Session::host_on(Box::new(crate::coop::tests::NoTransport), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()));
         coop.link = Some(Link::new(session).unwrap());
         coop
+    }
+
+    #[test]
+    fn disconnect_after_a_stream_reset_returns_the_pickup_but_forgets_its_send() {
+        let guest_link = || {
+            let session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[], 0, "", 1);
+            Link::new(session).unwrap()
+        };
+        let extra = worn_gun();
+        let mut host = carrying(&[(extra, 1)]);
+        let made = drop_by_hand(&mut host, 1, &extra);
+        let mut guest = carrying(&[]);
+        host_shows_to(&host, made, &mut guest);
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(guest_link());
+        coop.repl.slow.insert(57, Slow { space: 7, ..default() });
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        let mut app = App::new();
+        app.insert_resource(coop).insert_resource(guest).init_resource::<Time>()
+            .insert_resource(nvf_play::save::SoloBase(None))
+            .add_message::<nvf_play::RefRepose>().add_message::<nvf_play::RefChanged>()
+            .add_systems(Update, replicate);
+        app.update();
+        assert!(app.world().resource::<Coop>().repl.slow.is_empty());
+
+        let held = guest_grabs(&mut app.world_mut().resource_mut::<nvf_play::sim::SimState>(), made);
+        let mut coop = app.world_mut().resource_mut::<Coop>();
+        coop.repl.held.insert(made.0, held);
+        coop.repl.loose_out.send(None, repl::pack_loose(&Loose::Took { reference: made.0 }), |_, _| false);
+        assert_eq!(coop.repl.loose_out.waiting.len(), 1);
+        coop.stop_joining();
+        app.update();
+        // Check before a new link could flush the stale send and mask the leak.
+        let r = &app.world().resource::<Coop>().repl;
+        assert!(r.loose_out.waiting.is_empty() && r.held.is_empty());
+        app.update();
+        app.world_mut().resource_mut::<Coop>().link = Some(guest_link());
+        app.update();
+        assert_eq!(gun_groups(app.world().resource::<nvf_play::sim::SimState>()), [(extra, 1)]);
     }
 
     #[test]

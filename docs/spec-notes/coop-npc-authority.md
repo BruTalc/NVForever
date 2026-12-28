@@ -32,6 +32,10 @@ the current stream, even if the host never moved. The guest radius needs
 nearby samples in the current space again. Only then can a missing actor's
 three seconds begin. The restart does not delay placement of fresh poses.
 
+[design] A restart clears NPC tracks but keeps queued pickups on the same
+link. On disconnect, return unanswered pickups and discard that lobby's
+pending messages even if no new NPC tracks have arrived.
+
 [design] Within one exterior worldspace, a guest brings a placed actor without
 a walker from an unloaded cell to the host's position only if the grid maps
 that position to a loaded cell. It reports the move so the resident system can

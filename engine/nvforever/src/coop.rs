@@ -5614,7 +5614,7 @@ fn one_body_each(mut commands: Commands, coop: Res<Coop>, main_menu: Option<Res<
 // a guest's running procedure, its leader role or a parent's decision.
 fn can_hide(world: &fnv_sim::World, g: &fnv_game::Game, id: FormId) -> bool {
     !g.guest_own_refs.contains_key(&id) && !g.coop_view.led.contains_key(&id)
-        && !world.peek(id).is_some_and(|s| fnv_extender::nvse_data::is_clone_alias(s.base))
+        && !replication::local_clone_ref(world, id.0)
         && world.present(id)
         && (world.enable_parent(id).is_none() || world.keeps_own_enable(id))
 }
