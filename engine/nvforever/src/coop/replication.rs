@@ -4273,6 +4273,8 @@ mod tests {
         w.write_message(nvf_play::crime::ItemsTaken { container: safe, items: result.taken });
         w.resource_mut::<Coop>().host_lobby = Some(vec![(loot::KEY.into(), "0".into())]);
         app.update();
+        let lobby = app.world().resource::<nvf_play::lobby_settings::LobbySettings>();
+        assert_eq!(lobby.host().and_then(|rows| rows.get(loot::KEY)).map(String::as_str), Some("0"));
         let mut coop = app.world_mut().resource_mut::<Coop>();
         assert!(coop.repl.loot.guest.knows(SAFE), "the closed menu has a pending request");
         coop.repl.loot.host_restarted();
