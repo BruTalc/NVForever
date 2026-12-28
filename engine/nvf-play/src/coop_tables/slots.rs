@@ -320,6 +320,8 @@ pub struct SlotsNet {
     pub at: Option<u32>,
     /// That machine as the host last told it.
     pub view: Option<View>,
+    /// This visit's own rolls, including the initial counter, in delivery order.
+    pub(crate) pending: std::collections::VecDeque<View>,
     /// Every machine in use as last told, this game's own included: a machine told free is
     /// dropped. At most [`MAX_MACHINES`].
     pub seen: BTreeMap<u32, View>,
@@ -336,6 +338,7 @@ impl SlotsNet {
     pub fn arrive(&mut self, table: u32, casino: u32, min: u32, max: u32) {
         self.at = Some(table);
         self.view = None;
+        self.pending.clear();
         self.refused = None;
         self.out.push((table, Intent::Arrive { casino, min: min.clamp(1, BET_MAX), max: max.clamp(min.clamp(1, BET_MAX), BET_MAX) }));
     }
@@ -360,6 +363,7 @@ impl SlotsNet {
             }
         }
         self.view = None;
+        self.pending.clear();
         self.refused = None;
     }
 
@@ -377,6 +381,12 @@ impl SlotsNet {
                     self.seen.insert(table, v.clone());
                 }
                 if self.at == Some(table) {
+                    if v.player == Some(me) && self.view.as_ref() != Some(&v) {
+                        if v.spins == 0 {
+                            self.pending.clear();
+                        }
+                        self.pending.push_back(v.clone());
+                    }
                     self.view = Some(v);
                 }
             }
@@ -415,6 +425,14 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
         if host {
             if from != me && tables.names.contains_key(&from) {
                 if let Some(intent) = Intent::decode(&blob) {
+                    // A late replay can enable Spin before the new Arrive is
+                    // answered. Preserve the zero count if both came together.
+                    if matches!(intent, Intent::Spin { .. }) {
+                        if let Some(m) = net.host.machines.get_mut(&table).filter(|m| m.player == Some(from) && m.dirty && m.spins == 0) {
+                            tables.send(table, game::SLOTS, Tell::State(m.view()).encode().unwrap_or_default());
+                            m.dirty = false;
+                        }
+                    }
                     if let Some(why) = net.host.handle(now, from, table, &intent, &lookup, None) {
                         tables.send(table, game::SLOTS, Tell::Refused { player: from, why }.encode().unwrap_or_default());
                     }
@@ -637,6 +655,29 @@ mod tests {
             n.hear(1000 + i, Tell::State(v(Some(3), 1)), 0);
         }
         assert!(n.seen.len() <= MAX_MACHINES);
+    }
+
+    #[test]
+    fn a_new_seat_and_a_pull_together_still_tell_the_zero_count() {
+        let mut net = SlotsNet::default();
+        net.host.handle(0.0, 1, T, &arrive(), &reel, None);
+        net.host.handle(1.0, 1, T, &Intent::Spin { bet: 5, chips: 50 }, &reel, None);
+        net.host.tells();
+        let mut tables = Tables { on: true, host: true, me: Some(0), ..Default::default() };
+        tables.names.insert(1, String::new());
+        tables.slot_resets.insert(1);
+        for i in [arrive(), Intent::Spin { bet: 10, chips: 50 }] {
+            tables.actions_in.push((1, T, game::SLOTS, i.encode()));
+        }
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>().insert_resource(tables).insert_resource(net).add_systems(Update, pump);
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(7));
+        app.update();
+        let counts: Vec<_> = app.world().resource::<Tables>().actions_out.iter().map(|(_, _, blob)| {
+            let Some(Tell::State(v)) = Tell::decode(blob) else { panic!() };
+            (v.spins, v.bet)
+        }).collect();
+        assert_eq!(counts, [(0, 0), (1, 10)]);
     }
 
     #[test]
