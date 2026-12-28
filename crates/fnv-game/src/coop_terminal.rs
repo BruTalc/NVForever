@@ -24,10 +24,11 @@
 //!   player;
 //!   the items it gives go to the guests as hand-outs (`crate::coop_rewards`), and the host's
 //!   items stay as they are.
-//! - **The guest is paid once.** Its own run set the same stage and paid it, and the host's reward
+//! - **Matching stage rewards.** Its own run set the same stage and paid it, and the host's reward
 //!   for that quest comes too: what the guest's run gave comes off it
 //!   (`crate::coop_rewards::ChoicePay`). A guest whose game had done the stage was paid nothing by
-//!   its own run and takes the host's reward whole.
+//!   its own run and takes the host's reward whole. See coop-quest-sync.md §9 for the limits
+//!   on rejoining before a receipt and matching loose XP.
 //!
 //! Not tied to Party mode: it holds for every guest. With Party mode on, an item that changes a
 //! story quest is not run by the guest at all but by the host in its place

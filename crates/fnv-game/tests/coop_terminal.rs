@@ -493,6 +493,38 @@ fn a_guest_is_paid_once_for_the_stage_it_set() {
 }
 
 #[test]
+fn an_early_terminal_award_survives_leaving_before_the_full_reward() {
+    let f = fixture();
+    let mut h = game(&f, 100.0);
+    h.coop_rewards.on = true;
+    let mut g = guest(&f);
+    let own = g.snapshot();
+    let xp = g.player.xp;
+    choose_stage(&mut g);
+    h.coop_terminal_choose(1, None, &BTreeMap::new(), pick(STAGE_ITEM.0, STAGE_ITEM.1)).unwrap();
+    let now = h.frame;
+    let early = h.coop_rewards.early(now).pop().unwrap();
+    assert_eq!((early.xp, early.caps), (40.0, 25));
+    for _ in 0..2 {
+        assert!(g.defer_choice_reward(early.quest, early.award, early.xp as u32));
+    }
+    g.coop_forget_host_quests();
+    let mut current = g.snapshot();
+    g.coop_story_to_undo().undo_on(&mut current);
+    let mut saved = own.with_character_of(&current);
+    saved.player = serde_json::from_str(&serde_json::to_string(&saved.player).unwrap()).unwrap();
+    let world = World::restore(&f.forms, &f.refs, &saved.sim).unwrap();
+    let mut back = Game::restore(&f.data, world, GameConfig::default(), &saved).unwrap();
+    assert_eq!((back.player.xp, count(&mut back, CAPS)), (xp + 40.0, 0));
+    h.coop_rewards.gain(now + 1, 10.0, 0);
+    let full = h.coop_rewards.due(now + AFTER).pop().unwrap();
+    assert_eq!(full.award, early.award);
+    assert_eq!(back.take_coop_award(full.quest, full.award, full.xp, full.caps).unwrap(), Some((10.0, 25)));
+    assert_eq!(back.take_coop_award(full.quest, full.award, full.xp, full.caps).unwrap(), None);
+    assert_eq!((back.player.xp, count(&mut back, CAPS)), (xp + 50.0, 25));
+}
+
+#[test]
 fn a_completion_keeps_its_caps_in_the_save_and_leaves_other_xp_alone() {
     let f = fixture();
     let mut g = guest(&f);

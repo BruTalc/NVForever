@@ -464,12 +464,16 @@ quest) is not told a second time:
    link does not grant entry just because it has a script. A script that spends the key can
    still open its child for the same guest at that terminal. A refused pick or another action
    there without a new link keeps the entry. Leaving reach, a reset or a lost link clears it.
-5. **Paid once, sync on or off.** A stage the choice sets runs in both games: the guest's own run pays
+5. **Stage rewards, sync on or off.** A stage the choice sets runs in both games: the guest's own run pays
    the guest, and the host's reward for that quest comes too (§3). What the guest's run gave (XP, caps)
    comes off the host's reward, and a quest it ended shows its line once
    (`fnv_game::coop_rewards::ChoicePay`). A guest whose own game had done the stage takes the host's
    reward whole. When the host's game had done the stage, or the host lacks the feature, only the
-   guest's own run pays.
+   guest's own run pays. [design] On a matching numbered early reward, transfer the covered
+   XP to the character's existing early receipt. The full payment settles the rest, including
+   caps, which can still be undone as story items on leave. Leaving before a receipt can
+   still pay XP twice. Loose script XP has no source, so a refused choice can reduce
+   an unrelated payment while the local credit lasts.
 
 Declared as the optional wire feature in `engine/nvf-coop/features/guest-terminal-choice.wire`: builds
 that differ still join, and a guest tells only a host that has it; else the choice stays the guest's

@@ -689,6 +689,25 @@ impl Game<'_> {
         Ok(if xp > 0.0 { crate::experience::award_part(self, crate::experience::Source::Script, xp.trunc(), carry) } else { (0.0, 0.0) })
     }
 
+    /// A matching terminal payment waits for the full award. Move only the
+    /// covered XP into the saved receipt now, before a disconnect can clear
+    /// ChoicePay. Caps are still reversible story items until settlement.
+    pub fn defer_choice_reward(&mut self, quest: FormId, award: u64, xp: u32) -> bool {
+        let choice = &mut self.coop_rewards.choice;
+        if quest == SCRIPT_XP || !choice.pays(self.frame, quest) {
+            return false;
+        }
+        let awards = &mut self.player.coop_awards;
+        if award != 0 && xp > 0 && !awards.done.contains(&award) && !awards.early.contains_key(&award) {
+            let (left, _) = choice.left(self.frame, quest, f64::from(xp), 0);
+            let covered = xp - left as u32;
+            if covered > 0 {
+                awards.early.insert(award, Paid { xp: covered, ..Default::default() });
+            }
+        }
+        true
+    }
+
     /// A co-op guest takes the early part of the host's `award` (the optional
     /// `RewardEarly` lane, #8652), once and only before the full amount came
     /// ([`Self::take_coop_award`] then pays the rest). The XP given; `None`: nothing taken.

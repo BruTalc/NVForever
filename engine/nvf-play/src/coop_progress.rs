@@ -672,7 +672,7 @@ fn take_inbox(
                 continue;
             }
             // The full reward pays what this player's own terminal choice did not.
-            if rt.game.coop_rewards.choice.pays(rt.game.frame, quest) {
+            if rt.game.defer_choice_reward(quest, r.award, r.xp) {
                 info!("co-op: the host's early reward for {name} ({} XP, {} caps): this player's own terminal choice paid of it, waiting for the full one", r.xp, r.caps);
                 continue;
             }
@@ -1482,6 +1482,41 @@ fn joint_choice_due(sent: bool, sent_as: Option<(bool, u64)>, want: (bool, u64),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terminal_payment_survives_the_gap_between_early_inbox_and_catch_up() {
+        use fnv_script::vm::{ArgValue, Value};
+        let mut script = ScriptState::over_no_plugins();
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.new_game();
+        g.coop_guest = true;
+        g.player.quest_sync.on = Some(false);
+        let xp = g.player.xp;
+        let quest = FormId(0x920);
+        // Run the stage's XP call inside a terminal choice. The host pays more.
+        g.coop_rewards.choice.unit = Some("choice".into());
+        g.coop_rewards.stage = Some((quest, 10));
+        let ctx = fnv_game::functions::Ctx { unit: "stage".into(), opcode: 0x1177, on: None, self_ref: None, action_ref: None, quest: Some(quest), inst: None, in_condition: false };
+        g.call_function(&ctx, &[ArgValue::Value(Value::Num(15.0))]);
+        g.coop_rewards.stage = None;
+        g.coop_rewards.choice.unit = None;
+        assert_eq!(g.player.xp, xp + 15.0);
+        let (forms, refs) = (g.world.forms, g.world.placed);
+        let world = std::mem::replace(&mut g.world, fnv_sim::World::new(forms, refs, default()));
+        let sim = crate::sim::SimState { forms, refs, world };
+        let mut progress = CoopProgress { role: Role::Guest, my_id: Some(1), ..default() };
+        progress.early_inbox.push(nvf_coop::reward_early::RewardEarly { quest: quest.0, award: 7, xp: 40, caps: 0 });
+        let mut app = App::new();
+        app.insert_resource(script).insert_resource(sim).insert_resource(progress).add_message::<LoadRequest>().add_systems(Update, take_inbox);
+        app.update();
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_forget_host_quests();
+        let full = Shared::Reward { quest: quest.0, award: 7, xp: 50, caps: 0 };
+        for _ in 0..2 {
+            app.world_mut().resource_mut::<CoopProgress>().inbox.push((0, Shared::For { to: 1, what: Box::new(full.clone()) }));
+            app.update();
+            assert_eq!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.player.xp, xp + 50.0);
+        }
+    }
 
     /// The join choice goes to the host again on every new join, even when the role stays Guest.
     #[test]
