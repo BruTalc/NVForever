@@ -3616,6 +3616,9 @@ fn take_events(
             // progress views again from the start.
             e @ (Event::Reliable { .. } | Event::RelReset { .. } | Event::Actors { .. }) => {
                 if let Event::RelReset { id } = &e {
+                    if let Some(t) = tables.as_deref_mut().filter(|_| coop.link.as_ref().is_some_and(|l| l.supports_peer(*id, nvf_coop::net::PARTY_USE_FEATURE))) {
+                        nvf_play::coop_party::stream_reset(t, &mut coop.actions_in, *id, is_host);
+                    }
                     coop.progress.views.again();
                     coop.codemod.rel_resets.push(*id);
                     // A guest's game started again in its slot: its place waits (places.rs).

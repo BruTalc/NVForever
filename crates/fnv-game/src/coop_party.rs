@@ -1144,7 +1144,7 @@ impl Game<'_> {
     /// within [`TALK_REACH`] (or is an activator already), else a talking activator that is, and
     /// that `actor` speaks through ([`Game::talker`]); `actor` when there is none. A guest's
     /// request names the speaker alone (module notes, "A talking activator").
-    fn party_talked_to(&self, guest: u8, at: Option<FormId>, actor: FormId) -> FormId {
+    pub fn party_talked_to(&self, guest: u8, at: Option<FormId>, actor: FormId) -> FormId {
         let Some(from) = self.party_spot(guest, at) else { return actor };
         let near = |r: FormId| self.present(r) && within(Some(from), self.party_where(r).0, TALK_REACH);
         if self.is_talking_activator(actor) || near(actor) {
@@ -1867,6 +1867,20 @@ impl Game<'_> {
         }
         self.party.out.push(Request::Pick { index, info: choice.info });
         Ok(choice.info)
+    }
+
+    /// [design] A new reliable stream has no continuation for the old Party
+    /// screens. Close only the host's UI, without a Leave that could start
+    /// another script on the new stream. This character has not loaded a save.
+    pub fn party_stream_closed(&mut self) {
+        self.party_menu_clear();
+        self.party.opening = None;
+        self.party.opening_forced = None;
+        self.party.opening_through = None;
+        if self.party.guest.take().is_some() {
+            self.end_dialogue();
+        }
+        self.party.out.retain(|r| matches!(r, Request::Blast { .. }));
     }
 
     /// The host did not answer in [`WAIT`] seconds: the talk is given up and the player told;

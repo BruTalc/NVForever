@@ -6,8 +6,9 @@
 //! the box its script left up. Some scripts open more than that: their OnActivate only sets
 //! a flag, and the GameMode block then activates the object itself, which is its talk, or
 //! shows a box; and a line said in that talk may set a flag that shows the object's box when
-//! the talk is over [observed: OldWorldBlues.esm SCPT `0x0100F05D` and `0x0100F077`, the Sink
-//! and the Toaster; INFO `0x0100F07C`]. That GameMode block ran in the host's own next frame,
+//! the talk is over [observed: `fnvtool script decompile`, OldWorldBlues.esm SCPT
+//! `0x0100F05D` and `0x0100F077` (the Sink and the Toaster), INFO `0x0100F07C`].
+//! That GameMode block ran in the host's own next frame,
 //! where the player is the host's, so the talk opened on the host's screen [observed: a
 //! two-player run, 2026-12-24].
 //!
@@ -96,6 +97,12 @@ impl Game<'_> {
     /// A talking activator that passes the same script checks as a guest's use.
     fn party_use_object(&self, reference: FormId) -> bool {
         self.is_talking_activator(reference) && self.party_menu_object(reference)
+    }
+
+    /// [design] A late request must not start a device script or spend a button
+    /// after the host has seen DOWN. The menu step also runs for older guests.
+    pub fn party_device_action(&self, reference: FormId) -> bool {
+        self.party_menu_object(reference) && (self.is_talking_activator(reference) || self.party_button_in_menu(reference))
     }
 
     /// What `reference`'s script opens later for guest `guest` opens on that guest's screen.

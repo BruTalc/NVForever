@@ -1,9 +1,9 @@
 //! Party mode: a talk or a box that a guest's use of an object opens later
 //! (`fnv_game::coop_party_use`, #9950). A synthetic plugin built in memory with a
-//! made-up script for the case of the Sink and the Toaster (OldWorldBlues.esm SCPT
-//! `0x0100F05D`, `0x0100F077`): a talking activator whose OnActivate only sets a variable, whose
-//! GameMode activates it (its talk) or, once a goodbye line set a quest stage, shows a box, and
-//! whose MenuMode 1001 reads the button and pays for every scrap. No game data.
+//! made-up script for the case of the Sink and the Toaster [observed:
+//! `fnvtool script decompile`, OldWorldBlues.esm SCPT `0x0100F05D`, `0x0100F077`]. In the fixture,
+//! activation sets a variable. GameMode starts a talk or shows a box after a stage change.
+//! MenuMode 1001 reads the button and pays for each piece of scrap. No game data.
 
 use crate::common;
 

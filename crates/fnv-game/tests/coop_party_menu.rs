@@ -86,9 +86,10 @@ fn plugin_bytes() -> Vec<u8> {
              begin GameMode\nif iBox == 1\nset iButton to GetButtonPressed\nif iButton == 2\nplayer.ShowRecipeMenu TestBenchRecipes\nset iBox to 0\nelseif iButton == 0\nset iBox to 0\nendif\nendif\nend\n",
             &[(1, "sSource", 0), (2, "iBox", 1), (3, "iButton", 1)],
         ),
-        // A made-up trade whose button is read in MenuMode 1001 alone, as the Sink's and the Toaster's is.
+        // Synthetic MenuMode-only reader [observed: `fnvtool script decompile`,
+        // OldWorldBlues.esm SCPT `0x0100F05D` and `0x0100F077`].
         source_script(S_STILL, "TestStillScript", &TRADE.replace("EXTRA", ""), TRADE_VARS),
-        // The same trade with a heal in that block, as an auto-doc has one.
+        // Exercise the body exclusion [observed: `fnvtool script decompile`, DeadMoney.esm SCPT `0x0100A4EF`].
         source_script(S_DOC, "TestDocScript", &TRADE.replace("EXTRA", "player.ResetHealth\n"), TRADE_VARS),
         // An object that reads no button: its use stays the guest's own.
         source_script(S_SIGN, "TestSignScript", "short iRead\nbegin OnActivate\nset iRead to 1\nend\n", &[(1, "sSource", 0), (2, "iRead", 1)]),

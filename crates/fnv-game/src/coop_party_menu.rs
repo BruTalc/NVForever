@@ -276,16 +276,17 @@ impl Game<'_> {
     /// Whether the script of `target` takes its box's button in a MenuMode block, and the host
     /// runs that block for a guest's pick (#9950). Such a script reads the button while the
     /// message menu is up; its GameMode block never asks for it, so a pick that ran GameMode
-    /// alone did nothing: the button was lost and no item changed hands [observed:
-    /// OldWorldBlues.esm SCPT `0x0100F05D` and `0x0100F077`, the Sink and the Toaster, read
-    /// `GetButtonPressed` in `MenuMode 1001` only, and every item call there names the player
-    /// `0x00000014`; a two-player run, 2026-12-24].
+    /// alone lost the button [observed: two-player run, 2026-12-24]. The Sink and
+    /// the Toaster read GetButtonPressed only in MenuMode 1001 and direct their
+    /// item calls there to the player [observed: `fnvtool script decompile`,
+    /// OldWorldBlues.esm SCPT `0x0100F05D` and `0x0100F077`].
     ///
-    /// Not where the block would act on the host's own body or place, which a guest's run
-    /// does not carry: a script that calls one of [`ON_THE_BODY`] in MenuMode (the auto-docs,
-    /// e.g. DeadMoney.esm SCPT `0x0100A4EF`), or a load door, whose own activation takes the
-    /// host through it (e.g. LonesomeRoad.esm REFR `0x010039EB`). Those stay as they were
-    /// [design]. Read from the program and the placed reference, never by name.
+    /// [design] Skip blocks that act on the host's body (a call in [`ON_THE_BODY`],
+    /// as in an auto-doc [observed: `fnvtool script decompile`, DeadMoney.esm
+    /// SCPT `0x0100A4EF`]). Skip load doors by their placed teleport link, since
+    /// activation could move the host. One possible example [hypothesis:
+    /// LonesomeRoad.esm REFR `0x010039EB`, check with `fnvtool esm decode`].
+    /// The script and placement decide both exclusions without matching a name.
     pub(crate) fn party_button_in_menu(&self, target: FormId) -> bool {
         if self.world.placed.get(target).is_some_and(|p| p.teleport.is_some()) {
             return false;

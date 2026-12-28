@@ -293,17 +293,17 @@ Off, everything above and the guest's limits are as they were.
    A script that reads its button in a MenuMode block instead has that block run first for the
    guest's pick, with the message menu's code (`Game::party_button_in_menu`, #9950), then its
    GameMode block unless a next box is up or the host has taken over that object's GameMode.
-   Before, only GameMode ran and the pick did nothing:
-   the Sink and the Toaster of Old World Blues (SCPT `0x0100F05D`, `0x0100F077`) read
-   `GetButtonPressed` in `MenuMode 1001` only [observed: a two-player run, 2026-12-24]. The items
-   such a block counts, takes and gives are named on the player reference, so in the swap they
-   are the guest's. Not run for a guest, as before: a MenuMode block that calls ResetHealth,
-   CastImmediateOnSelf or DisablePlayerControls (the auto-docs), and a load door's, since they
-   act on the host's own body or place [design].
+   The guest's button used to do nothing [observed: two-player run, 2026-12-24].
+   The Sink and the Toaster read GetButtonPressed only in MenuMode 1001 and direct
+   item calls there to the player [observed: `fnvtool script decompile`, OldWorldBlues.esm
+   SCPT `0x0100F05D`, `0x0100F077`]. The inventory swap therefore gives the guest the trade.
+   [design] Skip a MenuMode block that calls ResetHealth, CastImmediateOnSelf or
+   DisablePlayerControls, and skip load doors. They can affect the host's body or location.
    **A talk or a box the use opens later** (#9950, `fnv_game::coop_party_use`): some scripts
    only set a flag in OnActivate, and their GameMode block then activates the object, which is
-   its talk, or shows a box; a line of the talk may set the flag of a box too (the Sink and the
-   Toaster). That block ran in the host's own next frame, so the talk opened on the host's
+   its talk, or shows a box. A line of the talk may set the flag of a box too
+   [observed: `fnvtool script decompile`, the same two scripts and OldWorldBlues.esm
+   INFO `0x0100F07C`]. That block ran in the host's own next frame, so the talk opened on the host's
    screen [observed: a two-player run, 2026-12-24]. The extra run is for talking activators
    whose script has OnActivate, reads a button and does not open a separate screen menu
    (`Game::party_menu_object`). For a guest that negotiated the optional
@@ -316,6 +316,11 @@ Off, everything above and the guest's limits are as they were.
    activator; speaker 0 for a box) and the ordinary `Reply` or `MenuReply` of the same
    sequence follows. Sequences the host makes have the high bit set, so none is a guest's
    request. All that comes after is the messages of any talk or box.
+   [design] With 9950, a guest that missed an ordinary box or list of choices
+   returns a numbered `Leave` too. Its top two bits are 11 and its low 30 bits
+   come from the request. Host announcements use 10 with a nonzero counter.
+   Only the matching screen is released. A retry that offers the same box
+   again owns the new number. Late item changes still apply once.
    The guest checks that the speaker is a placed actor or a talking activator it knows and that
    it is in no talk or menu; else it answers `Leave` with that sequence, and the host lets that
    talk go. A successful replacement invalidates the old sequence. A box waits until the
@@ -331,7 +336,12 @@ Off, everything above and the guest's limits are as they were.
    cannot open screens. Standalone grants still arrive, but a trade that takes anything
    and changes to the old character's traits are dropped. A full stream leaves unsent Party actions
    in order for that peer to retry, up to `MAX_UNACKED` more actions. Replacing a guest
-   clears its unsent answers. If the host uses the same object meanwhile, the block runs
+   clears its unsent answers. [design] A replacement reliable stream with the same
+   guest also closes both copies of Party screens on a 9950 link. It keeps the
+   character. Answers still in the game's queue keep their item changes, with
+   no replay of requests or greetings. An answer already lost in transport
+   cannot be recovered this way.
+   If the host uses the same object meanwhile, the block runs
    in the host's frames again until the guest is done. A guest without the feature still
    gets the button change but no unasked screens [design].
    Limits: what the swap does not carry (notes, health, actor values) is read from the host's
