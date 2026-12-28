@@ -119,6 +119,8 @@ class Repeat(unittest.TestCase):
             other = Path(d) / "copy"
             other.mkdir()
             self.assertIn("nvse_loader.exe is missing", run_repeat.problems(other))
+            (other / "d3d9.dll").write_bytes(b"")
+            self.assertTrue(any("d3d9.dll" in p for p in run_repeat.problems(other)))
 
     def test_a_copy_is_prepared(self):
         with tempfile.TemporaryDirectory() as d:

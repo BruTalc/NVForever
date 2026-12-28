@@ -28,16 +28,25 @@ adds some seconds). 1,000 rounds for each game and Luck, then 45 longer blackjac
 count the crashes. Leave the PC alone meanwhile: a key press can reach the game.
 
 You need Windows, the original game on Steam (1.4.0.525, English, with its DLC), Python 3.11 or
-newer, [xNVSE](https://github.com/xNVSE/NVSE/releases) and
+newer (`python --version` says which one starts), [xNVSE](https://github.com/xNVSE/NVSE/releases) and
 [JIP LN NVSE](https://www.nexusmods.com/newvegas/mods/58277). The first run had xNVSE 6.4.8 and
 JIP LN 57.30.
 
 1. In Steam, let it verify the game's files, so that `FalloutNV.exe` is the one Steam ships.
-   Mods and a 4 GB patch must be off.
+   Mods and a 4 GB patch must be off. Verifying leaves added files in place, so a folder used for
+   modding can still hold some; the script names the usual ones in the copy (`d3d9.dll`, other
+   xNVSE plugins). Take them out of the copy.
 2. **Copy** the game's folder to a place outside `steamapps`, such as `C:\CasinoLuck`. Everything
    below happens in the copy, which can be deleted afterwards.
-3. Put xNVSE in the copy's root and JIP LN in its `Data` folder. No other plugin.
-4. With Steam running, from the root of this repository:
+3. Unpack both downloads into the copy, no other plugin:
+   - xNVSE: what is inside its folder (`nvse_6_4_8`) goes next to `FalloutNV.exe`, so that
+     `C:\CasinoLuck\nvse_loader.exe` is there.
+   - JIP LN: its `nvse` folder goes into `Data`, so that
+     `C:\CasinoLuck\Data\nvse\plugins\jip_nvse.dll` is there.
+4. Get this repository: clone it, or unpack
+   [the ZIP of main](https://github.com/LootJunkieAzza/NVForever/archive/refs/heads/main.zip). Open
+   a command prompt in the folder that holds `tools`.
+5. With Steam running, in that folder:
 
    ```
    python tools/capture/casino_luck/run_repeat.py C:\CasinoLuck
@@ -45,8 +54,9 @@ JIP LN 57.30.
 
    It checks the copy, changes the copy's three INI files, and starts the game again after every
    crash until all blocks are done. A crash loses only the block it was in. Your own settings and
-   saves in `My Games` are not used. Casino play can unlock Steam achievements.
-5. Print the counts and post them, with the versions of xNVSE and JIP LN, on the pull request or
+   saves in `My Games` are not used. Casino play can unlock Steam achievements. The game plays its sound: turn the
+   volume down if that is in the way.
+6. Print the counts and post them, with the versions of xNVSE and JIP LN, on the pull request or
    issue that asked for the run:
 
    ```
