@@ -1980,7 +1980,7 @@ fn lists(st: &mut DataState, game: &Game) -> Lists {
         let name = |id| t.name(id);
         if let Some(c) = game.chat.as_deref() {
             // Each message occupies at least one row, even before wrapping.
-            out.chat = c.history().iter().rev().take(TEXT_H.ceil() as usize).rev().map(|m| crate::coop_chat::shown_text(m, &name)).collect();
+            out.chat = c.recent_lines(TEXT_H.ceil() as usize);
         }
         if let Some(l) = game.line.as_deref() {
             out.line = (l.open && l.in_pipboy).then(|| {

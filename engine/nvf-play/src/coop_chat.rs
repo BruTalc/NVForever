@@ -493,6 +493,8 @@ pub struct Chat {
     received: Vec<Message>,
     /// Every message this player got this session, oldest first, at most [`HISTORY_MAX`].
     history: Vec<Message>,
+    // Slot numbers can be reused while old lines are still visible.
+    history_names: Vec<(String, String)>,
 }
 
 impl Chat {
@@ -513,6 +515,10 @@ impl Chat {
     /// when it was whole, its sender the one the host wrote. The text is cleaned again, to
     /// the hard cap only (the host cut it to its limit already).
     pub fn receive(&mut self, blob: &[u8], now: f64) -> Option<Message> {
+        self.receive_named(blob, now, |id| id.to_string())
+    }
+
+    fn receive_named(&mut self, blob: &[u8], now: f64, name: impl Fn(u8) -> String) -> Option<Message> {
         let part = Part::decode(blob)?;
         let from = part.sender;
         if from == NO_ONE {
@@ -532,7 +538,9 @@ impl Chat {
         self.received.push(msg.clone());
         if self.history.len() >= HISTORY_MAX {
             self.history.remove(0);
+            self.history_names.remove(0);
         }
+        self.history_names.push((name(from), if msg.kind == Kind::Public { String::new() } else { name(msg.other) }));
         self.history.push(msg.clone());
         Some(msg)
     }
@@ -555,6 +563,13 @@ impl Chat {
     /// The messages this player got this session, oldest first.
     pub fn history(&self) -> &[Message] {
         &self.history
+    }
+
+    pub(crate) fn recent_lines(&self, limit: usize) -> Vec<String> {
+        let start = self.history.len().saturating_sub(limit);
+        self.history[start..].iter().zip(&self.history_names[start..]).map(|(m, (from, to))| {
+            shown_text(m, &|id| if id == m.from { from.clone() } else { to.clone() })
+        }).collect()
     }
 
     /// Nothing is kept: no bubble, no message, nothing half received.
@@ -993,7 +1008,7 @@ fn net(
     for (from, _, blob) in incoming {
         if tables.host {
             deliveries.extend(host.0.take_queued(from, &blob, now, limit, &room, reset.contains(&from)));
-        } else if let Some(m) = chat.receive(&blob, now) {
+        } else if let Some(m) = chat.receive_named(&blob, now, |id| log_sender(id, &tables, &roster)) {
             info!("co-op chat: a message from player {} ({} characters)", m.from as u32 + 1, m.text.chars().count());
             log_seen(&m, &tables, &roster, &mut log_failed);
         }
@@ -1001,7 +1016,7 @@ fn net(
     for d in deliveries {
         if Some(d.to) == me {
             for b in &d.blobs {
-                if let Some(m) = chat.receive(b, now) {
+                if let Some(m) = chat.receive_named(b, now, |id| log_sender(id, &tables, &roster)) {
                     info!("co-op chat: a message from player {} ({} characters)", m.from as u32 + 1, m.text.chars().count());
                     log_seen(&m, &tables, &roster, &mut log_failed);
                 }
@@ -1042,12 +1057,10 @@ struct LineRoot;
 
 /// The chat line at the screen's foot while it is open: the last few messages over it, then
 /// "Say:" and what is typed, with a cursor, in the HUD's colour on a dark band [design].
-#[allow(clippy::too_many_arguments)]
 fn draw_line(
     mut commands: Commands,
     line: Res<ChatLine>,
     chat: Res<Chat>,
-    tables: Option<Res<crate::coop_tables::Tables>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     (data, formats, mut images): FontParams,
     mut face: Local<Option<crate::interface::Face>>,
@@ -1056,7 +1069,7 @@ fn draw_line(
     use crate::interface::{amber, at, face as make_face, plain_font, set_line, FONT_FILES};
     // On the Pip-Boy's Social tab its pane draws the line (`crate::pipboy::data`).
     let want: Option<Vec<String>> = (line.open && !line.in_pipboy).then(|| {
-        let mut rows: Vec<String> = chat.history().iter().rev().take(LINE_HISTORY).rev().map(|m| shown_text(m, &|id| tables.as_deref().map_or_else(|| id.to_string(), |t| t.name(id)))).collect();
+        let mut rows = chat.recent_lines(LINE_HISTORY);
         rows.push(format!("{} {}_", fnv_util::words::tr("Say:"), line.text));
         rows
     });
@@ -1787,6 +1800,9 @@ mod tests {
         let part = Part::decode(&out[0].2).unwrap();
         assert_eq!((part.sender, part.kind, part.other), (0, Kind::Whisper, 2));
         assert_eq!(app.world().resource::<Chat>().history(), &[Message { from: 0, kind: Kind::Whisper, other: 2, text: "psst".into() }]);
+        app.world_mut().resource_mut::<Tables>().names.insert(2, "Cy".into());
+        app.update();
+        assert_eq!(app.world().resource::<Chat>().recent_lines(1), ["Host (whisper to Bo): psst"]);
     }
 
     /// A whisper opened from the Social tab for Bo is not sent to whoever takes Bo's id.
