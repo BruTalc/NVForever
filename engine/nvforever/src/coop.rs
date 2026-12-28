@@ -1288,6 +1288,8 @@ impl Coop {
             }
             Event::HostBack => {
                 self.host_lost = false;
+                // A new host can welcome us back without a frame lacking an id.
+                self.progress.renew_join = true;
                 if std::mem::take(&mut self.host_restarting) {
                     info!("co-op: the host's new run welcomed this guest back: beside the host again once it has settled");
                     self.trip_again = true;
@@ -3258,7 +3260,8 @@ fn take_events(
                 coop.state_logged.remove(&id);
                 coop.checks.forget(id);
                 coop.repl.loot.stream_restarted(id);
-                coop.progress.checks.left(id);
+                // The link already retired the old progress guard. The new
+                // character may have passed it before we drain this event.
                 if id == 0 {
                     coop.host = None;
                 }
