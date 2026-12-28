@@ -3941,7 +3941,7 @@ mod tests {
         let entries = if respawns { vec![fnv_sim::forms::Entry::new(FormId(0x30), 3)] } else { Vec::new() };
         let safe = fnv_sim::forms::BaseData::Container(fnv_sim::forms::Container { respawns, entries });
         for (id, sig, data) in [(0x30u32, *b"MISC", item.clone()), (0x33, *b"MISC", item), (0x31, *b"ACTI", fnv_sim::forms::BaseData::Activator), (0x32, *b"CONT", safe)] {
-            forms.bases.insert(FormId(id), fnv_sim::forms::BaseForm { id: FormId(id), sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data });
+            forms.bases.insert(FormId(id), fnv_sim::forms::BaseForm { id: FormId(id), sig, edid: None, name: Some(format!("Item {id}")), script: None, prompt: None, voice_filter: false, data });
             forms.sigs.insert(FormId(id), sig);
         }
         let mut refs = fnv_sim::RefTable::default();
@@ -4241,6 +4241,47 @@ mod tests {
             assert_eq!(sim.world.peek(FormId(PLATE)).is_some_and(|s| s.deleted()), carried);
             assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x30)).unwrap(), count);
         }
+    }
+
+    #[test]
+    fn a_shared_take_all_on_the_switch_frame_leaves_the_private_safe_intact() {
+        use nvf_play::menu::{model::{Command, MenuModel}, ActiveMenu};
+        use nvf_play::sim::SimState;
+        let safe = FormId(SAFE);
+        let item = FormId(0x30);
+        let mut app = private_visit(serde_json::json!({"visits": {}}), true, false, false, true);
+        let menu = {
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            sim.world.get(FormId::PLAYER_REF).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
+            MenuModel::open_container(&mut sim.world, safe).unwrap()
+        };
+        let mut coop = Coop::new(String::new());
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1));
+        let session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        coop.link = Some(Link::new(session).unwrap());
+        coop.host_lobby = Some(vec![(loot::KEY.into(), "1".into())]);
+        app.insert_resource(coop)
+            .insert_resource(Time::<()>::default())
+            .insert_resource(ActiveMenu(Some(menu)))
+            .add_systems(Update, (loot::tick, games::sync_lobby_settings).chain().before(nvf_play::save::remember_guest_loot));
+        app.update();
+        let w = app.world_mut();
+        assert!(w.resource::<Coop>().repl.loot.watching(SAFE));
+        let mut menu = w.resource_mut::<ActiveMenu>().0.take().unwrap();
+        let result = menu.apply(&mut w.resource_mut::<SimState>().world, Command::TakeAll);
+        assert!(result.close && result.taken.contains(&(item, 3)));
+        w.write_message(nvf_play::crime::ItemsTaken { container: safe, items: result.taken });
+        w.resource_mut::<Coop>().host_lobby = Some(vec![(loot::KEY.into(), "0".into())]);
+        app.update();
+        let mut coop = app.world_mut().resource_mut::<Coop>();
+        assert!(coop.repl.loot.guest.knows(SAFE), "the closed menu has a pending request");
+        coop.repl.loot.host_restarted();
+        let saved = save_visit(&app);
+        assert!(saved["visits"].get("peer").is_none());
+        let mut back = private_visit(saved, true, false, false, false);
+        assert_eq!(back.world_mut().resource_mut::<SimState>().world.item_count(safe, item).unwrap(), 3);
+        take_from_safe(&mut back, item, 1);
+        assert_eq!(save_visit(&back)["visits"]["peer"]["containers"][safe.to_string()]["least"][item.to_string()], 2);
     }
 
     #[test]

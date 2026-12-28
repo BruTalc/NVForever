@@ -402,7 +402,7 @@ pub fn remember_guest_loot(
         }
     }
     for t in taken.read() {
-        if !container(sim, t.container) || !t.items.iter().any(|&(item, n)| n > 0 && persistent(item)) {
+        if submitted.contains(&t.container.0) || !container(sim, t.container) || !t.items.iter().any(|&(item, n)| n > 0 && persistent(item)) {
             continue;
         }
         if let Some(takes) = loot.visit(host) {

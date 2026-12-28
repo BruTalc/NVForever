@@ -123,7 +123,7 @@ pub(super) fn tick(
     mut active: Option<ResMut<ActiveMenu>>,
     lobby: Option<Res<LobbySettings>>,
     mut picked: MessageReader<nvf_play::RefChanged>,
-    history: Option<ResMut<nvf_play::save::GuestLoot>>,
+    mut history: Option<ResMut<nvf_play::save::GuestLoot>>,
     time: Res<Time>,
 ) {
     let coop = &mut *coop;
@@ -145,7 +145,7 @@ pub(super) fn tick(
         let dead = |x: FormId| script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(x) || rt.game.starts_dead(x));
         host_tick(link, &mut coop.repl.loot, &mut coop.checks, &guests, &mut sim, active.as_deref_mut(), &dead, on, inbox, time.elapsed_secs());
     } else {
-        guest_tick(link, &mut coop.repl.loot, &mut sim, active.as_deref_mut(), on, inbox);
+        guest_tick(link, &mut coop.repl.loot, &mut sim, active.as_deref_mut(), on, inbox, history.as_deref_mut());
         if on {
             ask_for_pickups(link, &mut coop.repl, &mut sim, &picks, time.elapsed_secs(), history);
         }
@@ -336,7 +336,7 @@ fn apply_fixes(st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Op
 }
 
 /// A guest: the host's switch and words, what its player did at the containers it has open.
-fn guest_tick(link: &Link, st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Option<&mut ActiveMenu>, on: bool, inbox: Vec<(u8, Loot)>) {
+fn guest_tick(link: &Link, st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Option<&mut ActiveMenu>, on: bool, inbox: Vec<(u8, Loot)>, mut history: Option<&mut nvf_play::save::GuestLoot>) {
     let words: Vec<Loot> = inbox.into_iter().map(|(_, l)| l).collect();
     if !on {
         st.guest.clear();
@@ -360,6 +360,12 @@ fn guest_tick(link: &Link, st: &mut State, sim: &mut nvf_play::sim::SimState, mu
         _ => None,
     });
     for l in guest_reads(st, sim, current) {
+        // Lobby sync can turn sharing off before the private history reads ItemsTaken.
+        if let (Loot::Request { reference, moves }, Some(loot)) = (&l, history.as_deref_mut()) {
+            if moves.iter().any(|&(_, n)| n < 0) {
+                loot.submitted_pickup(*reference);
+            }
+        }
         send(link, None, &l);
     }
 }
