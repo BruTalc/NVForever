@@ -25,11 +25,17 @@ with the sample's age. Each new line is limited to once per second per reference
 
 ## Limb damage on a relayed hit
 
-[design] A guest may report a direct limb share only for a matching location
-and condition in the host's body data. Use the host's pool, cap the share by
-the hit and the weapon's limb multiplier, and reduce it with damage stopped
-here. Drop raw points, unmatched shares and direct limbs on blasts. The host
-calculates blast shares separately.
+[design] For a guest's direct hit on an NPC, use the host's posed body data
+when available. For an undrawn target, look up the creature's body data by
+base form first, then use the human skeleton. Players use human body data.
+Require a matching location and limb condition, use the host's pool and cap
+the share by the hit and the weapon's limb multiplier.
+
+[design] If the host has no body record for an NPC, keep the reported
+pool and the share already capped on receipt. The condition must still
+be a limb. A mismatch in a known record always drops the share. Reduce
+the share by damage stopped here. Drop raw points and direct limbs on
+blasts in all cases. The host calculates blast shares separately.
 
 [design] For [direct NPC hits](coop-npc-hits.md) the guest subtracts DT,
 applies DR, enforces the damage floor and then applies the part multiplier,

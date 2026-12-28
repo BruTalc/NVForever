@@ -6483,13 +6483,24 @@ fn remote_hits(
             hit.limb = hit.limb.filter(|l| !l.points && more.blast.is_none() && (0..=13).contains(&hit.location)).and_then(|mut limb| {
                 let c = combat.as_deref()?;
                 let player = hit.target == FormId::PLAYER_REF || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(hit.target));
-                let data = if player { c.forms.body_parts_for(FormId::PLAYER_BASE, HUMAN_SKELETON)? } else { parts.as_deref()?.data_of(hit.target.0)? };
-                let part = c.forms.body_parts.get(&data)?.parts.iter().find(|p| {
-                    p.location() == hit.location && p.actor_value.as_deref().and_then(fnv_game::combat::limb_condition) == Some(limb.condition)
-                })?;
-                let weapon = c.forms.weapons.get(&hit.weapon.or(c.fists)?)?;
-                limb.health_percent = f64::from(part.health_percent);
-                limb.damage = limb.damage.min(f64::from(hit.dealt * weapon.limb_dmg_mult.max(0.0)));
+                let data = if player {
+                    c.forms.body_parts_for(FormId::PLAYER_BASE, HUMAN_SKELETON)
+                } else {
+                    // The host simulates actors near distant guests without drawing them.
+                    parts.as_deref().and_then(|p| p.data_of(hit.target.0))
+                        .or_else(|| c.forms.body_parts_for(sim.base_of(hit.target.0)?, HUMAN_SKELETON))
+                };
+                if let Some(body) = data.and_then(|id| c.forms.body_parts.get(&id)) {
+                    let part = body.parts.iter().find(|p| {
+                        p.location() == hit.location && p.actor_value.as_deref().and_then(fnv_game::combat::limb_condition) == Some(limb.condition)
+                    })?;
+                    let weapon = c.forms.weapons.get(&hit.weapon.or(c.fists)?)?;
+                    limb.health_percent = f64::from(part.health_percent);
+                    limb.damage = limb.damage.min(f64::from(hit.dealt * weapon.limb_dmg_mult.max(0.0)));
+                } else if player || !fnv_game::combat::LIMB_CONDITIONS.contains(&limb.condition) {
+                    // Without body data only NPC limbs keep the share capped by coop::clamp_limb.
+                    return None;
+                }
                 (limb.damage > 0.0 && limb.health_percent > 0.0).then_some(limb)
             });
         }

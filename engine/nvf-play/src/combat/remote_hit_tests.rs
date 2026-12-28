@@ -444,19 +444,71 @@ fn guest_limbs_use_the_hosts_part_pool_and_weapon() {
     let blocked = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap().1;
     assert_eq!((blocked.dealt, blocked.limb.unwrap().damage), (5.0, 5.0));
 
-    // The same hit on an NPC goes through Game::hit here, including the host's limb pool.
+    // The same hit on an NPC goes through Game::hit even before the host draws it.
     a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_actors.remove(&TARGET);
+    let head = |a: &mut App| {
+        assert_eq!(guest_limb_damage(a, hit), 5.0);
+        a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
+            let mut sim = world.resource_mut::<SimState>();
+            with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| rt.game.limb_conditions(TARGET)[0])
+        })
+    };
+    assert_eq!(head(&mut a), 97.5, "5 off a 200-point head pool");
+    // A posed body need not match the human skeleton.
+    a.world_mut().resource_mut::<Combat>().forms.body_parts.get_mut(&BODY).unwrap().model = None;
     let mut posed = ActorParts::default();
     posed.by_ref.insert(TARGET.0, crate::hitvol::PosedParts { data: BODY, segments: Vec::new(), weapon: None });
     a.insert_resource(posed);
-    send(&mut a, hit);
+    assert_eq!(head(&mut a), 95.0);
+}
+
+fn guest_limb_damage(a: &mut App, hit: RelayedHit) -> f64 {
+    a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+    a.update();
+    a.world().resource::<ScriptState>().rt.as_ref().unwrap().game.jip.hits[&TARGET].limb_damage
+}
+
+#[test]
+fn guest_limbs_on_an_undrawn_creature_use_its_own_parts() {
+    let mut a = app();
+    a.init_resource::<ActorParts>();
+    let creature = FormId(0xb64);
+    {
+        let mut c = a.world_mut().resource_mut::<Combat>();
+        c.forms.weapons.get_mut(&GUN).unwrap().limb_dmg_mult = 0.5;
+        let leg = BodyPart { part_type: Some("Left Leg 2".into()), actor_value: Some("LeftMobilityCondition".into()), health_percent: 10, ..Default::default() };
+        c.forms.body_parts.insert(creature, BodyPartData { edid: None, model: None, ragdoll: None, parts: vec![leg] });
+        c.forms.creature_body_parts.insert(ACTOR, creature);
+        c.forms.body_parts.insert(BODY, BodyPartData { edid: None, model: Some(HUMAN_SKELETON.into()), ragdoll: None, parts: Vec::new() });
+    }
+    let limb = LimbHit { condition: fnv_game::combat::LEFT_MOBILITY, health_percent: 100.0, damage: 200.0, points: false };
+    let hit = RelayedHit { target: TARGET, limb: Some(limb), ..player_relay(200.0, 8) };
+    for (hit, damage) in [
+        (RelayedHit { location: 7, ..hit }, 0.0),
+        (RelayedHit { limb: Some(LimbHit { condition: fnv_game::combat::RIGHT_MOBILITY, ..limb }), ..hit }, 0.0),
+        (hit, 100.0),
+    ] {
+        assert_eq!(guest_limb_damage(&mut a, hit), damage);
+    }
     a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
         let mut sim = world.resource_mut::<SimState>();
-        with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
-            assert_eq!(rt.game.jip.hits[&TARGET].limb_damage, 5.0);
-            assert!(!rt.game.is_crippled(TARGET, limb.condition));
-        });
+        with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| assert!(rt.game.is_crippled(TARGET, limb.condition)));
     });
+}
+
+#[test]
+fn guest_limbs_without_body_data_keep_only_capped_direct_shares() {
+    let mut a = blast_app(&[]);
+    let limb = LimbHit { condition: fnv_game::combat::HEAD, health_percent: 20.0, damage: 5.0, points: false };
+    let hit = RelayedHit { target: TARGET, limb: Some(limb), ..player_relay(5.0, 1) };
+    for (hit, damage) in [
+        (RelayedHit { limb: Some(LimbHit { points: true, ..limb }), ..hit }, 0.0),
+        (RelayedHit { limb: Some(LimbHit { condition: fnv_game::actor_values::HEALTH, ..limb }), ..hit }, 0.0),
+        (RelayedHit { weapon: Some(GRENADE), more: HitMore { blast: Some(BLAST), ..Default::default() }, ..hit }, 0.0),
+        (hit, 5.0),
+    ] {
+        assert_eq!(guest_limb_damage(&mut a, hit), damage);
+    }
 }
 
 #[test]
