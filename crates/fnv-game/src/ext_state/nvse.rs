@@ -17,6 +17,10 @@ pub struct FieldOverrides {
     pub weapon_model_stamp_cache: std::sync::atomic::AtomicU64,
     /// [`next_revision`] at the last insert or removal of a weapon-model key; 0 before any.
     pub weapon_model_rev: u64,
+    /// The weapon-stat keys set (`weapon_stats::is_weapon_stat_key`) and a
+    /// [`next_revision`] taken when one last changed value; 0 before any.
+    pub(crate) weapon_stat_keys: std::collections::BTreeSet<(FormId, String)>,
+    pub(crate) weapon_stat_rev: u64,
     /// The icon keys (`ICON/`, `ICO2/`) set, for [`Game::sync_world_icons`] (#9643).
     pub icon_keys: std::collections::HashSet<(FormId, String)>,
     /// [`next_revision`] at the last change of an icon key; 0 before any.
@@ -37,18 +41,92 @@ pub const OWNER_SCRIPT: &str = "script";
 /// implementation needs the list edited in the same change, in view of review.
 pub const EXTENDER_REGISTRY_TSV: &str = include_str!("../../data/extender_registry.tsv");
 
-/// [`EXTENDER_REGISTRY_TSV`]'s rows: (name, owner), in the file's (name) order. Lines
-/// starting with `#` and blank lines are comments.
-pub fn extender_registry() -> &'static [(&'static str, &'static str)] {
-    static ROWS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+/// How much of a command's behavior has been established for this spelling.
+/// Discovery alone only establishes that a handler exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtenderStatus {
+    Unreviewed,
+    Implemented,
+    Partial,
+    Stub,
+    Intentional,
+    Review,
+    SourceText,
+}
+
+impl ExtenderStatus {
+    /// Stable spelling used in the TSV and by tools.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unreviewed => "unreviewed",
+            Self::Implemented => "implemented",
+            Self::Partial => "partial",
+            Self::Stub => "stub",
+            Self::Intentional => "intentional",
+            Self::Review => "review",
+            Self::SourceText => "source-text",
+        }
+    }
+}
+
+/// One registered name or alias. Only the owner participates in dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExtenderEntry {
+    pub name: &'static str,
+    pub owner: &'static str,
+    pub status: ExtenderStatus,
+    /// The reviewed behavior or limitation. Absent for unreviewed names.
+    pub note: Option<&'static str>,
+}
+
+impl ExtenderEntry {
+    pub fn parse(line: &'static str) -> Result<Self, &'static str> {
+        use ExtenderStatus::*;
+        let mut fields = line.split('\t');
+        let (Some(name), Some(owner), Some(status), Some(note), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err("expected name, owner, status and note separated by tabs");
+        };
+        if name.is_empty() || name.trim() != name || name.bytes().any(|b| b.is_ascii_uppercase()) || owner.is_empty() {
+            return Err("expected a lowercase name and an owner");
+        }
+        let status = [Unreviewed, Implemented, Partial, Stub, Intentional, Review, SourceText]
+            .into_iter()
+            .find(|s| s.as_str() == status)
+            .ok_or("unknown implementation status")?;
+        if note.is_empty() || note.trim() != note || (note == "-") != (status == Unreviewed) {
+            return Err("use '-' for unreviewed names and a note for every other status");
+        }
+        Ok(Self { name, owner, status, note: (note != "-").then_some(note) })
+    }
+}
+
+/// All registered spellings, in name order, with their implementation reviews.
+pub fn extender_entries() -> &'static [ExtenderEntry] {
+    static ROWS: std::sync::OnceLock<Vec<ExtenderEntry>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
         EXTENDER_REGISTRY_TSV
             .lines()
-            .map(str::trim_end)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .filter_map(|l| l.split_once('\t'))
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty() && !line.starts_with('#'))
+            .map(|(i, line)| ExtenderEntry::parse(line).unwrap_or_else(|e| panic!("extender_registry.tsv line {}: {e}: {line:?}", i + 1)))
             .collect()
     })
+}
+
+/// Look up a command or alias without regard to ASCII case. An unregistered name
+/// returns `None`, distinct from a registered but unreviewed command.
+pub fn extender_entry(name: &str) -> Option<&'static ExtenderEntry> {
+    let name = name.to_ascii_lowercase();
+    let entries = extender_entries();
+    entries.binary_search_by_key(&name.as_str(), |entry| entry.name).ok().map(|i| &entries[i])
+}
+
+/// [`EXTENDER_REGISTRY_TSV`]'s rows: (name, owner), in the file's (name) order.
+pub fn extender_registry() -> &'static [(&'static str, &'static str)] {
+    static ROWS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| extender_entries().iter().map(|e| (e.name, e.owner)).collect())
 }
 
 impl Game<'_> {
@@ -93,6 +171,8 @@ impl Default for FieldOverrides {
             weapon_model_stamp_dirty: std::sync::atomic::AtomicBool::new(false),
             weapon_model_stamp_cache: std::sync::atomic::AtomicU64::new(0),
             weapon_model_rev: 0,
+            weapon_stat_keys: std::collections::BTreeSet::new(),
+            weapon_stat_rev: 0,
             icon_keys: std::collections::HashSet::new(),
             icon_rev: 0,
         }
@@ -125,6 +205,10 @@ impl FieldOverrides {
         if is_wm {
             self.weapon_model_keys.insert(k.clone());
         }
+        if crate::weapon_stats::is_weapon_stat_key(&k.1) && self.map.get(&k) != Some(&v) {
+            self.weapon_stat_keys.insert(k.clone());
+            self.weapon_stat_rev = next_revision();
+        }
         // The same path again changes nothing: a script that sets its icons over and over
         // costs no copy to the world.
         if Self::is_icon_key(&k.1) && self.map.get(&k) != Some(&v) {
@@ -141,6 +225,9 @@ impl FieldOverrides {
 
     pub fn remove(&mut self, k: &(FormId, String)) -> Option<XVal> {
         let prev = self.map.remove(k);
+        if self.weapon_stat_keys.remove(k) {
+            self.weapon_stat_rev = next_revision();
+        }
         if prev.is_some() && Self::is_weapon_model_key(&k.1) {
             self.weapon_model_keys.remove(k);
             self.weapon_model_stamp_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -150,6 +237,17 @@ impl FieldOverrides {
             self.icon_rev = next_revision();
         }
         prev
+    }
+
+    /// A number that changes when a weapon-stat key changes value, not when a script sets
+    /// the same value again: 0 while none was ever set.
+    #[inline]
+    pub(crate) fn weapon_stat_rev(&self) -> u64 {
+        self.weapon_stat_rev
+    }
+
+    pub(crate) fn weapon_stat_keys(&self) -> impl Iterator<Item = &(FormId, String)> {
+        self.weapon_stat_keys.iter()
     }
 
     /// The revision of the weapon-model keys (`MODL/` among them): 0 while none was ever

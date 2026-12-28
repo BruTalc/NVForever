@@ -424,9 +424,8 @@ impl ScriptState {
     }
 
     /// Construct a fresh [`Runtime`] inheriting the host flags recorded on `ScriptState`
-    /// (including `separate_player_models` so `restore_save`, `Moment::Restart`,
-    /// `files_wait` (#7900), and `Moment::Load` see separate 1st/3rd-person player trees
-    /// from the first frame) [design].
+    /// with opt-in Native MCM disabled (default) [design].
+    #[cfg(test)]
     pub(crate) fn init_runtime(
         &self,
         data: &'static GameData,
@@ -435,7 +434,21 @@ impl ScriptState {
         tweaks: Option<&fnv_game::tweaks::Tweaks>,
         fast_silent: bool,
     ) -> Runtime {
-        let mut rt = Runtime::new(data, sim, self.new_game, packages, tweaks);
+        self.init_runtime_with_native_mcm(data, sim, packages, tweaks, fast_silent, false)
+    }
+
+    /// Construct a fresh [`Runtime`] propagating the single authoritative opt-in
+    /// `native_mcm` gate into [`GameConfig::native_mcm`] before `Game::new` [design].
+    pub(crate) fn init_runtime_with_native_mcm(
+        &self,
+        data: &'static GameData,
+        sim: &mut SimState,
+        packages: bool,
+        tweaks: Option<&fnv_game::tweaks::Tweaks>,
+        fast_silent: bool,
+        native_mcm: bool,
+    ) -> Runtime {
+        let mut rt = Runtime::new_with_native_mcm(data, sim, self.new_game, packages, tweaks, native_mcm);
         if self.separate_player_models {
             rt.game.scene.use_separate_player_models();
         }
@@ -447,9 +460,19 @@ impl ScriptState {
     }
 }
 
+/// Monotonic runtime instance counter so UI services can detect runtime replacement
+/// across new-game and load transitions [design].
+static NEXT_RUNTIME_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_runtime_id() -> u64 {
+    NEXT_RUNTIME_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The running game and what the engine side remembers between frames.
 pub struct Runtime {
     pub game: Game<'static>,
+    /// Monotonic identifier unique to this `Runtime` instance [design].
+    pub(crate) runtime_id: u64,
     pub(crate) codemods: Option<Box<crate::codemods::Session>>,
     /// The cell last handed to `Game::player_entered`.
     player_cell: Option<FormId>,
@@ -683,6 +706,14 @@ pub fn engine_menu_opened_in_world(script: Option<&mut ScriptState>, sim: Option
             Some(sim) => with_world(rt, sim, run),
             None => run(rt),
         }
+    }
+}
+
+/// The engine shows a container menu the scripts have open already
+/// (`Game::open_held_container`): only the container's OnOpen is left to queue.
+pub fn container_opened(script: Option<&mut ScriptState>, mode: Mode) {
+    if let (Some(rt), Mode::Container(c)) = (script.and_then(|s| s.rt.as_mut()), mode) {
+        rt.game.queue_ref_event(c, event::ON_OPEN, Some(FormId::PLAYER_REF));
     }
 }
 
@@ -921,12 +952,29 @@ fn with_ray_and_p2b<R>(
     p2b_regions: Option<&std::collections::HashMap<FormId, fnv_game::data::RegionDef>>,
     f: impl FnOnce() -> R,
 ) -> R {
+    let mut f = Some(f);
+    let mut out = None;
+    with_ray_and_p2b_dyn(phys, play, worldspace, p2b_candidates, p2b_regions, &mut || {
+        out = Some((f.take().unwrap())());
+    });
+    out.unwrap()
+}
+
+#[inline(never)]
+fn with_ray_and_p2b_dyn(
+    phys: &mut PhysState,
+    play: &PlayData,
+    worldspace: u32,
+    p2b_candidates: &[crate::codemod_p2b::SpatialCandidate],
+    p2b_regions: Option<&std::collections::HashMap<FormId, fnv_game::data::RegionDef>>,
+    f: &mut dyn FnMut(),
+) {
     let filter = fnv_phys::world::Filter { exclude: phys.player.as_ref().map(|c| vec![c.key()]).unwrap_or_default(), no_terrain: true, ..Default::default() };
-    let phys_cell = std::cell::RefCell::new(phys);
+    let phys_cell = std::sync::Mutex::new(phys);
     let caster = |a: [f32; 3], b: [f32; 3], kind: fnv_game::ray::CastKind| {
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        let mut p = phys_cell.borrow_mut();
+        let mut p = phys_cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let w = &mut p.world;
         let hit = match kind {
             fnv_game::ray::CastKind::Scene => w.queries_for_ray(a, d, len, &filter).ray(a, d, len, &filter),
@@ -972,21 +1020,36 @@ fn with_ray_and_p2b<R>(
     );
     // A script's first JIP physics question about a reference is answered now (#7900).
     let answer = crate::jip_physics::PhysAnswer(&phys_cell);
-    crate::codemod_p2b::with_live_phase2b_queries(&queries, || fnv_game::phys_ask::with_phys(&answer, || fnv_game::ray::with_caster(&caster, f)))
+    crate::codemod_p2b::with_live_phase2b_queries(&queries, || fnv_game::phys_ask::with_phys(&answer, || fnv_game::ray::with_caster(&caster, f)));
 }
 
 pub(crate) fn with_itr_weapon_events(
     script: Option<&mut ScriptState>, sim: &mut SimState, f: impl FnOnce(&mut Game),
 ) {
+    let mut f = Some(f);
+    with_itr_weapon_events_dyn(script, sim, &mut |game| (f.take().unwrap())(game));
+}
+
+#[inline(never)]
+fn with_itr_weapon_events_dyn(
+    script: Option<&mut ScriptState>, sim: &mut SimState, f: &mut dyn FnMut(&mut Game),
+) {
     if let Some(rt) = script.and_then(|s| s.rt.as_mut()).filter(|rt| rt.game.has_itr_weapon_listeners()) {
-        with_world(rt, sim, |rt| f(&mut rt.game));
+        swap_world(rt, sim);
+        f(&mut rt.game);
+        swap_world(rt, sim);
     }
 }
 
+#[inline(never)]
+fn swap_world(rt: &mut Runtime, sim: &mut SimState) {
+    std::mem::swap(&mut rt.game.world, &mut sim.world);
+}
+
 pub fn with_world<R>(rt: &mut Runtime, sim: &mut SimState, f: impl FnOnce(&mut Runtime) -> R) -> R {
-    std::mem::swap(&mut rt.game.world, &mut sim.world);
+    swap_world(rt, sim);
     let r = f(rt);
-    std::mem::swap(&mut rt.game.world, &mut sim.world);
+    swap_world(rt, sim);
     r
 }
 
@@ -1053,13 +1116,30 @@ impl ScriptReach<'_> {
 /// physics world (headless runs, tests) only the world is lent, and a ray hits nothing,
 /// as before.
 pub(crate) fn with_script_world<R>(rt: &mut Runtime, sim: &mut SimState, reach: Option<WorldReach<'_>>, f: impl FnOnce(&mut Runtime) -> R) -> R {
-    let Some(WorldReach { phys, place }) = reach else { return with_world(rt, sim, f) };
+    let mut f = Some(f);
+    let mut out = None;
+    with_script_world_dyn(rt, sim, reach, &mut |rt| {
+        out = Some((f.take().unwrap())(rt));
+    });
+    out.unwrap()
+}
+
+#[inline(never)]
+fn with_script_world_dyn(rt: &mut Runtime, sim: &mut SimState, reach: Option<WorldReach<'_>>, f: &mut dyn FnMut(&mut Runtime)) {
+    let Some(WorldReach { phys, place }) = reach else {
+        swap_world(rt, sim);
+        f(rt);
+        swap_world(rt, sim);
+        return;
+    };
     // As `run_scripts`: the spatial candidates are read from the simulation before its
     // world is lent, and only when a code mod can ask for them.
     let candidates = if rt.codemods.is_some() { crate::codemod_p2b::collect_spatial_candidates(sim, phys, None) } else { Vec::new() };
     let data = rt.game.data;
     let regions = rt.codemods.is_some().then_some(&data.regions);
-    with_world(rt, sim, |rt| with_ray_and_p2b(phys, &place.play, place.worldspace, &candidates, regions, || f(rt)))
+    swap_world(rt, sim);
+    with_ray_and_p2b_dyn(phys, &place.play, place.worldspace, &candidates, regions, &mut || f(rt));
+    swap_world(rt, sim);
 }
 
 /// The placed actors whose carried items are another actor base's (template flag
@@ -1074,6 +1154,7 @@ fn inventory_sources(_data: &GameData, sim: &SimState, game: &Game<'_>) -> std::
 }
 
 impl Runtime {
+    #[allow(dead_code)]
     fn new(
         data: &'static GameData,
         sim: &mut SimState,
@@ -1081,11 +1162,22 @@ impl Runtime {
         packages: bool,
         tweaks: Option<&fnv_game::tweaks::Tweaks>,
     ) -> Runtime {
+        Self::new_with_native_mcm(data, sim, new_game, packages, tweaks, false)
+    }
+
+    fn new_with_native_mcm(
+        data: &'static GameData,
+        sim: &mut SimState,
+        new_game: bool,
+        packages: bool,
+        tweaks: Option<&fnv_game::tweaks::Tweaks>,
+        native_mcm: bool,
+    ) -> Runtime {
         // Message boxes are menus until the player closes them (the default,
         // `GameConfig::modal_message_boxes`). With actors living by their packages, the
         // packages' scripts and idles run from the first frame (the residents ask for the
         // same interval when they start).
-        let cfg = GameConfig { frame_seconds: 1.0 / 60.0, package_interval: packages.then_some(PACKAGE_INTERVAL), resolve_scripted_dismemberment: true, ..GameConfig::default() };
+        let cfg = GameConfig { frame_seconds: 1.0 / 60.0, package_interval: packages.then_some(PACKAGE_INTERVAL), resolve_scripted_dismemberment: true, native_mcm, ..GameConfig::default() };
         let mut game = fnv_extender::new_game(data, World::new(sim.forms, sim.refs, sim.world.config()), cfg);
         if let Some(tweaks) = tweaks {
             game.bind_stewie_stat_settings(tweaks);
@@ -1097,6 +1189,7 @@ impl Runtime {
         let children = enable_children_index(sim.refs);
         let mut rt = Runtime {
             game,
+            runtime_id: next_runtime_id(),
             codemods: None,
             player_cell: None,
             inventory: InvView::default(),
@@ -1163,11 +1256,24 @@ impl Runtime {
             rt.game.run_source(source, fnv_game::game::RunCtx { self_ref: Some(on), ..Default::default() }).expect("the script runs");
             rt.game.events.split_off(from)
         });
-        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game };
+        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game, here: None };
         script_events::effects(&events, &BTreeSet::new(), &ctx)
             .into_iter()
             .filter_map(|e| match e {
                 ScriptEffect::RefChanged(id) => Some(FormId(id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The corner lines the events from index `from` on would show.
+    #[cfg(test)]
+    pub(crate) fn lines_since(&self, from: usize, sim: &SimState, index: &WorldIndex) -> Vec<String> {
+        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game };
+        script_events::effects(&self.game.events[from..], &BTreeSet::new(), &ctx)
+            .into_iter()
+            .filter_map(|e| match e {
+                ScriptEffect::Notify(n) => Some(n.text),
                 _ => None,
             })
             .collect()
@@ -1363,7 +1469,7 @@ impl Runtime {
     /// OnEquip / OnUnequip, OnDrop for items that left as new created references
     /// [hypothesis: the item's script runs on the player's copy, per change, not per
     /// unit; items stored into a container run nothing here].
-    fn observe_inventory(&mut self) {
+    pub(crate) fn observe_inventory(&mut self) {
         let g = &mut self.game;
         let now = InvView::of(g.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()));
         let changes = script_events::inventory_changes(&self.inventory, &now);
@@ -1659,6 +1765,19 @@ impl Runtime {
         r
     }
 
+    /// The player's own hand is on an actor that is no longer where the player is
+    /// ([`Game::left_the_player`], #10267): nothing is activated, so no OnActivate block
+    /// runs, no conversation starts, and a co-op guest asks its host nothing. Not asked of
+    /// the test aids, which activate "wherever the crosshair is"
+    /// ([`Runtime::activate_as_player`]), nor of a script's `Activate`.
+    fn out_of_hand(&self, target: FormId) -> bool {
+        let gone = self.game.left_the_player(target);
+        if gone {
+            info!("activate: {} is no longer in the player's place: not activated, no conversation", self.game.data.name(target));
+        }
+        gone
+    }
+
     /// The player talks to `actor` through bars or a fence (#3233,
     /// `crate::activate::see_through`): only the conversation opens (`Game::start_dialogue`).
     /// Not an activation: no OnActivate block, perks' choices, companion wheel or default
@@ -1761,21 +1880,16 @@ impl Runtime {
                 done = Some(ByHand::Woken(request));
                 continue;
             }
-            // A script's `Activate Player` on it: the script's scene, not held by the
-            // co-op story gate (`Game::script_talks`).
-            let scripted = g.script_talks.iter().position(|t| *t == actor).map(|k| g.script_talks.remove(k)).is_some();
-            let started = if scripted {
-                g.start_script_dialogue(actor, None).map(|info| (info, None))
-            } else {
-                g.start_dialogue_with_serial(actor, None)
-            };
-            match started {
+            match g.start_activated_dialogue(actor) {
                 Ok((info, serial)) => {
                     // The activation's own effect (the "nothing to say" line) is void.
                     self.skip.insert(i);
                     if g.dialogue.is_some() {
                         info!("dialogue: the player talks to {}: its greeting is {}", g.data.name(actor), g.data.name(info));
                         done = Some(ByHand::Talk(serial));
+                    } else if g.party.opening.is_some() {
+                        info!("dialogue: the player talks to {}: the host is asked", g.data.name(actor));
+                        done = done.or(Some(ByHand::Greeted));
                     } else {
                         info!("dialogue: {} says its greeting {} at the player (a Goodbye line: no conversation)", g.data.name(actor), g.data.name(info));
                         done = done.or(Some(ByHand::Greeted));
@@ -1816,6 +1930,11 @@ impl Runtime {
         }
         g.wake_talk = None;
         let request = self.wake_talk_request.take();
+        // It left, or the player did, before it was up (#10267).
+        if g.left_the_player(actor) {
+            info!("dialogue: {} is no longer in the player's place: no conversation", g.data.name(actor));
+            return;
+        }
         match g.start_dialogue_with_serial(actor, None) {
             Ok((info, serial)) if g.dialogue.is_some() => {
                 self.wake_talk_opened = serial.filter(|&id| id == g.dialogue_serial).zip(request).map(|(id, request)| (request, id));
@@ -2124,7 +2243,8 @@ pub enum ByHand {
     /// opened itself, when there was one.
     Talk(Option<u32>),
     /// The target is an actor whose greeting has the Goodbye flag: it said the line at
-    /// the player and no conversation started (`Runtime::talk_after`).
+    /// the player and no conversation started (`Runtime::talk_after`). Also a party guest's
+    /// ask, until the host answers it (`fnv_game::coop_party`, `PartyState::opening`).
     Greeted,
     /// The player's perks offer choices on the target: their list opened
     /// (`fnv_game::activate_choices`, `crate::script_hud`).
@@ -2161,7 +2281,7 @@ pub const WAKE_TALK_SECONDS: f64 = 8.0;
 /// the conversation opens. Without the scripts there is none.
 pub fn talk_by_hand(script: Option<&mut ScriptState>, sim: &mut SimState, target: u32) -> Result<ByHand, String> {
     match script.and_then(|s| s.rt.as_mut()) {
-        Some(rt) => with_world(rt, sim, |rt| rt.talk_only(FormId(target))),
+        Some(rt) => with_world(rt, sim, |rt| if rt.out_of_hand(FormId(target)) { Ok(ByHand::Refused) } else { rt.talk_only(FormId(target)) }),
         None => Err("the scripts are not running".into()),
     }
 }
@@ -2200,7 +2320,7 @@ pub fn activate_by_hand_deferred(script: Option<&mut ScriptState>, sim: &mut Sim
 /// [`activate_by_hand`]; `defer_door` as in [`activate_by_hand_deferred`].
 fn hand(script: Option<&mut ScriptState>, sim: &mut SimState, target: u32, defer_door: bool) -> Result<ByHand, String> {
     match script.and_then(|s| s.rt.as_mut()) {
-        Some(rt) => with_world(rt, sim, |rt| rt.by_hand_with(FormId(target), defer_door)),
+        Some(rt) => with_world(rt, sim, |rt| if rt.out_of_hand(FormId(target)) { Ok(ByHand::Refused) } else { rt.by_hand_with(FormId(target), defer_door) }),
         None => {
             let opts = ActivateOpts { scripted: false, defer_teleport: defer_door };
             sim.world.activate_with(FormId::PLAYER_REF, FormId(target), opts).map(ByHand::Default).map_err(|e| e.to_string())
@@ -2266,6 +2386,8 @@ struct PlayCtx<'a> {
     quests: &'a std::collections::BTreeMap<FormId, fnv_game::quest::QuestState>,
     /// The game, for what scripts changed of a form (SetMessageFlags, SetMessageDisplayTime).
     game: &'a Game<'static>,
+    /// The player's place as this frame's scripts found it.
+    here: Option<crate::Location>,
 }
 
 impl PlayCtx<'_> {
@@ -2289,7 +2411,7 @@ impl EffectCtx for PlayCtx<'_> {
     }
 
     fn setting_text(&self, name: &str) -> Option<String> {
-        match self.sim.forms.settings.get(&name.to_ascii_lowercase()) {
+        match self.sim.world.setting_value(name) {
             Some(fnv_sim::settings::Setting::Str(s)) => Some(s.clone()),
             _ => None,
         }
@@ -2346,7 +2468,17 @@ impl EffectCtx for PlayCtx<'_> {
     }
 
     fn activation_effects(&self, a: &Activation, target: FormId) -> Vec<Effect> {
-        outcome::effects(a, target.0, &self.display(target), self.index, |id| self.display(id))
+        let mut effects = outcome::effects(a, target.0, &self.display(target), self.index, |id| self.display(id));
+        if outcome::did_something(self.game, &self.sim.world, a, target) {
+            outcome::not_nothing(&mut effects);
+        }
+        effects
+    }
+
+    fn with_player(&self, actor: FormId, going: Option<Destination>) -> bool {
+        let Some(here) = self.here else { return true };
+        let here = going.map_or(here, |d| d.from_here(here));
+        crate::activate::InPlace::new(here, self.sim).holds(actor.0)
     }
 
     fn is_furniture(&self, r: FormId) -> bool {
@@ -2967,6 +3099,7 @@ type ScreenAndMenus<'w, 's> = (
     Option<Res<'w, crate::main_menu::MainMenuStart>>,
     Option<Res<'w, crate::voice::VoiceSettings>>,
     Option<ResMut<'w, ActiveMenu>>,
+    Option<Res<'w, crate::pause::mods_native::NativeMcmConfig>>,
 );
 
 /// Whether the runtime waits, its data ready or not: held, or with the main menu still to
@@ -3273,6 +3406,12 @@ fn near_move(from: [f32; 3], to: [f32; 3]) -> NearMove {
     }
 }
 
+/// Whether script unit `unit` (`Game::player_moved_by`) is a line run as the console runs
+/// it. A script's own `Console "…"` has the same unit and counts too [design, #9615].
+fn at_the_console(unit: &str) -> bool {
+    unit == "console" || unit.starts_with("console|")
+}
+
 /// Put the player at `t` within the loaded interior they are in ([`NearMove::Within`]), as a
 /// travel puts them (`phys::travel`) without the reload: furniture holding them lets go
 /// (kept, the next step put them back on it, #9791), and the interior safety net counts the
@@ -3284,7 +3423,7 @@ fn move_within(phys: &mut PhysState, player: Option<&mut crate::player::Player>,
     }
     phys.arrive_player(t.feet);
     let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
-    phys.placed_at = Some(at);
+    phys.put_by_game(at);
     phys.moved_within = true;
     if let Some(p) = player {
         p.feet = at;
@@ -3400,6 +3539,14 @@ mod script_move_tests {
         assert_eq!((player.heading, player.pitch), (90f32.to_radians(), 0.0));
     }
 
+    /// #9615: only a console line's unit is the console's.
+    #[test]
+    fn a_console_line_is_told_from_a_script() {
+        use super::at_the_console;
+        assert!(at_the_console("console") && at_the_console("console|CONS 00000000"));
+        assert!(!at_the_console("Test.esp|TestSCRIPT") && !at_the_console("consoles.esp|TestSCRIPT"));
+    }
+
     /// Nobody seated: the holder is told nothing.
     #[test]
     fn a_move_within_the_interior_leaves_an_empty_seat_alone() {
@@ -3438,8 +3585,9 @@ pub(crate) fn run_scripts(
     mut used: MessageReader<ItemUsed>,
     (mut sit, mut terminals, mut lockpicks, mut doors, mut refused, pending_engine, joining, tweak_settings, new_game_clock, code_mods, frame, assets): UsesAndLoads,
     (paused, hold, (mut seamless, staged_phys, real), (mut player, mut seat)): HoldAndPlayer,
-    (cover, mut screen, bindings, tiles, page, mut mods_ticks, menu_to_open, voice, mut active): ScreenAndMenus,
+    (cover, mut screen, bindings, tiles, page, mut mods_ticks, menu_to_open, voice, mut active, native_mcm_cfg): ScreenAndMenus,
 ) {
+    let _timed = crate::waits::SCRIPTS.enter();
     // Items the player used up in the inventory menu (the menu already removed them),
     // kept until the runtime runs.
     let st = &mut *script;
@@ -3469,7 +3617,14 @@ pub(crate) fn run_scripts(
             Some(Ok((data, secs))) => {
                 st.loader = None;
                 let tweaks = tweak_settings.as_deref().map(|settings| &settings.game);
-                let mut rt = st.init_runtime(data, &mut sim, play.0.packages, tweaks, voice.is_some_and(|settings| settings.fast_silent));
+                let mut rt = st.init_runtime_with_native_mcm(
+                    data,
+                    &mut sim,
+                    play.0.packages,
+                    tweaks,
+                    voice.is_some_and(|settings| settings.fast_silent),
+                    native_mcm_cfg.as_deref().is_some_and(|c| c.enabled),
+                );
                 // Before any script runs, so the restart's and the load's questions count.
                 if crate::mod_log::on() {
                     crate::mod_log::keep_questions(&mut rt.game);
@@ -3523,13 +3678,13 @@ pub(crate) fn run_scripts(
                             (Default::default(), ts)
                         };
                         if !rebind.is_empty() || !tombstones.is_empty() {
-                            match serde_json::to_value(&*snap).ok().and_then(|mut v| {
+                            match fnv_game::snapshot_serde::snapshot_to_value(&snap).ok().and_then(|mut v| {
                                 let rep = fnv_save::rebind_runtime_forms_json(&mut v, &rebind, &tombstones);
                                 info!(
                                     "load: runtime_forms_v1 restored: {} rebound, {} tombstoned forms, {} refs dropped, {} items dropped",
                                     rep.rebound_ids, rep.tombstoned_forms, rep.dropped_refs, rep.dropped_items
                                 );
-                                serde_json::from_value(v).ok()
+                                fnv_game::snapshot_serde::snapshot_from_value(v).ok()
                             }) {
                                 Some(rebound) => Box::new(rebound),
                                 None => snap,
@@ -3947,7 +4102,7 @@ pub(crate) fn run_scripts(
         rt.game.loading = loading;
         rt.game.player.live_capsule = player_capsule.map(|c| [c.radius, c.height]);
         if !rt.game.paused() {
-            let objects = crate::script_trigger::objects_on_traps(&rt.triggers, &rt.game, &mut phys);
+            let objects = crate::script_trigger::objects_on_traps(&mut rt.triggers, &rt.game, &mut phys);
             crate::script_trigger::update(rt, &play, &phys, assets.as_deref(), player_capsule, joining.is_some(), &objects);
             if let Some(contacts) = crate::phys::itr_contacts::collect(&rt.game, &mut phys, &rt.triggers.inside) {
                 with_ray_caster(&mut phys, &play.0, location.world, || rt.game.update_itr_contacts(contacts));
@@ -4015,7 +4170,7 @@ pub(crate) fn run_scripts(
     // `activate::drawn`), and MoveToMarkerWithFade's fades (`fade`).
     let culled = std::mem::take(&mut rt.game.script_looks.critical_changed);
     let move_fades = std::mem::take(&mut rt.game.script_looks.fades);
-    let ctx = PlayCtx { sim: &sim, data: rt.game.data, index: play.index, children: &rt.children, quests: &rt.game.quests, game: &rt.game };
+    let ctx = PlayCtx { sim: &sim, data: rt.game.data, index: play.index, children: &rt.children, quests: &rt.game.quests, game: &rt.game, here: Some(*location) };
     let mut effects = script_events::effects_with_corner_clear(&events, &skip, corner_clear_at.unwrap_or(0), &ctx);
     if corner_cleared {
         let dropped = corner.clear();
@@ -4090,6 +4245,7 @@ pub(crate) fn run_scripts(
         if let ScriptEffect::Travel(t) = &e {
             let by = mover.as_ref().map_or_else(|| "not a script's SetPos or MoveTo".to_string(), |(unit, function)| format!("{function} in {unit}"));
             phys.script_move = Some((by, t.feet));
+            phys.typed_move = mover.as_ref().is_some_and(|(unit, _)| at_the_console(unit)).then_some(t.feet);
         }
         // The player's own trip through a door, not a script's MoveTo (`Loading::arriving`).
         let door = match e {
@@ -4117,10 +4273,16 @@ pub(crate) fn run_scripts(
                 // the player is put there too, facing the marker, with no loading screen.
                 let near = script_move(*location, &t, feet, phys.ready_around(t.feet));
                 if near == NearMove::Here {
+                    if let Some(at) = feet.filter(|_| phys.typed_move.take().is_none()) {
+                        phys.put_by_game(at);
+                    }
                     info!("script: the player is moved to where they stand ({:?}); no travel", t.feet);
                 } else if near == NearMove::Step {
                     phys.arrive_player(t.feet);
                     let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
+                    if phys.typed_move.take().is_none() {
+                        phys.put_by_game(at);
+                    }
                     info!("script: the player is moved a step to {:?} (asked {:?}); no travel", at, t.feet);
                 } else if near == NearMove::Within {
                     let at = move_within(&mut phys, player.as_deref_mut(), seat.as_deref_mut(), &t);
@@ -4569,6 +4731,7 @@ impl ScriptState {
         let game = fnv_extender::new_game(data, World::new(forms, refs, fnv_sim::SimConfig::default()), GameConfig::default());
         let rt = Runtime {
             game,
+            runtime_id: next_runtime_id(),
             codemods: None,
             player_cell: None,
             inventory: InvView::default(),

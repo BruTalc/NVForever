@@ -703,9 +703,9 @@ tracks that are not transforms) on `Fallout - Meshes.bsa` and `Update.bsa`.
     A frame crossing the clip's end samples its exact end, including a final show key.
     A missing track (the `_male` aim clip's round track, as documented above) keeps
     the last state. Entering equip, unequip or holster restores the model default
-    before applying that stage's visibility tracks. `PreparedPart` omits model-hidden
-    geometry (`nvf-assets/src/actor.rs::prepare_part`), so all retained shapes start
-    shown. Visibility of every named ancestor and the shape itself is combined; shared
+    before applying that stage's visibility tracks. Each shape and ancestor starts with
+    its own NIF hidden bit. Clips can reveal named targets, while unnamed hidden
+    blocks remain hidden. Visibility of every named ancestor and the shape itself is combined; shared
     nodes change all their shapes together. Package hiding masks this combined state
     without changing the retained clip state, including for parts on separate back
     bones [design, #2512]. `alert::show` runs before `weapons::reparent`, which reads
@@ -1217,7 +1217,8 @@ ipper.nif`), each link's
   | Left leg crippled, forward | 1.95–2.21 | 2.01–2.12 | – |
 
   With the leg crippled, no long-short limp rhythm shows on screen. Ours with Weapon
-  Inertia off: a rifle, fists and a limping pistol don't bob (#4682, #4940); the pistol
+  Inertia off: a rifle and fists bob by code since #9603 (player-body.md §1.4a, the plain
+  bob); the pistol
   bobs from its clips, 1.68 steps a second walking and 2.38 running (#4941). Weapon
   Inertia is on by default since 2026-11-30 (the owner's decision on #4682 and #4940:
   the clips stay as they are, and its bob is the one these show; player-body.md §1.4a.3).
