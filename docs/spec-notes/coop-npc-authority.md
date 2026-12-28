@@ -32,8 +32,9 @@ Require a matching location and limb condition, use the host's pool and cap
 the share by the hit and the weapon's limb multiplier.
 
 [design] If the host has no body record for an NPC, keep the reported
-pool and the share already capped on receipt. The condition must still
-be a limb. A mismatch in a known record always drops the share. Reduce
+whole pool percentage and require a limb condition. In either case require
+a known weapon (or known fists) and keep both the receipt and weapon caps.
+A mismatch in a known body record drops the share. Reduce
 the share by damage stopped here. Drop raw points and direct limbs on
 blasts in all cases. The host calculates blast shares separately.
 
@@ -44,6 +45,11 @@ multiplier. As in `actor_attacks`, melee wears body armour even when the
 head supplied localized protection. This assumes matching melee settings
 and an identifiable part. A torso share distinguishes a hit at location
 zero from a hit with no part.
+
+[design] Each receiver scales a direct limb share only by the fraction of
+damage left here. On a friendly hit passed through a stand-in the host can
+block the blow and the receiving player can absorb more with armour. The
+second calculation starts from the damage that survived the first.
 
 ## Companion defense while a leader is down
 

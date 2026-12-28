@@ -6490,17 +6490,17 @@ fn remote_hits(
                     parts.as_deref().and_then(|p| p.data_of(hit.target.0))
                         .or_else(|| c.forms.body_parts_for(sim.base_of(hit.target.0)?, HUMAN_SKELETON))
                 };
+                let weapon = c.forms.weapons.get(&hit.weapon.or(c.fists)?)?;
                 if let Some(body) = data.and_then(|id| c.forms.body_parts.get(&id)) {
                     let part = body.parts.iter().find(|p| {
                         p.location() == hit.location && p.actor_value.as_deref().and_then(fnv_game::combat::limb_condition) == Some(limb.condition)
                     })?;
-                    let weapon = c.forms.weapons.get(&hit.weapon.or(c.fists)?)?;
                     limb.health_percent = f64::from(part.health_percent);
-                    limb.damage = limb.damage.min(f64::from(hit.dealt * weapon.limb_dmg_mult.max(0.0)));
-                } else if player || !fnv_game::combat::LIMB_CONDITIONS.contains(&limb.condition) {
-                    // Without body data only NPC limbs keep the share capped by coop::clamp_limb.
+                } else if player || limb.health_percent.fract() != 0.0 || !fnv_game::combat::LIMB_CONDITIONS.contains(&limb.condition) {
+                    // Only an NPC can fall back to the whole percentage a body part supplies.
                     return None;
                 }
+                limb.damage = limb.damage.min(f64::from(hit.dealt * weapon.limb_dmg_mult.max(0.0)));
                 (limb.damage > 0.0 && limb.health_percent > 0.0).then_some(limb)
             });
         }
@@ -6587,7 +6587,7 @@ fn remote_hits(
             }
         }
         // Preserve the share left after this game's armour and blocking.
-        if let Some(limb) = info.limb.as_mut().filter(|l| (from_guest || npc) && !l.points && hit.dealt > 0.0) {
+        if let Some(limb) = info.limb.as_mut().filter(|l| more.blast.is_none() && !l.points && hit.dealt > 0.0) {
             limb.damage *= f64::from(dealt / hit.dealt);
         }
         // A blast's limb damage and knockdown are this game's to decide, by its own records

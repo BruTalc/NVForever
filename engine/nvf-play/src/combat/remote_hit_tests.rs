@@ -499,9 +499,12 @@ fn guest_limbs_on_an_undrawn_creature_use_its_own_parts() {
 #[test]
 fn guest_limbs_without_body_data_keep_only_capped_direct_shares() {
     let mut a = blast_app(&[]);
+    a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&GUN).unwrap().limb_dmg_mult = 1.0;
     let limb = LimbHit { condition: fnv_game::combat::HEAD, health_percent: 20.0, damage: 5.0, points: false };
     let hit = RelayedHit { target: TARGET, limb: Some(limb), ..player_relay(5.0, 1) };
     for (hit, damage) in [
+        (RelayedHit { limb: Some(LimbHit { health_percent: 0.01, ..limb }), ..hit }, 0.0),
+        (RelayedHit { weapon: Some(FormId(0xb99)), ..hit }, 0.0),
         (RelayedHit { limb: Some(LimbHit { points: true, ..limb }), ..hit }, 0.0),
         (RelayedHit { limb: Some(LimbHit { condition: fnv_game::actor_values::HEALTH, ..limb }), ..hit }, 0.0),
         (RelayedHit { weapon: Some(GRENADE), more: HitMore { blast: Some(BLAST), ..Default::default() }, ..hit }, 0.0),
@@ -509,6 +512,10 @@ fn guest_limbs_without_body_data_keep_only_capped_direct_shares() {
     ] {
         assert_eq!(guest_limb_damage(&mut a, hit), damage);
     }
+    a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&GUN).unwrap().limb_dmg_mult = 0.5;
+    assert_eq!(guest_limb_damage(&mut a, hit), 2.5);
+    a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&GUN).unwrap().limb_dmg_mult = 0.0;
+    assert_eq!(guest_limb_damage(&mut a, hit), 0.0);
 }
 
 #[test]
@@ -579,6 +586,40 @@ fn an_npc_headshot_on_a_guest_multiplies_after_armour() {
         assert_eq!(a.world().resource::<CombatStats>().player_damage, 10.0, "(10 - 5) × 2");
         let game = &a.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
         assert_eq!(game.jip.hits[&FormId::PLAYER_REF].limb_damage, 5.0);
+    });
+}
+
+#[test]
+fn a_relayed_guest_blow_counts_one_poison_and_each_defence_once() {
+    with_god_mode_off("a_relayed_guest_blow_counts_one_poison_and_each_defence_once", |guest| {
+        let mut host = app();
+        guest_capsule(&mut host);
+        {
+            let mut c = host.world_mut().resource_mut::<Combat>();
+            c.forms.weapons.get_mut(&CLUB).unwrap().limb_dmg_mult = 1.0;
+            c.guarding.insert(TARGET, [0.0, -1.0]);
+            c.tuning.block = 0.5;
+        }
+        host.world_mut().resource_mut::<SimState>().world.get(SHOOTER).unwrap().pos = [0.0, -100.0, 0.0];
+        let limb = LimbHit { condition: fnv_game::combat::HEAD, health_percent: 20.0, damage: 10.0, points: false };
+        let more = HitMore { poison: Some(POISON), ..Default::default() };
+        let hit = RelayedHit { target: TARGET, weapon: Some(CLUB), limb: Some(limb), more, ..player_relay(20.0, 1) };
+        host.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+        host.update();
+        let (_, sent) = host.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
+        assert_eq!((sent.dealt, sent.limb.unwrap().damage, sent.more.poison), (10.0, 5.0, Some(POISON)));
+        assert_eq!(applied(&host), 0);
+
+        equip_armor(guest, VEST);
+        let by = FormId(crate::coop_downed::PUPPET_BASE + 1);
+        let hit = RelayedHit { target: FormId::PLAYER_REF, ..sent };
+        guest.world_mut().write_message(RemoteHit { from_guest: false, by, hit });
+        guest.update();
+        let stats = guest.world().resource::<CombatStats>();
+        assert_eq!((stats.hit_effects.applied, stats.hit_effects.refreshed), (1, 0));
+        assert_eq!(stats.player_damage, 5.0);
+        let game = &guest.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+        assert_eq!(game.jip.hits[&FormId::PLAYER_REF].limb_damage, 2.5);
     });
 }
 
