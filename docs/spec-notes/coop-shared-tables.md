@@ -31,6 +31,11 @@ The first game on this layer is blackjack (rules: `blackjack.md`); the others ar
 
 ## 2. Who holds what
 
+[design] When a guest leaves the session or starts over, retire its seats and
+queued requests before admitting a new occupant of that number. Keep the other
+players' results. A poker hand keeps its cards and stakes, but the old seat no
+longer names a player. A replacement at a card table waits for the next deal.
+
 [design] The host's game owns the table (`Shared`): the shoe, the dealer's cards and every
 seat. A guest's game never shuffles or draws for a shared table; it sends an *ask*
 (§4) and follows what the host *tells* (§5). The host's own menu uses the same path, with
@@ -161,6 +166,9 @@ the world (its casino when the script gives none).
 - A first view with the ball already rolling shows that spin [design]. A seat outside
   the spin watches for free, even if it placed a bet locally before that view arrived.
   When the host reopens betting, a watcher goes straight to the resting pocket.
+- [design] Use the bets the host locked when it threw the ball. An edit that
+  crosses the spin in transit cannot change that payout. Wait for a seat before
+  sending bets and limit a shared slip to the 24 spots the host can receive.
 - **Asks (guest to host).** Little-endian, a tag byte first: 1 walk up (casino, least bet,
   most bet), 2 bets (up to 24 pairs of bet-point index and stake: the player's whole set,
   shown to the others), 3 spin, 4 get up.
@@ -232,12 +240,16 @@ table (or the casino's).
   host's own words, a choice at a table the guest has not walked up to, and asks faster than a
   burst of 12 and 6 a second.
 - **Getting up.** Exit cancels choices still in the menu queue and asks to leave before
-  the host's next deal. The host can exclude a guest once the request arrives. Through
-  the fade the menu still follows the host's play, including a blind already posted.
+  the host's next deal. The host can exclude a guest once the request arrives.
+  [design] A seat still in the pot waits for a fold or the result before fading.
+  If sharing ends or the log stops advancing for a turn plus the deal interval,
+  close with the last known stack. A blind already posted counts.
   Close settles the stack then known locally. Until sharing ends, the menu remembers
   one last deal across visits. On an immediate return it can show that deal to a
   waiting player without taking the old seat again. There is no final receipt
   for play reported after close or lost on disconnect [design].
+- [design] Keep that last deal for each of the 16 most recently visited tables.
+  A change of guest numbers in the same deal does not make the hand new.
 - **What a game can read.** The cards of the hand are in the log, so a modified game could read
   the others' hole cards [design: accepted, as the blackjack table's hole card].
 

@@ -557,6 +557,11 @@ fn keys(keys: crate::pad::ActionButtons<KeyCode>, scroll: Option<Res<Accumulated
         out.write(PokerInput::Exit);
         return;
     }
+    // Input belongs to the screen the player saw. The pump can deal this
+    // watcher into the first turn before apply reads these commands.
+    if s.watching() {
+        return;
+    }
     if keys.just_pressed(KeyCode::Space) {
         out.write(PokerInput::Next);
     }
@@ -912,16 +917,28 @@ fn apply(mut input: MessageReader<PokerInput>, mut screen: ResMut<PokerScreen>, 
 }
 
 /// The table's frame: opponents' choices, the next deal, the game's end, leaving.
-fn step(time: AidTime, mut screen: ResMut<PokerScreen>, mut next: ResMut<NextState<PlayState>>, mut net: ResMut<PokerNet>) {
+fn step(time: AidTime, mut screen: ResMut<PokerScreen>, mut next: ResMut<NextState<PlayState>>, mut net: ResMut<PokerNet>, mut progress: Local<Option<(u32, usize, f32)>>) {
     let Some(s) = screen.0.as_mut() else { return };
     let now = time.elapsed_secs();
     if let Some(since) = s.leaving {
+        // A departing blind can still win by default. An all-in seat never gets a turn.
+        if let Some(c) = s.coop.as_ref().filter(|c| c.seat.is_some() && net.view.is_some() && s.table.street != Street::Over && s.player().in_hand()) {
+            if progress.is_none_or(|(hand, played, _)| (hand, played) != (c.hand, c.played)) {
+                *progress = Some((c.hand, c.played, now));
+            }
+            // [design] Don't strand a menu if the last update never reaches this game.
+            if progress.is_some_and(|(_, _, at)| now - at < shared::TURN_SECONDS + NEXT_HAND_SECONDS) {
+                s.leaving = Some(now);
+                return;
+            }
+        }
         if now - since >= LEAVE_SECONDS {
             info!("poker: closed");
             next.set(PlayState::Playing);
         }
         return;
     }
+    *progress = None;
     if let Some((since, _)) = &s.ended {
         if now - since >= END_SECONDS {
             s.begin_leaving(now, "the game is over");
@@ -1302,6 +1319,23 @@ mod tests {
     }
 
     #[test]
+    fn a_key_pressed_while_watching_cannot_bet_on_the_incoming_deal() {
+        let (mut r, mut v) = watching_flop(false);
+        let start = v.start.as_mut().unwrap();
+        start.hand += 1;
+        start.seats[3] = (Some(1), BUY_IN);
+        v.waiting.clear();
+        v.log.clear();
+        let mut input = ButtonInput::<KeyCode>::default();
+        input.press(KeyCode::KeyA);
+        r.app.insert_resource(input).add_systems(Update, keys.before(leave_before_deal));
+        r.app.world_mut().resource_mut::<PokerNet>().view = Some(v);
+        r.app.update();
+        assert!(r.s().players_turn());
+        assert!(r.app.world().resource::<PokerNet>().out.is_empty());
+    }
+
+    #[test]
     fn a_watcher_starts_with_its_own_buy_in_when_sharing_ends() {
         let (mut r, _) = watching_flop(false);
         assert_eq!(r.s().table.street, Street::Flop);
@@ -1477,6 +1511,27 @@ mod tests {
         r.frame();
         r.frame();
         assert_eq!((r.s().won, r.s().stack_on_leaving()), (1, BUY_IN + SMALL_BLIND));
+    }
+
+    #[test]
+    fn a_live_blind_waits_past_the_fade_for_the_hosts_result() {
+        let mut r = blind_in_flight();
+        r.frame();
+        r.app.world_mut().write_message(PokerInput::Exit);
+        for _ in 0..5 {
+            r.frame();
+        }
+        assert!(!matches!(r.app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing)));
+        let dealer = r.far.as_mut().unwrap();
+        for seat in [3, 4, 0, 1] {
+            let p = dealer.human(SHARED, seat).unwrap();
+            dealer.handle(r.t, p, SHARED, &Intent::Act(Move::Fold));
+        }
+        for _ in 0..4 {
+            r.frame();
+        }
+        assert!(matches!(r.app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing)));
+        assert_eq!(r.cash_out(), 400 + SMALL_BLIND);
     }
 
     #[test]
