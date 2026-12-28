@@ -405,6 +405,11 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
     let now = real.elapsed_secs();
     let me = tables.me.unwrap_or(0);
     let host = tables.host;
+    if host && !tables.slot_resets.is_empty() {
+        let reset = std::mem::take(&mut tables.slot_resets);
+        net.host.gone(|p| !reset.contains(&p));
+        net.host.viewers.retain(|p| !reset.contains(p));
+    }
     let lookup = |id: u32| reel_len_of(script.as_deref(), id);
     for (from, table, blob) in tables.take_actions(game::SLOTS) {
         if host {
