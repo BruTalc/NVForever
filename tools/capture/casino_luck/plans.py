@@ -8,6 +8,10 @@ Usage: python plans.py OUTDIR     (writes every plan as OUTDIR/NAME.json)
   eb1             Luck 8 and 10, without and with the Early Bird trait, iFPSClamp=3
   repeat          the small run for someone else to repeat: Luck 1, 5 and 10, iFPSClamp=3
   crashes         the same for the crashes: blackjack in blocks of 40 hands, iFPSClamp=3
+  slots1-slots10  90,000 spins at Luck 1 to 10, to find the rule of the slots (casino-luck.md §5)
+  slots11-slots13 27,000 spins at Luck 2 to 4 and 6 to 9, the test of that rule, written down before
+  bj1-bj5         29,700 hands at bet 2, where a natural pays 3, a hand 2 and a doubled one 4
+  pay1            slots at bets of 2, 5 and 25, for the prizes
 
 The order of a plan is fixed by its seed: a cell's k-th block of n is placed at (k + a random
 number) / n and the blocks are sorted by that, so every cell is spread evenly over the run.
@@ -61,6 +65,19 @@ def plans():
     # 18 hands a block: the crashes of the main run all came later in a block (README.md).
     out.append(plan("repeat", [cell("slots", l, 25) for l in (1, 5, 10)] + [cell("blackjack", l, 56, 18) for l in (1, 5, 10)], rng))
     out.append(plan("crashes", [cell("blackjack", l, 15) for l in (1, 5, 10)], rng))
+    def slots(names, seed, cells):
+        rng = random.Random(seed)
+        out.extend(plan(f"slots{k}", cells, rng) for k in names)
+        return rng
+
+    every = [cell("slots", l, 6 if l < 6 else 12, 100) for l in range(1, 11)]
+    slots(range(1, 6), 10500, every)
+    slots(range(6, 11), 1050020261229, every)
+    slots(range(11, 14), 110499, [cell("slots", l, 10 if l < 5 else 15, 100) for l in (2, 3, 4, 6, 7, 8, 9)])
+    rng = random.Random(1050010499)
+    hands = [cell("blackjack", l, 22, 18, "stay", min=2) for l in range(1, 11)] + [cell("blackjack", l, 11, 18, min=2) for l in range(1, 11)]
+    out += [plan(f"bj{k}", hands, rng) for k in range(1, 6)]
+    out.append(plan("pay1", [cell("slots", 10, n, 100, min=b) for b, n in ((2, 20), (5, 30), (25, 30))], rng))
     return {p["name"][5:]: p for p in out}
 
 

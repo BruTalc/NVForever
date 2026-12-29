@@ -14,6 +14,7 @@ import analyze  # noqa: E402
 import make_scripts  # noqa: E402
 import plans  # noqa: E402
 import run_repeat  # noqa: E402
+import slots_rule  # noqa: E402
 
 
 def block(k, game, luck, nets, end="rounds", clamp=3, read=None):
@@ -25,6 +26,26 @@ def block(k, game, luck, nets, end="rounds", clamp=3, read=None):
         text = "You break even" if x == 0 else f"You {'win' if x > 0 else 'lose'} {abs(x)} chip(s)"
         out += [f"OBS|3|1.2|{k}|1000|{chips}|1|0|{text}|1|0|Deal|", f"OBS|4|1.3|{k}|1000|{chips}|1|0|{text}|0|0|Deal|"]
     return out + ([f"END|5|1.4|{k}|{end}|{len(nets)}"] if end else [])
+
+
+class SlotsRule(unittest.TestCase):
+    def test_the_shares_add_up(self):
+        for luck in range(1, 11):
+            shares = slots_rule.rule(luck)
+            self.assertAlmostEqual(sum(shares), 1)
+            self.assertEqual(luck > 5, shares[2] > 0)
+        self.assertAlmostEqual(1 - slots_rule.rule(10)[0], .75 * 475 / 2197 + .25 * .8)
+
+    def test_it_counts_the_kinds_of_line(self):
+        lines = block(0, 1, 7, [-1, 2, 5, 30]) + block(1, 1, 7, [2], end=None)
+        self.assertEqual(slots_rule.count(lines), {7: [1, 1, 0, 1, 1, 0]})
+        lucky = [x.replace("You win", "You feel lucky. You win") for x in block(0, 1, 7, [2, 10])]
+        self.assertEqual(slots_rule.count(lucky), {7: [0, 0, 1, 0, 0, 1]})
+
+    def test_the_chance_of_a_chi_squared(self):
+        # The 5% points of the usual tables.
+        for df, x in ((1, 3.841), (2, 5.991), (5, 11.070), (10, 18.307), (29, 42.557)):
+            self.assertAlmostEqual(slots_rule.chance(x, df), .05, places=3)
 
 
 class Plans(unittest.TestCase):

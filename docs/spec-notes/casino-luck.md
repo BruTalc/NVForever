@@ -131,7 +131,7 @@ player won:
   as cards were dealt after the 19th hand or later; they were played again. Hands 1 to 19, which no
   crash took away, give the same shares: 14.5%, 30.4% and 59.9% at Luck 1, 5 and 10, and 18-hand
   stretches 60.9% at 10. (The worst case, every hand not seen going against the trend: 27% at Luck
-  1, 50% at 10.) Counts by Luck: the README named above. Nobody else has repeated the count yet. Red and the other roulette bets were not tried, nor Luck raised by items, nor another
+  1, 50% at 10.) Counts by Luck: the README named above. What a repeat by someone else gave is not noted here. Red and the other roulette bets were not tried, nor Luck raised by items, nor another
   casino than The Tops.
 
 ## 3. The level
@@ -163,7 +163,8 @@ was not made from], `fnv_game::slots::spin_with_luck`:
    From Luck 6 "You feel lucky." opens the line of 60 of those 62 and 13 of those 14, and never
    that of two cherries or of a plain win.
 
-The test [observed: the same setup, 2026-12-29]. The rule was written down with its numbers,
+The test [observed: the same setup, 2026-12-29; `slots_rule.py` and `counts/slots-rule.txt` in
+[tools/capture/casino_luck](../../tools/capture/casino_luck/README.md)]. The rule was written down with its numbers,
 then 27,000 new spins were played at Luck 2 to 4 and 6 to 9: chi-squared is 27.0 with 29 degrees
 of freedom (p 0.57), and no number was changed afterward. On 17,000 spins at Luck 1, 5 and 10
 that it was not made from, but that had been seen when it was written down, it is 10.0 with 11 (p

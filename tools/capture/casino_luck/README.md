@@ -12,6 +12,9 @@ printed counts behind its tables are in [counts/](counts/).
 | `run_repeat.py` | prepares a copy of the game and plays the small run in it |
 | `counts/main-run.txt` | `analyze.py luck_full1.log … luck_full5.log`, 2026-12-28 |
 | `counts/early-bird.txt` | `analyze.py --early-bird luck_eb1.log`, 2026-12-28 |
+| `slots_rule.py` | sets the counts of slot logs beside the rule of casino-luck.md §5 |
+| `counts/slots-rule.txt` | its output for the test of the rule and for the spins it was made from, 2026-12-29 |
+| `counts/blackjack-bet-2.txt` | `analyze.py luck_bj1.log … luck_bj5.log`, 2026-12-29 |
 
 The scripts open the casino menus, press their own buttons and write down what the menus show.
 They read and patch no game program. `plans.py` gives the plans that were played, and
@@ -20,6 +23,10 @@ marker on the roulette table: it found none, was not used in the measurement and
 The raw logs (24 MB) are not in the repository. While they were made, a small plugin of our own
 was loaded too, which logged the frame rate through xNVSE's plugin interface. The scripts do not
 use it, the repeat runs without it, and it is not here.
+
+For the pictures of the reels that plugin pressed the game's own picture key (Print Screen)
+after each result, through xNVSE's console interface. The pictures hold the game's art and are
+not in the repository. Neither the plugin nor the scripts read the game's program or memory.
 
 ## Repeating it: Luck 1, 5 and 10
 
