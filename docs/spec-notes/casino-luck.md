@@ -103,6 +103,14 @@ player won:
 - **Blackjack** [observed]: standing on the deal won 10.1% at Luck 1, 38.2% at 5 and 49.5% at
   10. The player's naturals went from 4% of the deals at Luck 5 to 15% at 10; the dealer's
   from 4% to 8%, 10% and 12% at Luck 3, 2 and 1.
+- **Blackjack, counted again** [observed: the same setup, 2026-12-29, 29,700 more hands]. The
+  share won, all counted hands together (3,000 to 9,000 a level doubling, 2,000 to 3,000
+  standing):
+
+  | Luck | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | Doubling | 14.6% | 16.5% | 21.0% | 31.1% | 32.5% | 30.4% | 42.8% | 50.0% | 56.9% | 60.9% |
+  | Standing on the deal | 10.6% | 12.5% | 20.8% | 39.1% | 38.8% | 38.9% | 44.6% | 46.4% | 49.1% | 50.4% |
 - **Luck above 10 counts as 10, and a trait's Luck counts** [observed: the same setup and
   day, always at 9 AM, 2,000 spins and 2,016 doubled hands for each entry]. The trait is
   Early Bird (OldWorldBlues.esm PERK 0x012767, which adds 2 to every S.P.E.C.I.A.L. until
@@ -156,22 +164,32 @@ counts, not a rule known from the original]. A shared machine does not say it.
 
 ## 6. Blackjack
 
-How the original picks the cards is not known. NVForever's rule is the simplest found that gives
-the outcomes counted [design]; test `luck_gives_the_originals_odds` holds the share of
-hands won within 3 points of the original's at every level. The cards come from the casino's
-shoe, and it keeps its cards: one that Luck picks changes places with the one drawn.
+How the original picks the cards is not known. NVForever's rule is the shortest found that comes
+near the outcomes counted [design]. It is not exact: on 11,880 hands it was not fitted to, the
+counts still differ from it by more than chance (p 3 in a million; the largest miss of any one
+outcome is 6.2 points). The rule before it, with a table of chances, missed by 8.3 points on the
+same hands. Test `luck_gives_the_originals_odds` holds the share of hands won within 3 points
+of the original's at every level. The cards come from the casino's shoe, and it keeps its
+cards: one that Luck picks changes places with the one drawn.
 
-- **From Luck 7** the player's second card is the best one left (closest to 21 without a
-  bust) with a chance of 8.3% a level above 6; a later card with 20%, 27%, 33% and 36%. A
-  card with which the dealer would beat the player is drawn again with 10% a level above 6.
-- **Up to Luck 3** the dealer's second card is the best one left with 8.3% a level below 4; a
-  later card with 40%, 60% and 70% at Luck 3, 2 and 1.
+Luck favors the player from 7 and the dealer up to 3. Every chance grows with the levels between
+Luck and 5, so at 10 and at 1 the figures below count five and four times:
+
+| | Player favored | Dealer favored |
+|---|---|---|
+| The favored side's second card is the best one left (closest to 21 without a bust) | 7% a level | 6% a level |
+| A later card that would bust that side is drawn again until it doesn't | 20% | 32% (at most always) |
+| A card with which the dealer would beat the player is drawn again | 8% | |
+| The player's second or a later card is the worst one left | | 5% |
+
 - **Luck 4 to 6** deals straight, and rolls nothing for Luck.
-- Pushes at Luck 7 to 10 come about 2 points too seldom.
+- **"You feel lucky." and "You feel unlucky."** open the round's line when Luck changed the last
+  card of the side it favors and that side won [hypothesis: the shares it gives are near the
+  counted ones]; never with a natural on either side [observed].
 - A shared (co-op) table plays straight: one dealer deals for every seat [design].
 
 ## 7. Open
 
+- An exact rule for blackjack.
 - Red, black and the other roulette bets; Luck raised by items; other casinos; normal pace at a
   Luck other than 5.
-- The two status lines of §2 are not shown yet.

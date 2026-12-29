@@ -24,19 +24,19 @@ pub const MENU_CODE: u16 = 1081;
 /// (`Hand1_01`–`07`, `Dealer_01`–`07`) [observed].
 pub const MAX_CARDS: usize = 7;
 
-/// Luck's hold on the cards (casino-luck.md §6), a step being each level above 6 or below 4
-/// [design: the simplest rule found that gives the outcomes counted in the original,
-/// 2,000 hands or more a level]. The chance a step that the favoured side's second card is
-/// the best one left [fitted to the naturals: the player's 15% of deals at Luck 10, the
-/// dealer's 12%, 10% and 8% at Luck 1, 2 and 3].
-pub const LUCK_SECOND: f32 = 0.083;
-/// The chance that a later card of the player's is the best one left, at Luck 7 to 10.
-pub const LUCKY_LATER: [f32; 4] = [0.20, 0.27, 0.33, 0.36];
-/// The chance that a later card of the dealer's is the best one left, at Luck 3, 2 and 1.
-pub const UNLUCKY_LATER: [f32; 3] = [0.40, 0.60, 0.70];
-/// The chance a step that a card with which the dealer would beat the player is drawn again
-/// at a high Luck.
-pub const LUCKY_DEALER_AGAIN: f32 = 0.10;
+/// Luck's hold on the cards (casino-luck.md §6): each chance is for one level of Luck away
+/// from 5, and from 4 to 6 the cards fall as they come [design: the shortest rule found that
+/// comes near the outcomes counted in the original; it isn't exact]. The chance that the
+/// favored side's second card is the best one left, for the player and for the dealer.
+pub const LUCK_SECOND: [f32; 2] = [0.07, 0.06];
+/// The chance that a later card that would bust the favored side is drawn again until it
+/// doesn't, for the player and for the dealer (certain from Luck 10 and at Luck 1).
+pub const LUCK_NO_BUST: [f32; 2] = [0.20, 0.32];
+/// The chance that a card with which the dealer would beat the player is drawn again at a
+/// high Luck.
+pub const LUCKY_DEALER_AGAIN: f32 = 0.08;
+/// The chance that the player's second or a later card is the worst one left at a low Luck.
+pub const UNLUCKY_WORST: f32 = 0.05;
 
 /// A card: rank 1 (ace) to 13 (king), suit 0 to 3 (clubs, diamonds, hearts, spades).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -195,9 +195,10 @@ impl Shoe {
     }
 
     /// The card just drawn changes places with the one, of it and those not yet dealt, that
-    /// brings `hand` closest to 21 without a bust (Luck, casino-luck.md §6): the shoe keeps
-    /// its cards. None when the last card came from the stack.
-    pub fn draw_best(&mut self, hand: &[Card], rng: &mut ChaCha8Rng) -> Option<Card> {
+    /// is worth the most to `worth`, a rating of the hand's total with it (Luck,
+    /// casino-luck.md §6): the shoe keeps its cards. None when the last card came from the
+    /// stack.
+    pub fn draw_for(&mut self, hand: &[Card], worth: impl Fn(u32) -> u32, rng: &mut ChaCha8Rng) -> Option<Card> {
         if self.last_stacked || self.next == 0 {
             return None;
         }
@@ -206,20 +207,33 @@ impl Shoe {
         // From a random place on, so that no suit or rank comes first among equals.
         let from = rng.next_u32() as usize % left;
         let mut with = hand.to_vec();
-        let mut worth = |i: usize| {
-            with.truncate(hand.len());
-            with.push(self.cards[i]);
-            Some(total(&with).0).filter(|&t| t <= 21).unwrap_or(0)
-        };
         let mut best = (0, at);
         for i in (0..left).map(|k| at + (from + k) % left) {
-            let w = worth(i);
+            with.truncate(hand.len());
+            with.push(self.cards[i]);
+            let w = worth(total(&with).0);
             if w > best.0 {
                 best = (w, i);
             }
         }
         self.cards.swap(at, best.1);
         Some(self.cards[at])
+    }
+
+    /// The card that brings `hand` closest to 21 without a bust.
+    pub fn draw_best(&mut self, hand: &[Card], rng: &mut ChaCha8Rng) -> Option<Card> {
+        self.draw_for(hand, |t| if t <= 21 { t } else { 0 }, rng)
+    }
+
+    /// The card that busts `hand`, or where none does leaves it the lowest.
+    pub fn draw_worst(&mut self, hand: &[Card], rng: &mut ChaCha8Rng) -> Option<Card> {
+        self.draw_for(hand, |t| if t > 21 { 100 } else { 50 - t }, rng)
+    }
+
+    /// The card just drawn is drawn again until it does not bust `hand`. None when it came
+    /// from the stack, or when no card left fits.
+    pub fn draw_no_bust(&mut self, hand: &[Card], rng: &mut ChaCha8Rng) -> Option<Card> {
+        self.draw_for(hand, |t| u32::from(t <= 21), rng)
     }
 }
 
@@ -407,9 +421,8 @@ pub struct Table {
     /// cards favour the player, up to 3 the dealer. 5 (the default, and a shared table's)
     /// plays straight, as 4 and 6 do.
     pub luck: u8,
-    /// This round's cards that Luck changed: the seat, the place in its hand, and the card
-    /// first drawn (for [`Table::feel`]).
-    changed: Vec<(Seat, usize, Card)>,
+    /// The seats whose last card Luck changed (for [`Table::feel`]).
+    changed: Vec<Seat>,
     rng: ChaCha8Rng,
 }
 
@@ -484,12 +497,9 @@ impl Table {
 
     fn give(&mut self, seat: Seat, up: bool, ev: &mut Vec<Event>) {
         let mut card = self.shoe.draw(&mut self.rng);
+        self.changed.retain(|&s| s != seat);
         if let Some(c) = self.luck_card(seat, card) {
-            let index = match seat {
-                Seat::Hand(h) => self.hands[h].cards.len(),
-                Seat::Dealer => self.dealer.len(),
-            };
-            self.changed.push((seat, index, card));
+            self.changed.push(seat);
             card = c;
         }
         let index = match seat {
@@ -506,37 +516,35 @@ impl Table {
     }
 
     /// The card Luck deals to `seat` in the stead of `card`, just drawn, if it does
-    /// (casino-luck.md §6). The favoured side's second and later cards may be the best one
-    /// left in the shoe; with a high Luck a card that takes the dealer past the player may
-    /// also be drawn again.
+    /// (casino-luck.md §6): from 7 the player is favored, up to 3 the dealer.
     fn luck_card(&mut self, seat: Seat, card: Card) -> Option<Card> {
-        let (favoured, steps) = match self.luck {
-            7.. => (true, self.luck.min(10) as usize - 6),
-            0..=3 => (false, 4 - self.luck.max(1) as usize),
-            _ => return None,
-        };
-        let cards = match seat {
+        let levels = f32::from(self.luck.clamp(1, 10).abs_diff(crate::casino::LUCK_DEFAULT as u8));
+        let lucky = self.luck > crate::casino::LUCK_DEFAULT as u8;
+        let player = matches!(seat, Seat::Hand(_));
+        let mut with = match seat {
             Seat::Hand(h) => self.hands[h].cards.clone(),
             Seat::Dealer => self.dealer.clone(),
         };
-        if cards.is_empty() {
+        if levels < 2.0 || with.is_empty() {
             return None;
         }
-        if matches!(seat, Seat::Hand(_)) == favoured {
-            let later = if favoured { LUCKY_LATER[steps - 1] } else { UNLUCKY_LATER[steps - 1] };
-            let chance = if cards.len() == 1 { LUCK_SECOND * steps as f32 } else { later };
-            return (unit(&mut self.rng) < chance).then(|| self.shoe.draw_best(&cards, &mut self.rng)).flatten();
-        }
-        if favoured && cards.len() > 1 {
-            let mut with = cards;
-            with.push(card);
-            let dealer = total(&with).0;
-            let beats = |h: &Hand| !h.surrendered && !h.bust() && dealer > h.total().0;
-            if (17..=21).contains(&dealer) && self.hands.iter().any(beats) && unit(&mut self.rng) < LUCKY_DEALER_AGAIN * steps as f32 {
-                return self.shoe.draw_again(&mut self.rng);
+        let cards = with.clone();
+        with.push(card);
+        let sum = total(&with).0;
+        let rng = &mut self.rng;
+        if player == lucky {
+            let side = usize::from(!player);
+            if cards.len() == 1 {
+                return (unit(rng) < LUCK_SECOND[side] * levels).then(|| self.shoe.draw_best(&cards, rng)).flatten();
             }
+            return (sum > 21 && unit(rng) < LUCK_NO_BUST[side] * levels).then(|| self.shoe.draw_no_bust(&cards, rng)).flatten();
         }
-        None
+        if player {
+            return (unit(rng) < UNLUCKY_WORST * levels).then(|| self.shoe.draw_worst(&cards, rng)).flatten();
+        }
+        let beats = |h: &Hand| !h.surrendered && !h.bust() && sum > h.total().0;
+        let wins = cards.len() > 1 && (17..=21).contains(&sum) && self.hands.iter().any(beats);
+        (wins && unit(rng) < LUCKY_DEALER_AGAIN * levels).then(|| self.shoe.draw_again(rng)).flatten()
     }
 
     /// The choices the active hand has; `chips` the chips carried beyond those staked.
@@ -592,11 +600,7 @@ impl Table {
                 let second = self.hands[0].cards.pop().expect("two cards");
                 let bet = self.hands[0].bet;
                 self.hands[0].from_split = true;
-                for (seat, index, _) in &mut self.changed {
-                    if (*seat, *index) == (Seat::Hand(0), 1) {
-                        (*seat, *index) = (Seat::Hand(1), 0);
-                    }
-                }
+                self.changed.clear();
                 self.hands.push(Hand { cards: vec![second], bet, from_split: true, ..Default::default() });
                 ev.push(Event::Split);
                 self.give(Seat::Hand(0), true, &mut ev);
@@ -707,37 +711,18 @@ impl Table {
         ev.push(Event::Settled { outcomes, dealer, net });
     }
 
-    /// What opens the round's line (casino-luck.md §6): Luck changed a card, and with the
-    /// cards first drawn a hand that won would not have, or one that lost would not have
-    /// [hypothesis]. Never with a natural on either side [observed].
+    /// What opens the round's line (casino-luck.md §6): Luck changed the last card of the
+    /// side it favors, and that side won [hypothesis]. Never with a natural on either side
+    /// [observed].
     pub fn feel(&self) -> Option<Feel> {
-        if self.phase != Phase::Over || self.changed.is_empty() || natural(&self.dealer) {
+        if self.phase != Phase::Over || natural(&self.dealer) {
             return None;
         }
-        let mut hands: Vec<Vec<Card>> = self.hands.iter().map(|h| h.cards.clone()).collect();
-        let mut dealer = self.dealer.clone();
-        for &(seat, index, card) in &self.changed {
-            match seat {
-                Seat::Hand(h) => hands[h][index] = card,
-                Seat::Dealer => dealer[index] = card,
-            }
-        }
-        let dealer = total(&dealer).0;
-        let decided = |lucky: bool| {
-            self.hands.iter().zip(&hands).any(|(h, first)| {
-                let first = total(first).0;
-                let (won, lost) = (first <= 21 && (dealer > 21 || first > dealer), first > 21 || (dealer <= 21 && dealer > first));
-                match h.outcome {
-                    Some(Outcome::Win) => lucky && !won,
-                    Some(Outcome::Lose | Outcome::Bust) => !lucky && !lost,
-                    _ => false,
-                }
-            })
-        };
         let net: i64 = self.hands.iter().map(|h| h.paid as i64 - h.bet as i64).sum();
+        let changed = |seat| self.changed.contains(&seat);
         match self.luck {
-            7.. if net > 0 && decided(true) => Some(Feel::Lucky),
-            0..=3 if net < 0 && decided(false) => Some(Feel::Unlucky),
+            7.. if net > 0 && self.hands.iter().enumerate().any(|(i, h)| h.outcome == Some(Outcome::Win) && changed(Seat::Hand(i))) => Some(Feel::Lucky),
+            0..=3 if net < 0 && changed(Seat::Dealer) => Some(Feel::Unlucky),
             _ => None,
         }
     }
@@ -999,44 +984,43 @@ mod tests {
 
     #[test]
     fn luck_gives_the_originals_odds() {
-        // The share of hands won in the original, doubling on every one (casino-luck.md §2).
-        let won = [0.151, 0.164, 0.212, 0.315, 0.309, 0.302, 0.441, 0.500, 0.555, 0.592];
-        for (i, want) in won.iter().enumerate() {
-            let got = at_luck(i as u8 + 1, true, 40_000);
-            assert!((got[0] - want).abs() < 0.03, "Luck {}: {got:?} against {want}", i + 1);
+        // The shares of hands won in the original, doubling on every one and standing on the
+        // deal, all counted hands together (casino-luck.md §2).
+        let doubling = [0.146, 0.165, 0.210, 0.311, 0.325, 0.304, 0.428, 0.500, 0.569, 0.609];
+        let standing = [0.106, 0.125, 0.208, 0.391, 0.388, 0.389, 0.446, 0.464, 0.491, 0.504];
+        for (double, won) in [(true, doubling), (false, standing)] {
+            for (i, want) in won.iter().enumerate() {
+                let got = at_luck(i as u8 + 1, double, 40_000);
+                assert!((got[0] - want).abs() < 0.03, "Luck {}, doubling {double}: {got:?} against {want}", i + 1);
+            }
         }
-        // Standing on the deal, and the naturals.
-        for (luck, want) in [(1, 0.101), (5, 0.382), (10, 0.495)] {
-            let got = at_luck(luck, false, 40_000);
-            assert!((got[0] - want).abs() < 0.03, "Luck {luck}: {got:?} against {want}");
-        }
+        // The naturals.
         assert!((at_luck(10, false, 40_000)[2] - 0.152).abs() < 0.015);
         assert!((at_luck(1, false, 40_000)[3] - 0.122).abs() < 0.015);
     }
 
     #[test]
-    fn luck_says_so_when_it_decided_the_round() {
-        // A round that is over: the player's cards, the dealer's, the card Luck changed.
-        let over = |luck: u8, player: &str, dealer: &str, changed: (Seat, usize, &str), outcome: Outcome| {
+    fn luck_says_so_when_it_changed_the_winning_sides_last_card() {
+        // A round that is over: the player's cards, the dealer's, whose last card Luck changed.
+        let over = |luck: u8, player: &str, dealer: &str, changed: Seat, outcome: Outcome| {
             let mut t = table(false);
             t.luck = luck;
-            let paid = if outcome == Outcome::Win { 20 } else { 0 };
+            let paid = if matches!(outcome, Outcome::Win | Outcome::Blackjack) { 20 } else { 0 };
             t.hands = vec![Hand { cards: cards(player), bet: 10, paid, outcome: Some(outcome), ..Default::default() }];
             t.dealer = cards(dealer);
-            t.changed = vec![(changed.0, changed.1, cards(changed.2)[0])];
+            t.changed = vec![changed];
             t.phase = Phase::Over;
             t.feel()
         };
         let hand = Seat::Hand(0);
-        // 10 9 against 18: a 5 in the place of the 9 loses, a K wins all the same.
-        assert_eq!(over(8, "10h 9c", "10d 8s", (hand, 1, "5c"), Outcome::Win), Some(Feel::Lucky));
-        assert_eq!(over(8, "10h 9c", "10d 8s", (hand, 1, "Kc"), Outcome::Win), None);
-        // The dealer's 20 against 18, with a 6 first: 16 loses to it.
-        assert_eq!(over(2, "10h 8c", "10d Ks", (Seat::Dealer, 1, "6s"), Outcome::Lose), Some(Feel::Unlucky));
-        assert_eq!(over(2, "10h 8c", "10d Ks", (Seat::Dealer, 1, "9s"), Outcome::Lose), None);
+        assert_eq!(over(8, "10h 9c", "10d 8s", hand, Outcome::Win), Some(Feel::Lucky));
+        assert_eq!(over(8, "10h 9c", "10d 8s", Seat::Dealer, Outcome::Win), None);
+        assert_eq!(over(8, "10h 7c", "10d 8s", hand, Outcome::Lose), None);
+        assert_eq!(over(2, "10h 8c", "10d Ks", Seat::Dealer, Outcome::Lose), Some(Feel::Unlucky));
+        assert_eq!(over(2, "10h 8c", "10d Ks", hand, Outcome::Lose), None);
         // Never with a natural.
-        assert_eq!(over(2, "10h 8c", "Ad Ks", (Seat::Dealer, 1, "6s"), Outcome::Lose), None);
-        assert_eq!(over(8, "Ah Kc", "10d 8s", (hand, 1, "5c"), Outcome::Blackjack), None);
+        assert_eq!(over(2, "10h 8c", "Ad Ks", Seat::Dealer, Outcome::Lose), None);
+        assert_eq!(over(8, "Ah Kc", "10d 8s", hand, Outcome::Blackjack), None);
         // At Luck 5 no round says anything.
         let mut t = table(false);
         for _ in 0..500 {
@@ -1092,6 +1076,13 @@ mod tests {
         let full = [hand[0], hand[1], Card::parse("5c").unwrap()];
         let drawn = s.draw(&mut rng);
         assert_eq!(s.draw_best(&full, &mut rng), Some(drawn));
+        // The worst card busts, and one drawn again does not.
+        for _ in 0..20 {
+            s.draw(&mut rng);
+            assert!(s.draw_worst(&hand, &mut rng).unwrap().rank() > 5);
+            s.draw(&mut rng);
+            assert!(s.draw_no_bust(&hand, &mut rng).unwrap().rank() <= 5 || s.next > 30);
+        }
     }
 
     #[test]
