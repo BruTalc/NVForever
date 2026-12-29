@@ -223,6 +223,8 @@ fn phase2c_permission_denial_and_v01_non_leak() {
         r#"
 local r, err = content.define_misc({ key = "denied_item", name = "Denied" })
 assert(r == nil and err.code == "denied", "expected denied for content.define")
+local npc, why = content.define_npc({key = "guard", name = "Guard", face_from = 42})
+assert(npc == nil and why.code == "denied")
 local h, err2 = ai_patrols.order_follow(0x14, 0x14, 100.0)
 assert(h == nil and err2.code == "denied", "expected denied for ai.control")
 local d, err3 = dialogue_audio.say_line(0x14, "hi", nil, 1.0)
@@ -476,6 +478,7 @@ fn phase2c_validation_rejects_bad_nif_paths_and_zero_form_ids() {
     assert!(validate_runtime_form_spec(&RuntimeFormSpec::Npc(NpcDef {
         key: "n".into(),
         clone_from: None,
+        face_from: None,
         name: "N".into(),
         race: Some(0),
         female: false,
@@ -489,6 +492,7 @@ fn phase2c_validation_rejects_bad_nif_paths_and_zero_form_ids() {
     assert!(validate_runtime_form_spec(&RuntimeFormSpec::Npc(NpcDef {
         key: "n".into(),
         clone_from: None,
+        face_from: None,
         name: "N".into(),
         race: None,
         female: false,
@@ -498,6 +502,54 @@ fn phase2c_validation_rejects_bad_nif_paths_and_zero_form_ids() {
         inventory: Vec::new(),
     }))
     .is_err());
+}
+
+#[test]
+fn luau_npc_face_is_optional_and_zero_is_rejected_before_allocation() {
+    use crate::phase2c::RuntimeFormSpec;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = v04_package(
+        dir.path(),
+        ID,
+        r#""content.define", "input.bind""#,
+        r#"
+local bad, err = content.define_npc({key = "bad", name = "Bad", face_from = 0})
+assert(not bad and err)
+assert(content.define_npc({key = "first", name = "First", clone_from = 42}))
+assert(content.define_npc({key = "second", name = "Second", clone_from = 42, face_from = 43}))
+function on_second_action(target)
+    assert(content.define_npc({key = "third", name = "Third", face_from = 44}))
+    if target == 1 then error("discard the new form") end
+end
+"#,
+    );
+    let world = WorldFixture::new();
+    let mut game = world.game();
+    let p2c = RecordingPhase2cHost::new();
+    let mut h = host();
+    h.set_phase2c_host(Arc::clone(&p2c) as Arc<dyn Phase2cHost>)
+        .unwrap();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
+    assert!(p2c.resolve_runtime_form(ID, "bad").is_none());
+    h.dispatch_second_action(ID, 1, Some(&mut game));
+    h.dispatch_second_action(ID, 2, Some(&mut game));
+    let sources: Vec<_> = p2c
+        .actions()
+        .iter()
+        .filter_map(|action| match action {
+            Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
+                spec: RuntimeFormSpec::Npc(npc),
+                ..
+            }) => Some((npc.clone_from, npc.face_from)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        [(Some(42), None), (Some(42), Some(43)), (None, Some(44))]
+    );
 }
 
 #[test]

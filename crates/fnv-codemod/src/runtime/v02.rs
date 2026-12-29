@@ -3082,9 +3082,28 @@ impl content::Host for Data {
         &mut self,
         spec: content::NpcDef,
     ) -> Result<content::RuntimeFormResult, types::Error> {
+        self.define_npc_with_face(content::NpcFaceDef {
+            key: spec.key,
+            clone_from: spec.clone_from,
+            name: spec.name,
+            face_from: None,
+            race: spec.race,
+            female: spec.female,
+            level: spec.level,
+            health: spec.health,
+            factions: spec.factions,
+            inventory: spec.inventory,
+        })
+    }
+
+    fn define_npc_with_face(
+        &mut self,
+        spec: content::NpcFaceDef,
+    ) -> Result<content::RuntimeFormResult, types::Error> {
         self.define_runtime_form_inner(phase2c::RuntimeFormSpec::Npc(phase2c::NpcDef {
             key: spec.key,
             clone_from: spec.clone_from,
+            face_from: spec.face_from,
             name: spec.name,
             race: spec.race,
             female: spec.female,

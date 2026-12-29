@@ -3291,6 +3291,8 @@ impl GameData {
                 ov.full_names.insert(id, n);
             }
             if let Some(a) = actor {
+                // A replacement definition can omit both the old donor and the clone.
+                ov.template_base.remove(&id);
                 ov.actors.insert(id, a);
             }
             self.has_runtime_overlay.store(true, std::sync::atomic::Ordering::Release);

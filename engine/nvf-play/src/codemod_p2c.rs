@@ -1821,6 +1821,7 @@ pub(crate) fn sync_phase2c_world(
 
         // Mirror metadata (and ActorDef for NPCs) into `GameData`.
         if let Some(ref rt) = script.rt {
+            let mut visual_template = None;
             let actor_def = spec_opt.as_ref().and_then(|s| match s {
                 RuntimeFormSpec::Npc(npc) => {
                     let mut def = npc
@@ -1831,6 +1832,16 @@ pub(crate) fn sync_phase2c_world(
                     def.female = npc.female;
                     if let Some(race) = npc.race {
                         def.race = Some(FormId(race));
+                    }
+                    // Only a loaded NPC base can supply the resident's complete rig.
+                    let donor = npc.face_from.and_then(|id| {
+                        let actor = rt.game.data.actors.get(&FormId(id))?;
+                        (actor.sig == *b"NPC_").then_some((id, actor))
+                    });
+                    visual_template = donor.map(|(id, _)| id).or(npc.clone_from);
+                    if let Some((_, actor)) = donor {
+                        def.race = actor.race;
+                        def.female = actor.female;
                     }
                     def.factions = npc
                         .factions
@@ -1854,10 +1865,8 @@ pub(crate) fn sync_phase2c_world(
             rt.game
                 .data
                 .upsert_runtime_form_meta(fid, sig, edid, full_name, actor_def);
-            if let Some(RuntimeFormSpec::Npc(npc)) = &spec_opt {
-                if let Some(src) = npc.clone_from {
-                    rt.game.data.set_runtime_template_base(fid, src);
-                }
+            if let Some(src) = visual_template {
+                rt.game.data.set_runtime_template_base(fid, src);
             }
         }
 
@@ -3137,6 +3146,61 @@ mod tests {
         let plugins = crate::save::plugin_list(&world.resource::<crate::PlayWorld>().0);
         let (_header, body, _) = crate::save::read_for_load(&path, &plugins).unwrap();
         body
+    }
+
+    #[test]
+    fn face_donor_changes_appearance_and_keeps_the_clone_and_runtime_identity() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_codemod::phase2c::NpcDef;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Phase2cBridge::default();
+        let mut world = build_actor_play_world(dir.path(), &bridge);
+        let owner = test_owner("sample", 1);
+        let form_id = bridge
+            .allocate_runtime_form("sample", "scout", RuntimeFormKind::Npc)
+            .unwrap();
+        let fid = FormId(form_id);
+        let clone = Some(SYNC_BOONE_BASE);
+        let donor = Some(SYNC_NPC_BASE);
+        for (token, clone_from, face_from, expected) in [
+            (1, clone, None, clone),
+            (2, clone, Some(SYNC_CELL), clone),
+            (3, clone, donor, donor),
+            (4, None, None, None),
+        ] {
+            bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
+                owner: owner.clone(),
+                token: HandleToken::new(token).unwrap(),
+                form_id,
+                spec: RuntimeFormSpec::Npc(NpcDef {
+                    key: "scout".into(),
+                    name: "Scout".into(),
+                    clone_from,
+                    face_from,
+                    race: Some(123),
+                    female: true,
+                    level: 1,
+                    health: None,
+                    factions: vec![],
+                    inventory: vec![],
+                }),
+            })]);
+            world.run_system_once(sync_phase2c_world).unwrap();
+            let script = world.resource::<crate::script::ScriptState>();
+            let data = &script.rt.as_ref().unwrap().game.data;
+            assert_eq!(data.runtime_template_base(fid), expected);
+            assert_eq!(data.name(fid), "Scout");
+            let actor = data.runtime_actor(fid).unwrap();
+            if face_from == donor {
+                let source = data.runtime_actor(FormId(SYNC_NPC_BASE)).unwrap();
+                let template = data.runtime_actor(FormId(SYNC_BOONE_BASE)).unwrap();
+                assert_eq!((actor.race, actor.female), (source.race, source.female));
+                assert_eq!(actor.confidence, template.confidence);
+            } else {
+                assert_eq!((actor.race, actor.female), (Some(FormId(123)), true));
+            }
+        }
     }
 
     /// A perk a mod registers with `define-perk` is a PERK in the game's data: the

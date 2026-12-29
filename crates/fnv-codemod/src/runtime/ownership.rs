@@ -203,6 +203,7 @@ type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 /// restores the registries and drops the events.
 #[derive(Default)]
 struct Transaction {
+    rollback_on_script_error: bool,
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
@@ -1744,6 +1745,17 @@ impl ScopeState {
         released_count
     }
 
+    /// Luau reports recoverable script errors before returning normally to the host.
+    pub(super) fn discard_failed_callback(&mut self, owner: &OwnerScope) {
+        if self
+            .open
+            .get(owner)
+            .is_some_and(|tx| tx.rollback_on_script_error)
+        {
+            self.rollback(owner);
+        }
+    }
+
     /// Undo `owner`'s staged changes; the adapter never sees them.
     pub(super) fn rollback(&mut self, owner: &OwnerScope) {
         let Some(transaction) = self.open.remove(owner) else {
@@ -1875,7 +1887,19 @@ impl ScopeState {
 
     pub(super) fn record_phase2c_command(&mut self, owner: &OwnerScope, command: Phase2cCommand) {
         match self.open.get_mut(owner) {
-            Some(transaction) => Self::push_bounded_action(owner, transaction, ScopeAction::Phase2c(command)),
+            Some(transaction) => {
+                // A later spawn in this call can depend on the form and its handle.
+                if matches!(
+                    &command,
+                    Phase2cCommand::DefineRuntimeForm {
+                        spec: crate::phase2c::RuntimeFormSpec::Npc(npc),
+                        ..
+                    } if npc.face_from.is_some()
+                ) {
+                    transaction.rollback_on_script_error = true;
+                }
+                Self::push_bounded_action(owner, transaction, ScopeAction::Phase2c(command));
+            }
             None => {
                 if let Some(phase2c) = &self.phase2c {
                     phase2c.apply_actions(&[Phase2cAction::Command(command)]);
