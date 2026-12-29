@@ -158,7 +158,7 @@ const QUEST: u32 = 0x910;
 /// (`Game::script_flaggable_factions`); Gang's and the others' only a crime's (#3335).
 const HOSTILITY_SCRIPT: u32 = 0x911;
 /// The Combat-tab topics the fixture says: the NoCrime lines (#974) and Steal (#5551).
-const NO_CRIME_TOPICS: [(u32, &str); 3] = [(0xA00, "StealNoCrime"), (0xA01, "AssaultNoCrime"), (0xA02, "Steal")];
+const NO_CRIME_TOPICS: [(u32, &str); 4] = [(0xA00, "StealNoCrime"), (0xA01, "AssaultNoCrime"), (0xA02, "Steal"), (0xA03, "MurderNoCrime")];
 
 /// A topic of type Combat (the GECK's Combat tab) with one line, no conditions.
 fn topic(id: u32, edid: &str) -> Vec<u8> {
@@ -564,6 +564,91 @@ fn a_seen_kill_adds_infamy_once_for_each_faction_that_names_the_reputation() {
     let mut g = game(&f);
     let stolen = fnv_game::functions::crime_infamy(&mut g, Kind::Theft, FormId(ELDER), true);
     assert_eq!(stolen, vec![(town, 0.0, 2.0), (gang, 0.0, 2.0)]);
+}
+
+#[test]
+fn murder_no_crime_requires_sighting_the_guest_killer() {
+    let f = fixture();
+    let guest = FormId(STRANGER_REF);
+    for detected in [FormId::PLAYER_REF, guest] {
+        let mut g = game(&f);
+        g.new_game();
+        g.player_entered(Some(FormId(SHOP)));
+        g.coop_actors.insert(guest, String::new());
+        g.forms.faction_reactions.entry(FormId(TOWN)).or_default().insert(FormId(TOWN), 3);
+        g.extra.entry(FormId(SHOPKEEPER_REF)).or_default().ignore_crime = true;
+        let seen = Detection { value: 10.0, band: Band::Detected, ..Default::default() };
+        g.detection.pairs.insert((FormId(SHOPKEEPER_REF), detected), (seen, g.time));
+        assert!(g.kill(FormId(TOWNSMAN_REF), Some(guest)));
+        assert_eq!(said(&mut g, SHOPKEEPER_REF).contains(&"MurderNoCrime"), detected == guest);
+        assert!(infamy(&mut g).is_empty());
+    }
+}
+
+#[test]
+fn planted_blast_history_only_witnesses_the_hosts_kill() {
+    let f = fixture();
+    let guest = FormId(STRANGER_REF);
+    for killer in [FormId::PLAYER_REF, guest] {
+        let mut g = game(&f);
+        g.coop_actors.insert(guest, String::new());
+        g.pickpocket.blast_witnesses.push(FormId(SHOPKEEPER_REF));
+        assert!(g.kill(FormId(TOWNSMAN_REF), Some(killer)));
+        let expected = if killer == guest { vec![] } else { vec![FormId(SHOPKEEPER_REF)] };
+        assert!(g.crimes.notes.iter().any(|n| matches!(n, Note::Crime { kind: Kind::Murder, seen_by, .. } if seen_by == &expected)));
+        assert_eq!(infamy(&mut g).is_empty(), killer == guest);
+    }
+}
+
+#[test]
+fn a_witness_exposes_only_the_killers_disguise() {
+    use fnv_game::coop_standing::PLAYER_FACTION as PLAYER_SIDE;
+    let mut f = fixture();
+    let (gear, armor, _) = fnv_game::coop_disguises::FACTION_OUTFITS[0];
+    let hat = FormId(TRINKET);
+    f.data.form_lists.insert(gear, vec![hat]);
+    let host = FormId::PLAYER_REF;
+    let guest = FormId(STRANGER_REF);
+    let other = FormId(TROOPER_REF);
+    let witness = FormId(SHOPKEEPER_REF);
+    let victim = FormId(TOWNSMAN_REF);
+    for (killer, detected, host_wears, guest_wears) in [
+        (guest, guest, true, false),
+        (guest, guest, false, true),
+        (guest, guest, true, true),
+        (guest, host, true, true),
+        (host, guest, true, true),
+        (host, host, true, true),
+    ] {
+        let mut g = game(&f);
+        g.coop_standing.on = true;
+        g.coop_actors.insert(guest, String::new());
+        g.coop_actors.insert(other, String::new());
+        g.coop_standing.worn.insert(other, vec![hat]);
+        // Only Town tracks crime. Its shared murder flag is distinct from the disguise.
+        for actor in [witness, victim] {
+            g.extra.entry(actor).or_default().factions.insert(armor, 0);
+        }
+        g.extra.entry(host).or_default().factions.insert(PLAYER_SIDE, 0);
+        if host_wears {
+            g.forms.faction_reactions.entry(PLAYER_SIDE).or_default().insert(armor, 3);
+            g.forms.faction_reactions.entry(armor).or_default().insert(PLAYER_SIDE, 3);
+        }
+        if guest_wears {
+            g.coop_standing.worn.insert(guest, vec![hat]);
+        }
+        let before = g.standing_lens(guest);
+        let other_before = g.standing_lens(other);
+        let seen = Detection { value: 10.0, band: Band::Detected, ..Default::default() };
+        g.detection.pairs.insert((witness, detected), (seen, g.time));
+        assert!(g.kill(victim, Some(killer)));
+        assert_eq!(g.player.enemy_of.contains(&armor), killer == host && detected == host);
+        assert_eq!(g.standing_lens(other), other_before);
+        let effective = g.standing_lens(guest).unwrap_or_else(|| g.host_disguises());
+        assert_eq!(effective, u64::from(guest_wears && !(killer == guest && detected == guest)));
+        pass_hours(&mut g, 0.19);
+        assert_eq!(g.standing_lens(guest), before);
+    }
 }
 
 #[test]

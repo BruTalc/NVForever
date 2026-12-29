@@ -2931,6 +2931,7 @@ impl Game<'_> {
 
     /// A departed stand-in can neither be detected nor raise a deferred alarm.
     pub fn forget_guest_detection(&mut self, guest: FormId) {
+        self.coop_standing.exposed.retain(|&(actor, _), _| actor != guest);
         self.awareness.found_out.retain(|&(_, of)| of != guest);
         self.provocations.held_alarms.retain(|&(_, of)| of != guest);
     }

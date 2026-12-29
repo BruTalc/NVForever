@@ -804,6 +804,10 @@ impl Game<'_> {
 
     /// ITR's per-witness notification over the crime's existing detection snapshot.
     pub(crate) fn itr_witnessed(&mut self, kind: Kind, victim: Option<FormId>, witnesses: &[FormId]) {
+        self.itr_witnessed_for(FormId::PLAYER_REF, kind, victim, witnesses);
+    }
+
+    fn itr_witnessed_for(&mut self, perpetrator: FormId, kind: Kind, victim: Option<FormId>, witnesses: &[FormId]) {
         if witnesses.is_empty() || self.crimes.itr_dispatching_witnesses || !self.handled("itr:onwitnessed") {
             return;
         }
@@ -815,9 +819,8 @@ impl Game<'_> {
             Kind::Assault => 3.0,
             Kind::Murder => 4.0,
         };
-        let player = FormId::PLAYER_REF;
         let detected: Vec<_> = witnesses.iter().map(|&witness| {
-            let value = self.detection.get(witness, player).map_or(0, |d| d.value as i32);
+            let value = self.detection.get(witness, perpetrator).map_or(0, |d| d.value as i32);
             (witness, value)
         }).collect();
         self.crimes.itr_dispatching_witnesses = true;
@@ -832,7 +835,7 @@ impl Game<'_> {
             }
             self.dispatch_event(
                 "ITR:OnWitnessed",
-                vec![XVal::Ref(witness.0), XVal::Ref(player.0), XVal::Num(crime_type), XVal::Ref(victim.map_or(0, |v| v.0)), XVal::Num(f64::from(detection))],
+                vec![XVal::Ref(witness.0), XVal::Ref(perpetrator.0), XVal::Num(crime_type), XVal::Ref(victim.map_or(0, |v| v.0)), XVal::Num(f64::from(detection))],
                 Some(witness),
             );
         }
@@ -1124,7 +1127,11 @@ impl Game<'_> {
         if !aggressor {
             let seen_by: Vec<FormId> = self.crime_witnesses_of(killer).into_iter().filter(|&w| w != victim).collect();
             let against = factions_of(self, victim);
-            self.crime_blows_disguise(&against, &seen_by);
+            if killer == FormId::PLAYER_REF {
+                self.crime_blows_disguise(&against, &seen_by);
+            } else {
+                self.expose_guest_disguises(killer, &against, &seen_by, self.crime_day());
+            }
         }
         let name = self.data.name(victim);
         // Karma by the victim's own record (§4.1): murder stays judged by its alignment
@@ -1186,7 +1193,7 @@ impl Game<'_> {
                 self.make_player_enemy_of_briefly(f);
             }
         }
-        self.itr_witnessed(Kind::Murder, Some(victim), &seen_by);
+        self.itr_witnessed_for(killer, Kind::Murder, Some(victim), &seen_by);
         self.crimes.notes.push(Note::Crime { kind: Kind::Murder, victim: Some(victim), seen_by, hostile });
         change
     }
@@ -1296,12 +1303,14 @@ impl Game<'_> {
     /// crime tick, the Wait menu's check and the script functions that read the flags.
     /// Returns whether anything ended.
     pub fn expire_crimes(&mut self) -> bool {
-        if self.player.enemy_of_crimes.is_empty() && self.player.crime_enemy_since.is_empty() {
+        if self.player.enemy_of_crimes.is_empty() && self.player.crime_enemy_since.is_empty() && self.coop_standing.exposed.is_empty() {
             return false;
         }
         let Some(now) = self.game_days() else { return false };
         let limit = self.crime_settings().cool_down_days;
         let old = |since: f64, limit: f64| now - since + EXPIRY_SLACK_DAYS >= limit;
+        let exposed = self.coop_standing.exposed.len();
+        self.coop_standing.exposed.retain(|_, day| !old(*day, FACTION_FLAG_DAYS));
         let factions: Vec<(FormId, f64)> = self.player.enemy_of_crimes.iter().filter(|(_, &d)| old(d, FACTION_FLAG_DAYS)).map(|(&f, &d)| (f, now - d)).collect();
         let actors: Vec<(FormId, f64)> = self.player.crime_enemy_since.iter().filter(|(_, &d)| old(d, limit)).map(|(&a, &d)| (a, now - d)).collect();
         for &(faction, days) in &factions {
@@ -1317,7 +1326,7 @@ impl Game<'_> {
                 self.crimes.notes.push(Note::CrimeEnemyEnded { actor, days });
             }
         }
-        let any = !factions.is_empty() || !actors.is_empty();
+        let any = !factions.is_empty() || !actors.is_empty() || self.coop_standing.exposed.len() != exposed;
         if any {
             crate::functions::actor::forget_relations(self);
         }

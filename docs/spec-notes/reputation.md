@@ -102,7 +102,13 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
 - [design] For a direct kill by a co-op guest, the host checks which NPCs
   detected that guest's stand-in. The same sighting rule feeds infamy, disguise
   checks and murder reactions. The host's planted-explosive history only applies
-  to its own player. World hostility and quest attribution remain shared.
+  to its own player. ITR:OnWitnessed reports the killer and the witness's
+  detection of that killer. World hostility and quest attribution remain shared.
+  Only host kills use the host's disguise check. With shared standing on, a
+  guest's non-defensive kill seen by another member of the victim's armour
+  faction suppresses that guest's matching disguise for the usual faction
+  crime interval, even if the host wears the same gear. This session-only
+  change leaves the reported equipment and other players' disguises alone.
 - **Who counts towards what** [design: `functions/reputation.rs` `reputations_of`]: a
   faction that owns the goods counts towards its own reputation. A killed actor is a
   reference: the factions it is in now, run-time changes included. Goods owned by an NPC or
