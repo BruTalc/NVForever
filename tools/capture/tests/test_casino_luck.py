@@ -1,6 +1,7 @@
 """tools/capture/casino_luck: the plans, the in-game scripts' shape, the counts and the INI edit."""
 import contextlib
 import io
+import json
 import re
 import sys
 import tempfile
@@ -11,6 +12,7 @@ FOLDER = Path(__file__).resolve().parent.parent / "casino_luck"
 sys.path.insert(0, str(FOLDER))
 
 import analyze  # noqa: E402
+import blackjack_rule  # noqa: E402
 import make_scripts  # noqa: E402
 import plans  # noqa: E402
 import run_repeat  # noqa: E402
@@ -46,6 +48,35 @@ class SlotsRule(unittest.TestCase):
         # The 5% points of the usual tables.
         for df, x in ((1, 3.841), (2, 5.991), (5, 11.070), (10, 18.307), (29, 42.557)):
             self.assertAlmostEqual(slots_rule.chance(x, df), .05, places=3)
+
+
+class BlackjackRule(unittest.TestCase):
+    def test_the_order_of_the_cards(self):
+        def order(total, soft=False):
+            return sorted(range(1, 11), key=lambda c: -blackjack_rule.worth(total, soft, c))
+        self.assertEqual(order(10)[:6], [1, 10, 9, 8, 7, 6])
+        self.assertEqual(order(6)[:4], [5, 4, 1, 10])
+        self.assertEqual(order(18, True)[:3], [3, 2, 1])
+        # 16 counts for something without an ace only.
+        self.assertGreater(blackjack_rule.worth(6, False, 10), blackjack_rule.worth(5, False, 1))
+        self.assertEqual(blackjack_rule.worth(5, False, 1), blackjack_rule.worth(5, False, 10))
+
+    def test_the_rule_gives_the_saved_shares(self):
+        saved = json.loads(blackjack_rule.SHARES.read_text(encoding="utf-8"))
+        self.assertEqual(len(saved), 30)
+        for luck, way in ((1, "stay"), (5, "hit1"), (10, "double")):
+            shares = blackjack_rule.play((luck, way, 1000))
+            self.assertAlmostEqual(sum(shares), 1)
+            for a, b in zip(shares, saved[f"{luck} {way}"]):
+                self.assertAlmostEqual(a, b, delta=.02)
+
+    def test_it_counts_the_kinds_of_hand(self):
+        lines = block(0, 2, 8, [4, -4, -2, 0, 3, 4])
+        lines[-3:-1] = [x.replace("You win", "You feel lucky. You win") for x in lines[-3:-1]]
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d, "luck_x.log")
+            log.write_text("\n".join(lines), encoding="latin-1")
+            self.assertEqual(blackjack_rule.count(analyze.read([log])), {(8, "double"): [1, 1, 1, 1, 1, 0, 1]})
 
 
 class Plans(unittest.TestCase):

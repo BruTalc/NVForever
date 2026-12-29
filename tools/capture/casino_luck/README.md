@@ -14,6 +14,9 @@ printed counts behind its tables are in [counts/](counts/).
 | `counts/early-bird.txt` | `analyze.py --early-bird luck_eb1.log`, 2026-12-28 |
 | `slots_rule.py` | sets the counts of slot logs beside the rule of casino-luck.md §5 |
 | `counts/slots-rule.txt` | its output for the test of the rule and for the spins it was made from, 2026-12-29 |
+| `blackjack_rule.py` | plays the rule of casino-luck.md §6 (`--predict`) and sets the counts of blackjack logs beside it |
+| `counts/blackjack-rule.json` | what the rule gives, 1.8 million hands for each Luck and way to play |
+| `counts/blackjack-rule.txt` | the test of the rule, and the 29,700 hands counted before it, 2026-12-29 |
 | `counts/blackjack-bet-2.txt` | `analyze.py luck_bj1.log … luck_bj5.log`, 2026-12-29 |
 
 The scripts open the casino menus, press their own buttons and write down what the menus show.
@@ -25,7 +28,9 @@ was loaded too, which logged the frame rate through xNVSE's plugin interface. Th
 use it, the repeat runs without it, and it is not here.
 
 For the pictures of the reels that plugin pressed the game's own picture key (Print Screen)
-after each result, through xNVSE's console interface. The pictures hold the game's art and are
+after each result, through xNVSE's console interface. For those of the cards the scripts pressed it
+themselves (`shots` in a plan), or, while the game ran in the background, a small tool asked Windows
+for a picture of the game's window. The pictures hold the game's art and are
 not in the repository. Neither the plugin nor the scripts read the game's program or memory.
 
 ## Repeating it: Luck 1, 5 and 10

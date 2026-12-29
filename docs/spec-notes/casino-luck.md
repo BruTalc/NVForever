@@ -203,32 +203,71 @@ machine still spins plain reels and says nothing of Luck: its host does not know
 
 ## 6. Blackjack
 
-How the original picks the cards is not known. NVForever's rule is the shortest found that comes
-near the outcomes counted [design]. It is not exact: on 11,880 hands it was not fitted to, the
-counts still differ from it by more than chance (p 3 in a million; the largest miss of any one
-outcome is 6.2 points). The rule before it, with a table of chances, missed by 8.3 points on the
-same hands. Test `luck_gives_the_originals_odds` holds the share of hands won within 3 points
-of the original's at every level. The cards come from the casino's shoe, and it keeps its
-cards: one that Luck picks changes places with the one drawn.
+The rule [hypothesis; found in pictures of the cards, then tested on hands it was not made from],
+`fnv_game::blackjack::Table` (`luck_looks_at`, `worth`, `Shoe::best_of`):
 
-Luck favors the player from 7 and the dealer up to 3. Every chance grows with the levels between
-Luck and 5, so at 10 and at 1 the figures below count five and four times:
+1. **Who**: from Luck 7 the player is favored, up to Luck 3 the dealer. At Luck 4 to 6 nobody is,
+   and the other side's cards always fall as they come.
+2. **What**: for each card of the favored side after its first, the game looks at as many cards of
+   the shoe as there are levels between Luck and 5, picked at random, and deals the best of them:
+   two at Luck 7 and 3, five at Luck 10, four at Luck 1. A hand of 2 or 3 gets its next card as it
+   comes.
+3. **The best card** is the one that makes the hand, in this order: 21, 20, 19, 18, 11, 10, 17, 16
+   without an ace counted 11. All other totals are worth the same, and one over 21 the least. An
+   ace counts 11 where it fits, and one already in the hand stays 11 for this comparison.
+4. **"You feel lucky." and "You feel unlucky."** open the round's line when the favored side won
+   and one of its cards was a better one than the first the game looked at, and made 10, 11 or 18
+   to 20 of a hand of 4 to 9. Never with a natural on either side [observed].
 
-| | Player favored | Dealer favored |
-|---|---|---|
-| The favored side's second card is the best one left (closest to 21 without a bust) | 7% a level | 6% a level |
-| A later card that would bust that side is drawn again until it doesn't | 20% | 32% (at most always) |
-| A card with which the dealer would beat the player is drawn again | 8% | |
-| The player's second or a later card is the worst one left | | 5% |
+No number in it is fitted, and the shoe is the casino record's (blackjack.md §2: at The Tops four
+decks, shuffled once 35% are dealt).
 
-- **Luck 4 to 6** deals straight, and rolls nothing for Luck.
-- **"You feel lucky." and "You feel unlucky."** open the round's line when Luck changed the last
-  card of the side it favors and that side won [hypothesis: the shares it gives are near the
-  counted ones]; never with a natural on either side [observed].
+How it was found [observed: the same setup as in §2, 2026-12-29, bet 2, Luck 1, 5 and 10: a
+picture of the table at the end of each of 6,250 hands, read by a program that compared the cards
+with each other; its totals agree with the result the menu showed on all but 11 of the 6,236
+hands it could read. The pictures hold the game's art and are not in the repository]. Luck 5
+showed plain cards on both sides. At Luck 10 only the player's cards after the first were better
+than chance, at Luck 1 only the dealer's. How often each card came on each total gave the order.
+How much oftener gave the number of cards looked at, four or five there; that it is one for each
+level came from the 29,700 hands of §2, which were played at every Luck. The favored side's cards
+after the first in the first two batches, 3,799 of them, fit the rule with a chi-squared of 227.5
+with 220 degrees of freedom (p 0.35). The rule was written down then, and the 3,754 of the other two batches, read after
+that, give 228.8 with 208 (p 0.15).
+
+The test [observed: the same setup, 2026-12-29; `blackjack_rule.py`, `counts/blackjack-rule.json`
+and `counts/blackjack-rule.txt` in
+[tools/capture/casino_luck](../../tools/capture/casino_luck/README.md)]. After the rule was
+written down, 17,820 new hands were played at Luck 1 to 10, a third each stood on, doubled, and
+hit once and then stood on. All their results (naturals, wins, ties and losses, with and without
+a line) were counted once, at the end: chi-squared is 85.9 with 121 degrees of freedom (p 0.99),
+and nothing was changed afterward. On the 29,700 hands of §2, which helped to find the rule, it is
+85.7 with 84 (p 0.43). Five stretches were cut
+off because another program got in the way, four before their first hand and one after 14 hands at
+Luck 10; they were played again. The shares of the 17,820, hands won and hands with a line:
+
+| Luck | Standing | The rule | Doubling | The rule | The line, all hands | The rule |
+|---|---|---|---|---|---|---|
+| 1 | 10.3% | 10.5% | 14.1% | 14.4% | 18.7% | 19.5% |
+| 2 | 13.0% | 13.3% | 16.3% | 16.7% | 15.8% | 15.1% |
+| 3 | 19.5% | 19.7% | 22.9% | 20.8% | 8.5% | 8.9% |
+| 4 | 37.5% | 38.5% | 32.5% | 31.1% | 0 | 0 |
+| 5 | 36.9% | 38.4% | 31.5% | 31.1% | 0 | 0 |
+| 6 | 38.4% | 38.5% | 31.1% | 31.1% | 0 | 0 |
+| 7 | 44.4% | 44.2% | 43.6% | 42.8% | 5.6% | 5.3% |
+| 8 | 46.0% | 47.7% | 52.0% | 50.7% | 10.3% | 9.7% |
+| 9 | 48.1% | 49.9% | 56.6% | 56.6% | 13.7% | 13.2% |
+| 10 | 51.5% | 51.4% | 60.9% | 61.2% | 16.4% | 16.1% |
+
+Two rules before it failed such a test and were dropped. Test `luck_gives_the_originals_odds` holds
+the hands won, `luck_says_so_as_often_as_the_original` the line.
+
 - A shared (co-op) table plays straight: one dealer deals for every seat [design].
+- With split hands Luck looks at each hand by itself, and one helped hand that wins is enough for
+  the line, if the round wins chips [design: not looked at in the original].
 
 ## 7. Open
 
-- An exact rule for blackjack.
+- Split hands and a hand hit more than once, for the player at a high Luck; blackjack's rule at a
+  casino other than The Tops.
 - Red, black and the other roulette bets; Luck raised by items; other casinos; normal pace at a
   Luck other than 5.
