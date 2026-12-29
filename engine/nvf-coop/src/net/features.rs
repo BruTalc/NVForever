@@ -64,6 +64,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         6009 => Some("Shared Scene Skip"),
         STORY_WAIT => Some("Story Wait"),
         6382 => Some("Destroyed Doors"),
+        6396 => Some("Shared Vendors"),
         ACTS => Some("Attack and Reload Animations"),
         6661 => Some("Code Mod Sync"),
         7447 => Some("Shared Faction Standing"),

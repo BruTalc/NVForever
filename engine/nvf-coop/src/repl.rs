@@ -45,6 +45,8 @@ pub mod kind {
     /// Both ways: an impact (a bullet's spark, decal, blood and sound) that took place in the
     /// sender's world ([`super::Impact`]).
     pub const IMPACT: u8 = 0x18;
+    /// NPC barter and repair, independent of shared loot (issue #6396).
+    pub const VENDOR: u8 = 0x19;
 }
 
 /// What an inventory entry carries beyond its base form, as the game's inventory keeps it
@@ -1614,7 +1616,7 @@ mod tests {
     fn item_kinds_are_unique() {
         // Each reliable item kind byte names one item: two pieces of co-op sharing a byte
         // (the shot and the mines once did) would read each other's items.
-        let kinds = [kind::CHANGES, kind::DIGEST, kind::EFFECTS, kind::CARRY, kind::LOOSE, kind::BLAST, kind::TRAP, kind::PERKS, kind::SHOT, kind::IMPACT];
+        let kinds = [kind::CHANGES, kind::DIGEST, kind::EFFECTS, kind::CARRY, kind::LOOSE, kind::BLAST, kind::TRAP, kind::PERKS, kind::SHOT, kind::IMPACT, kind::VENDOR];
         for (i, a) in kinds.iter().enumerate() {
             assert!(!kinds[i + 1..].contains(a), "item kind {a:#x} is used twice");
         }
@@ -1627,7 +1629,7 @@ mod tests {
     /// guard lets through, and none shares a number.
     #[test]
     fn the_kinds_are_ones_the_guard_lets_through() {
-        let all = [kind::CHANGES, kind::DIGEST, kind::EFFECTS, kind::CARRY, kind::LOOSE, kind::BLAST, kind::TRAP, kind::PERKS, kind::SHOT, kind::IMPACT];
+        let all = [kind::CHANGES, kind::DIGEST, kind::EFFECTS, kind::CARRY, kind::LOOSE, kind::BLAST, kind::TRAP, kind::PERKS, kind::SHOT, kind::IMPACT, kind::VENDOR];
         for k in all {
             assert!(k <= crate::guard::ITEM_KIND_MAX);
         }

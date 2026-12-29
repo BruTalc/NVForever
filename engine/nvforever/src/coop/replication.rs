@@ -328,6 +328,7 @@ pub(super) struct Repl {
     /// host and this guest keep of it.
     pub(super) loot_in: Vec<(u8, nvf_coop::loot::Loot)>,
     pub(super) loot: super::loot::State,
+    pub(super) vendors: super::vendors::State,
     /// The host's: each guest's perks as its game last told them, until the guest's actor
     /// holds them (`fnv_game::Game::set_coop_perks`).
     perks_in: HashMap<u8, Vec<u32>>,
@@ -1556,6 +1557,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 r.hit_companions_sent = None;
                 r.games_sent = None;
                 r.loot.stream_restarted(id);
+                r.vendors.restart(id);
                 r.lobby_sent = None;
                 r.standing_sent = None;
                 if !r.anims_for.contains(&id) {
@@ -1612,6 +1614,8 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                     }
                 } else if let Some(l) = repl::unpack_loose(&item) {
                     host_loose(link, r, (host_checks, guest.as_ref(), phys), sim, id, l, now);
+                } else if let Some(v) = nvf_coop::vendor::unpack(&item) {
+                    r.vendors.inbox.push((id, v));
                 } else if let Some(l) = nvf_coop::loot::unpack_loot(&item) {
                     // Shared loot (`super::loot::tick` decides it after the checks there).
                     r.loot_in.push((id, l));
@@ -2129,6 +2133,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                 }
                 r.perks_sent = None;
                 r.loot.host_restarted();
+                r.vendors.restart(0);
                 // A host started again counts its clock from zero: the lag is measured over
                 // the new run's lowest (124204 ms read after a load's handoff, 2-6 ms
                 // before, otherwise [observed: buckallobill, in game, FNV 1.4.0.525]). Only the perf line reads it.
@@ -2298,6 +2303,8 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         }
                     }
                     guest_loose(link, r, sim, l, &mut moved);
+                } else if let Some(v) = nvf_coop::vendor::unpack(&item) {
+                    r.vendors.inbox.push((0, v));
                 } else if let Some(l) = nvf_coop::loot::unpack_loot(&item) {
                     r.loot_in.push((0, l));
                 } else if let Some(b) = repl::unpack_blast(&item) {

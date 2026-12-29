@@ -179,6 +179,7 @@ mod edition;
 mod error_dialog;
 mod games;
 mod loot;
+mod vendors;
 pub(crate) mod net_settings;
 mod test_service;
 mod areas;
@@ -938,6 +939,7 @@ impl Plugin for CoopPlugin {
             // Like send_uses, consume pickup notices outside a lobby too, so the first
             // shared frame cannot claim an item picked up in single player.
             .add_systems(Update, loot::tick.after(replication::replicate).before(follow_looks))
+            .add_systems(Update, vendors::tick.after(replication::replicate).run_if(coop_runs))
             .add_systems(Update, late_throws.after(follow_npcs).run_if(coop_runs))
             .add_systems(Update, traps::traps.after(replication::replicate).run_if(coop_runs))
             .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate)).run_if(coop_runs))
@@ -3411,6 +3413,7 @@ fn take_events(
                 coop.state_logged.remove(&id);
                 coop.checks.forget(id);
                 coop.repl.loot.stream_restarted(id);
+                coop.repl.vendors.left(id);
                 coop.progress.checks.left(id);
                 if id == 0 {
                     coop.host = None;

@@ -11,7 +11,7 @@ fn vendor_app(native_configuration: bool) -> App {
         .init_resource::<crate::pause::PlayClock>().init_resource::<crate::pad::PadGlyphs>()
         .init_resource::<Assets<Image>>().insert_resource(RepairAid(Vec::new()))
         .add_message::<RepairServicesInput>().add_message::<bevy::window::CursorMoved>()
-        .insert_resource(RepairServices(Some(Open { vendor: VENDOR, selected: 0, first: 0, drawn: None, pointer_pick: false, navigated: 0, confirming: false })))
+        .insert_resource(RepairServices(Some(Open { pending: None, vendor: VENDOR, selected: 0, first: 0, drawn: None, pointer_pick: false, navigated: 0, confirming: false })))
         .insert_resource(crate::pipboy::PipBoy::default()).insert_resource(crate::menu::ActiveMenu(None))
         .insert_resource(crate::pipboy::repair::PipRepair::default())
         .insert_resource(crate::tiles::vanilla::TileMenus { repair_services: native_configuration, ..default() })
@@ -104,6 +104,27 @@ fn a_co_op_guests_repair_mends_the_guests_item_and_charges_the_guest() {
     let Quote::Repair { to, cost } = row.quote else { panic!("fixture must have a genuine affordable quote") };
     raw_tap(&mut app, 91, Action::Confirm);
     app.update();
+    assert_eq!(count(&app, CAPS), 1000, "no payment until the host answers");
+    let request = app.world().resource::<RepairServices>().vendor_request().unwrap().clone();
+    assert!(matches!(request.body, Body::Repair { cost: asked, .. } if asked == cost as i32));
+    let mut host = vendor_app(false);
+    let order = request.clone();
+    host.world_mut().run_system_once(move |mut sim: ResMut<SimState>, mut script: ResMut<ScriptState>| {
+        let rt = script.rt.as_mut().unwrap();
+        let mut wrong = order.clone();
+        if let Body::Repair { cost, .. } = &mut wrong.body { *cost += 1; }
+        assert!(credit_repair(rt, &mut sim, &wrong).is_none());
+        assert_eq!(sim.world.item_count(VENDOR, CAPS).unwrap(), 0);
+        credit_repair(rt, &mut sim, &order).unwrap();
+        assert_eq!(sim.world.item_count(VENDOR, CAPS).unwrap(), cost as i32);
+    }).unwrap();
+    assert_eq!(count(&host, CAPS), 1000, "the host's player does not pay");
+    app.world_mut().run_system_once(move |mut menu: ResMut<RepairServices>, mut script: ResMut<ScriptState>, mut sim: ResMut<SimState>| {
+        let answer = Vendor { body: Body::Granted(Vec::new()), ..request };
+        menu.vendor_answer(&mut script, &mut sim, &answer);
+        menu.vendor_answer(&mut script, &mut sim, &answer);
+        assert_eq!(sim.world.item_count(VENDOR, CAPS).unwrap(), 0, "the guest never credits a local repairman");
+    }).unwrap();
     assert_eq!(count(&app, CAPS), 1000 - cost as i32, "the guest paid from its own caps");
     let world = &app.world().resource::<SimState>().world;
     assert!(world.peek(FormId::PLAYER_REF).unwrap().inventory.as_ref().unwrap().groups().any(|(item, extra, n)| item == GEAR && n == 1 && extra.condition == Some(to)), "the guest's own item is mended");

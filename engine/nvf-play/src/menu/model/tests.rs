@@ -793,6 +793,78 @@ fn prices(l: &Listing) -> Vec<(&str, i32, String, bool)> {
     l.rows.iter().map(|r| (r.name.as_str(), r.count, r.price.map_or("?".into(), barter::price_text), r.bartered)).collect()
 }
 
+/// #6396. The same last unit is visible in two screens. Only the host can
+/// sell it, and a refusal must not settle even the other half of a basket.
+#[test]
+fn shared_vendor_last_item_and_caps_are_decided_once_on_the_host() {
+    use nvf_coop::vendor::{self as wire, Body, Vendor};
+    let f = fixture();
+    let mut host = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut guest = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut screen = barter(&mut guest);
+    screen.wait_for_vendor();
+    let (caps, rows) = barter(&mut host).vendor_stock();
+    screen.show_vendor(caps, &rows);
+    screen.refresh(&mut guest).unwrap();
+    select(&mut screen, Side::Container, "anvil");
+    screen.apply(&mut guest, Command::One);
+    select(&mut screen, Side::Player, "Pistol");
+    screen.apply(&mut guest, Command::One);
+    screen.apply(&mut guest, Command::Accept);
+    let order = wire::unpack(&wire::pack(screen.vendor_request().unwrap())).unwrap();
+    assert_eq!((count(&mut guest, 0x14, ANVIL), count(&mut guest, 0x14, PISTOL), count(&mut guest, 0x14, CAPS)), (0, 1, 5));
+
+    let mut local = barter(&mut host);
+    select(&mut local, Side::Container, "anvil");
+    local.apply(&mut host, Command::One);
+    local.apply(&mut host, Command::Accept);
+    assert!(barter(&mut host).settle_vendor(&mut host, &order, None).is_none());
+    assert_eq!((count(&mut host, BOX_REF, ANVIL), count(&mut host, BOX_REF, PISTOL), count(&mut host, BOX_REF, CAPS)), (0, 0, 201));
+    let refused = Vendor { body: Body::Refused, ..order };
+    screen.vendor_answer(&mut guest, &refused).unwrap();
+    let (caps, rows) = barter(&mut host).vendor_stock();
+    screen.show_vendor(caps, &rows);
+    screen.refresh(&mut guest).unwrap();
+    assert!(screen.list(Side::Container).rows.iter().all(|r| r.item != FormId(ANVIL)));
+    assert_eq!(screen.trade.as_ref().unwrap().purse, [201, 5]);
+    assert_eq!(count(&mut guest, BOX_REF, ANVIL), 1, "the local copy cannot supply a row");
+
+    // The guest now sells the pistol and buys one lid. The host pays 90 - 2.
+    select(&mut screen, Side::Player, "Pistol");
+    screen.apply(&mut guest, Command::One);
+    select(&mut screen, Side::Container, "tin lid");
+    screen.apply(&mut guest, Command::One);
+    screen.apply(&mut guest, Command::Accept);
+    let order = screen.vendor_request().unwrap().clone();
+    let (goods, _) = barter(&mut host).settle_vendor(&mut host, &order, None).unwrap();
+    let grant = Vendor { body: Body::Granted(goods), ..order };
+    assert_eq!(screen.vendor_answer(&mut guest, &grant).unwrap().traded, 88);
+    assert!(screen.vendor_answer(&mut guest, &grant).is_none());
+    assert_eq!((count(&mut guest, 0x14, PISTOL), count(&mut guest, 0x14, CAN), count(&mut guest, 0x14, CAPS)), (0, 1, 93));
+    assert_eq!((count(&mut host, BOX_REF, PISTOL), count(&mut host, BOX_REF, CAN), count(&mut host, BOX_REF, CAPS)), (1, 1, 113));
+    assert_eq!((count(&mut host, 0x14, PISTOL), count(&mut host, 0x14, CAPS)), (1, 4));
+}
+
+#[test]
+fn shared_vendor_refuses_a_stale_payout_without_taking_the_sale() {
+    let f = fixture();
+    let mut host = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut guest = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut screen = barter(&mut guest);
+    screen.wait_for_vendor();
+    let (caps, rows) = barter(&mut host).vendor_stock();
+    screen.show_vendor(caps, &rows);
+    screen.refresh(&mut guest).unwrap();
+    select(&mut screen, Side::Player, "Pistol");
+    screen.apply(&mut guest, Command::One);
+    screen.apply(&mut guest, Command::Accept);
+    let order = screen.vendor_request().unwrap();
+    host.remove_item(FormId(BOX_REF), FormId(CAPS), 175).unwrap();
+    assert!(barter(&mut host).settle_vendor(&mut host, order, None).is_none());
+    assert_eq!((count(&mut host, BOX_REF, CAPS), count(&mut host, BOX_REF, PISTOL)), (25, 0));
+    assert_eq!((count(&mut guest, 0x14, CAPS), count(&mut guest, 0x14, PISTOL)), (5, 1));
+}
+
 #[test]
 fn barter_lists_prices_without_caps_or_quest_items() {
     let f = fixture();

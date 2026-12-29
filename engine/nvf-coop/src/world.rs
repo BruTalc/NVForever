@@ -144,6 +144,7 @@ pub fn add_world_rules(add: &mut impl FnMut(Kind, Box<dyn Rule>)) {
     add(Kind::Item(kind::CARRY), Box::new(CarryRule));
     add(Kind::Item(kind::LOOSE), Box::new(LooseRule));
     add(Kind::Item(kind::LOOT), Box::new(LootRule));
+    add(Kind::Item(kind::VENDOR), Box::new(VendorRule));
     add(Kind::Item(kind::BLAST), Box::new(BlastRule));
     add(Kind::Item(kind::IMPACT), Box::new(ImpactRule));
     add(Kind::Item(kind::PERKS), Box::new(PerksRule));
@@ -456,6 +457,27 @@ impl Rule for LooseRule {
             Ok(l) => check_loose(ctx, &l),
             Err(v) => v,
         }
+    }
+}
+
+struct VendorRule;
+
+impl Rule for VendorRule {
+    fn check(&self, ctx: &Ctx, subject: &Subject) -> Verdict {
+        use crate::vendor::Body;
+        let v = match item(subject, crate::vendor::unpack) {
+            Ok(v) => v,
+            Err(why) => return why,
+        };
+        let lines = match v.body {
+            Body::Open | Body::Close => return Verdict::Accept,
+            Body::Trade { lines, .. } | Body::Repair { lines, .. } => lines,
+            _ => return Verdict::Drop(Reason::HostOnly),
+        };
+        if ctx.forms.is_some_and(|f| lines.iter().any(|l| !f.item(l.base) || !f.item_data(l.base, &l.data))) {
+            return Verdict::Drop(Reason::Bounds);
+        }
+        Verdict::Accept
     }
 }
 
@@ -977,6 +999,24 @@ mod tests {
         // Changes are the host's.
         let change = repl::pack_changes(&[repl::Change { reference: 1, value: repl::Value::Open(true) }], 1100).remove(0);
         assert_eq!(g.admit_item(1, &change, now), Verdict::Drop(Reason::HostOnly));
+    }
+
+    #[test]
+    fn vendor_orders_are_bounded_and_only_the_host_can_grant_them() {
+        use crate::vendor::{self, Body, Line, Vendor};
+        let now = Instant::now();
+        let mut g = guard(0, now);
+        let item = |body| vendor::pack(&Vendor { merchant: 12, id: 1, body });
+        let line = Line { base: GUN, count: 1, data: ItemData { condition: Some(0.5), mods: 1, ..Default::default() } };
+        let order = |lines| item(Body::Trade { skill: 50.0, discount: 0, paid: -10, lines });
+        let bytes = order(vec![line; vendor::LINES]);
+        assert!(bytes.len() <= crate::rel::ITEM_MAX);
+        assert_eq!(g.admit_item(1, &bytes, now), Verdict::Accept);
+        assert!(vendor::unpack(&bytes[..bytes.len() - 1]).is_none());
+        assert!(vendor::unpack(&order(vec![line; vendor::LINES + 1])).is_none());
+        assert!(vendor::unpack(&order(vec![Line { count: i32::MIN, ..line }])).is_none());
+        assert_eq!(g.admit_item(1, &item(Body::Granted(vec![line])), now), Verdict::Drop(Reason::HostOnly));
+        assert_eq!(g.admit_item(1, &item(Body::Stock { caps: 3, last: true, lines: vec![] }), now), Verdict::Drop(Reason::HostOnly));
     }
 
     #[test]
