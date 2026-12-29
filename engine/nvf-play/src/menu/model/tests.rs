@@ -2248,6 +2248,48 @@ fn quantity_confirmation_uses_the_latest_deposit_limit() {
 }
 
 #[test]
+fn retired_spawn_cannot_receive_a_pending_transfer() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let c = w.place(FormId(BOX), None, [0.0; 3], [0.0; 3], 1).unwrap();
+    w.mark_transient_reference(c).unwrap();
+    let mut m = MenuModel::open_container(&mut w, c).unwrap();
+    m.container_rules = Some(restricted_box(BULLETS, None));
+    select(&mut m, Side::Player, "Ammo");
+    m.apply(&mut w, Command::One);
+    assert!(m.quantity.is_some());
+    w.set_enabled(c, false).unwrap();
+    let bridge = crate::codemod_p2c::Phase2cBridge::default();
+    assert!(!super::super::refresh_container_rules(
+        &mut m,
+        &w,
+        c,
+        Some(&bridge)
+    ));
+    assert!(m.container_rules.is_some());
+}
+
+#[test]
+fn guest_quest_items_and_counts_above_signed_capacity_stay_with_the_player() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    w.add_item(PLAYER, FormId(CHIP), 1).unwrap();
+    w.add_item(FormId(BOX_REF), FormId(CAPS), i32::MAX - 201)
+        .unwrap();
+    let mut m = MenuModel::open_container(&mut w, FormId(BOX_REF)).unwrap();
+    m.guest = true;
+    m.container_rules = Some(Arc::new(ContainerRules::default()));
+    select(&mut m, Side::Player, "Plywood Token");
+    assert!(m.apply(&mut w, Command::One).refused);
+    assert_eq!(count(&mut w, 0x14, CHIP), 1);
+    m.container_rules = Some(restricted_box(CAPS, Some(u32::MAX)));
+    let a = m.apply(&mut w, Command::StoreAll);
+    assert!(a.changed && a.refused);
+    assert_eq!(count(&mut w, BOX_REF, CAPS), i32::MAX);
+    assert_eq!(count(&mut w, 0x14, CAPS), 4);
+}
+
+#[test]
 fn store_all_respects_existing_counts_and_weight_and_quest_rules() {
     let f = fixture();
     let mut w = World::new(&f.forms, &f.refs, SimConfig::default());

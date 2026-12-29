@@ -2568,6 +2568,14 @@ impl Data {
             .game("game.write", move |game| {
                 let id = FormId(container);
                 let world = &game.world;
+                // A retired spawn can remain disabled in the world long after
+                // its alias and handle have gone. Its raw ID is not a new target.
+                if token.is_none() && world.is_transient_reference(id) {
+                    return Err(gameplay::error(
+                        ErrorCode::NotFound,
+                        "no live container handle",
+                    ));
+                }
                 match world.peek(id) {
                     Some(r) => (!r.deleted()).then_some(r.base.0),
                     None => world.placed.get(id).map(|r| r.base.0),

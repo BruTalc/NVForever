@@ -167,6 +167,11 @@ the previous rules for that reference. Up to 1,024 references can have rules
 at once. Rules are local to this machine and end with the reference, its
 definition or the mod. Reapply them after a load or a change of exterior worldspace.
 
+These rules apply to the local menu. A host does not apply them to another
+machine's deposit messages. A spawned reference is transient and its contents
+are excluded from the ordinary world snapshot. Arrange separate persistence
+or return the items before removing it. Rules alone do not provide safe storage.
+
 ## Extensions overview
 
 ### 1. Zero-ESP radio & adaptive music (`radio-audio`, `audio.radio`)

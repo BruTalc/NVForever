@@ -849,6 +849,7 @@ local function refused(code, ref, rules)
 end
 refused("denied", 0x106, {})
 refused("not-found", 0x5555, {})
+refused("not-found", RETIRED_ID, {})
 refused("invalid-arg", 0, {})
 refused("invalid-arg", 0x109, { text = " " })
 refused("invalid-arg", 0x109, { text = string.rep("a", 121) })
@@ -880,14 +881,20 @@ function on_second_action(target)
     if target == 1 then error("discard this change") end
 end
 "#;
+    let fixture = WorldFixture::placing(0x109, CODEMOD_RUNTIME_FORM_BASE);
+    let mut game = fixture.game();
+    let stale = game
+        .world
+        .place(fnv_sim::FormId(0x104), None, [0.0; 3], [0.0; 3], 1)
+        .unwrap();
+    game.world.mark_transient_reference(stale).unwrap();
+    game.world.set_enabled(stale, false).unwrap();
     let pkg = v04_package(
         dir.path(),
         "rack",
         r#""content.define", "game.write", "input.bind""#,
-        script,
+        &script.replace("RETIRED_ID", &stale.0.to_string()),
     );
-    let fixture = WorldFixture::placing(0x109, CODEMOD_RUNTIME_FORM_BASE);
-    let mut game = fixture.game();
     let recording = RecordingPhase2cHost::new();
     let mut h = host();
     h.set_phase2c_host(Arc::clone(&recording) as Arc<dyn Phase2cHost>)

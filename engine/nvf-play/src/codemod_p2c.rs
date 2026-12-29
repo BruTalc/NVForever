@@ -221,6 +221,7 @@ struct Phase2cState {
     /// Live reference to its defining base and current menu restrictions.
     container_rules: BTreeMap<u32, (u32, Arc<ContainerRules>)>,
     rules_world: Option<u32>,
+    rules_presence: Option<u64>,
     /// Active spawned world refs.
     spawned_refs: BTreeMap<u32, SpawnedRefRecord>,
     /// Mapping from bridge-allocated ref IDs (`0xFF80_0000..`) to actual `World::place` ref IDs (`0xFF00_0001..`).
@@ -290,6 +291,20 @@ struct Phase2cState {
 const WORLD_REF_ALIAS_BASE: u32 = 0xFF80_0000;
 
 impl Phase2cState {
+    fn prune_deleted_containers(&mut self, world: &fnv_sim::World<'_>) {
+        if self.container_rules.is_empty() {
+            self.rules_presence = None;
+            return;
+        }
+        let serial = world.presence_serial();
+        if self.rules_presence.replace(serial) != Some(serial) {
+            self.container_rules.retain(|&id, _| {
+                let id = FormId(id);
+                world.deleted_base(id).is_none() && world.peek(id).is_none_or(|r| !r.deleted())
+            });
+        }
+    }
+
     fn ensure_allocators(&mut self) {
         if self.next_form_id < CODEMOD_RUNTIME_FORM_BASE {
             self.next_form_id = CODEMOD_RUNTIME_FORM_BASE;
@@ -647,6 +662,7 @@ impl Phase2cBridge {
         st.spawned_refs.clear();
         st.container_rules.clear();
         st.rules_world = None;
+        st.rules_presence = None;
         st.bridge_to_world.clear();
         st.world_to_bridge.clear();
         st.pending_despawn_refs.clear();
@@ -1781,6 +1797,7 @@ pub(crate) fn sync_phase2c_world(
             None => st.world_instance = Some(world_instance),
             _ => {}
         }
+        st.prune_deleted_containers(&sim.world);
         if st.container_rules.is_empty() {
             st.rules_world = None;
         } else if let Some(place) = location.as_deref() {
@@ -2851,6 +2868,21 @@ mod tests {
         assert!(!st.dirty_companions.contains(&live_actor));
         assert!(st.pending_despawn_refs.contains(&live_actor));
         assert!(!st.companion_owners.contains_key(&live_actor));
+    }
+
+    #[test]
+    fn deleting_a_container_releases_its_rule_slot() {
+        let id = FormId(0x123);
+        let mut sim = crate::sim::SimState::over_placed([crate::sim::placed_ref(id.0)]);
+        let mut state = Phase2cState::default();
+        state
+            .container_rules
+            .insert(id.0, (1, Arc::new(ContainerRules::default())));
+        state.prune_deleted_containers(&sim.world);
+        assert_eq!(state.container_rules.len(), 1);
+        sim.world.set_deleted(id, true).unwrap();
+        state.prune_deleted_containers(&sim.world);
+        assert!(state.container_rules.is_empty());
     }
 
     #[test]

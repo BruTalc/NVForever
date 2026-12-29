@@ -479,7 +479,10 @@ pub(crate) fn open_menus(
     mut next: ResMut<NextState<PlayState>>,
     mut active: ResMut<ActiveMenu>,
     mut sim: ResMut<SimState>,
-    script: Option<ResMut<crate::script::ScriptState>>,
+    (script, codemods): (
+        Option<ResMut<crate::script::ScriptState>>,
+        Option<Res<crate::codemod_p2c::Phase2cBridge>>,
+    ),
     (locks, crossing, idle_hold): crate::seamless::fade::LockSources,
     stats: Option<ResMut<crate::control::LockStats>>,
     wait: Option<Res<crate::wait::WaitMenu>>,
@@ -615,7 +618,17 @@ pub(crate) fn open_menus(
             let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
             let guest = game.is_some_and(|g| g.coop_guest);
             MenuModel::open_container(&mut sim.world, FormId(c.container)).and_then(|mut m| {
-                m.respawn_warning = container_respawn_warning(&sim.world, FormId(c.container), game.map(|g| &g.mod_files));
+                refresh_container_rules(
+                    &mut m,
+                    &sim.world,
+                    FormId(c.container),
+                    codemods.as_deref(),
+                );
+                m.respawn_warning = container_respawn_warning(
+                    &sim.world,
+                    FormId(c.container),
+                    game.map(|g| &g.mod_files),
+                );
                 m.teammate_capacity = capacity;
                 if guest {
                     m.guest = true;
@@ -782,6 +795,31 @@ fn release_cursor(
             c.grab_mode = CursorGrabMode::None;
         }
     }
+}
+
+/// A cleared rule permits transfers again. A retired target under an open
+/// prompt must close instead of accepting items into an inaccessible inventory.
+fn refresh_container_rules(
+    m: &mut MenuModel,
+    world: &fnv_sim::World<'_>,
+    c: FormId,
+    bridge: Option<&crate::codemod_p2c::Phase2cBridge>,
+) -> bool {
+    let target = world.peek(c);
+    if m.container_rules.is_some()
+        && (target.is_none_or(|r| r.deleted())
+            || (world.is_transient_reference(c)
+                && bridge.is_none_or(|b| b.resolve_bridge_ref(c.0) == c.0)))
+    {
+        return false;
+    }
+    m.container_rules = target.and_then(|r| {
+        if !fnv_codemod::phase2c::is_runtime_form_id(r.base.0) {
+            return None;
+        }
+        bridge?.container_rules(c.0, r.base.0)
+    });
+    true
 }
 
 /// Whether `cmd`, about to be applied to `m`, moves items between the lists (or uses or
@@ -1739,7 +1777,7 @@ fn apply_input(
             let Some(commands) = normal_barter.resolve(token, m, &mut sim.world, script.as_deref_mut()) else { continue };
             commands
         } else { [Some(cmd), None] };
-        for cmd in commands.into_iter().flatten() {
+        for mut cmd in commands.into_iter().flatten() {
             let Some(m) = active.0.as_mut() else { return };
             // The player's tweak: the quantity to store with a companion stops at what it can
             // carry [design: docs/design/tweaks.md].
@@ -1750,12 +1788,10 @@ fn apply_input(
             // player gives it stops there, tweak or not (#7067).
             if let (true, Mode::Container(c)) = (moves_items, m.mode) {
                 // Read again on AmountOk. A mod can change the rules under an open prompt.
-                m.container_rules = sim.world.peek(c).and_then(|r| {
-                    if !fnv_codemod::phase2c::is_runtime_form_id(r.base.0) {
-                        return None;
-                    }
-                    codemods.as_deref()?.container_rules(c.0, r.base.0)
-                });
+                if !refresh_container_rules(m, &sim.world, c, codemods.as_deref()) {
+                    m.quantity = None;
+                    cmd = Command::Close;
+                }
                 let cap = teammate_capacity(script.as_deref_mut(), &mut sim, c);
                 m.teammate_capacity = cap;
                 if matches!(cmd, Command::One | Command::Select(..)) {
