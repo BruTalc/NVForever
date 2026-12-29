@@ -1653,7 +1653,7 @@ fn dev_source_keep_downloads_saves_and_reuses_and_off_cleans_temp() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "writes and unpacks a 1 GiB temporary zip; run manually for streaming timing"]
 fn streaming_unpack_1gib_end_to_end_timing() {
     use std::time::Instant;
     let total_size: u64 = 1024 * 1024 * 1024;
