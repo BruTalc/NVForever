@@ -24,7 +24,9 @@ end
 A scripted projectile reports its first vehicle contact. Use
 `events_v02.unsubscribe("vehicle-hit")` to stop. Wasm uses
 `set-vehicle-hit-subscription` and the optional `on-vehicle-hit` export, whose
-record carries a `hitscan` boolean. No remote hit forwarding is added.
+record carries a `hitscan` boolean. Ordinary gunfire from a co-op guest does
+not generate a vehicle-hit callback on either peer. Remote flight replay
+only draws effects.
 
 Code Mods `0.3` (`api = "0.3"`) extends NVForever's sandboxed WebAssembly
 Component Model platform (`0.1` + `0.2`) across eight pillars. API `0.1` is

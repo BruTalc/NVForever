@@ -920,8 +920,6 @@ pub(crate) fn pre_physics_vehicles(
             };
             phys.world.set_vehicle_controls(v.phys_id, controls);
         }
-        let occ: Vec<u32> = v.seats.iter().flatten().copied().collect();
-        phys.world.set_vehicle_occupants(v.phys_id, occ);
         for (f, lp) in v.pending_forces.drain(..) {
             let _ = phys.world.apply_vehicle_force(v.phys_id, f, lp);
         }
@@ -1100,9 +1098,11 @@ pub(crate) fn pre_physics_vehicles(
         }
     }
 
-    // 6. Keep PlayerSeat held if player is currently seated in any live vehicle.
+    // 6. Publish all seats after transfers and dismounts, including the vacated vehicle.
     let mut player_seat_pos = None;
     for v in st.vehicles.values() {
+        phys.world
+            .set_vehicle_occupants(v.phys_id, v.seats.iter().flatten().copied());
         for (idx, occ) in v.seats.iter().enumerate() {
             if *occ == Some(PLAYER_REF) {
                 let local = v
@@ -1685,6 +1685,74 @@ mod tests {
         assert_eq!(sim.world.inspect_inventory(restored).unwrap().iter().collect::<Vec<_>>(), vec![(item_id, 7)]);
         let section = bridge.build_save_section(sim).unwrap();
         assert_eq!(section.vehicles.iter().find(|v| v.mod_id == "vehicle-a").unwrap().trunk_items[0].count, 7);
+    }
+
+    #[test]
+    fn shot_boxes_see_mount_transfer_and_dismount_in_the_same_step() {
+        let bridge = Phase2dBridge::new();
+        let mut world = World::new();
+        world.insert_resource(bridge.clone());
+        world.init_resource::<crate::phys::PhysState>();
+        world.init_resource::<crate::furniture::PlayerSeat>();
+        world.insert_resource(crate::player::Player {
+            heading: 0.0,
+            pitch: 0.0,
+            eye_height: 0.0,
+            feet: [0.0; 3],
+            body_eye: None,
+            body_view: None,
+            placed: None,
+        });
+        let apply = |cmd| bridge.lock().apply_command(owner("driver"), cmd);
+        apply(Phase2dCommand::DefineVehicle {
+            spec: sample_spec(false),
+        });
+        apply(Phase2dCommand::SetShotBoxes {
+            vehicle_key: "buggy".into(),
+            boxes: vec![fnv_codemod::phase2d::ShotBox {
+                center: [0.0, 0.0, 80.0],
+                half_extents: [20.0; 3],
+            }],
+        });
+        let a = HandleToken::new(1).unwrap();
+        let b = HandleToken::new(2).unwrap();
+        for (token, y) in [(a, 0.0), (b, 400.0)] {
+            apply(Phase2dCommand::SpawnVehicle {
+                token,
+                vehicle_key: "buggy".into(),
+                pos: [0.0, y, 40.0],
+                rot: [0.0, 0.0, 0.0, 1.0],
+            });
+        }
+        let mount = |token| Phase2dCommand::MountActor {
+            token,
+            seat_index: 0,
+            actor: PLAYER_REF,
+        };
+        let mut blocked = |command| {
+            apply(command);
+            world.run_system_once(pre_physics_vehicles).unwrap();
+            let mut phys = world.resource_mut::<crate::phys::PhysState>();
+            [0.0, 400.0].map(|y| {
+                phys.world
+                    .queries()
+                    .shot_ray(
+                        [100.0, y, 120.0],
+                        [-1.0, 0.0, 0.0],
+                        200.0,
+                        &fnv_phys::Filter::default(),
+                        Some(PLAYER_REF),
+                    )
+                    .is_some()
+            })
+        };
+        assert_eq!(blocked(mount(a)), [false, true]);
+        assert_eq!(blocked(mount(b)), [true, false]);
+        let leave = Phase2dCommand::DismountActor {
+            token: b,
+            actor: PLAYER_REF,
+        };
+        assert_eq!(blocked(leave), [true, true]);
     }
 
     #[test]
