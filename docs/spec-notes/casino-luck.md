@@ -131,8 +131,13 @@ player won:
   as cards were dealt after the 19th hand or later; they were played again. Hands 1 to 19, which no
   crash took away, give the same shares: 14.5%, 30.4% and 59.9% at Luck 1, 5 and 10, and 18-hand
   stretches 60.9% at 10. (The worst case, every hand not seen going against the trend: 27% at Luck
-  1, 50% at 10.) Counts by Luck: the README named above. What a repeat by someone else gave is not noted here. Red and the other roulette bets were not tried, nor Luck raised by items, nor another
-  casino than The Tops.
+  1, 50% at 10.) Counts by Luck: the README named above. Red and the other roulette bets were not
+  tried, nor Luck raised by items, nor another casino than The Tops.
+- **Repeated by the maintainer** [observed: 2026-12-28, the same scripts (`run_repeat.py`), xNVSE
+  6.4.9, JIP LN 57.30, on another PC; the output is in a comment on #10495]: 1,000 spins and 1,008
+  doubled hands at each of Luck 1, 5 and 10. Slots 12.8%, 22.8% and 36.7%, blackjack 16.1%, 30.8%
+  and 59.7%, none of the six a significant difference from the table above. The later counts and
+  the tests of §5 and §6 were not repeated.
 
 ## 3. The level
 
@@ -147,7 +152,8 @@ outcomes (`NVF_PLAY_TEST_*`: stacked cards, a forced pocket, a forced line) are 
 
 Luck does nothing: every pocket is as likely at every level [observed for the split of §2;
 hypothesis for the other bets]. Every win from Luck 6 up opens with "You feel lucky."
-[observed: §2] (`roulette::feel`).
+[observed: §2] (`roulette::feel`), except at a shared (co-op) wheel, which says nothing of Luck,
+as the other shared tables [design].
 
 ## 5. Slots
 
@@ -263,11 +269,14 @@ the hands won, `luck_says_so_as_often_as_the_original` the line.
 
 - A shared (co-op) table plays straight: one dealer deals for every seat [design].
 - With split hands Luck looks at each hand by itself, and one helped hand that wins is enough for
-  the line, if the round wins chips [design: not looked at in the original].
+  the line, if the round wins chips [design: not looked at in the original]. A split keeps what
+  Luck did for the dealer, which has both its cards by then [design].
+- A surrender counts as a round the dealer won: up to Luck 3, "You feel unlucky." can open its line
+  [design: no hand was surrendered in the counts].
 
 ## 7. Open
 
-- Split hands and a hand hit more than once, for the player at a high Luck; blackjack's rule at a
+- Split hands, a surrender, and a hand hit more than once, for the player at a high Luck; blackjack's rule at a
   casino other than The Tops.
 - Red, black and the other roulette bets; Luck raised by items; other casinos; normal pace at a
   Luck other than 5.
