@@ -356,6 +356,10 @@ fn nif_alpha_flags_map_to_modes() {
     // Blend and test: tested from the cut up, blended below.
     assert_eq!(nif_alpha(0x12ED, 64), NifAlpha::Mask(64.5 / 255.0));
     assert_eq!(nif_alpha(0x12ED, 63), NifAlpha::Blend);
+    // ONE / ZERO replaces what is behind: cut by the test at any threshold, else opaque.
+    let replace = 1 | 1 << 5;
+    assert_eq!(nif_alpha(replace | 0x200 | 4 << 10, 10), NifAlpha::Mask(10.5 / 255.0));
+    assert_eq!(nif_alpha(replace, 0), NifAlpha::Opaque);
     // Destination ONE adds; a source of ZERO or DEST_COLOR multiplies.
     assert_eq!(nif_alpha(1 | 6 << 1, 0), NifAlpha::Add);
     assert_eq!(nif_alpha(1 | 1 << 1 | 2 << 5, 0), NifAlpha::Multiply);
