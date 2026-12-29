@@ -18,7 +18,7 @@ use crate::owned_handles::{
 use crate::phase2a::{Phase2aAction, Phase2aCommand, Phase2aHost, WeatherStateSnapshot};
 use crate::phase2b::{Phase2bAction, Phase2bCommand, Phase2bHost};
 use crate::phase2b1::{Phase2b1Action, Phase2b1Command, Phase2b1Host};
-use crate::phase2c::{Phase2cAction, Phase2cCommand, Phase2cHost};
+use crate::phase2c::{Phase2cAction, Phase2cCommand, Phase2cHost, SpawnTarget};
 use crate::phase2c1::{Phase2c1Action, Phase2c1Command, Phase2c1Host};
 use crate::phase2d::{Phase2dAction, Phase2dCommand, Phase2dHost};
 use crate::phase3a::{ModRateLimiter, Phase3aAction, Phase3aCommand, Phase3aHost};
@@ -1873,6 +1873,42 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn spawn_target(&self, owner: &OwnerScope, raw: u32) -> SpawnTarget {
+        // A new spawn and any releases in this callback are still private to its transaction.
+        let mut queued = 0;
+        if let Some(tx) = self.open.get(owner) {
+            for action in tx.actions.iter().rev() {
+                match action {
+                    ScopeAction::Scope(ScopeEvent::HandlesReleased { released, .. })
+                        if released.iter().any(|(_, res)| {
+                            res.kind == HandleKind::WorldReference && res.backend == u64::from(raw)
+                        }) =>
+                    {
+                        return SpawnTarget::Invalid;
+                    }
+                    ScopeAction::Phase2c(Phase2cCommand::SpawnWorldRef { ref_id, .. })
+                        if *ref_id == raw =>
+                    {
+                        return SpawnTarget::Pending(queued);
+                    }
+                    ScopeAction::Phase2c(Phase2cCommand::ChangeSpawnEquipment { ref_id, .. })
+                        if *ref_id == raw =>
+                    {
+                        queued += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        match &self.phase2c {
+            Some(host) => match host.spawn_target(owner, raw) {
+                SpawnTarget::Pending(n) => SpawnTarget::Pending(n + queued),
+                target => target,
+            },
+            None => SpawnTarget::Live(raw),
+        }
+    }
+
     pub(super) fn record_phase2c_command(&mut self, owner: &OwnerScope, command: Phase2cCommand) {
         match self.open.get_mut(owner) {
             Some(transaction) => Self::push_bounded_action(owner, transaction, ScopeAction::Phase2c(command)),
@@ -2974,6 +3010,59 @@ mod tests {
             InstanceGeneration(generation),
             TierKind::Gameplay,
         )
+    }
+
+    #[test]
+    fn spawn_equipment_is_private_until_commit_and_discarded_on_rollback() {
+        use crate::phase2c::{EquipmentChange, RecordingPhase2cHost, SpawnRefSpec};
+
+        let mut state = ScopeState::new(Box::new(RecordingScopeAdapter::default()));
+        let host = RecordingPhase2cHost::new();
+        state.set_phase2c(host.clone());
+        let m = owner(1);
+        state.register(&m);
+        let ref_id = 123;
+        let live = SpawnTarget::Live(ref_id);
+        assert_eq!(state.spawn_target(&m, ref_id), live);
+        state.begin(&m);
+        let resource = OwnedResource::new(HandleKind::WorldReference, u64::from(ref_id));
+        let token = state.insert_handle(&m, resource, BTreeSet::new()).unwrap();
+        state.record_phase2c_command(
+            &m,
+            Phase2cCommand::SpawnWorldRef {
+                owner: m.clone(),
+                token,
+                ref_id,
+                spec: SpawnRefSpec {
+                    base: 42,
+                    cell: None,
+                    position: [0.0; 3],
+                    rotation: [0.0; 3],
+                    scale: 1.0,
+                },
+            },
+        );
+        state.record_phase2c_command(
+            &m,
+            Phase2cCommand::ChangeSpawnEquipment {
+                owner: m.clone(),
+                ref_id,
+                change: EquipmentChange {
+                    item: 7,
+                    equip: true,
+                    silent: false,
+                },
+            },
+        );
+        assert_eq!(state.spawn_target(&m, ref_id), SpawnTarget::Pending(1));
+        assert_eq!(state.spawn_target(&owner(2), ref_id), live);
+        state
+            .release_handle(&m, token, HandleKind::WorldReference)
+            .unwrap();
+        assert_eq!(state.spawn_target(&m, ref_id), SpawnTarget::Invalid);
+        state.rollback(&m);
+        assert!(host.actions().is_empty());
+        assert_eq!(state.spawn_target(&m, ref_id), live);
     }
 
     fn layer(target: &str, name: &str) -> LayerRow<ScopeTarget, f64> {

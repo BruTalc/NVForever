@@ -10,9 +10,9 @@ use fnv_codemod::modifiers::{BlendMode, LayerName, OwnerScope};
 use fnv_codemod::owned_handles::HandleToken;
 use fnv_codemod::phase2c::{
     ActivatorTarget, AiOrderSpec, DialogueCheck, DialogueChoice, DialogueResponse, DialogueTarget,
-    EncounterSpawnerSpec, FormLayerPatch, Phase2cAction, Phase2cCommand, Phase2cHost,
-    RuntimeFormKind, RuntimeFormSpec, SpawnRefSpec, CODEMOD_RUNTIME_FORM_BASE,
-    CODEMOD_RUNTIME_FORM_END,
+    EncounterSpawnerSpec, EquipmentChange, FormLayerPatch, Phase2cAction, Phase2cCommand,
+    Phase2cHost, RuntimeFormKind, RuntimeFormSpec, SpawnRefSpec, SpawnTarget,
+    CODEMOD_RUNTIME_FORM_BASE, CODEMOD_RUNTIME_FORM_END, MAX_NPC_ITEMS,
 };
 use fnv_codemod::ScopeEvent;
 use fnv_save::{RuntimeFormBinding, RuntimeFormsSection};
@@ -149,6 +149,7 @@ struct SpawnedRefRecord {
     token: HandleToken,
     ref_id: u32,
     world_ref_id: Option<u32>,
+    pending_equipment: Vec<EquipmentChange>,
     spec: SpawnRefSpec,
 }
 
@@ -220,7 +221,7 @@ struct Phase2cState {
     runtime_forms: BTreeMap<u32, RuntimeFormRecord>,
     /// Active spawned world refs.
     spawned_refs: BTreeMap<u32, SpawnedRefRecord>,
-    /// Mapping from bridge-allocated ref IDs (`0xFF80_0000..`) to actual `World::place` ref IDs (`0xFF00_0001..`).
+    /// Map each active spawn alias to its live `World::place` reference.
     bridge_to_world: BTreeMap<u32, u32>,
     /// Reverse mapping from actual `World::place` ref IDs back to bridge-allocated ref IDs.
     world_to_bridge: BTreeMap<u32, u32>,
@@ -284,7 +285,9 @@ struct Phase2cState {
     visual_epoch: u64,
 }
 
-const WORLD_REF_ALIAS_BASE: u32 = 0xFF80_0000;
+// Leave room for guest-created references starting at 0xFF80_0000 and script sounds above.
+const WORLD_REF_ALIAS_BASE: u32 = 0xFFE0_0000;
+const WORLD_REF_ALIAS_END: u32 = 0xFFF0_0000;
 
 impl Phase2cState {
     fn ensure_allocators(&mut self) {
@@ -298,7 +301,8 @@ impl Phase2cState {
 
     fn actor_key(&self, id: u32) -> Option<u32> {
         self.bridge_to_world.get(&id).copied().or_else(|| {
-            (id < WORLD_REF_ALIAS_BASE || self.spawned_refs.contains_key(&id)).then_some(id)
+            let alias = (WORLD_REF_ALIAS_BASE..WORLD_REF_ALIAS_END).contains(&id);
+            (!alias || self.spawned_refs.contains_key(&id)).then_some(id)
         })
     }
 
@@ -1030,7 +1034,7 @@ impl Phase2cBridge {
         (sets, clears)
     }
 
-    /// Translate a bridge-allocated ref ID (`0xFF80_0000..`) to its live `World::place` ref ID.
+    /// Translate a spawn alias to its live `World::place` reference.
     pub fn resolve_world_ref(&self, ref_id: u32) -> u32 {
         self.state
             .lock()
@@ -1054,6 +1058,20 @@ impl Phase2cBridge {
 }
 
 impl Phase2cHost for Phase2cBridge {
+    fn spawn_target(&self, owner: &OwnerScope, raw: u32) -> SpawnTarget {
+        if !(WORLD_REF_ALIAS_BASE..WORLD_REF_ALIAS_END).contains(&raw) {
+            return SpawnTarget::Live(raw);
+        }
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(rec) = st.spawned_refs.get(&raw).filter(|rec| &rec.owner == owner) else {
+            return SpawnTarget::Invalid;
+        };
+        rec.world_ref_id.map_or(
+            SpawnTarget::Pending(rec.pending_equipment.len()),
+            SpawnTarget::Live,
+        )
+    }
+
     fn allocate_runtime_form(
         &self,
         mod_id: &str,
@@ -1092,10 +1110,10 @@ impl Phase2cHost for Phase2cBridge {
         let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         st.ensure_allocators();
         let id = st.next_ref_id;
-        st.next_ref_id = st
-            .next_ref_id
-            .checked_add(1)
-            .ok_or("Code Mods 0.2 world reference range exhausted")?;
+        if id >= WORLD_REF_ALIAS_END {
+            return Err("Code Mods 0.2 world reference range exhausted".into());
+        }
+        st.next_ref_id += 1;
         Ok(id)
     }
 
@@ -1220,9 +1238,23 @@ impl Phase2cHost for Phase2cBridge {
                                 token: *token,
                                 ref_id: *ref_id,
                                 world_ref_id: None,
+                                pending_equipment: Vec::new(),
                                 spec: *spec,
                             },
                         );
+                    }
+                    Phase2cCommand::ChangeSpawnEquipment {
+                        owner,
+                        ref_id,
+                        change,
+                    } => {
+                        if let Some(rec) = st.spawned_refs.get_mut(ref_id).filter(|rec| {
+                            &rec.owner == owner
+                                && rec.world_ref_id.is_none()
+                                && rec.pending_equipment.len() < MAX_NPC_ITEMS
+                        }) {
+                            rec.pending_equipment.push(*change);
+                        }
                     }
                     Phase2cCommand::InjectLeveledItem {
                         owner,
@@ -1923,6 +1955,7 @@ pub(crate) fn sync_phase2c_world(
                         continue;
                     };
                     rec.world_ref_id = Some(actual.0);
+                    let equipment = std::mem::take(&mut rec.pending_equipment);
                     st.bridge_to_world.insert(ref_id, actual.0);
                     st.world_to_bridge.insert(actual.0, ref_id);
                     if let Some(vis) = st.runtime_visuals.remove(&ref_id) {
@@ -1942,6 +1975,13 @@ pub(crate) fn sync_phase2c_world(
                     merge_actor_layers(&mut st.confidence_layers, ref_id, actual.0);
                     if st.dirty_confidence.remove(&ref_id) {
                         st.dirty_confidence.insert(actual.0);
+                    }
+                    // Equipment verbs can dispatch events back into the bridge.
+                    drop(st);
+                    for change in equipment {
+                        if let Err(error) = change.apply_to_spawn(&mut rt.game, actual.0) {
+                            warn!("code mod equipment for {actual}: {error}");
+                        }
                     }
                 } else {
                     let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3047,8 +3087,26 @@ mod tests {
             d.extend(0i32.to_le_bytes());
             sub(b"AIDT", d)
         };
+        let carried = |item: u32| sub(b"CNTO", [item.to_le_bytes(), 1i32.to_le_bytes()].concat());
+        let armor = |id, mask: u32| {
+            record(
+                b"ARMO",
+                0,
+                id,
+                &[
+                    sub(b"BMDT", [mask.to_le_bytes(), [0; 4]].concat()),
+                    sub(b"DATA", vec![0; 12]),
+                ],
+            )
+        };
         let npcs = [
             record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player")), aidt(0, 2)]),
+            record(
+                b"NPC_",
+                0,
+                0x202,
+                &[sub(b"EDID", z("Outfitter")), carried(0x500), carried(0x501)],
+            ),
             record(
                 b"NPC_",
                 0,
@@ -3091,6 +3149,7 @@ mod tests {
             &cell_group(SYNC_CELL.to_le_bytes(), 9, &refs),
         );
         let groups = vec![
+            top(b"ARMO", &[armor(0x500, 4), armor(0x501, 1)].concat()),
             top(b"NPC_", &npcs),
             top(
                 b"CELL",
@@ -3117,6 +3176,92 @@ mod tests {
         world.init_resource::<Messages<crate::save::SaveDone>>();
         world.init_resource::<Messages<AppExit>>();
         world
+    }
+
+    #[test]
+    fn spawn_equipment_leaves_an_ordinary_actor_alone() {
+        let bridge = Phase2cBridge::default();
+        let owner = test_owner("sample", 1);
+        let actor = SYNC_NPC_REF;
+        assert_eq!(bridge.spawn_target(&owner, actor), SpawnTarget::Live(actor));
+        assert!(bridge.state.lock().unwrap().spawned_refs.is_empty());
+    }
+
+    #[test]
+    fn spawn_equipment_follows_the_owned_alias_once_on_a_guest() {
+        use crate::sim::SimState;
+        use bevy::ecs::system::RunSystemOnce;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Phase2cBridge::default();
+        let mut world = build_actor_play_world(dir.path(), &bridge);
+        let mut host = fnv_codemod::Host::new(None, 777, std::time::Duration::ZERO).unwrap();
+        host.set_phase2c_host(Arc::new(bridge.clone())).unwrap();
+        std::fs::write(
+            dir.path().join("codemod.toml"),
+            r#"id = "outfitter"
+name = "Equipment test"
+version = "1.0.0"
+api = "0.2"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "Exercise equipment on a spawned NPC."
+permissions = ["content.define", "game.write", "game.read"]
+function-prefix = "Outfit_"
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("main.luau"),
+            r#"
+local ref = assert(content.spawn_world_ref({
+    base = 0x202, cell = 0x300, position = { x = 0, y = 0, z = 0 },
+    rotation = { x = 0, y = 0, z = 0 }, scale = 1,
+})).ref_id
+actors.unequip(ref, 0x500, true)
+actors.equip(ref, 0x500, true)
+actors.unequip(ref, 0x501, true)
+assert(#actors.equipped(ref) == 0)
+"#,
+        )
+        .unwrap();
+        let package = fnv_codemod::Package::open(dir.path()).unwrap();
+        world.resource_scope(|world, mut sim: Mut<SimState>| {
+            let mut script = world.resource_mut::<crate::script::ScriptState>();
+            crate::script::with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
+                host.load_package_in_game(&package, dir.path(), None, &mut rt.game)
+                    .unwrap();
+            });
+        });
+        let owner = host.scope_owner("outfitter", TierKind::Gameplay).unwrap();
+        let alias = WORLD_REF_ALIAS_BASE;
+        assert_eq!(bridge.spawn_target(&owner, alias), SpawnTarget::Pending(3));
+        let other = test_owner("other", 1);
+        assert_eq!(bridge.spawn_target(&other, alias), SpawnTarget::Invalid);
+        let guest = FormId(0xFF80_0000);
+        world
+            .resource_mut::<SimState>()
+            .world
+            .number_created_from(guest.0);
+        world.run_system_once(sync_phase2c_world).unwrap();
+        for id in [alias, guest.0] {
+            assert_eq!(bridge.spawn_target(&owner, id), SpawnTarget::Live(guest.0));
+        }
+        {
+            let mut sim = world.resource_mut::<SimState>();
+            assert_eq!(sim.world.equipment(guest).unwrap(), [FormId(0x500)]);
+            sim.world.unequip(guest, FormId(0x500)).unwrap();
+        }
+        world.run_system_once(sync_phase2c_world).unwrap();
+        let sim = world.resource::<SimState>();
+        assert!(sim.world.equipment(guest).unwrap().is_empty());
+        bridge.reset_for_new_session(sim.world.instance_id());
+        assert_eq!(bridge.spawn_target(&owner, alias), SpawnTarget::Invalid);
+        assert_ne!(bridge.allocate_world_ref(0x202).unwrap(), alias);
+        bridge.state.lock().unwrap().next_ref_id = WORLD_REF_ALIAS_END;
+        assert!(bridge.allocate_world_ref(0x202).is_err());
     }
 
     fn save_and_read_body(world: &mut World, name: &str) -> crate::save::SaveBody {
