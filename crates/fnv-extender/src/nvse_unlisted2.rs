@@ -577,6 +577,12 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             XVal::Num(f64::from(u8::from(prev)))
         }
+        // [design] Suppress future quest notices until the next call. Discovery
+        // notices share the HUD queue but are not quest updates.
+        "suppressquestmessages" => {
+            g.ui.suppress_quest_messages = !g.ui.suppress_quest_messages;
+            XVal::Num(0.0)
+        }
         "getobjectiveteleportlinks" => XVal::Array(0),
         "getcollisionnodes" => XVal::Array(g.ext.new_array(fnv_script::vm::ArrayKind::List, Vec::new())),
         "getbodypartvatstarget" => XVal::Str(String::new()),
@@ -623,7 +629,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // The answers the original gave, effects not seen (§9).
         "getscriptblockdisabled" | "setscriptblockdisabled" | "calculateshotspersec" | "isattackqueued" | "getrecipemenunumsubcategories"
         | "toggledepthclear" | "togglenozposreset" | "togglenodecollision"
-        | "suppressquestmessages" | "unlockrecipemenuquantity" | "setitemfilter" | "settexturetransformkey" | "clearmodelalttextures"
+        | "unlockrecipemenuquantity" | "setitemfilter" | "settexturetransformkey" | "clearmodelalttextures"
         | "initrockitlauncher" | "setwindspeedmult" | "swapobjectlod" | "scrollmousewheel"
         | "inititemfilter" | "initminimap" | "updateminimap" | "reloadcloudtextures"
         | "executescript" | "ccctaskpackageflags" | "gettranslatedpos"

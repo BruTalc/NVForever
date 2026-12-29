@@ -208,6 +208,12 @@ impl Hidden {
 }
 
 impl QuestMessages {
+    pub(crate) fn push_script(&mut self, n: QuestNotice, suppressed: bool) {
+        if !suppressed || matches!(n, QuestNotice::Discovered(_)) {
+            self.push(n);
+        }
+    }
+
     /// Whether this line waits or is on screen now.
     pub fn holds(&self, n: &QuestNotice) -> bool {
         self.showing.as_ref().is_some_and(|(s, _)| s == n) || self.waiting.contains(n)
@@ -592,6 +598,20 @@ mod tests {
         assert!(!over_menus(false, Some(Menu), true, true), "off");
         assert!(!over_menus(true, Some(Menu), false, false), "another menu");
         assert!(!over_menus(true, Some(Dialogue), true, false) && !over_menus(true, Some(Playing), true, false));
+    }
+
+    #[test]
+    fn suppress_quest_messages_only_drops_new_quest_lines() {
+        let mut q = QuestMessages::default();
+        q.push_script(QuestNotice::Added("First".into()), false);
+        q.push_script(QuestNotice::Completed("Second".into()), true);
+        q.push_script(QuestNotice::Failed("Third".into()), true);
+        q.push_script(objectives(&[("Fourth", true)]), true);
+        assert_eq!(q.waiting(), 1);
+        q.push_script(QuestNotice::Discovered("Place".into()), true);
+        assert_eq!(q.waiting(), 2);
+        q.push_script(QuestNotice::Added("Fifth".into()), false);
+        assert_eq!(q.waiting(), 3);
     }
 
     #[test]

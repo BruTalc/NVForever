@@ -4341,7 +4341,7 @@ pub(crate) fn run_scripts(
             ScriptEffect::Quest(n) if rt.game.ui.quest_messages_off => info!("quest message dropped (ToggleQuestMessages 0): {}", crate::quest_messages::describe(&n)),
             ScriptEffect::Quest(n) => {
                 info!("quest message: {}", crate::quest_messages::describe(&n));
-                quest_lines.push(n);
+                quest_lines.push_script(n, rt.game.ui.suppress_quest_messages);
             }
             ScriptEffect::MessageBox(mut b) => {
                 // The player string codes in the text and the buttons (`fnv_game::text_codes`).

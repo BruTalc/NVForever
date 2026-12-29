@@ -684,6 +684,19 @@ fn batch_five_answers() {
 }
 
 #[test]
+fn suppress_quest_messages_is_session_local() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert!(!g.ui.suppress_quest_messages);
+    assert_eq!(n(&mut g, "SuppressQuestMessages"), 0.0);
+    assert!(g.ui.suppress_quest_messages);
+    assert!(!g.ui.quest_messages_off);
+    assert!(!game(&f).ui.suppress_quest_messages);
+    assert_eq!(n(&mut g, "SuppressQuestMessages"), 0.0);
+    assert!(!g.ui.suppress_quest_messages);
+}
+
+#[test]
 fn enable_improved_recipe_menu_defaults_false_and_sets_session_flag() {
     let f = fixture();
     let mut g = game(&f);

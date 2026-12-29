@@ -3448,7 +3448,7 @@ stringtoactorvalue	script	implemented	Returns the actor-value code for a name wi
 stringtoclipboard	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
 stringtoref	script	implemented	Resolves a hexadecimal form ID or a plugin name followed by a colon and local hexadecimal ID.
 supgetconditionvarfloat	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-suppressquestmessages	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+suppressquestmessages	nvse_unlisted2	partial	Toggles subsequent script quest notices in the HUD. Duration and repeat semantics are design choices pending visual observation.
 suptest	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 supwritetolog	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 sv_capitalize	script	implemented	Returns the text with only its first character upper-cased. The rest of the text is unchanged.
