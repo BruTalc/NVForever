@@ -133,6 +133,40 @@ in Rust). Motion-tier interfaces (`pose-control`, `movement-control`,
 `physical-rig`, `anim-assets`, `motion-kernels`, `anim-events`, `motion-debug`)
 are Wasm-only.
 
+## Deposits in a mod's container
+
+With `game.write`, use `inventory.set_rules` (WIT `container-rules.set-rules`)
+on a live reference made from your mod's `content.define_world_object` of
+kind `"container"`. Defining the base requires `content.define`. Wait until
+a new spawn is in the world before setting its rules.
+
+```luau
+assert(inventory.set_rules(rack, {
+    only = { { item = wrench, most = 2, text = "Both hooks are full." } },
+    text = "Only wrenches fit here.",
+    quest_text = "Keep this for the quest.",
+    max_weight = 12.5,
+    weight_text = "The rack cannot hold that much.",
+}))
+-- Later, remove the restrictions on this reference.
+assert(inventory.set_rules(rack, nil))
+```
+
+Omit `only` to allow every item or pass an empty list to block all deposits.
+List up to 64 different nonzero item IDs. Each optional `most` is an unsigned
+32-bit total, including what's already inside. Zero blocks that item. The
+weight limit is a finite nonnegative total. Supply `quest_text` to keep quest
+items with the player. Items the player couldn't retrieve stay with them.
+Messages take one nonblank line of up to 120 characters. Without a matching
+message the menu uses `text`, then “That does not go in here.”
+
+Stack and Store All move what fits. The menu checks a confirmed quantity
+again and refuses it in full if the rules have changed and it no longer fits.
+Withdrawals and scripted transfers are unaffected. Each new call replaces
+the previous rules for that reference. Up to 1,024 references can have rules
+at once. Rules are local to this machine and end with the reference, its
+definition or the mod. Reapply them after a load or a change of exterior worldspace.
+
 ## Extensions overview
 
 ### 1. Zero-ESP radio & adaptive music (`radio-audio`, `audio.radio`)

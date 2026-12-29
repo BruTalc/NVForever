@@ -1654,7 +1654,13 @@ fn drop_takes_rounds(cmd: Command, asked: Option<Command>, coop: bool) -> bool {
 /// What [`apply_input`] asks of the rest of the game: the weapon in hand (a drop's loaded
 /// rounds, ammo chosen for it) and whether it is out, the players present and the Keep
 /// Chosen Ammo tweak.
-type InputGame<'w> = (Option<ResMut<'w, crate::combat::Combat>>, Option<Res<'w, crate::lobby::LobbyState>>, Option<Res<'w, crate::tweaks::TweakSettings>>, Option<Res<'w, crate::control::PlayerControl>>);
+type InputGame<'w> = (
+    Option<ResMut<'w, crate::combat::Combat>>,
+    Option<Res<'w, crate::lobby::LobbyState>>,
+    Option<Res<'w, crate::tweaks::TweakSettings>>,
+    Option<Res<'w, crate::control::PlayerControl>>,
+    Option<Res<'w, crate::codemod_p2c::Phase2cBridge>>,
+);
 
 /// [`apply_input`]: the menus' commands, applied. The Pip-Boy's Ammo tab writes
 /// [`crate::combat::Combat`] there, so what draws from it in `PlaySet::Ui` runs after this
@@ -1676,7 +1682,7 @@ fn apply_input(
     (mut taken, mut stolen): (MessageWriter<crate::crime::ItemsTaken>, MessageWriter<crate::pickpocket::Pickpocketed>),
     mut held: ResMut<PromptKeys>,
     after: Option<Res<crate::after_combat::AfterCombat>>,
-    (mut combat, coop, tweaks, control): InputGame,
+    (mut combat, coop, tweaks, control, codemods): InputGame,
     (mut mobile_barter, mut normal_barter): (barter_touch::Commits, normal_touch::Commits),
     mut physical_meter:Query<&mut PhysicalMeterPaint>,
     tutorial: Option<Res<crate::tutorial_menu::TutorialView>>,
@@ -1743,6 +1749,13 @@ fn apply_input(
             // A teammate's Carry Weight, before every command that moves items: what the
             // player gives it stops there, tweak or not (#7067).
             if let (true, Mode::Container(c)) = (moves_items, m.mode) {
+                // Read again on AmountOk. A mod can change the rules under an open prompt.
+                m.container_rules = sim.world.peek(c).and_then(|r| {
+                    if !fnv_codemod::phase2c::is_runtime_form_id(r.base.0) {
+                        return None;
+                    }
+                    codemods.as_deref()?.container_rules(c.0, r.base.0)
+                });
                 let cap = teammate_capacity(script.as_deref_mut(), &mut sim, c);
                 m.teammate_capacity = cap;
                 if matches!(cmd, Command::One | Command::Select(..)) {
@@ -2008,6 +2021,9 @@ pub(crate) fn note(m: &MenuModel) -> Option<String> {
     // A co-op trade: the line its module keeps (where the selected item's trade stands).
     if m.coop {
         return m.status.clone();
+    }
+    if m.refusal.is_some() {
+        return m.refusal.clone();
     }
     let refused = m.status.as_deref().filter(|s| s.ends_with("enough caps.") || s.starts_with("Cannot"));
     if let Some(s) = refused {

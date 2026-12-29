@@ -188,7 +188,17 @@ declare actors: {
     start_combat: (id: FormId, target: FormId) -> (),
 }
 
+export type ContainerRules = {
+    only: { { item: FormId, most: number?, text: string? } }?,
+    text: string?,
+    quest_text: string?,
+    max_weight: number?,
+    weight_text: string?,
+}
+
 declare inventory: {
+    -- API 0.4, game.write. A live reference to this mod's container. nil clears its rules.
+    set_rules: (container: FormId, rules: ContainerRules?) -> (boolean?, HostError?),
     count: (holder: FormId, item: FormId) -> number,
     items: (holder: FormId) -> { InventoryStack },
     add: (holder: FormId, item: FormId, count: number, silent: boolean?) -> (),

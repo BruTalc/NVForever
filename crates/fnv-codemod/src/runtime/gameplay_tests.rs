@@ -200,6 +200,16 @@ impl WorldFixture {
         }
     }
 
+    pub(super) fn placing(id: u32, base: u32) -> Self {
+        let mut fixture = Self::new();
+        let mut reference = cold_actor();
+        reference.id = FormId(id);
+        reference.sig = *b"REFR";
+        reference.base = FormId(base);
+        fixture.placed.refs.insert(reference.id, reference);
+        fixture
+    }
+
     pub(super) fn combat() -> Self {
         let mut fixture = Self::new();
         fixture.data.actors.insert(

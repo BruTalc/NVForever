@@ -2171,6 +2171,118 @@ fn store_all_gives_a_teammate_what_fits() {
 }
 
 
+fn restricted_box(item: u32, most: Option<u32>) -> Arc<ContainerRules> {
+    Arc::new(ContainerRules {
+        only: Some(vec![fnv_codemod::phase2c::ContainerItemRule {
+            item,
+            most,
+            text: Some("Full.".into()),
+        }]),
+        text: Some("Not in here.".into()),
+        ..Default::default()
+    })
+}
+
+#[test]
+fn refused_deposits_leave_equipment_alone_and_allow_withdrawals() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    w.equip(PLAYER, FormId(PISTOL)).unwrap();
+    let mut m = MenuModel::open_container(&mut w, FormId(BOX_REF)).unwrap();
+    let before = w.inspect_inventory(PLAYER).unwrap().clone();
+    m.container_rules = Some(restricted_box(AID, Some(1)));
+    select(&mut m, Side::Player, "Pistol");
+    for cmd in [Command::One, Command::OneSingle, Command::Stack] {
+        let a = m.apply(&mut w, cmd);
+        assert!(a.refused && !a.changed);
+        assert_eq!(super::super::note(&m).as_deref(), Some("Not in here."));
+        assert_eq!(*w.inspect_inventory(PLAYER).unwrap(), before);
+    }
+    assert!(m.selected_row(Side::Player).unwrap().equipped);
+    m.apply(&mut w, Command::Hover(Side::Player, 0));
+    assert!(m.refusal.is_some());
+    m.apply(&mut w, Command::Down);
+    assert!(m.refusal.is_none());
+    select(&mut m, Side::Player, "Ammo");
+    assert!(m.apply(&mut w, Command::One).refused);
+    assert!(m.quantity.is_none());
+    select(&mut m, Side::Player, "Aid");
+    let a = m.apply(&mut w, Command::Stack);
+    assert!(a.changed && a.refused);
+    assert_eq!(m.refusal.as_deref(), Some("Full."));
+    assert_eq!(
+        (count(&mut w, BOX_REF, AID), count(&mut w, 0x14, AID)),
+        (1, 1)
+    );
+    select(&mut m, Side::Container, "Varnish Rifle");
+    assert!(m.apply(&mut w, Command::One).changed);
+    m.container_rules = None;
+    select(&mut m, Side::Player, "Pistol");
+    assert!(m.apply(&mut w, Command::One).changed);
+    assert_eq!(count(&mut w, BOX_REF, PISTOL), 1);
+}
+
+#[test]
+fn quantity_confirmation_uses_the_latest_deposit_limit() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut m = MenuModel::open_container(&mut w, FormId(BOX_REF)).unwrap();
+    m.container_rules = Some(restricted_box(BULLETS, Some(4)));
+    select(&mut m, Side::Player, "Ammo");
+    m.apply(&mut w, Command::One);
+    assert_eq!(m.quantity.map(|q| (q.max, q.amount)), Some((4, 4)));
+    m.apply(&mut w, Command::Amount(3));
+    assert!(m.apply(&mut w, Command::AmountOk).changed);
+    select(&mut m, Side::Player, "Ammo");
+    assert!(m.apply(&mut w, Command::One).changed);
+    assert!(m.quantity.is_none());
+    assert_eq!(count(&mut w, BOX_REF, BULLETS), 4);
+    select(&mut m, Side::Player, "Ammo");
+    assert!(m.apply(&mut w, Command::One).refused);
+    m.container_rules = Some(restricted_box(BULLETS, None));
+    m.apply(&mut w, Command::One);
+    assert_eq!(m.quantity.map(|q| q.max), Some(6));
+    m.container_rules = Some(restricted_box(BULLETS, Some(5)));
+    assert!(m.apply(&mut w, Command::AmountOk).refused);
+    assert_eq!(count(&mut w, BOX_REF, BULLETS), 4);
+}
+
+#[test]
+fn store_all_respects_existing_counts_and_weight_and_quest_rules() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut m = MenuModel::open_container(&mut w, FormId(BOX_REF)).unwrap();
+    m.container_rules = Some(restricted_box(CAPS, Some(202)));
+    let a = m.apply(&mut w, Command::StoreAll);
+    assert!(a.changed && a.refused);
+    assert_eq!(
+        (count(&mut w, BOX_REF, CAPS), count(&mut w, 0x14, CAPS)),
+        (202, 3)
+    );
+    assert_eq!(count(&mut w, 0x14, AID), 2);
+    w.add_item(PLAYER, FormId(CHIP), 1).unwrap();
+    m.refresh(&mut w).unwrap();
+    m.container_rules = Some(Arc::new(ContainerRules {
+        quest_text: Some("Keep it.".into()),
+        max_weight: Some(260.5),
+        weight_text: Some("Too heavy.".into()),
+        ..Default::default()
+    }));
+    for (name, line) in [("Pistol", "Too heavy."), ("Plywood Token", "Keep it.")] {
+        select(&mut m, Side::Player, name);
+        assert!(!m.apply(&mut w, Command::One).changed);
+        assert_eq!(m.refusal.as_deref(), Some(line));
+    }
+    let a = m.apply(&mut w, Command::StoreAll);
+    assert!(a.changed && a.refused);
+    assert_eq!(
+        (count(&mut w, BOX_REF, AID), count(&mut w, 0x14, AID)),
+        (1, 1)
+    );
+    assert_eq!(count(&mut w, BOX_REF, CAPS), 205);
+    assert_eq!(count(&mut w, 0x14, CHIP), 1);
+}
+
 #[test]
 fn switching_cancels_quantity_meter_drag_and_preserves_the_mouse_release() {
     use bevy::prelude::*;

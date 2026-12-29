@@ -9,9 +9,9 @@ use bevy::prelude::*;
 use fnv_codemod::modifiers::{BlendMode, LayerName, OwnerScope};
 use fnv_codemod::owned_handles::HandleToken;
 use fnv_codemod::phase2c::{
-    ActivatorTarget, AiOrderSpec, DialogueCheck, DialogueChoice, DialogueResponse, DialogueTarget,
-    EncounterSpawnerSpec, FormLayerPatch, Phase2cAction, Phase2cCommand, Phase2cHost,
-    RuntimeFormKind, RuntimeFormSpec, SpawnRefSpec, CODEMOD_RUNTIME_FORM_BASE,
+    ActivatorTarget, AiOrderSpec, ContainerRules, DialogueCheck, DialogueChoice, DialogueResponse,
+    DialogueTarget, EncounterSpawnerSpec, FormLayerPatch, Phase2cAction, Phase2cCommand,
+    Phase2cHost, RuntimeFormKind, RuntimeFormSpec, SpawnRefSpec, CODEMOD_RUNTIME_FORM_BASE,
     CODEMOD_RUNTIME_FORM_END,
 };
 use fnv_codemod::ScopeEvent;
@@ -218,6 +218,9 @@ struct Phase2cState {
     binding_meta: BTreeMap<u32, (String, String, RuntimeFormKind, String, Option<u32>)>,
     /// Active runtime form definitions.
     runtime_forms: BTreeMap<u32, RuntimeFormRecord>,
+    /// Live reference to its defining base and current menu restrictions.
+    container_rules: BTreeMap<u32, (u32, Arc<ContainerRules>)>,
+    rules_world: Option<u32>,
     /// Active spawned world refs.
     spawned_refs: BTreeMap<u32, SpawnedRefRecord>,
     /// Mapping from bridge-allocated ref IDs (`0xFF80_0000..`) to actual `World::place` ref IDs (`0xFF00_0001..`).
@@ -326,6 +329,7 @@ impl Phase2cState {
     }
 
     fn retire_world_target(&mut self, id: u32) {
+        self.container_rules.remove(&id);
         self.clear_actor_target(id);
         if self.ai_orders.remove(&id).is_some() {
             self.pending_ai_clear.push(id);
@@ -381,6 +385,7 @@ impl Phase2cState {
             .map(|(&id, _)| id)
             .collect();
         for id in retired_forms {
+            self.container_rules.retain(|_, (base, _)| *base != id);
             self.runtime_forms.remove(&id);
             self.removed_forms.insert(id);
             self.dirty_forms.remove(&id);
@@ -520,6 +525,7 @@ impl Phase2cState {
             .map(|(id, _)| id)
         {
             self.runtime_forms.remove(&form_id);
+            self.container_rules.retain(|_, (base, _)| *base != form_id);
             self.removed_forms.insert(form_id);
             self.dirty_forms.remove(&form_id);
         }
@@ -639,6 +645,8 @@ impl Phase2cBridge {
     fn reset_world_state(st: &mut Phase2cState, world_instance: u64) {
         st.world_instance = Some(world_instance);
         st.spawned_refs.clear();
+        st.container_rules.clear();
+        st.rules_world = None;
         st.bridge_to_world.clear();
         st.world_to_bridge.clear();
         st.pending_despawn_refs.clear();
@@ -1030,6 +1038,12 @@ impl Phase2cBridge {
         (sets, clears)
     }
 
+    pub(crate) fn container_rules(&self, container: u32, base: u32) -> Option<Arc<ContainerRules>> {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let (expected, rules) = st.container_rules.get(&container)?;
+        (*expected == base).then(|| Arc::clone(rules))
+    }
+
     /// Translate a bridge-allocated ref ID (`0xFF80_0000..`) to its live `World::place` ref ID.
     pub fn resolve_world_ref(&self, ref_id: u32) -> u32 {
         self.state
@@ -1054,6 +1068,27 @@ impl Phase2cBridge {
 }
 
 impl Phase2cHost for Phase2cBridge {
+    fn container_target(&self, owner: &OwnerScope, id: u32) -> Option<(u32, Option<HandleToken>)> {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let alias = st.world_to_bridge.get(&id).copied().unwrap_or(id);
+        if let Some(spawn) = st.spawned_refs.get(&alias) {
+            return (&spawn.owner == owner).then_some((spawn.world_ref_id?, Some(spawn.token)));
+        }
+        (id < WORLD_REF_ALIAS_BASE && !st.pending_despawn_refs.contains(&id)).then_some((id, None))
+    }
+
+    fn container_token(&self, owner: &OwnerScope, base: u32) -> Option<HandleToken> {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let form = st.runtime_forms.get(&base)?;
+        (&form.owner == owner && form.spec.kind() == RuntimeFormKind::WorldContainer)
+            .then_some(form.token)
+    }
+
+    fn ruled_containers(&self) -> Vec<u32> {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.container_rules.keys().copied().collect()
+    }
+
     fn allocate_runtime_form(
         &self,
         mod_id: &str,
@@ -1173,6 +1208,9 @@ impl Phase2cHost for Phase2cBridge {
                                 spec.clone_from(),
                             ),
                         );
+                        if spec.kind() != RuntimeFormKind::WorldContainer {
+                            st.container_rules.retain(|_, (base, _)| *base != *form_id);
+                        }
                         st.runtime_forms.insert(
                             *form_id,
                             RuntimeFormRecord {
@@ -1365,6 +1403,25 @@ impl Phase2cHost for Phase2cBridge {
                         st.revive_items.retain(|(o, _, _)| o != owner);
                         if let Some(item) = item {
                             st.revive_items.push((owner.clone(), *load_ordinal, *item));
+                        }
+                    }
+                    Phase2cCommand::SetContainerRules {
+                        owner,
+                        container,
+                        base,
+                        rules,
+                    } => {
+                        if !st.runtime_forms.get(base).is_some_and(|form| {
+                            &form.owner == owner
+                                && form.spec.kind() == RuntimeFormKind::WorldContainer
+                        }) {
+                            continue;
+                        }
+                        if let Some(rules) = rules {
+                            st.container_rules
+                                .insert(*container, (*base, Arc::new(rules.clone())));
+                        } else {
+                            st.container_rules.remove(container);
                         }
                     }
                     Phase2cCommand::SetCompanion {
@@ -1708,6 +1765,7 @@ pub fn compute_pcm_envelope(samples: &[f32], sample_rate: u32, channels: u16) ->
 pub(crate) fn sync_phase2c_world(
     mut commands: Commands,
     time: Res<Time>,
+    location: Option<Res<crate::Location>>,
     bridge: Res<Phase2cBridge>,
     mut sim: ResMut<crate::sim::SimState>,
     mut script: ResMut<crate::script::ScriptState>,
@@ -1722,6 +1780,17 @@ pub(crate) fn sync_phase2c_world(
             Some(previous) if previous != world_instance => Phase2cBridge::reset_world_state(&mut st, world_instance),
             None => st.world_instance = Some(world_instance),
             _ => {}
+        }
+        if st.container_rules.is_empty() {
+            st.rules_world = None;
+        } else if let Some(place) = location.as_deref() {
+            if st
+                .rules_world
+                .replace(place.world)
+                .is_some_and(|old| old != place.world)
+            {
+                st.container_rules.clear();
+            }
         }
         if let Some(rt) = script.rt.as_mut() {
             // Who mods hold down (#7405): those let go first, then those held, each time,
@@ -2681,6 +2750,7 @@ mod tests {
                 },
             }),
         ]);
+        assert!(bridge.container_target(&owner, bridge_target).is_none());
         {
             let mut st = bridge.state.lock().unwrap();
             st.spawned_refs.get_mut(&bridge_actor).unwrap().world_ref_id = Some(live_actor);
@@ -2689,6 +2759,16 @@ mod tests {
             st.world_to_bridge.insert(live_actor, bridge_actor);
             st.bridge_to_world.insert(bridge_target, live_target);
             st.world_to_bridge.insert(live_target, bridge_target);
+        }
+
+        for id in [bridge_target, live_target] {
+            assert_eq!(
+                bridge.container_target(&owner, id),
+                Some((live_target, Some(tok_tgt)))
+            );
+            assert!(bridge
+                .container_target(&test_owner("mod-a", 2), id)
+                .is_none());
         }
 
         // Register activator prompt, dialogue root, companion, and Follow(bridge_actor -> bridge_target).
@@ -2765,10 +2845,82 @@ mod tests {
         let (_, clears) = bridge.drain_ai_updates();
         assert_eq!(clears, vec![live_actor]);
         assert!(bridge.jaw_open(live_actor).is_none());
+        assert!(bridge.container_target(&owner, bridge_target).is_none());
+        assert!(bridge.container_target(&owner, live_target).is_none());
         let st = bridge.state.lock().unwrap();
         assert!(!st.dirty_companions.contains(&live_actor));
         assert!(st.pending_despawn_refs.contains(&live_actor));
         assert!(!st.companion_owners.contains_key(&live_actor));
+    }
+
+    #[test]
+    fn container_rules_follow_the_reference_and_the_defining_owner() {
+        use fnv_codemod::phase2c::{WorldObjectDef, WorldObjectKind};
+
+        const PLACED: u32 = 0xFF00_0123;
+        let bridge = Phase2cBridge::default();
+        let owner = test_owner("racks", 1);
+        let other = test_owner("other", 1);
+        let base = bridge
+            .allocate_runtime_form("racks", "rack", RuntimeFormKind::WorldContainer)
+            .unwrap();
+        let token = HandleToken::new(42).unwrap();
+        bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
+            owner: owner.clone(),
+            token,
+            form_id: base,
+            spec: RuntimeFormSpec::WorldObject(WorldObjectDef {
+                key: "rack".into(),
+                clone_from: None,
+                kind: WorldObjectKind::Container,
+                name: "Rack".into(),
+                model: None,
+                light_radius: None,
+                light_color: None,
+            }),
+        })]);
+        let set = |who: &OwnerScope, text: Option<&str>| {
+            let rules = text.map(|s| ContainerRules {
+                only: Some(Vec::new()),
+                text: Some(s.into()),
+                ..Default::default()
+            });
+            bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SetContainerRules {
+                owner: who.clone(),
+                container: PLACED,
+                base,
+                rules,
+            })]);
+            bridge
+                .container_rules(PLACED, base)
+                .and_then(|r| r.text.clone())
+        };
+        assert!(bridge.container_token(&other, base).is_none());
+        assert_eq!(bridge.container_token(&owner, base), Some(token));
+        assert!(bridge
+            .container_target(&owner, WORLD_REF_ALIAS_BASE)
+            .is_none());
+        assert_eq!(set(&other, Some("No.")), None);
+        assert_eq!(
+            set(&owner, Some("Tools only.")).as_deref(),
+            Some("Tools only.")
+        );
+        assert_eq!(set(&owner, Some("Full.")).as_deref(), Some("Full."));
+        assert_eq!(set(&other, None).as_deref(), Some("Full."));
+        assert!(bridge.container_rules(PLACED + 1, base).is_none());
+        assert!(bridge.container_rules(PLACED, base + 1).is_none());
+        assert_eq!(set(&owner, None), None);
+        set(&owner, Some("Full."));
+        bridge.reset_for_new_session(2);
+        assert!(bridge.ruled_containers().is_empty());
+        set(&owner, Some("Full."));
+        bridge.apply_actions(&[Phase2cAction::Scope(ScopeEvent::OwnerRetired {
+            owner,
+            reason: RetireReason::Unload,
+            targets: Vec::new(),
+            released: Vec::new(),
+        })]);
+        assert!(bridge.ruled_containers().is_empty());
     }
 
     #[test]
