@@ -307,7 +307,10 @@ across the Rust SDK (`nvforever_codemod::v02`) and Luau (`physics`, `input`, `ca
     preserving user rebind overrides across reload, and emitting synthetic `Released` edges on
     pause/menu/focus loss or owner retirement.
   - Per-frame vanilla control intercept (`consume-control`) cleared after `PlaySet::Activation`
-    before `PlaySet::Scripts` and on `OnExit(PlayState::Playing)`.
+    before `PlaySet::Scripts` and on `OnExit(PlayState::Playing)`. The special names
+    `prompt` and `pause` hide the current activation prompt and take the next gameplay
+    pause input respectively. Both expire unless renewed. API 0.3.1 separately supports
+    persistent blocks on INI controls through `game-controls.set-blocked` (`input.bind`).
   - Scoped layered camera modifiers (`set-camera-layer`, `clear-camera-layer`) covering orbit
     distance, pitch clamps, collision-aware local/world offsets, full pose takeover
     (`override-pos`, `look-at`, `lock-player-movement`), cosmetic roll (`±45°`), decaying
@@ -372,6 +375,8 @@ and `nvf.hud_overlay`/`nvf.combat`):
     interactive wedges firing `events-v02::radial-select`) are bounded at `128` active handles
     per mod and retired automatically on TTL expiry, failed icon decode, `release-handle`,
     reload, or unload.
+  - A text's `x` is where its `align` puts it: its left edge (`left`), its middle (`center`,
+    lines centered there) or its right edge (`right`); `y` is its top (#8467).
 - **`combat-pipeline` (`combat.write`):**
   - `on-pre-damage(event) -> damage-decision` runs at the authoritative pre-HP-subtraction
     boundary (`engine/nvf-play/src/combat.rs` `hit_actor`) with a zero-overhead fast path when
