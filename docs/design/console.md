@@ -215,8 +215,8 @@ menu words `delete`, `depth`, `front`, `iso`, `reload`, `stack`,
 `use`, `usz`, `visible` [hypothesis for each: from its catalogue summary; revisit one
 when a player or a capture campaign asks for it].
 
-`TriggerHUDShudder` runs by name through the same HUD state as scripts
-([HUD spec](../spec-notes/hud.md#triggerhudshudder)).
+`TriggerHUDShudder` is accepted by name as a no-op in both scripts and the console,
+matching original FNV 1.4.0.525 ([HUD spec](../spec-notes/hud.md#triggerhudshudder)).
 
 **The other functions** are script functions no master calls, many listed by the wiki as
 unused in New Vegas (`ModPCSkill`, `GetFactionReaction`, …) or as conditions with an opcode

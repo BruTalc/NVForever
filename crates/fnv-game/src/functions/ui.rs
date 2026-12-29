@@ -8,57 +8,6 @@ use crate::game::{menus, Game};
 use fnv_script::vm::Value;
 use fnv_sim::FormId;
 
-/// Named TriggerHUDShudder calls, in real seconds and HUD units [design: hud.md].
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct HudShudder(Vec<HudImpulse>);
-
-#[derive(Debug, Clone, PartialEq)]
-struct HudImpulse {
-    age: f64,
-    duration: f64,
-    power: f64,
-    frequency: f64,
-    fade: f64,
-}
-
-impl HudShudder {
-    pub(super) fn trigger(&mut self, args: &[f64]) -> Result<(), String> {
-        if args.len() > 4 || args.iter().any(|&n| !(0.0..=f64::from(f32::MAX)).contains(&n)) {
-            return Err("TriggerHUDShudder expects up to four finite non-negative floats".into());
-        }
-        let mut params = [1.0, 4.0, 8.0, 1.0];
-        params[..args.len()].copy_from_slice(args);
-        let [duration, power, frequency, fade] = params;
-        if fade > 1.0 {
-            return Err("TriggerHUDShudder fade must be in 0..=1".into());
-        }
-        if duration == 0.0 {
-            self.0.clear();
-        } else if power > 0.0 && frequency > 0.0 {
-            crate::bounded_queue::push_bounded(&mut self.0, HudImpulse { age: 0.0, duration, power, frequency, fade });
-        }
-        Ok(())
-    }
-
-    /// Step once per UI frame, even when no HUD tiles are loaded.
-    pub fn advance(&mut self, seconds: f64) {
-        if seconds.is_finite() && seconds > 0.0 {
-            self.0.retain_mut(|pulse| {
-                pulse.age += seconds;
-                pulse.age < pulse.duration
-            });
-        }
-    }
-
-    /// Signed displacement of the whole HUD, independent of its layout.
-    pub fn offset(&self) -> f32 {
-        self.0.iter().map(|p| {
-            let envelope = if p.fade == 0.0 { 1.0 } else { ((1.0 - p.age / p.duration) / p.fade).min(1.0) };
-            p.power * envelope * (std::f64::consts::TAU * p.frequency * p.age).cos()
-        }).sum::<f64>().clamp(-64.0, 64.0) as f32
-    }
-}
-
 /// How a script opened the S.P.E.C.I.A.L. menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpecialMenu {
@@ -190,8 +139,6 @@ pub struct UiRequests {
     /// TriggerHitShader calls not taken yet: each one's strength (`super::fo3`). Nothing
     /// draws them yet; the newest [`crate::bounded_queue::MAX_QUEUED`] are kept.
     pub hit_shaders: Vec<f32>,
-    /// Transient motion of the gameplay HUD, independent of camera shake.
-    pub hud_shudder: HudShudder,
     /// FadeSFX calls not taken yet: each one's seconds (`super::fo3`). Nothing plays by
     /// them yet; the newest [`crate::bounded_queue::MAX_QUEUED`] are kept.
     pub sfx_fades: Vec<f32>,

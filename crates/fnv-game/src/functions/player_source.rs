@@ -42,14 +42,12 @@ pub(crate) fn call(g: &mut Game, ctx: &Ctx, receiver: Option<Value>, name: &str,
             });
         }
         if name == "triggerhudshudder" {
-            let numbers = values.iter().map(|v| match v {
-                XVal::Num(n) => Ok(*n),
-                _ => Err("TriggerHUDShudder expects numeric arguments"),
-            }).collect::<Result<Vec<_>, _>>()?;
-            // Out-of-range values leave HUD shudder state untouched without aborting
-            // the calling script block [design]; interactive console calls still report
-            // the error message.
-            let _ = g.ui.hud_shudder.trigger(&numbers);
+            if !values.iter().all(|v| matches!(v, XVal::Num(_))) {
+                return Err("TriggerHUDShudder expects numeric arguments".into());
+            }
+            // No visible effect in original FNV 1.4.0.525 with any tested values
+            // [observed: p145_hud_shudder_values_10321, p147_hud_shudder_with_control_10321];
+            // accept as a no-op so calling scripts keep running (docs/spec-notes/hud.md).
             return Ok(XVal::Num(0.0));
         }
         let args: Vec<ArgValue> = values.iter().map(|v| match v {

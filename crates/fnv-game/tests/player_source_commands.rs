@@ -492,63 +492,59 @@ fn get_pc_in_faction_reads_the_players_membership() {
 }
 
 #[test]
-fn hud_shudder_source_and_console_share_transient_motion() {
+fn trigger_hud_shudder_is_noop_in_source_and_console() {
     let f = fixture();
     let mut g = game(&f);
     let (_, run) = functions::console::lookup_word(&g.data.table, "triggerhudshudder").unwrap();
     let ctx = functions::console::ConsoleCtx::default();
-    let motion = |g: &Game<'_>| g.ui.hud_shudder.offset();
-    assert_eq!(motion(&g), 0.0);
-    success(&mut g, "TriggerHUDShudder");
-    assert_eq!(motion(&g), 4.0);
-    g.ui.hud_shudder.advance(0.5);
-    assert_eq!(motion(&g), 2.0);
-    success(&mut g, "TriggerHUDShudder 2 3 1 0");
-    assert_eq!(motion(&g), 5.0);
-    g.ui.hud_shudder.advance(0.5);
-    assert_eq!(motion(&g), -3.0);
-    run(&mut g, &ctx, &["1".into(), "2".into()]).unwrap();
-    assert_eq!(motion(&g), -1.0);
-    for bad in ["NaN", "inf", "-1", "bad"] {
-        assert!(run(&mut g, &ctx, &[bad.into()]).is_err());
-        assert_eq!(motion(&g), -1.0);
+    let before = g.ui.clone();
+
+    // Script calls with 0..=4 numeric args (including 0, negative, and explicit receiver)
+    // succeed as a no-op and let subsequent statements keep running.
+    for body in [
+        "TriggerHUDShudder",
+        "TriggerHUDShudder 1",
+        "TriggerHUDShudder 2 2",
+        "TriggerHUDShudder 1 2 3",
+        "TriggerHUDShudder 1 2 3 4",
+        "TriggerHUDShudder 0 0 0 0",
+        "TriggerHUDShudder -1 2 3 1.5",
+        "player.TriggerHUDShudder 5 5 5 5",
+    ] {
+        assert_eq!(success(&mut g, &format!("{body}\nSetFunctionValue 42")), XVal::Num(42.0), "{body}");
+        assert_eq!(g.ui, before, "script call mutated UI state: {body}");
     }
+    assert_eq!(success(&mut g, "SetFunctionValue (TriggerHUDShudder 1 2 3 4)"), XVal::Num(0.0));
+    assert_eq!(g.ui, before);
+
+    // Console calls with 0..=4 finite numeric args (including 0, negative, and large values)
+    // succeed with no output and no UI state change.
     for args in [
-        vec!["1", "-1"],
-        vec!["1", "2", "NaN"],
-        vec!["0", "2", "3", "1.1"],
-        vec!["1"; 5],
+        vec![],
+        vec!["1"],
+        vec!["2", "2"],
+        vec!["1", "2", "3"],
+        vec!["1", "2", "3", "4"],
+        vec!["0", "0", "0", "0"],
+        vec!["3", "5", "5", "-1"],
+        vec!["100", "100", "100", "100"],
     ] {
         let words: Vec<_> = args.into_iter().map(String::from).collect();
-        assert!(run(&mut g, &ctx, &words).is_err());
-        assert_eq!(motion(&g), -1.0);
+        assert_eq!(run(&mut g, &ctx, &words), Ok(Vec::new()), "console args: {words:?}");
+        assert_eq!(g.ui, before, "console call mutated UI state: {words:?}");
     }
-    // Out-of-range script arguments are ignored so the rest of the calling script
-    // block keeps running and existing shudder motion stays untouched.
-    for body in [
-        "TriggerHUDShudder -1\nSetFunctionValue 42",
-        "TriggerHUDShudder 1 -1\nSetFunctionValue 42",
-        "TriggerHUDShudder 1 2 -3\nSetFunctionValue 42",
-        "TriggerHUDShudder 1 2 3 1.5\nSetFunctionValue 42",
-    ] {
-        assert_eq!(success(&mut g, body), XVal::Num(42.0), "script aborted on: {body}");
-        assert_eq!(motion(&g), -1.0, "out-of-range script call mutated motion: {body}");
+
+    // Reject more than four arguments and non-numeric / non-finite console inputs.
+    for args in [vec!["bad"], vec!["NaN"], vec!["inf"], vec!["1", "2", "NaN"], vec!["1"; 5]] {
+        let words: Vec<_> = args.into_iter().map(String::from).collect();
+        assert!(run(&mut g, &ctx, &words).is_err(), "expected console error for {words:?}");
+        assert_eq!(g.ui, before, "failing console call mutated UI state: {words:?}");
     }
-    g.ui.hud_shudder.advance(f64::NAN);
-    g.ui.hud_shudder.advance(-1.0);
-    assert_eq!(motion(&g), -1.0);
-    run(&mut g, &ctx, &["0".into()]).unwrap();
-    assert_eq!(motion(&g), 0.0);
-    success(&mut g, "TriggerHUDShudder 1 0");
-    success(&mut g, "TriggerHUDShudder 1 2 0");
-    assert_eq!(motion(&g), 0.0);
-    success(&mut g, "TriggerHUDShudder 1 2 1");
-    g.ui.hud_shudder.advance(0.5);
-    assert_eq!(motion(&g), -1.0);
-    success(&mut g, "TriggerHUDShudder 0");
-    success(&mut g, "TriggerHUDShudder 2 8 2 0.5");
-    g.ui.hud_shudder.advance(1.5);
-    assert_eq!(motion(&g), 4.0);
-    g.ui.hud_shudder.advance(0.5);
-    assert_eq!(motion(&g), 0.0);
+    // Main's source compiler drops surplus call-line arguments with a warning.
+    let compiled = compile_control(&g, "TriggerHUDShudder 1 2 3 4 5");
+    assert!(compiled.errors().next().is_none(), "{:?}", compiled.diags);
+    assert!(compiled.diags.iter().any(|d| !d.error && d.kind == "surplus_arguments" && d.detail == "1 dropped: 5"));
+    assert_eq!(success(&mut g, "TriggerHUDShudder 1 2 3 4 5\nSetFunctionValue 42"), XVal::Num(42.0));
+    assert!(query(&mut g, "TriggerHUDShudder \"bad\"").is_err());
+    assert_eq!(g.ui, before);
 }

@@ -1074,10 +1074,19 @@ pub fn set_default_open(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<
     Ok(vec![format!("SetDefaultOpen >> {r} default_open = {}", usize::from(open))])
 }
 
-fn trigger_hud_shudder(g: &mut Game, _ctx: &ConsoleCtx, args: &[String]) -> Result<Vec<String>, String> {
-    let numbers = args.iter().map(|s| s.parse::<f64>().map_err(|_| format!("TriggerHUDShudder: {s:?} is not a number")))
-        .collect::<Result<Vec<_>, _>>()?;
-    g.ui.hud_shudder.trigger(&numbers)?;
+/// `TriggerHUDShudder [val1 val2 val3 val4]`: accepted as a no-op matching original FNV 1.4.0.525,
+/// where no tested values moved the HUD
+/// [observed: p145_hud_shudder_values_10321, p147_hud_shudder_with_control_10321].
+fn trigger_hud_shudder(_g: &mut Game, _ctx: &ConsoleCtx, args: &[String]) -> Result<Vec<String>, String> {
+    if args.len() > 4 {
+        return Err("TriggerHUDShudder expects up to four numeric arguments".into());
+    }
+    for s in args {
+        let n = s.parse::<f64>().map_err(|_| format!("TriggerHUDShudder: {s:?} is not a number"))?;
+        if !n.is_finite() {
+            return Err(format!("TriggerHUDShudder: {s:?} is not a finite number"));
+        }
+    }
     Ok(Vec::new())
 }
 
