@@ -2311,10 +2311,13 @@ impl Plugin for CodemodPhase2bPlugin {
             )
             .add_systems(
                 Update,
-                (observe_weapon_fire, clear_consumed_controls)
+                (
+                    observe_weapon_fire.run_if(crate::codemods::host_active_or_standalone),
+                    // The last host may have gone away since it requested a prompt.
+                    clear_consumed_controls.run_if(|s: Res<ControlConsumeState>| !s.is_empty()),
+                )
                     .after(PlaySet::Activation)
-                    .before(PlaySet::Scripts)
-                    .run_if(crate::codemods::host_active_or_standalone),
+                    .before(PlaySet::Scripts),
             )
             .add_systems(
                 Update,
@@ -4378,9 +4381,8 @@ mod tests {
         app.update();
         let held = app.world().resource::<ControlConsumeState>();
         assert_eq!(held.requested_prompt().unwrap().action, "Later");
-        app.world_mut()
-            .resource_mut::<ControlConsumeState>()
-            .clear_frame();
+        app.add_systems(Update, clear_consumed_controls.before(drive_phase2b_play));
+        app.update();
         let held = app.world().resource::<ControlConsumeState>();
         assert!(held.is_empty());
         assert!(held.requested_prompt().is_none());
