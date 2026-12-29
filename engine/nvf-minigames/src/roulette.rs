@@ -205,6 +205,12 @@ impl Session {
         Some(parts.join(", "))
     }
 
+    /// What opens the line of a win. A shared wheel says nothing of Luck, as the other shared
+    /// tables (casino-luck.md §4).
+    fn feel(&self) -> Option<casino::Feel> {
+        rules::feel(self.luck).filter(|_| self.coop.is_none())
+    }
+
     /// Whether Finish Bet may be pressed: bets down, and not finished already at a shared wheel.
     pub fn can_finish(&self) -> bool {
         !self.table.bets.is_empty() && self.coop.as_ref().is_none_or(|c| c.asked.is_none())
@@ -976,7 +982,7 @@ fn step(time: AidTime, mut screen: ResMut<RouletteScreen>, mut next: ResMut<Next
             let name = format!("{} {}", rules::pocket_name(pocket), rules::colour(pocket).name());
             let result = match net {
                 _ if staked == 0 => String::new(),
-                n if n > 0 => casino::with_feel(rules::feel(s.luck), trf("You win {n} chips.", &[("n", &n)])),
+                n if n > 0 => casino::with_feel(s.feel(), trf("You win {n} chips.", &[("n", &n)])),
                 0 if back > 0 => tr("You break even.").to_string(),
                 n => trf("You lose {n} chips.", &[("n", &-n)]),
             };
@@ -1206,6 +1212,17 @@ mod tests {
         assert!(!r.s().can_finish(), "the host holds it: no second ask");
         assert!(r.s().coop.as_ref().unwrap().wait_line.is_some(), "the player is told who is waited for");
         assert!(r.asks().is_empty());
+    }
+
+    #[test]
+    fn a_shared_wheel_says_nothing_of_luck() {
+        let mut r = Rig::new();
+        let mut screen = r.app.world_mut().resource_mut::<RouletteScreen>();
+        let s = screen.0.as_mut().unwrap();
+        s.luck = 10;
+        assert_eq!(s.feel(), None);
+        s.coop = None;
+        assert_eq!(s.feel(), Some(casino::Feel::Lucky));
     }
 
     #[test]
