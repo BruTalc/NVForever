@@ -567,6 +567,9 @@ fn said_now(g: &Game, sim: &SimState) -> Vec<Said> {
             Said { speaker: s.speaker, place: s.place(), through, intercom: through, via: s.through, speaks_as: s.speaks_as, info: s.info, response: speech_response(g, sim, s), remaining: s.remaining, conversation: false, two_d: s.two_d }
         }).collect();
     if let Some((c, line)) = g.dialogue.as_ref().and_then(|c| Some((c, c.line.as_ref()?))) {
+        if hosts.contains(&c.actor) {
+            return out;
+        }
         let order = g.data.infos.get(&line.info).map(|d| d.response_order()).unwrap_or_default();
         if let Some(&r) = order.get(line.response) {
             out.push(Said { speaker: c.actor, place: c.actor, through: false, intercom: c.through.is_some(), via: c.through, speaks_as: None, info: line.info, response: r, remaining: line.remaining, conversation: true, two_d: false });
@@ -1264,6 +1267,51 @@ mod tests {
         assert_eq!(step(Some((a, 1, 1.9, here)), b, 0, 5.0, here), Step::Start(0));
         // The same line said again: its time left went up.
         assert_eq!(step(Some((a, 0, 0.4, here)), a, 0, 4.0, here), Step::Start(0));
+    }
+
+    #[test]
+    fn a_remote_death_cry_takes_priority_over_the_same_actors_greeting() {
+        use fnv_game::data::InfoDef;
+        use fnv_game::dialogue::{Conversation, Line};
+        use fnv_game::game::LineLook;
+
+        let (actor, other) = (FormId(0x201), FormId(0x202));
+        let (greeting, death) = (FormId(0x401), FormId(0x402));
+        let sim = crate::sim::test_world::sim(vec![], vec![]);
+        let mut state = ScriptState::over_plugins_with(&[], |data| {
+            for info in [greeting, death] {
+                data.infos.insert(info, InfoDef { responses: vec![Default::default()], ..Default::default() });
+            }
+        });
+        let g = &mut state.rt.as_mut().unwrap().game;
+        g.dialogue = Some(Conversation {
+            actor, through: None, choices: vec![], topic_list: false, lines: 1, then: None, ending: false,
+            line: Some(Line { topic: FormId(0x301), info: greeting, response: 0, remaining: 4.0 }),
+        });
+        g.speech.push(Speech {
+            speaker: actor, target: None, topic: FormId(0x302), info: death, remaining: 1.0,
+            say_to: false, greeting: false, farewell: false, conversation: None, earlier_topics: vec![],
+            hello: false, look: LineLook::Both, response: 0, force_subtitles: false, two_d: false,
+            end_ran: false, remote: true, leads_on: false, through: None, speaks_as: None,
+        });
+
+        // #10854: while the timers stand still, the greeting must not replace the cry each frame.
+        let mut playing = None;
+        for expected in [Step::Start(0), Step::Keep] {
+            let now = said_now(g, &sim);
+            assert_eq!(now.len(), 1);
+            let s = &now[0];
+            assert_eq!((s.speaker, s.info), (actor, death));
+            let source = (s.place, s.through);
+            assert_eq!(step(playing, s.info, s.response, s.remaining, source), expected);
+            playing = Some((s.info, s.response, s.remaining, source));
+        }
+
+        let lines = |g: &Game| said_now(g, &sim).iter().map(|s| (s.speaker, s.info)).collect::<Vec<_>>();
+        g.speech[0].speaker = other;
+        assert_eq!(lines(g), [(other, death), (actor, greeting)]);
+        g.speech.clear();
+        assert_eq!(lines(g), [(actor, greeting)]);
     }
 
     /// One talking actor's line said through a second activator while a menu holds its
