@@ -795,7 +795,7 @@ pub struct Impact {
     pub normal: [f32; 3],
     /// The reference of the actor it struck (0: a surface), for the decal on its body.
     pub actor: u32,
-    /// [`Impact::NO_SPRAY`], [`Impact::NO_DECAL`], [`Impact::HELD`], [`Impact::HELD_OVER`].
+    /// [`Impact::NO_SPRAY`], [`Impact::NO_DECAL`].
     pub flags: u8,
 }
 
@@ -804,16 +804,9 @@ impl Impact {
     pub const NO_SPRAY: u8 = 1;
     /// The impact leaves no decal.
     pub const NO_DECAL: u8 = 2;
-    /// A held blade's blow (the Ripper's): its effect lasts until the next word of it.
-    pub const HELD: u8 = 4;
-    /// That blade touches nothing any more: the effect ends, and nothing new is shown.
-    pub const HELD_OVER: u8 = 8;
     /// Every bit a game may set.
-    pub const KNOWN: u8 = 15;
+    pub const KNOWN: u8 = 3;
 }
-
-/// A contact cannot go on and be over in one item.
-const HELD_BOTH: u8 = Impact::HELD | Impact::HELD_OVER;
 
 pub fn pack_impact(i: &Impact) -> Vec<u8> {
     let mut out = vec![kind::IMPACT];
@@ -826,13 +819,6 @@ pub fn pack_impact(i: &Impact) -> Vec<u8> {
     out
 }
 
-/// `item` as a peer without feature 10479 gets it, when it is a held blade's impact: the
-/// plain impact, or nothing (`Some(None)`) for the contact's end.
-pub(crate) fn impact_without_held(item: &[u8]) -> Option<Option<Vec<u8>>> {
-    let i = unpack_impact(item).filter(|i| i.flags & (Impact::HELD | Impact::HELD_OVER) != 0)?;
-    Some((i.flags & Impact::HELD_OVER == 0).then(|| pack_impact(&Impact { flags: i.flags & !Impact::HELD, ..i })))
-}
-
 /// A [`kind::IMPACT`] item (None: it does not parse, a float is not finite, the normal is
 /// not a unit vector or a flag is unknown).
 pub fn unpack_impact(item: &[u8]) -> Option<Impact> {
@@ -841,7 +827,7 @@ pub fn unpack_impact(item: &[u8]) -> Option<Impact> {
         return None;
     }
     let mut r = Reader(rest);
-    let i = Impact { ipct: r.u32()?, pos: r.finite3()?, normal: r.finite3()?, actor: r.u32()?, flags: r.u8().filter(|f| f & !Impact::KNOWN == 0 && f & HELD_BOTH != HELD_BOTH)? };
+    let i = Impact { ipct: r.u32()?, pos: r.finite3()?, normal: r.finite3()?, actor: r.u32()?, flags: r.u8().filter(|f| f & !Impact::KNOWN == 0)? };
     let len = i.normal.iter().map(|v| v * v).sum::<f32>().sqrt();
     ((0.9..=1.1).contains(&len) && r.0.is_empty()).then_some(i)
 }
@@ -1761,11 +1747,6 @@ mod tests {
         assert_eq!(unpack_impact(&pack_impact(&Impact { pos: [f32::NAN, 0.0, 0.0], ..i })), None, "not finite");
         assert_eq!(unpack_impact(&pack_impact(&Impact { normal: [0.0, 0.0, 3.0], ..i })), None, "a normal that is not a unit one");
         assert_eq!(unpack_impact(&pack_impact(&Impact { flags: 0x80, ..i })), None, "a flag there is not");
-        for flags in [Impact::HELD, Impact::HELD_OVER | Impact::NO_SPRAY] {
-            let held = Impact { flags, ..i };
-            assert_eq!(unpack_impact(&pack_impact(&held)), Some(held), "a held blade's");
-        }
-        assert_eq!(unpack_impact(&pack_impact(&Impact { flags: HELD_BOTH, ..i })), None, "on and over at once");
         assert_eq!(unpack_impact(&pack_blast(&Blast { explosion: 1, pos: [0.0; 3], look: 0, turn: None })), None, "another kind");
     }
 

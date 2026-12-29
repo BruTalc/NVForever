@@ -802,31 +802,6 @@ pub struct ImpactFx {
     pub stump: Option<Entity>,
 }
 
-/// The impact effect of a held automatic weapon's blade ([`held_blade`], #10479): one that
-/// lasts and moves with the contact, instead of one for each hit. Told again while the blade
-/// touches `fx`'s target; its model and particles only, the mark and the sounds are the
-/// blows' [`ImpactFx`].
-#[derive(Message, Clone, Copy, Debug)]
-pub struct HeldImpact {
-    pub fx: ImpactFx,
-    /// How long it lasts without another word, seconds; 0: it is over now.
-    pub secs: f32,
-}
-
-/// What an impact another game is told of has to do with a held blade ([`HeldImpact`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Held {
-    /// Nothing: a shot, a blow.
-    #[default]
-    No,
-    /// A blow of one: its effect lasts until the next word.
-    On,
-    /// The contact is over: nothing new to show, the effect ends.
-    Over,
-}
-
-pub use held_blade::{HELD_GRACE, HELD_GRACE_REMOTE};
-
 /// An explosion went off: its EXPL and where.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct ExplosionFx {
@@ -1462,7 +1437,6 @@ pub struct RemoteImpact {
     pub actor: Option<u32>,
     pub no_spray: bool,
     pub no_decal: bool,
-    pub held: Held,
 }
 
 impl RemoteImpact {
@@ -1471,7 +1445,7 @@ impl RemoteImpact {
     pub fn blast_ground(phys: &mut PhysState, sfx: &Sfx, set: FormId, at: V3) -> Option<Self> {
         let g = phys.ground_below(at, EXPLOSION_GROUND_UP, EXPLOSION_GROUND_REACH)?;
         let impact = sfx.forms.impact_id(set, fnv_combat::fx::impact_material(g.material))?;
-        Some(Self { impact, point: g.point, normal: g.normal, actor: None, no_spray: false, no_decal: false, held: Held::No })
+        Some(Self { impact, point: g.point, normal: g.normal, actor: None, no_spray: false, no_decal: false })
     }
 }
 
@@ -1483,8 +1457,6 @@ pub const SHARED_IMPACTS_MAX: usize = 64;
 #[derive(Clone, Copy, Debug)]
 pub struct SharedImpact {
     pub fx: ImpactFx,
-    /// A held blade's.
-    pub held: Held,
     /// It is where a flight that co-op sends as a whole shot landed ([`launch_worth`]: a
     /// flame, a beam, a flying missile): the other games draw that flight and its landing
     /// themselves.
@@ -1501,14 +1473,7 @@ impl CombatStats {
     /// session and the queue has room; `flown`: see [`SharedImpact::flown`].
     fn share_impact(&mut self, fx: ImpactFx, flown: bool) {
         if let Some(q) = self.shared_impacts.as_mut().filter(|q| q.len() < SHARED_IMPACTS_MAX) {
-            q.push(SharedImpact { fx, held: Held::No, flown });
-        }
-    }
-
-    /// Keep a held blade's impact for them: a blow's ([`Held::On`]), or the contact's end.
-    fn share_held(&mut self, fx: ImpactFx, held: Held) {
-        if let Some(q) = self.shared_impacts.as_mut().filter(|q| q.len() < SHARED_IMPACTS_MAX) {
-            q.push(SharedImpact { fx, held, flown: false });
+            q.push(SharedImpact { fx, flown });
         }
     }
 }
@@ -3136,7 +3101,6 @@ impl Plugin for CombatPlugin {
             .add_message::<ActorHit>()
             .add_message::<RemoteHit>()
             .add_message::<RemoteImpact>()
-            .add_message::<HeldImpact>()
             .add_message::<ForcedHitReaction>()
             .add_message::<ActorPush>()
             .add_message::<Knockback>()
@@ -6550,7 +6514,7 @@ fn remote_impacts(
     script: Option<Res<ScriptState>>,
     sim: Res<SimState>,
     mut sounds: MessageWriter<PlaySound>,
-    (mut impacts, mut lasting): (MessageWriter<ImpactFx>, MessageWriter<HeldImpact>),
+    mut impacts: MessageWriter<ImpactFx>,
     mut picked: MessageWriter<crate::world_sounds::ImpactPicked>,
 ) {
     let Some(s) = sfx.as_deref() else {
@@ -6559,15 +6523,6 @@ fn remote_impacts(
     };
     for r in remote.read().copied() {
         let fx = ImpactFx { impact: r.impact, shooter: FormId(0), point: r.point, normal: r.normal, dir: vec::scale(r.normal, -1.0), actor: r.actor, no_spray: r.no_spray, no_decal: r.no_decal, splatter: false, shot: None, stump: None };
-        // A held blade's effect lasts from blow to blow; its end shows nothing new.
-        if r.held != Held::No {
-            let (spray, _) = r.actor.map_or((false, false), |a| blood_flags(script.as_deref(), &sim, a));
-            let secs = if r.held == Held::On { HELD_GRACE_REMOTE } else { 0.0 };
-            lasting.write(HeldImpact { fx: ImpactFx { no_spray: r.no_spray || spray, ..fx }, secs });
-            if r.held == Held::Over {
-                continue;
-            }
-        }
         show_impact(s, script.as_deref(), &sim, fx, &mut sounds, &mut impacts);
         let material = remote_impact_material(s, script.as_deref(), &sim, r.impact, r.actor);
         picked.write(crate::world_sounds::log_impact(s, r.actor, r.actor.is_some(), None, material, Some(r.impact)));
@@ -7677,16 +7632,6 @@ fn aimed_blow<T>(real_time: bool, lands: bool, trace: impl FnOnce() -> Option<T>
     Some(if lands { vec![hit] } else { Vec::new() })
 }
 
-/// Tells the drawing of a held blade's effect, and the other players' games of its end.
-fn show_held((shown, over): (Vec<HeldImpact>, Option<ImpactFx>), stats: &mut CombatStats, lasting: &mut MessageWriter<HeldImpact>) {
-    for h in shown {
-        lasting.write(h);
-    }
-    if let Some(fx) = over {
-        stats.share_held(fx, Held::Over);
-    }
-}
-
 /// Whether a blow of the player's strikes one person only, however many stand in reach
 /// (`projectile::primary_swing_target`): swings (#10187), power attacks and punches
 /// (#10289). What was not measured in the original strikes all of them as before: a held
@@ -7711,7 +7656,7 @@ fn melee(
     mut hud: Option<ResMut<HudMessage>>,
     (mut messages, mut pushes, mut broken, mut forced): (MessageWriter<ActorHit>, MessageWriter<ActorPush>, MessageWriter<WeaponBroken>, MessageWriter<ForcedHitReaction>),
     (parts, limbs): (Res<ActorParts>, Res<PlayerLimbs>),
-    (sfx, mut sounds, mut impacts, mut lasting, mut loops): (Option<Res<Sfx>>, MessageWriter<PlaySound>, MessageWriter<ImpactFx>, MessageWriter<HeldImpact>, MessageWriter<LoopSound>),
+    (sfx, mut sounds, mut impacts, mut loops): (Option<Res<Sfx>>, MessageWriter<PlaySound>, MessageWriter<ImpactFx>, MessageWriter<LoopSound>),
     (mut vats, mut dm, mut knocks): (Option<ResMut<crate::vats_mode::VatsMode>>, ResMut<crate::dismember::Dismemberment>, MessageWriter<Knockback>),
     (tweaks, mut p2b_hooks): (Option<Res<crate::tweaks::TweakSettings>>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
 ) {
@@ -7722,14 +7667,14 @@ fn melee(
     let vats_tap = vats.as_deref_mut().is_some_and(|v| v.take_swing());
     let was_held = std::mem::take(&mut anim.attack_held);
     let Some(id) = c.weapon.filter(|_| c.melee) else {
-        show_held(c.held_blade.end(), &mut stats, &mut lasting);
+        c.held_blade.end();
         melee_loop_sound(&mut c.melee_loop, None, &mut loops);
         return;
     };
     if !anim.ready {
         c.swings.reset();
         anim.swing = None;
-        show_held(c.held_blade.end(), &mut stats, &mut lasting);
+        c.held_blade.end();
         melee_loop_sound(&mut c.melee_loop, None, &mut loops);
         return;
     }
@@ -7865,24 +7810,16 @@ fn melee(
     let mut parts_now: HashMap<FormId, (f32, bool)> = HashMap::new();
     let mut only: Option<Vec<FormId>> = None;
     match contact {
-        None => show_held(c.held_blade.end(), &mut stats, &mut lasting),
+        None => c.held_blade.end(),
         Some(secs) => {
             let reach_mult = script.as_ref().and_then(|s| s.rt.as_ref()).map_or(1.0, |rt| rt.game.tweaks.melee_reach_mult);
             let reach = player_melee_reach(phys.player.as_ref().map_or(0.0, |p| p.params.radius), damage::melee_reach(&c.rules, &w, 1.0), reach_mult);
             let (eye, dir) = (player.eye(), player.look_dir());
-            let (touched, wall) = {
+            let touched = {
                 let mut world = view(&mut phys, script.as_deref(), Some(&sim)).for_melee();
                 world.protect(script.as_deref(), FormId::PLAYER_REF);
-                let hits = fnv_combat::projectile::swing_reaching(&world, &c.tuning, eye, player.feet[2], dir, reach, PLAYER);
-                let wall = hits.is_empty().then(|| world.ray(eye, vec::add(eye, vec::scale(dir, reach)), &[])).flatten().filter(|h| h.actor.is_none());
-                (hits, wall)
+                fnv_combat::projectile::swing_reaching(&world, &c.tuning, eye, player.feet[2], dir, reach, PLAYER)
             };
-            let fx = touched.iter().map(|(a, h)| (Some(*a), h)).chain(wall.iter().map(|h| (None, h))).filter(|(_, h)| h.part != Some(WEAPON_PART)).find_map(|(actor, h)| {
-                let (impact, _) = impact_for(sfx.as_deref()?, script.as_deref(), &sim, id, actor, h.material);
-                let (spray, decal) = actor.map_or((false, false), |a| blood_flags(script.as_deref(), &sim, a as u32));
-                Some(ImpactFx { impact: impact?, shooter: FormId::PLAYER_REF, point: h.point, normal: h.normal, dir, actor: actor.map(|a| a as u32), no_spray: spray, no_decal: decal, splatter: false, shot: None, stump: None })
-            });
-            show_held(c.held_blade.show(fx), &mut stats, &mut lasting);
             if !touched.is_empty() {
                 c.held_blade.secs += secs;
                 c.held_blade.steps += 1;
@@ -8039,12 +7976,7 @@ fn melee(
                         stats.melee_impacts += 1;
                         debug!("combat: melee impact {impact} ({material}) at ({:.0}, {:.0}, {:.0})", h.point[0], h.point[1], h.point[2]);
                         let fx = ImpactFx { impact, shooter: FormId::PLAYER_REF, point: h.point, normal: h.normal, dir, actor: actor.map(|a| a as u32), no_spray: false, no_decal: false, splatter: false, shot: None, stump: None };
-                        if contact.is_some() {
-                            let held = c.held_blade.tell(fx);
-                            stats.share_held(fx, held);
-                        } else {
-                            stats.share_impact(fx, false);
-                        }
+                        stats.share_impact(fx, false);
                         show_impact(s, script.as_deref(), &sim, fx, &mut sounds, &mut impacts);
                     }
                     None => debug!("combat: {} has no impact for {material}", w.edid.as_deref().unwrap_or("?")),

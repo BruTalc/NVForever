@@ -15,16 +15,7 @@ use fnv_combat::melee::{HeldBlow, HELD_HITS};
 use fnv_combat::tuning::Rules;
 use fnv_sim::FormId;
 
-use super::{Held, HeldImpact, ImpactFx, Knockback};
-
-/// How long the lasting impact effect outlives the last word of it here, seconds [design:
-/// it is told every step; this only ends it when the wielder is gone from play without a
-/// word (a weapon put away, a death, another cell)].
-pub const HELD_GRACE: f32 = 0.25;
-
-/// The same in another player's game, which is told once a blow: the time to the next one,
-/// with room for the way there [design].
-pub const HELD_GRACE_REMOTE: f32 = 1.5;
+use super::Knockback;
 
 /// What the held weapon does to one target.
 #[derive(Debug, Clone, Copy, Default)]
@@ -65,13 +56,10 @@ pub(super) fn held_push(rules: &Rules, blow: &HeldBlow, agility: f32) -> f32 {
     knockback_force(rules, blow.per_second / HELD_HITS, agility)
 }
 
-/// The hold going on: whom the blade has touched and the impact effect that lasts with it.
+/// The hold going on: whom the blade has touched.
 #[derive(Debug, Clone, Default)]
 pub(super) struct HeldBlade {
     rates: HashMap<FormId, Rate>,
-    shown: Option<ImpactFx>,
-    /// The effect shown was told to the other players' games.
-    told: bool,
     /// For the log: seconds with something touched, steps of them, and the damage dealt.
     pub secs: f32,
     pub steps: u32,
@@ -89,34 +77,13 @@ impl HeldBlade {
         self.rates.entry(target).or_default()
     }
 
-    /// The effect at the contact this step: `fx`, or none when the blade touches nothing.
-    /// What the drawing is told, and whether the other games are to hear that the effect
-    /// they were told of is over.
-    pub fn show(&mut self, fx: Option<ImpactFx>) -> (Vec<HeldImpact>, Option<ImpactFx>) {
-        let same = |a: &ImpactFx, b: &ImpactFx| (a.impact, a.actor) == (b.impact, b.actor);
-        let over = self.shown.filter(|old| !fx.as_ref().is_some_and(|new| same(old, new)));
-        let mut out: Vec<HeldImpact> = over.map(|fx| HeldImpact { fx, secs: 0.0 }).into_iter().collect();
-        out.extend(fx.map(|fx| HeldImpact { fx, secs: HELD_GRACE }));
-        let end = over.filter(|_| std::mem::take(&mut self.told));
-        self.shown = fx;
-        (out, end)
-    }
-
-    /// A blow told the other games of `fx`, which lasts there too.
-    pub fn tell(&mut self, fx: ImpactFx) -> Held {
-        self.told = true;
-        self.shown.get_or_insert(fx);
-        Held::On
-    }
-
-    /// The hold is over: nobody is known any more, and the effect ends.
-    pub fn end(&mut self) -> (Vec<HeldImpact>, Option<ImpactFx>) {
+    /// The hold is over: nobody is known any more.
+    pub fn end(&mut self) {
         self.rates.clear();
         if self.steps > 0 {
             bevy::log::info!("combat: held blade: {:.2} s of contact in {} steps, {:.1} damage", self.secs, self.steps, self.dealt);
         }
         (self.secs, self.steps, self.dealt) = (0.0, 0, 0.0);
-        self.show(None)
     }
 }
 
@@ -124,30 +91,15 @@ impl HeldBlade {
 mod tests {
     use super::*;
 
-    fn at(impact: u32, actor: Option<u32>, x: f32) -> ImpactFx {
-        ImpactFx { impact: FormId(impact), shooter: FormId::PLAYER_REF, point: [x, 0.0, 0.0], normal: [0.0, 0.0, 1.0], dir: [1.0, 0.0, 0.0], actor, no_spray: false, no_decal: false, splatter: false, shot: None, stump: None }
-    }
-
-    fn ended(h: &(Vec<HeldImpact>, Option<ImpactFx>)) -> Vec<(FormId, Option<u32>)> {
-        h.0.iter().filter(|h| h.secs == 0.0).map(|h| (h.fx.impact, h.fx.actor)).collect()
-    }
-
-    /// One effect lasts through the contact and moves with it; it ends when the blade
-    /// touches nothing, and the hold's end says so once.
+    /// The next hold starts anew: whoever it touches first gets a blow at once.
     #[test]
-    fn one_effect_lasts_through_the_contact() {
+    fn a_hold_forgets_whom_the_last_one_touched() {
         let mut b = HeldBlade::default();
-        for x in [0.0, 1.0, 2.0] {
-            let h = b.show(Some(at(1, Some(7), x)));
-            assert_eq!((h.0.len(), h.0[0].fx.point[0], h.0[0].secs), (1, x, HELD_GRACE));
-            assert!(h.1.is_none());
-        }
-        assert_eq!(ended(&b.show(None)), [(FormId(1), Some(7))]);
-        assert!(b.show(None).0.is_empty() && b.end().0.is_empty(), "said once");
-        b.touch(FormId(7));
-        b.show(Some(at(1, Some(7), 0.0)));
-        assert_eq!(ended(&b.end()), [(FormId(1), Some(7))], "let go");
-        assert!(b.rate(FormId(7)).is_none(), "the next hold starts anew");
+        assert!(b.rate(FormId(7)).is_none());
+        b.touch(FormId(7)).scale = 0.5;
+        assert_eq!(b.rate(FormId(7)).map(|r| r.scale), Some(0.5));
+        b.end();
+        assert!(b.rate(FormId(7)).is_none());
     }
 
     /// The push is a hit's, not a blow's: near the original's 39 units in the first second,
@@ -183,54 +135,5 @@ mod tests {
         let (blows, steps) = run(None);
         assert!((blows + steps - 90.0).abs() < 0.01 && blows < 2.0, "{blows} {steps}");
         assert_eq!(Rate::default().struck(blow, 1.0, None, Some((7.0, true)), || 1.0), (7.0, true), "rolled already");
-    }
-
-    /// The other players' games get a word a blow and at most one end for each, never one a
-    /// frame, also when the contact comes and goes every frame.
-    #[test]
-    fn a_held_blade_sends_by_the_blow_not_by_the_frame() {
-        for fps in [20, 60, 144] {
-            for flickers in [false, true] {
-                let mut b = HeldBlade::default();
-                let (mut blows, mut ends) = (0, 0);
-                for i in 0..fps * 3 {
-                    let fx = (!flickers || i % 2 == 0).then(|| at(1, Some(7), i as f32));
-                    ends += usize::from(b.show(fx).1.is_some());
-                    if i % fps == 0 {
-                        b.tell(at(1, Some(7), i as f32));
-                        blows += 1;
-                    }
-                }
-                ends += usize::from(b.end().1.is_some());
-                assert_eq!((blows, ends), (3, if flickers { 3 } else { 1 }), "{fps} fps, {flickers}");
-            }
-        }
-    }
-
-    /// Another target, or another material on the way (flesh, then the wall behind), ends
-    /// the effect and starts one of its own.
-    #[test]
-    fn a_new_target_or_material_starts_a_new_effect() {
-        let mut b = HeldBlade::default();
-        b.show(Some(at(1, Some(7), 0.0)));
-        let h = b.show(Some(at(1, Some(8), 0.0)));
-        assert_eq!(ended(&h), [(FormId(1), Some(7))]);
-        assert_eq!(h.0.last().map(|h| (h.fx.actor, h.secs)), Some((Some(8), HELD_GRACE)));
-        let h = b.show(Some(at(2, None, 0.0)));
-        assert_eq!(ended(&h), [(FormId(1), Some(8))]);
-        assert_eq!(h.0.last().map(|h| h.fx.impact), Some(FormId(2)));
-    }
-
-    /// The other players' games hear of the end only of what they were told of, and once.
-    #[test]
-    fn the_other_games_hear_one_end() {
-        let mut b = HeldBlade::default();
-        b.show(Some(at(1, Some(7), 0.0)));
-        assert!(b.show(None).1.is_none(), "never told, nothing to end");
-        b.show(Some(at(1, Some(7), 0.0)));
-        assert_eq!(b.tell(at(1, Some(7), 0.0)), Held::On);
-        assert!(b.show(Some(at(1, Some(7), 3.0))).1.is_none(), "it goes on, no word a frame");
-        assert_eq!(b.show(None).1.map(|f| f.impact), Some(FormId(1)));
-        assert!(b.end().1.is_none());
     }
 }

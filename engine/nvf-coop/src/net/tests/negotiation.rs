@@ -453,42 +453,6 @@ fn a_placed_blasts_angles_go_only_to_the_guests_that_agreed_to_them() {
     assert_eq!(got(&seen[2]), Some(plain));
 }
 
-/// #10479: a held blade's lasting impact and its end go to the guest that agreed to them;
-/// the other one gets the blow as a plain impact and no end. A guest's go to the host alike.
-#[test]
-fn a_held_blades_impact_lasts_only_where_both_agreed_to_it() {
-    use crate::repl::{pack_impact, Impact};
-    let hub = Hub::new();
-    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
-    let (mut new, mut old) = (guest(&hub, 2), guest(&hub, 3));
-    old.offer.without_feature(features::HELD_IMPACT);
-    let mut clock = Instant::now();
-    let welcomed = |events: &[Event]| events.iter().any(|e| matches!(e, Event::Welcomed(_)));
-    run(&mut [&mut host, &mut new, &mut old], &mut clock, Duration::from_millis(10), |seen| seen[1..].iter().all(|s| welcomed(s)));
-    let at = |flags| pack_impact(&Impact { ipct: 0x1234, pos: [1.0, 2.0, 3.0], normal: [0.0, 0.0, 1.0], actor: 7, flags });
-    let (on, over, plain) = (at(Impact::HELD), at(Impact::HELD_OVER), at(0));
-    // A plain one last, so that a missing end shows.
-    let last = at(Impact::NO_DECAL);
-    let got = |events: &[Event]| events.iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item.clone()) } else { None }).collect::<Vec<_>>();
-    for item in [&on, &over, &last] {
-        assert!(host.send_reliable(None, item.clone()));
-    }
-    let seen = run(&mut [&mut host, &mut new, &mut old], &mut clock, Duration::from_millis(10), |seen| seen[1..].iter().all(|s| got(s).contains(&last)));
-    assert_eq!(got(&seen[1]), [on.clone(), over.clone(), last.clone()]);
-    assert_eq!(got(&seen[2]), [plain.clone(), last.clone()]);
-    for from in [&mut new, &mut old] {
-        for item in [&on, &over, &last] {
-            assert!(from.send_reliable(None, item.clone()));
-        }
-    }
-    let seen = run(&mut [&mut host, &mut new, &mut old], &mut clock, Duration::from_millis(10), |seen| got(&seen[0]).iter().filter(|i| **i == last).count() == 2);
-    let mut heard = got(&seen[0]);
-    heard.sort();
-    let mut want = vec![on, over, last.clone(), plain, last];
-    want.sort();
-    assert_eq!(heard, want);
-}
-
 #[test]
 fn incompatible_rules_and_cores_never_allocate_a_slot() {
     for (side, reason) in [(0, Mismatch::Required(100001)), (1, Mismatch::Required(100001)), (1, Mismatch::Core)] {

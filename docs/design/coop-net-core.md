@@ -227,18 +227,6 @@ the host's detection (docs/design/detection.md §12).
   the host's world stays out cold on the guest. The guest takes off only flags it put on; a
   snapshot cannot tell an awake actor from one out of the area or past the nearest 64.
 
-## Optional lasting impact of a held blade (`#10479` optional feature `10479`) [design]
-
-- `engine/nvf-coop/features/held-impact.wire` (`10479 1 optional`): two more flags of the
-  reliable impact item (`nvf_coop::repl::Impact`). The blow of a held automatic melee weapon
-  (the Ripper) says that its effect lasts until the next word of it; the contact's end says
-  that it is over and shows nothing new. So the other players see one lasting effect for a
-  message a blow (one a second) and one at the contact's end, never one a frame: at most two
-  a second. The hits go over as before, one whole blow a second. Without a word it ends by itself
-  after 1.5 s.
-- A peer that did not agree to the feature gets the blows as plain impacts and no end
-  (`Session::send_reliable`, host and guest).
-
 ## Optional angles of a placed blast (`#10059` optional feature `10059`) [design]
 
 - `engine/nvf-coop/features/blast-turn.wire` (`10059 1 optional`): the reliable blast item

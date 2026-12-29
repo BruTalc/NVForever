@@ -68,9 +68,6 @@
 //!   data set on the ground below (`nvf_play::combat`), shown as any impact. Seen from
 //!   within the EXPL's image-space radius, its image space modifier plays on the screen
 //!   (`crate::imagespace::ScreenModifiers::play`).
-//! - **Held blades** ([`HeldImpact`], #10479): the impact of a held automatic melee weapon
-//!   (the Ripper on flesh) is one model for the whole contact, moved along with it, so its
-//!   emitters stay on and fill up; how the bursts come is then the effect file's own doing.
 //! - **On a stump** ([`ExplosionFx::stump`], [`ImpactFx::stump`]: a limb blown off or cut,
 //!   docs/spec-notes/dismemberment.md §5): the model is drawn at the point, as any other,
 //!   but its particle systems and add-on nodes emit from entities on the stump's bone
@@ -106,7 +103,7 @@ use nvf_assets::material_anim::RigMaterials;
 use nvf_assets::model::{Billboard, ModelCtx, PreparedModel};
 use nvf_assets::nif_material::NifMaterial;
 use nvf_assets::ParticleSystemDef;
-use nvf_play::combat::{CasingFx, Combat, ExplosionFx, ExplosionLook, HeldImpact, ImpactFx, ShotFired, ShotVisual, ShotVisuals, WATER_SURFACE_EXPLOSION};
+use nvf_play::combat::{CasingFx, Combat, ExplosionFx, ExplosionLook, ImpactFx, ShotFired, ShotVisual, ShotVisuals, WATER_SURFACE_EXPLOSION};
 use nvf_play::phys::PhysState;
 use fnv_combat::data::ProjectileStats;
 use fnv_sim::FormId;
@@ -170,21 +167,6 @@ pub fn casing_filter() -> Filter {
 #[derive(Component)]
 struct Flash {
     left: f32,
-}
-
-/// A held blade's impact effect ([`nvf_play::combat::HeldImpact`], #10479): what it is of
-/// (the impact, who holds the blade, whom it touches) and how long it has left without
-/// another word.
-#[derive(Component)]
-struct HeldFx {
-    of: HeldOf,
-    left: f32,
-}
-
-type HeldOf = (fnv_sim::FormId, fnv_sim::FormId, Option<u32>);
-
-fn held_of(fx: &ImpactFx) -> HeldOf {
-    (fx.impact, fx.shooter, fx.actor)
 }
 
 /// How long a flame's model stands at the muzzle, seconds: the longest pass among the
@@ -1037,20 +1019,7 @@ fn impact_secs(pm: &PreparedModel, clip: f32, duration: f32) -> f32 {
     if clip > 0.0 && pm.nodes.iter().any(|n| n.addon.is_some()) { clip } else { duration }
 }
 
-/// Where an impact's model stands and how it is turned: its +z along the IPCT's
-/// `orientation` (module notes).
-fn impact_place(orientation: Option<&str>, hit: &ImpactFx) -> Transform {
-    let (normal, dir) = (Vec3::from_array(hit.normal).normalize_or(Vec3::Z), Vec3::from_array(hit.dir).normalize_or(Vec3::NEG_Z));
-    let along = match orientation {
-        Some("Projectile Vector") => dir,
-        Some("Projectile Reflection") => (dir - 2.0 * dir.dot(normal) * normal).normalize_or(normal),
-        _ => normal,
-    };
-    Transform { translation: Vec3::from_array(hit.point), rotation: Quat::from_rotation_arc(Vec3::Z, along), scale: Vec3::ONE }
-}
-
-/// Impact effects: the IPCT's model where a shot landed, for [`impact_secs`], and the one
-/// that lasts with a held blade's contact ([`HeldFx`]), which stands for its blows' too.
+/// Impact effects: the IPCT's model where a shot landed, for [`impact_secs`].
 fn impacts(
     mut commands: Commands,
     mut landed: MessageReader<ImpactFx>,
@@ -1059,41 +1028,12 @@ fn impacts(
     mut fx: ResMut<ShotFx>,
     root: Query<(Entity, &Transform), With<WorldRoot>>,
     bones: Query<&GlobalTransform>,
-    (mut lasting, mut held): (MessageReader<HeldImpact>, Query<(Entity, &mut HeldFx, &mut Transform), Without<WorldRoot>>),
 ) {
     let (Some(sfx), Ok((world_root, root_place))) = (sfx, root.single()) else {
         landed.clear();
-        lasting.clear();
         return;
     };
-    // The blows a lasting effect stands for already.
-    let mut stands: Vec<HeldOf> = held.iter().map(|(_, h, _)| h.of).collect();
-    for h in lasting.read() {
-        let of = held_of(&h.fx);
-        let at = sfx.forms.impacts.get(&h.fx.impact).map(|i| impact_place(i.orientation.as_deref(), &h.fx));
-        if let Some((_, mut now, mut place)) = held.iter_mut().find(|(_, now, _)| now.of == of) {
-            now.left = h.secs;
-            if let Some(at) = at.filter(|_| h.secs > 0.0) {
-                *place = at;
-            }
-            continue;
-        }
-        if h.secs <= 0.0 || h.fx.no_spray || stands.contains(&of) {
-            continue;
-        }
-        let (Some(i), Some(place)) = (sfx.forms.impacts.get(&h.fx.impact), at) else { continue };
-        let Some((model, pm)) = i.model.as_deref().and_then(|m| Some((m, load(&mut models, &mut fx, "impact", m)?))) else { continue };
-        let path = fnv_actor::resolve::mesh_path(model);
-        let (holder, _) = spawn_effect(&mut commands, &mut fx, world_root, &pm, place, model, false, None);
-        commands.entity(holder).insert((HeldFx { of, left: h.secs }, crate::particles::ModelEmitter::new(path)));
-        info!("shot fx: held blade: the effect of impact {} lasts with the contact", h.fx.impact);
-        stands.push(of);
-        fx.impacts += 1;
-    }
     for hit in landed.read() {
-        if stands.contains(&held_of(hit)) {
-            continue;
-        }
         // A blood splatter on the world behind a shot actor is a decal only (`decals`).
         if hit.splatter {
             continue;
@@ -1105,7 +1045,13 @@ fn impacts(
         }
         let Some(i) = sfx.forms.impacts.get(&hit.impact) else { continue };
         let Some((model, pm)) = i.model.as_deref().and_then(|m| Some((m, load(&mut models, &mut fx, "impact", m)?))) else { continue };
-        let place = impact_place(i.orientation.as_deref(), hit);
+        let (normal, dir) = (Vec3::from_array(hit.normal).normalize_or(Vec3::Z), Vec3::from_array(hit.dir).normalize_or(Vec3::NEG_Z));
+        let along = match i.orientation.as_deref() {
+            Some("Projectile Vector") => dir,
+            Some("Projectile Reflection") => (dir - 2.0 * dir.dot(normal) * normal).normalize_or(normal),
+            _ => normal,
+        };
+        let place = Transform { translation: Vec3::from_array(hit.point), rotation: Quat::from_rotation_arc(Vec3::Z, along), scale: Vec3::ONE };
         // Its own particle systems, if any (the debris of an explosion's dirt impact).
         let path = fnv_actor::resolve::mesh_path(model);
         let left = impact_secs(&pm, clip_secs(&pm), i.effect_duration);
@@ -1298,14 +1244,7 @@ fn temp_particles(
     }
 }
 
-fn age_flashes(mut commands: Commands, time: Res<Time>, mut flashes: Query<(Entity, &mut Flash)>, mut held: Query<(Entity, &mut HeldFx)>) {
-    for (entity, mut h) in &mut held {
-        h.left -= time.delta_secs();
-        if h.left <= 0.0 {
-            debug!("shot fx: held blade: the effect of impact {} ends", h.of.0);
-            commands.entity(entity).try_despawn();
-        }
-    }
+fn age_flashes(mut commands: Commands, time: Res<Time>, mut flashes: Query<(Entity, &mut Flash)>) {
     for (entity, mut flash) in &mut flashes {
         flash.left -= time.delta_secs();
         if flash.left <= 0.0 {

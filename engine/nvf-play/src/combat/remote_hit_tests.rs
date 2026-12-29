@@ -259,9 +259,9 @@ fn another_games_impact_is_shown_and_sounded_here_with_no_shooter() {
     let mut forms = FxForms::default();
     forms.impacts.insert(ipct, Impact { sound_1: Some(sound), ..Impact::default() });
     let mut a = app();
-    a.insert_resource(Sfx::new(forms)).add_message::<PlaySound>().add_message::<ImpactFx>().add_message::<RemoteImpact>().add_message::<HeldImpact>().add_message::<crate::world_sounds::ImpactPicked>().add_systems(Update, remote_impacts);
+    a.insert_resource(Sfx::new(forms)).add_message::<PlaySound>().add_message::<ImpactFx>().add_message::<RemoteImpact>().add_message::<crate::world_sounds::ImpactPicked>().add_systems(Update, remote_impacts);
     let at = [10.0, 20.0, 30.0];
-    a.world_mut().write_message(RemoteImpact { impact: ipct, point: at, normal: [0.0, 1.0, 0.0], actor: Some(TARGET.0), no_spray: false, no_decal: true, held: Held::No });
+    a.world_mut().write_message(RemoteImpact { impact: ipct, point: at, normal: [0.0, 1.0, 0.0], actor: Some(TARGET.0), no_spray: false, no_decal: true });
     a.update();
     let shown: Vec<ImpactFx> = a.world_mut().resource_mut::<Messages<ImpactFx>>().drain().collect();
     assert_eq!(shown.len(), 1);
@@ -271,16 +271,6 @@ fn another_games_impact_is_shown_and_sounded_here_with_no_shooter() {
     let heard: Vec<PlaySound> = a.world_mut().resource_mut::<Messages<PlaySound>>().drain().collect();
     assert_eq!(heard.len(), 1);
     assert_eq!((heard[0].sound, heard[0].at), (sound, Some(at)));
-    // A held blade's blow (#10479): its effect lasts, with the blow's sound and mark; the
-    // contact's end shows and sounds nothing, and ends the effect.
-    for held in [Held::On, Held::Over] {
-        a.world_mut().write_message(RemoteImpact { impact: ipct, point: at, normal: [0.0, 1.0, 0.0], actor: Some(TARGET.0), no_spray: false, no_decal: false, held });
-        a.update();
-        let lasts: Vec<f32> = a.world_mut().resource_mut::<Messages<HeldImpact>>().drain().map(|h| h.secs).collect();
-        let (shown, heard) = (a.world_mut().resource_mut::<Messages<ImpactFx>>().drain().count(), a.world_mut().resource_mut::<Messages<PlaySound>>().drain().count());
-        let want = if held == Held::On { (HELD_GRACE_REMOTE, 1, 1) } else { (0.0, 0, 0) };
-        assert_eq!((lasts[0], lasts.len(), shown, heard), (want.0, 1, want.1, want.2), "{held:?}");
-    }
     // Nothing is kept: the same message is not shown again.
     a.update();
     assert!(a.world_mut().resource_mut::<Messages<ImpactFx>>().drain().next().is_none());
@@ -303,9 +293,9 @@ fn another_games_impact_is_counted_by_material_in_the_world_sounds_summary() {
     set[IMPACT_MATERIALS.iter().position(|m| *m == "wood").unwrap()] = Some(splinters);
     forms.impact_sets.insert(FormId(0x710), set);
     let mut a = app();
-    a.insert_resource(Sfx::new(forms)).add_message::<PlaySound>().add_message::<ImpactFx>().add_message::<RemoteImpact>().add_message::<HeldImpact>().add_message::<ImpactPicked>().add_systems(Update, remote_impacts);
-    a.world_mut().write_message(RemoteImpact { impact: blood, point: [0.0; 3], normal: [0.0, 1.0, 0.0], actor: Some(TARGET.0), no_spray: false, no_decal: false, held: Held::No });
-    a.world_mut().write_message(RemoteImpact { impact: splinters, point: [5.0; 3], normal: [0.0, 1.0, 0.0], actor: None, no_spray: false, no_decal: false, held: Held::No });
+    a.insert_resource(Sfx::new(forms)).add_message::<PlaySound>().add_message::<ImpactFx>().add_message::<RemoteImpact>().add_message::<ImpactPicked>().add_systems(Update, remote_impacts);
+    a.world_mut().write_message(RemoteImpact { impact: blood, point: [0.0; 3], normal: [0.0, 1.0, 0.0], actor: Some(TARGET.0), no_spray: false, no_decal: false });
+    a.world_mut().write_message(RemoteImpact { impact: splinters, point: [5.0; 3], normal: [0.0, 1.0, 0.0], actor: None, no_spray: false, no_decal: false });
     a.update();
     let picked: Vec<ImpactPicked> = a.world_mut().resource_mut::<Messages<ImpactPicked>>().drain().collect();
     let materials: Vec<&str> = picked.iter().map(|p| p.material).collect();

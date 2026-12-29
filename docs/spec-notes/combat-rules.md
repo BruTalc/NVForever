@@ -917,8 +917,8 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
       blow it gives 186 and more, which throws the target out of reach at once. So the
       contact pushes with the force of one of 60 hits a second, renewed every frame
       (`held_blade::held_push`) [hypothesis: that the original renews it so].
-    - The impact's effect is one that lasts with the contact and moves along (particles.md §2
-      "A held blade's effect").
+    - The impact's effect (blood and dust) is one short burst a blow, not one that lasts
+      (particles.md §2 "A held blade's effect").
     - Not spread: a tap of Use (one whole blow), V.A.T.S., NPCs' attacks, a co-op guest's
       hits and those on another player (whole blows, one a second).
   - **Combos.** An attack clip's `a:` text key names the attack group to play next,
