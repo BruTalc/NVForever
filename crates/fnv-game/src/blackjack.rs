@@ -575,7 +575,8 @@ impl Table {
                 let second = self.hands[0].cards.pop().expect("two cards");
                 let bet = self.hands[0].bet;
                 self.hands[0].from_split = true;
-                self.helped.clear();
+                // The dealer has both cards by now: only the hands start over (casino-luck.md §6).
+                self.helped.retain(|s| *s == Seat::Dealer);
                 self.hands.push(Hand { cards: vec![second], bet, from_split: true, ..Default::default() });
                 ev.push(Event::Split);
                 self.give(Seat::Hand(0), true, &mut ev);
@@ -1005,6 +1006,25 @@ mod tests {
             }
             assert_eq!(t.feel(), None);
         }
+    }
+
+    #[test]
+    fn a_split_keeps_that_luck_helped_the_dealer() {
+        let split = |luck: u8, dealt_cards: &str, helped: Seat| {
+            let mut t = table(false);
+            t.luck = luck;
+            dealt(&mut t, dealt_cards, 10);
+            t.helped = vec![helped];
+            t.act(Action::Split, 990).unwrap();
+            while t.phase == Phase::Playing {
+                t.act(Action::Stay, 990).unwrap();
+            }
+            t.feel()
+        };
+        // Two eights, split and lost at 18 to the dealer's 19: its hole card was the helped one.
+        assert_eq!(split(2, "8h 9c 8d Ks 10c 10d", Seat::Dealer), Some(Feel::Unlucky));
+        // Won at 18 against 17: the help of the hand before the split says nothing.
+        assert_eq!(split(8, "8h 9c 8d 8s 10c 10d", Seat::Hand(0)), None);
     }
 
     #[test]
