@@ -62,8 +62,28 @@ fn luau_take_tune_checks_permission_and_station_ownership() {
     let world = super::gameplay_tests::WorldFixture::new();
     let mut game = world.game();
     let mut host = super::tests::host();
-    let recorder = std::sync::Arc::new(RecordingPhase4bHost::default());
-    host.set_phase4b_host(recorder.clone()).unwrap();
+    struct Radio {
+        recorder: RecordingPhase4bHost,
+        picked: AtomicBool,
+    }
+    impl Phase4bHost for Radio {
+        fn execute(&self, command: Phase4bCommand) -> Result<(), String> {
+            self.recorder.execute(command)
+        }
+
+        fn take_tune(&self, _: &OwnerScope, _: HandleToken) -> bool {
+            self.picked.swap(false, Ordering::Relaxed)
+        }
+
+        fn restore_tune(&self, _: &OwnerScope, _: HandleToken) {
+            self.picked.store(true, Ordering::Relaxed);
+        }
+    }
+    let radio_host = Arc::new(Radio {
+        recorder: RecordingPhase4bHost::default(),
+        picked: AtomicBool::new(false),
+    });
+    host.set_phase4b_host(radio_host.clone()).unwrap();
     let mut load = |id: &str, permissions: &str, body: &str| {
         let root = dir.path().join(id);
         std::fs::create_dir(&root).unwrap();
@@ -99,7 +119,7 @@ script-permissions = [{permissions}]
     let radio = r#""audio.radio""#;
     load(
         "tuner",
-        radio,
+        r#""audio.radio", "events", "save""#,
         r#"
         local r = nvf.radio_audio
         local function station(key)
@@ -114,10 +134,21 @@ script-permissions = [{permissions}]
         assert(r.unregister_radio_station(h))
         pick, err = r.take_tune(h)
         assert(pick == nil and err.code == "not-found")
-        station("second")
+        local second = station("second")
+        events.subscribe("tick")
+        local first = true
+        function on_event()
+            local picked = r.take_tune(second)
+            if first then
+                first = false
+                error("retry the pick")
+            end
+            storage.set("picked", tostring(picked))
+        end
     "#,
     );
-    let handle = recorder
+    let handle = radio_host
+        .recorder
         .commands()
         .into_iter()
         .find_map(|cmd| match cmd {
@@ -137,6 +168,17 @@ script-permissions = [{permissions}]
             assert(pick == nil and err.code == "{code}")
         "#
             ),
+        );
+    }
+    radio_host.picked.store(true, Ordering::Relaxed);
+    host.gameplay_stage(&mut game, Some(0.016));
+    assert!(host.gameplay_active("tuner"));
+    assert!(radio_host.picked.load(Ordering::Relaxed));
+    for expected in ["true", "false"] {
+        host.gameplay_stage(&mut game, Some(0.016));
+        assert_eq!(
+            host.snapshot()["tuner"].storage["picked"],
+            expected.as_bytes()
         );
     }
 }

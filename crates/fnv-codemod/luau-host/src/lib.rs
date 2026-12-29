@@ -26,6 +26,7 @@ mod bindings {
 
         world sandbox {
             include nvforever:api/rust-sdk-v04@0.4.0;
+            import callback-failed: func();
             export prepare-scripts: func(files: list<tuple<string, list<u8>>>) -> result<_, string>;
             export eval-repl: func(source: string) -> result<string, string>;
         }
@@ -252,6 +253,7 @@ fn with_host<R>(f: impl FnOnce(&mut ScriptHost) -> Result<R, String>) -> Result<
 
 fn log_error(result: Result<(), String>) {
     if let Err(error) = result {
+        bindings::callback_failed();
         nvforever_codemod::log::write(nvforever_codemod::log::Level::Warn, &error);
     }
 }
