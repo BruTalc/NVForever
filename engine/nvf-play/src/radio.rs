@@ -516,6 +516,8 @@ pub struct CodemodPipboyStation {
 #[derive(Resource, Default)]
 pub struct Radio {
     mod_sources: Vec<ModSource>,
+    /// Supplied files live only as long as a source names them.
+    given_files: crate::file_bytes::FileBytes,
     source_context: Option<(u64, Space)>,
     /// Seconds the programmes have run (stands still while held, but for the Pip-Boy's
     /// line behind a travel's loading screen: [`Radio::run_through_travel`]).
@@ -1447,9 +1449,14 @@ fn play(
                 .map(|s| s.spec.station),
         );
     }
-    // A guest also needs the host's programme for a distant receiver.
+    // Only ordinary receivers can ask the host to start a programme.
     if let Some(sh) = shared.as_deref_mut() {
-        sh.heard.clone_from(&stations);
+        if sh.host || radio.mod_sources.is_empty() {
+            sh.heard.clone_from(&stations);
+        } else {
+            sh.heard.clear();
+            sh.heard.extend(heard.iter().filter(|h| !mod_sources::is_key(h.0)).map(|h| h.1));
+        }
     }
     stations.extend(radio.programmes.keys().copied());
     if let Some(sh) = shared.as_deref().filter(|s| s.on && s.host) {
@@ -1713,7 +1720,9 @@ fn play(
         let gain = w.level * volume * heard_part(song, music_on);
         sounding.insert(w.key);
         // A radio at a place, heard at the listener (`crate::sound_cover`).
-        if let (Some(at), Some(cover), true) = (w.at, cover.as_deref_mut(), settings.play) {
+        if let (Some(at), Some(cover), true) =
+            (w.at, cover.as_deref_mut(), settings.play && !mod_sources::is_key(w.key))
+        {
             let eye = player.eye();
             let d = ((at[0] - eye[0]).powi(2) + (at[1] - eye[1]).powi(2) + (at[2] - eye[2]).powi(2)).sqrt();
             cover.note(Some(crate::sound_cover::SoundCover::key(crate::sound_cover::RADIO_KIND, u64::from(w.key))), w.level, d, crate::sound_cover::LOOP_HOLD, cover_now);
@@ -1737,10 +1746,18 @@ fn play(
         }
         let looping = matches!(w.track, Track::Loop(_));
         // Tried again next frame while the file is being read.
-        let crate::file_bytes::Got::Ready(Some(bytes)) = radio.fetch(&data.vfs, &w.path) else { continue };
+        let given = matches!(w.track, Track::Given(..));
+        let got = if given {
+            radio.given_files.fetch(&w.path, &data.vfs, "radio")
+        } else {
+            radio.fetch(&data.vfs, &w.path)
+        };
+        let crate::file_bytes::Got::Ready(Some(bytes)) = got else { continue };
         let from = if w.into > JOIN { w.into } else { 0.0 };
         let Some((sound, level)) = RadioSound::new(bytes, from, looping) else {
-            if radio.reported.insert(w.path.clone()) {
+            if given {
+                radio.given_files.mark_broken(w.path.clone());
+            } else if radio.reported.insert(w.path.clone()) {
                 warn!("radio: {}: not decoded", w.path);
             }
             continue;

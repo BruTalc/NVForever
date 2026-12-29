@@ -114,6 +114,13 @@ impl Radio {
                 stop_sound(commands, p.entity, StopReason::Radio);
             }
         }
+        self.given_files.retain_paths(|path| {
+            next.iter().any(|s| {
+                s.spec.line.as_ref().is_some_and(|line| {
+                    line.file == path || line.flat_file == path
+                })
+            })
+        });
         self.mod_sources = next;
     }
 

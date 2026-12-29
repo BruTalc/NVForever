@@ -206,7 +206,7 @@ fn screen_down(app: &mut App) {
 }
 
 #[test]
-fn guest_requests_distant_programme_and_shared_songs_obey_music_setting() {
+fn guest_follows_existing_radio_without_requesting_it_and_respects_music_setting() {
     use crate::coop_audio::SharedAudio;
     use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
     use fnv_codemod::phase4b::{Phase4bCommand, Phase4bHost, RadioSource};
@@ -214,10 +214,6 @@ fn guest_requests_distant_programme_and_shared_songs_obey_music_setting() {
     let (mut app, _files) = app();
     let bridge = crate::codemod_p4b::Phase4bBridge::new();
     app.insert_resource(bridge.clone());
-    app.world_mut()
-        .resource_mut::<RadioPlaces>()
-        .receivers
-        .clear();
     app.init_resource::<SharedAudio>();
     app.world_mut().resource_mut::<SharedAudio>().on = true;
     let owner = OwnerScope::new(
@@ -242,13 +238,16 @@ fn guest_requests_distant_programme_and_shared_songs_obey_music_setting() {
             })
             .unwrap();
     };
+    // An ordinary receiver still requests the same station.
+    set(None, true);
+    step(&mut app, 0.1, 1);
+    assert!(app.world().resource::<SharedAudio>().heard.contains(&OTHER.0));
+    app.world_mut().resource_mut::<RadioPlaces>().receivers.clear();
+    step(&mut app, 0.1, 1);
+    assert!(!app.world().resource::<SharedAudio>().heard.contains(&OTHER.0));
     set(None, false);
     step(&mut app, 0.1, 1);
-    assert!(app
-        .world()
-        .resource::<SharedAudio>()
-        .heard
-        .contains(&OTHER.0));
+    assert!(!app.world().resource::<SharedAudio>().heard.contains(&OTHER.0));
     let key = app.world().resource::<Radio>().mod_sources[0].want_key();
     assert!(entity(&app, key).is_none());
     let line = bridge.radio_source_line(&owner, "car").unwrap();
@@ -269,6 +268,64 @@ fn guest_requests_distant_programme_and_shared_songs_obey_music_setting() {
     radio.mod_sources[0].started = radio.clock - 86_401.0;
     step(&mut app, 0.1, 1);
     assert!(bridge.radio_source_line(&owner, "car").is_none());
+}
+
+#[test]
+fn supplied_radio_files_expire_with_the_source_and_give_no_cover() {
+    use crate::sound_cover::SoundCover;
+    use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
+    use fnv_codemod::phase4b::{Phase4bCommand, Phase4bHost, RadioSource, SourceLine};
+
+    let (mut app, _files) = app();
+    let bridge = crate::codemod_p4b::Phase4bBridge::new();
+    app.insert_resource(bridge.clone()).init_resource::<SoundCover>();
+    app.world_mut().resource_mut::<RadioPlaces>().receivers.clear();
+    let set = |file: Option<&str>| {
+        bridge.execute(Phase4bCommand::SetRadioSource {
+            owner: OwnerScope::new(SessionEpoch(1), "test", InstanceGeneration(1), TierKind::Gameplay),
+            key: "car".into(),
+            spec: file.map(|path| RadioSource {
+                station: OTHER.0,
+                pos: [100.0, 0.0, 64.0],
+                range: 10000.0,
+                volume: 1.0,
+                listener_inside: false,
+                line: Some(SourceLine {
+                    file: path.into(),
+                    flat_file: path.into(),
+                    song: false,
+                    into: 0.0,
+                }),
+            }),
+        }).unwrap();
+    };
+    let missing = r"sound\missing.wav";
+    set(Some(missing));
+    until(&mut app, "missing file", |w| {
+        w.resource::<Radio>().given_files.peek(missing) == Some(None)
+    });
+    assert_eq!(app.world_mut().resource_mut::<SoundCover>().loudest(std::time::Instant::now()), 0.0);
+    let broken = r"sound\broken.wav";
+    app.world_mut().resource_mut::<Radio>().given_files
+        .get_or_read(broken, || Some(Arc::from(&[0u8; 8][..])));
+    set(Some(broken));
+    step(&mut app, 0.1, 1);
+    let radio = app.world().resource::<Radio>();
+    assert_eq!(radio.given_files.peek(broken), Some(None));
+    assert!(!radio.reported.contains(broken));
+    let next = r"sound\next.wav";
+    set(Some(next));
+    step(&mut app, 0.1, 1);
+    let radio = app.world().resource::<Radio>();
+    assert!(radio.files.peek(missing).is_none());
+    assert!(radio.given_files.peek(missing).is_none());
+    assert!(radio.given_files.peek(broken).is_none());
+    assert!(radio.given_files.pending(next));
+    set(None);
+    step(&mut app, 0.1, 1);
+    let radio = app.world().resource::<Radio>();
+    assert!(!radio.given_files.pending(next));
+    assert!(radio.given_files.peek(next).is_none());
 }
 
 #[test]

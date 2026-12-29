@@ -67,6 +67,12 @@ fn read_file(vfs: &fnv_vfs::Vfs, path: &str, what: &str) -> Option<Arc<[u8]>> {
 }
 
 impl FileBytes {
+    /// Drop outstanding reads and cached results, including misses, for retired paths.
+    pub(crate) fn retain_paths(&mut self, keep: impl Fn(&str) -> bool) {
+        self.reading.retain(|path, _| keep(path));
+        self.files.retain(|path, _| keep(path));
+    }
+
     /// The file at `path`, read with `read` the first time it is asked for (or again
     /// after it was let go of).
     pub fn get_or_read(&mut self, path: &str, read: impl FnOnce() -> Option<Arc<[u8]>>) -> Option<Arc<[u8]>> {

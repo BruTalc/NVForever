@@ -464,7 +464,9 @@ Set the same key again to move or retune it. Up to eight sources can play
 across all mods, with up to 32 changes per callback. Volume is 0–1. Gain
 falls linearly to zero at `range` (positive, up to 100000 game units).
 Set `listener_inside = true` for flat playback in place of the local
-Pip-Boy. The player's tuning is preserved.
+Pip-Boy. The player's tuning is preserved. A guest's mod receiver can follow
+a programme shared by the host but cannot ask the host to start one. Mod
+receivers give no sound cover while sneaking.
 
 `source_line` returns the last reported line or nil. Pass it as `line` on
 another source to join at the same offset. It contains `file`, `flat_file`,
