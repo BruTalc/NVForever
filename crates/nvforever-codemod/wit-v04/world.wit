@@ -1273,8 +1273,8 @@ interface screen-v04 {
     size: func() -> option<screen-size>;
 }
 
-// Gated by `game.read` (api = "0.4"). `spatial-query` belongs to the 0.2 package, which stays
-// as it is, and `world-query.water-height-at` answers the visual tier only.
+// Gameplay water query gated by game.read (API 0.4).
+// The visual tier uses world-query.water-height-at.
 interface water {
     use nvforever:api/types@0.1.0.{vec3, error};
 

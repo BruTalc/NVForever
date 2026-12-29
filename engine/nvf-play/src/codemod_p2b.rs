@@ -1662,6 +1662,8 @@ fn ref_live_pos(sim: &SimState, phys: &PhysState, player: Option<&Player>, id: F
     sim.refs.get(id).map(|p| p.pos)
 }
 
+const MAX_FIND_REFS_CANDIDATES: usize = 65_536;
+
 fn placed_refs(
     candidates: &[SpatialCandidate],
     bases: &[u32],
@@ -1669,7 +1671,7 @@ fn placed_refs(
     radius: f32,
     max: u32,
 ) -> Vec<(u32, u32, [f32; 3])> {
-    let matches = candidates.iter().take(65_536).copied().filter(|c| {
+    let matches = candidates.iter().take(MAX_FIND_REFS_CANDIDATES).copied().filter(|c| {
         c.placed
             && c.base_id
                 .is_some_and(|id| bases.binary_search(&id.0).is_ok())
@@ -1740,6 +1742,27 @@ fn query_loaded_spatial_on_world(
     player: Option<&Player>,
     query: SpatialQuery<'_>,
 ) -> Vec<SpatialRefHit> {
+    if query.placed_bases.is_some() {
+        // Apply the scan limit in stable order, before filtering and sorting hits.
+        let ids = phys.npcs.keys().copied()
+            .chain(phys.cells.values().flat_map(|cell| cell.refs.iter().copied()))
+            .take(MAX_FIND_REFS_CANDIDATES);
+        return query_spatial_ids(world, phys, player, query, ids);
+    }
+    let ids = std::iter::once(FormId::PLAYER_REF.0)
+        .chain(phys.npcs.keys().copied())
+        .chain(phys.created.keys().copied())
+        .chain(phys.ref_cell.keys().copied());
+    query_spatial_ids(world, phys, player, query, ids)
+}
+
+fn query_spatial_ids(
+    world: &fnv_sim::World<'_>,
+    phys: &PhysState,
+    player: Option<&Player>,
+    query: SpatialQuery<'_>,
+    raw_ids: impl Iterator<Item = u32>,
+) -> Vec<SpatialRefHit> {
     let SpatialQuery {
         origin,
         radius,
@@ -1759,16 +1782,7 @@ fn query_loaded_spatial_on_world(
     let mut seen: BTreeSet<FormId> = BTreeSet::new();
     let mut hits: Vec<(f64, SpatialRefHit)> = Vec::new();
 
-    let raw_ids = std::iter::once(FormId::PLAYER_REF.0)
-        .chain(phys.npcs.keys().copied())
-        .chain(phys.created.keys().copied())
-        .chain(phys.ref_cell.keys().copied());
-
-    for raw in raw_ids.take(if placed_bases.is_some() {
-        65_536
-    } else {
-        usize::MAX
-    }) {
+    for raw in raw_ids {
         let id = FormId(raw);
         if let Some(bases) = placed_bases {
             let Some(placed) = world.placed.get(id) else {
@@ -5403,6 +5417,37 @@ mod tests {
     }
 
     #[test]
+    fn find_refs_applies_the_cutoff_in_cell_order() {
+        use crate::phys::cells::PhysCell;
+
+        let sim = SimState::over_placed([crate::sim::placed_ref(0x300), crate::sim::placed_ref(0x301)]);
+        let mut phys = PhysState::default();
+        // Insert the later cell first. Its lower ID would win a distance tie.
+        for (cell, id) in [(PhysCell::Exterior(2, 0), 0x300), (PhysCell::Exterior(1, 0), 0x301)] {
+            phys.insert_ref_cell_for_test(id, cell);
+            phys.cells.entry(cell).or_default().refs.push(id);
+        }
+        // Missing records still count against the scan budget.
+        let first = PhysCell::Exterior(0, 0);
+        phys.cells.entry(first).or_default().refs.extend(0x1000..0x1000 + 65_535);
+        let rows = query_loaded_spatial_on_world(
+            &sim.world,
+            &phys,
+            None,
+            SpatialQuery {
+                origin: [0.0; 3],
+                radius: 1.0,
+                actors_only: false,
+                form_types: None,
+                placed_bases: Some(&[0x100]),
+                max_count: 2,
+            },
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].form_id, FormId(0x301));
+    }
+
+    #[test]
     fn lazy_spatial_query_matches_precollected_candidates() {
         use crate::phys::cells::PhysCell;
         use crate::phys::NpcBody;
@@ -5430,6 +5475,7 @@ mod tests {
         let cell = PhysCell::Interior(1);
         for id in [0x100, 0x101, 0x102, 0x103, 0x200] {
             phys.insert_ref_cell_for_test(id, cell);
+            phys.cells.entry(cell).or_default().refs.push(id);
         }
         // Actor 0x101 also exists in phys.npcs at a moved position (closer than 0x100) to verify
         // live NPC feet override placed pos and deduplicate across phys.npcs + phys.ref_cell.

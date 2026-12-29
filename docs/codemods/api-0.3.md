@@ -342,9 +342,11 @@ See [the choice handler](../../engine/nvf-play/src/codemod_p2c.rs#L2312-L2364).
 
 With `game.read` (0.2+), call
 `local rows, err = world.find_refs{base_ids = {base}, center = point, radius = 512, max = 16}`.
-Supply 1–64 nonzero base IDs. The search examines up to 65,536 loaded candidates,
-skips disabled and runtime-created references, and returns rows with `ref`, `base`
-and `pos` ordered by distance then reference ID. Radius is 0–100,000 game units.
+Supply 1–64 nonzero base IDs. The live search scans up to 65,536 entries before
+filtering, first NPCs by reference ID and then loaded cells in cell order.
+Repeated entries count toward the limit. Results skip disabled and runtime-created
+references and list each match once, with `ref`, `base` and `pos` ordered by
+distance then reference ID. Radius is 0–100,000 game units.
 The default limit is 64 rows, with 1–256 allowed. No matches gives an empty list.
 
 With `anim.rig` (0.3+), use `local pose, err = anim_ik.actor_bone(actor, "Hand")`
