@@ -165,8 +165,8 @@ Tags follow the charter: **[documented]** and **[observed]** cite their source;
     `0.0..=1_000_000.0`.
   - `stages`: `<= MAX_FRACTURE_STAGES` (`8`) stages with strictly descending
     `hp_threshold` in `[0, max_hp)`, optional `.glb`/`.gltf`
-    `replacement_asset`, optional `.ogg`/`.wav` `sound_asset`, and optional
-    `vfx_id`.
+    `replacement_asset` (under `assets/`, or `game:/` at `0.4.1`), optional
+    `.ogg`/`.wav` `sound_asset`, and optional `vfx_id`.
   - Debris quotas: `1..=MAX_DEBRIS_CHUNKS_PER_PROP` (`24`) chunks per prop,
     `MAX_ACTIVE_DEBRIS_GLOBAL = 128` active chunks globally, `impulse_scale` in
     `0.0..=100.0`, `lifetime_secs` in `0.25..=60.0`.
@@ -638,5 +638,10 @@ implements all `0.1`–`0.3.1` modules (including `coop_net`) plus all non-motio
 `world_destruct`, `procedural_gfx`, `external_bridge`, `world_builder_v04`,
 `vfx_render_v04`, `anim_ik_v04`, `dialogue_v04`, `forms_v04`, `content_v04`,
 `coop_revive_v04`, `second_action_v04`, `world_read_v04`, `lang_v04`,
-`split_premades_v04`, `actor_control_v04`, `screen_v04`, `events_v04`). Motion-tier
-interfaces remain Wasm-only.
+`split_premades_v04`, `actor_control_v04`, `screen_v04`, `events_v04`). The following
+0.4 interfaces extend existing Luau tables.
+
+- `water` (`game.read`) exposes `spatial.water_height`.
+- `coop-players` (`net.sync`) exposes `coop_net.friendly_fire`.
+
+Motion-tier interfaces remain Wasm-only.
