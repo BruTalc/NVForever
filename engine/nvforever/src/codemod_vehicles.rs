@@ -10,6 +10,7 @@
 
 use bevy::prelude::*;
 use nvf_play::codemod_p2a::fnv_codemod::owned_handles::HandleToken;
+use nvf_play::codemod_p2a::fnv_codemod::phase2d::{ModelForward, ModelTransform};
 use nvf_play::codemod_p2a::Phase2aBridge;
 use nvf_play::codemod_p2d::{PartTransform, Phase2dBridge};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const VEHICLE_VATS_REF_BASE: u32 = 0x7E90_0000;
 
 struct RenderedVehicle {
+    model_rot: Quat,
+    model_scale: f32,
     root: Entity,
     asset: String,
     parts: BTreeMap<String, (Entity, Transform)>,
@@ -64,17 +67,60 @@ fn view_rotation(q: [f32; 4]) -> Quat {
     (z_to_y * game_q * z_to_y.conjugate()).normalize()
 }
 
-fn chassis_transform(pos: [f32; 3], rot: [f32; 4]) -> Transform {
+/// Detect `.glb` axis orientation and metre-vs-game-unit scale ONCE from wheel hub markers.
+fn detect_model_convention(parts: &BTreeMap<String, (Entity, Transform)>) -> (Quat, f32) {
+    if let (Some((_, fl)), Some((_, rl))) = (parts.get("wheel_fl"), parts.get("wheel_rl")) {
+        let dx = fl.translation.x - rl.translation.x;
+        let dz = fl.translation.z - rl.translation.z;
+        let span = dx.abs().max(dz.abs());
+        let rot = if dx.abs() > dz.abs() && dx > 0.0 {
+            // +X forward in glTF -> rotate +90 deg around Bevy +Y to align with Bevy -Z (engine +Y).
+            Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)
+        } else {
+            Quat::IDENTITY
+        };
+        let scale = if span > 0.2 && span < 15.0 { 70.0 } else { 1.0 };
+        return (rot, scale);
+    }
+    (Quat::IDENTITY, 1.0)
+}
+
+/// The model's scale and facing: what its mod set (`vehicles.set-model-transform`), and the
+/// guess from its wheel nodes for whatever it left out.
+fn model_convention(
+    parts: &BTreeMap<String, (Entity, Transform)>,
+    set: &ModelTransform,
+) -> (Quat, f32) {
+    let (detected_rot, detected_scale) = detect_model_convention(parts);
+    // Each rotation turns the model's forward axis onto Bevy -Z (engine +Y).
+    let rot = match set.forward {
+        None => detected_rot,
+        Some(ModelForward::NegZ) => Quat::IDENTITY,
+        Some(ModelForward::PosX) => Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+        Some(ModelForward::NegX) => Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2),
+        Some(ModelForward::PosZ) => Quat::from_rotation_y(std::f32::consts::PI),
+    };
+    (rot, set.scale.unwrap_or(detected_scale))
+}
+
+fn chassis_transform(pos: [f32; 3], rot: [f32; 4], model_rot: Quat, model_scale: f32) -> Transform {
     Transform {
         translation: nvf_play::space::to_bevy(pos),
-        rotation: view_rotation(rot),
-        scale: Vec3::ONE,
+        rotation: (view_rotation(rot) * model_rot).normalize(),
+        scale: Vec3::splat(model_scale),
     }
 }
 
-fn apply_part_override(base: Transform, ov: PartTransform) -> Transform {
-    let delta_pos = nvf_play::space::to_bevy(ov.local_pos);
-    let delta_rot = view_rotation(ov.local_rot);
+fn apply_part_override(
+    base: Transform,
+    ov: PartTransform,
+    model_rot: Quat,
+    model_scale: f32,
+) -> Transform {
+    let inv_rot = model_rot.conjugate();
+    let inv_scale = if model_scale > 1e-4 { 1.0 / model_scale } else { 1.0 };
+    let delta_pos = (inv_rot * nvf_play::space::to_bevy(ov.local_pos)) * inv_scale;
+    let delta_rot = (inv_rot * view_rotation(ov.local_rot) * model_rot).normalize();
     let scale = Vec3::new(
         base.scale.x * ov.local_scale[0],
         base.scale.y * ov.local_scale[1],
@@ -128,7 +174,7 @@ pub fn drive_vehicles(
 
     // 2. Spawn new vehicles and sync chassis + articulated part transforms.
     for item in snapshot {
-        let tf = chassis_transform(item.pos, item.rot);
+        let tf = chassis_transform(item.pos, item.rot, Quat::IDENTITY, 1.0);
         let needs_spawn = match state.vehicles.get(&item.token) {
             Some(existing) => existing.asset != item.asset,
             None => true,
@@ -194,6 +240,11 @@ pub fn drive_vehicles(
                     .id();
                 (e, BTreeMap::new())
             };
+            let (model_rot, model_scale) = item.model.as_ref()
+                .map_or((Quat::IDENTITY, 1.0), |model| model_convention(&parts, model));
+            if item.model.is_some() {
+                commands.entity(root).insert(chassis_transform(item.pos, item.rot, model_rot, model_scale));
+            }
             let ref_id = VEHICLE_VATS_REF_BASE.wrapping_add(state.next_ref_seq);
             state.next_ref_seq = state.next_ref_seq.wrapping_add(1);
             if let Some(phys) = phys.as_deref_mut() {
@@ -211,6 +262,8 @@ pub fn drive_vehicles(
             state.vehicles.insert(
                 item.token,
                 RenderedVehicle {
+                    model_rot,
+                    model_scale,
                     root,
                     asset: item.asset,
                     parts,
@@ -238,12 +291,12 @@ pub fn drive_vehicles(
                 rv.last_collider_pos = item.pos;
             }
             if let Ok(mut root_tf) = transforms.get_mut(rv.root) {
-                *root_tf = tf;
+                *root_tf = chassis_transform(item.pos, item.rot, rv.model_rot, rv.model_scale);
             }
             for (part_name, (entity, base_tf)) in &rv.parts {
                 if let Some(ov) = item.part_transforms.get(part_name) {
                     if let Ok(mut part_tf) = transforms.get_mut(*entity) {
-                        *part_tf = apply_part_override(*base_tf, *ov);
+                        *part_tf = apply_part_override(*base_tf, *ov, rv.model_rot, rv.model_scale);
                     }
                 }
             }
@@ -254,6 +307,33 @@ pub fn drive_vehicles(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mod_model_transform_needs_no_wheel_nodes_and_unset_fields_keep_the_guess() {
+        let none = BTreeMap::new();
+        assert_eq!(model_convention(&none, &ModelTransform::default()), (Quat::IDENTITY, 1.0));
+        for (forward, axis) in [
+            (ModelForward::PosX, Vec3::X),
+            (ModelForward::NegX, Vec3::NEG_X),
+            (ModelForward::PosZ, Vec3::Z),
+            (ModelForward::NegZ, Vec3::NEG_Z),
+        ] {
+            let set = ModelTransform { scale: Some(70.0), forward: Some(forward) };
+            let (rot, scale) = model_convention(&none, &set);
+            assert_eq!(scale, 70.0);
+            assert!((rot * axis - Vec3::NEG_Z).length() < 1e-5, "{forward:?}");
+        }
+        // Metre +X wheel nodes: a scale alone keeps the detected facing, and vice versa.
+        let mut wheels = BTreeMap::new();
+        wheels.insert("wheel_fl".to_owned(), (Entity::PLACEHOLDER, Transform::from_xyz(1.78, 0.41, -0.94)));
+        wheels.insert("wheel_rl".to_owned(), (Entity::PLACEHOLDER, Transform::from_xyz(-1.29, 0.41, -0.94)));
+        let detected = detect_model_convention(&wheels);
+        assert_eq!(model_convention(&wheels, &ModelTransform::default()), detected);
+        let scaled = model_convention(&wheels, &ModelTransform { scale: Some(35.0), forward: None });
+        assert_eq!(scaled, (detected.0, 35.0));
+        let facing = ModelTransform { scale: None, forward: Some(ModelForward::NegZ) };
+        assert_eq!(model_convention(&wheels, &facing), (Quat::IDENTITY, 70.0));
+    }
+
     use nvf_play::codemod_p2a::fnv_codemod::modifiers::{
         InstanceGeneration, OwnerScope, SessionEpoch, TierKind,
     };
