@@ -715,14 +715,20 @@ impl Game<'_> {
     /// Detected, measured within the last second), live, are present, are not the
     /// player's teammates and do not ignore crime.
     pub fn crime_witnesses(&self) -> Vec<FormId> {
+        self.crime_witnesses_of(FormId::PLAYER_REF)
+    }
+
+    fn crime_witnesses_of(&self, subject: FormId) -> Vec<FormId> {
         let now = self.time;
         // Those who saw the player while a planted explosive was live, when its kill is
         // judged (`crate::pickpocket`).
-        let planted = self.pickpocket.blast_witnesses.iter().copied().filter(|w| !self.detection.pairs.get(&(*w, FormId::PLAYER_REF)).is_some_and(|(d, at)| d.band == Band::Detected && now - at <= 1.0));
+        let planted = self.pickpocket.blast_witnesses.iter().copied().filter(|w| {
+            subject == FormId::PLAYER_REF && !self.detection.pairs.get(&(*w, subject)).is_some_and(|(d, at)| d.band == Band::Detected && now - at <= 1.0)
+        });
         self.detection
             .pairs
             .iter()
-            .filter(|((w, t), (d, at))| *t == FormId::PLAYER_REF && *w != FormId::PLAYER_REF && d.band == Band::Detected && now - at <= 1.0)
+            .filter(|((w, t), (d, at))| *t == subject && *w != FormId::PLAYER_REF && *w != subject && d.band == Band::Detected && now - at <= 1.0)
             .map(|((w, _), _)| *w)
             .chain(planted)
             .filter(|&w| {
@@ -737,11 +743,15 @@ impl Game<'_> {
     /// The actors that see the player now and would be witnesses ([`Game::crime_witnesses`])
     /// but ignore crime: they say the crime's NoCrime topic instead (#974).
     pub fn crime_ignorers(&self) -> Vec<FormId> {
+        self.crime_ignorers_of(FormId::PLAYER_REF)
+    }
+
+    fn crime_ignorers_of(&self, subject: FormId) -> Vec<FormId> {
         let now = self.time;
         self.detection
             .pairs
             .iter()
-            .filter(|((w, t), (d, at))| *t == FormId::PLAYER_REF && *w != FormId::PLAYER_REF && d.band == Band::Detected && now - at <= 1.0)
+            .filter(|((w, t), (d, at))| *t == subject && *w != FormId::PLAYER_REF && *w != subject && d.band == Band::Detected && now - at <= 1.0)
             .map(|((w, _), _)| *w)
             .filter(|&w| {
                 self.present(w)
@@ -1049,15 +1059,12 @@ impl Game<'_> {
     /// player of its own accord (§3.4, §4). One that attacks the player on sight by its
     /// records (`Game::attacks_player_on_sight`) is never murdered [design, #9702].
     pub fn player_kills(&mut self, victim: FormId) {
-        self.player_kills_karma(victim, true);
+        self.player_kills_karma(victim, FormId::PLAYER_REF);
     }
 
-    /// [`Game::player_kills`], giving back the karma change the kill earns. With
-    /// `apply_karma` false (a co-op guest's kill) the host's player keeps its karma: the
-    /// change is the guest's, for its own character (`crate::coop_kills`); murder, infamy
-    /// and the witnesses stay the host world's, as for the player's own kill (coop-shared-progress.md §4.2)
-    /// [design].
-    pub(crate) fn player_kills_karma(&mut self, victim: FormId, apply_karma: bool) -> f64 {
+    /// The host judges the kill using sightings of the killer. A guest gets the
+    /// karma change through its kill credit (coop-shared-progress.md §4.2).
+    pub(crate) fn player_kills_karma(&mut self, victim: FormId, killer: FormId) -> f64 {
         if victim == FormId::PLAYER_REF || self.is_dead(victim) {
             return 0.0;
         }
@@ -1115,7 +1122,7 @@ impl Game<'_> {
         // Killing one of a disguise's people seen by another ends the disguise, whatever
         // its alignment (`crime_blows_disguise`); self-defence does not.
         if !aggressor {
-            let seen_by: Vec<FormId> = self.crime_witnesses().into_iter().filter(|&w| w != victim).collect();
+            let seen_by: Vec<FormId> = self.crime_witnesses_of(killer).into_iter().filter(|&w| w != victim).collect();
             let against = factions_of(self, victim);
             self.crime_blows_disguise(&against, &seen_by);
         }
@@ -1124,7 +1131,7 @@ impl Game<'_> {
         // as scripts read it (GetIsAlignment) [design].
         let judged = self.kill_alignment(victim);
         let change = kill_karma(judged, murder, npc, &s);
-        if change != 0.0 && apply_karma {
+        if change != 0.0 && killer == FormId::PLAYER_REF {
             self.change_karma(change, format!("killing {name} ({})", judged.name()));
         }
         if let Some(why) = verdict {
@@ -1134,7 +1141,7 @@ impl Game<'_> {
         // player [observed: reputation.md §2, #9873], whoever that is [hypothesis: observer
         // check 9672-infamy-for-thefts-and-kills] and fighting or not [design; the original gave
         // 2 for a victim that was already fighting, reputation.md §2].
-        let seen = self.crime_witnesses().iter().any(|&w| w != victim);
+        let seen = self.crime_witnesses_of(killer).iter().any(|&w| w != victim);
         self.crime_infamy(Kind::Murder, victim, seen);
         if !murder {
             return change;
@@ -1147,9 +1154,9 @@ impl Game<'_> {
         self.dispatch_event("OnMurder", vec![victim_val, fnv_script::vm::XVal::Ref(FormId::PLAYER_REF.0)], Some(victim));
         self.player.murderer = true;
         self.count_crime(victim, Kind::Murder);
-        let seen_by: Vec<FormId> = self.crime_witnesses().into_iter().filter(|&w| w != victim).collect();
+        let seen_by: Vec<FormId> = self.crime_witnesses_of(killer).into_iter().filter(|&w| w != victim).collect();
         // The victim's allies and friends that ignore crime say MurderNoCrime (#974).
-        for w in self.crime_ignorers() {
+        for w in self.crime_ignorers_of(killer) {
             if w != victim && matches!(self.reaction_to(w, victim), ALLY | FRIEND) {
                 self.say_no_crime(w, Kind::Murder);
             }

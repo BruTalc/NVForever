@@ -566,6 +566,32 @@ fn a_seen_kill_adds_infamy_once_for_each_faction_that_names_the_reputation() {
     assert_eq!(stolen, vec![(town, 0.0, 2.0), (gang, 0.0, 2.0)]);
 }
 
+#[test]
+fn kill_witness_must_detect_the_killer() {
+    let f = fixture();
+    let host = FormId::PLAYER_REF;
+    let guest = FormId(STRANGER_REF);
+    for killer in [host, guest] {
+        for detected in [host, guest] {
+            let mut g = game(&f);
+            g.coop_actors.insert(guest, String::new());
+            let seen = Detection { value: 10.0, band: Band::Detected, ..Default::default() };
+            g.detection.pairs.insert((FormId(SHOPKEEPER_REF), detected), (seen, g.time));
+            assert!(g.kill(FormId(TOWNSMAN_REF), Some(killer)));
+            let witnesses: Vec<_> = (detected == killer).then_some(FormId(SHOPKEEPER_REF)).into_iter().collect();
+            assert!(g.crimes.notes.iter().any(|n| matches!(n, Note::Crime { kind: Kind::Murder, seen_by, .. } if seen_by == &witnesses)));
+            let expected = if detected == killer { vec![(FormId(REP_TOWN), 0.0, 30.0)] } else { Vec::new() };
+            assert_eq!(infamy(&mut g), expected);
+            if killer == guest {
+                let credits = g.take_coop_kill_credits();
+                assert_eq!(credits.len(), 1);
+                assert_eq!(credits[0].player, guest);
+                assert_eq!(credits[0].infamy, if detected == guest { vec![(FormId(REP_TOWN), 30.0)] } else { Vec::new() });
+            }
+        }
+    }
+}
+
 /// #9873: the victim is no witness of its own death: no infamy, though the kill is a murder
 /// with its karma and the town's flag all the same [observed: reputation.md §2].
 #[test]
