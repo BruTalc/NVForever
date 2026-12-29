@@ -3,6 +3,7 @@
 //! the player's earnings per casino and the winnings levels the casinos' scripts read. The
 //! engine draws the table and moves the chips (nvf-play `blackjack`).
 
+use crate::casino::Feel;
 use crate::game::Game;
 use fnv_sim::FormId;
 
@@ -406,13 +407,16 @@ pub struct Table {
     /// cards favour the player, up to 3 the dealer. 5 (the default, and a shared table's)
     /// plays straight, as 4 and 6 do.
     pub luck: u8,
+    /// This round's cards that Luck changed: the seat, the place in its hand, and the card
+    /// first drawn (for [`Table::feel`]).
+    changed: Vec<(Seat, usize, Card)>,
     rng: ChaCha8Rng,
 }
 
 impl Table {
     pub fn new(rules: Rules, decks: u32, share: f32, mut rng: ChaCha8Rng) -> Table {
         let shoe = Shoe::new(decks, share, &mut rng);
-        Table { rules, shoe, phase: Phase::Betting, hands: Vec::new(), active: 0, dealer: Vec::new(), hole_shown: false, rounds: 0, hold_dealer: false, waiting: false, luck: crate::casino::LUCK_DEFAULT as u8, rng }
+        Table { rules, shoe, phase: Phase::Betting, hands: Vec::new(), active: 0, dealer: Vec::new(), hole_shown: false, rounds: 0, hold_dealer: false, waiting: false, luck: crate::casino::LUCK_DEFAULT as u8, changed: Vec::new(), rng }
     }
 
     /// The bet one step up or down from `bet` (blackjack.md §5: 1 under 10, 5 under 50, 25
@@ -463,6 +467,7 @@ impl Table {
         self.rounds += 1;
         self.hands = vec![Hand { bet, ..Default::default() }];
         self.dealer.clear();
+        self.changed.clear();
         self.active = 0;
         self.hole_shown = false;
         self.waiting = false;
@@ -480,6 +485,11 @@ impl Table {
     fn give(&mut self, seat: Seat, up: bool, ev: &mut Vec<Event>) {
         let mut card = self.shoe.draw(&mut self.rng);
         if let Some(c) = self.luck_card(seat, card) {
+            let index = match seat {
+                Seat::Hand(h) => self.hands[h].cards.len(),
+                Seat::Dealer => self.dealer.len(),
+            };
+            self.changed.push((seat, index, card));
             card = c;
         }
         let index = match seat {
@@ -582,6 +592,11 @@ impl Table {
                 let second = self.hands[0].cards.pop().expect("two cards");
                 let bet = self.hands[0].bet;
                 self.hands[0].from_split = true;
+                for (seat, index, _) in &mut self.changed {
+                    if (*seat, *index) == (Seat::Hand(0), 1) {
+                        (*seat, *index) = (Seat::Hand(1), 0);
+                    }
+                }
                 self.hands.push(Hand { cards: vec![second], bet, from_split: true, ..Default::default() });
                 ev.push(Event::Split);
                 self.give(Seat::Hand(0), true, &mut ev);
@@ -690,6 +705,41 @@ impl Table {
         let net = self.hands.iter().map(|h| h.paid as i64 - h.bet as i64).sum();
         self.phase = Phase::Over;
         ev.push(Event::Settled { outcomes, dealer, net });
+    }
+
+    /// What opens the round's line (casino-luck.md §6): Luck changed a card, and with the
+    /// cards first drawn a hand that won would not have, or one that lost would not have
+    /// [hypothesis]. Never with a natural on either side [observed].
+    pub fn feel(&self) -> Option<Feel> {
+        if self.phase != Phase::Over || self.changed.is_empty() || natural(&self.dealer) {
+            return None;
+        }
+        let mut hands: Vec<Vec<Card>> = self.hands.iter().map(|h| h.cards.clone()).collect();
+        let mut dealer = self.dealer.clone();
+        for &(seat, index, card) in &self.changed {
+            match seat {
+                Seat::Hand(h) => hands[h][index] = card,
+                Seat::Dealer => dealer[index] = card,
+            }
+        }
+        let dealer = total(&dealer).0;
+        let decided = |lucky: bool| {
+            self.hands.iter().zip(&hands).any(|(h, first)| {
+                let first = total(first).0;
+                let (won, lost) = (first <= 21 && (dealer > 21 || first > dealer), first > 21 || (dealer <= 21 && dealer > first));
+                match h.outcome {
+                    Some(Outcome::Win) => lucky && !won,
+                    Some(Outcome::Lose | Outcome::Bust) => !lucky && !lost,
+                    _ => false,
+                }
+            })
+        };
+        let net: i64 = self.hands.iter().map(|h| h.paid as i64 - h.bet as i64).sum();
+        match self.luck {
+            7.. if net > 0 && decided(true) => Some(Feel::Lucky),
+            0..=3 if net < 0 && decided(false) => Some(Feel::Unlucky),
+            _ => None,
+        }
     }
 
     /// Cards that come out next (the test aid; a shared table's seats).
@@ -962,6 +1012,40 @@ mod tests {
         }
         assert!((at_luck(10, false, 40_000)[2] - 0.152).abs() < 0.015);
         assert!((at_luck(1, false, 40_000)[3] - 0.122).abs() < 0.015);
+    }
+
+    #[test]
+    fn luck_says_so_when_it_decided_the_round() {
+        // A round that is over: the player's cards, the dealer's, the card Luck changed.
+        let over = |luck: u8, player: &str, dealer: &str, changed: (Seat, usize, &str), outcome: Outcome| {
+            let mut t = table(false);
+            t.luck = luck;
+            let paid = if outcome == Outcome::Win { 20 } else { 0 };
+            t.hands = vec![Hand { cards: cards(player), bet: 10, paid, outcome: Some(outcome), ..Default::default() }];
+            t.dealer = cards(dealer);
+            t.changed = vec![(changed.0, changed.1, cards(changed.2)[0])];
+            t.phase = Phase::Over;
+            t.feel()
+        };
+        let hand = Seat::Hand(0);
+        // 10 9 against 18: a 5 in the place of the 9 loses, a K wins all the same.
+        assert_eq!(over(8, "10h 9c", "10d 8s", (hand, 1, "5c"), Outcome::Win), Some(Feel::Lucky));
+        assert_eq!(over(8, "10h 9c", "10d 8s", (hand, 1, "Kc"), Outcome::Win), None);
+        // The dealer's 20 against 18, with a 6 first: 16 loses to it.
+        assert_eq!(over(2, "10h 8c", "10d Ks", (Seat::Dealer, 1, "6s"), Outcome::Lose), Some(Feel::Unlucky));
+        assert_eq!(over(2, "10h 8c", "10d Ks", (Seat::Dealer, 1, "9s"), Outcome::Lose), None);
+        // Never with a natural.
+        assert_eq!(over(2, "10h 8c", "Ad Ks", (Seat::Dealer, 1, "6s"), Outcome::Lose), None);
+        assert_eq!(over(8, "Ah Kc", "10d 8s", (hand, 1, "5c"), Outcome::Blackjack), None);
+        // At Luck 5 no round says anything.
+        let mut t = table(false);
+        for _ in 0..500 {
+            t.deal(10, 1000).unwrap();
+            while t.phase == Phase::Playing {
+                t.act(Action::Stay, 990).unwrap();
+            }
+            assert_eq!(t.feel(), None);
+        }
     }
 
     #[test]
