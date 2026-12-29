@@ -1459,10 +1459,17 @@ pub struct CodemodPhase4bPlugin;
 
 impl Plugin for CodemodPhase4bPlugin {
     fn build(&self, app: &mut App) {
+        crate::ScriptStep::Run.configure(app);
         crate::ScriptStep::CodeModPhase4b.configure(app);
         app.init_resource::<Phase4bBridge>()
             .init_resource::<CutsceneHudState>()
             .init_resource::<DispatchedCutsceneActorCues>()
+            .add_systems(
+                Update,
+                clear_picks_on_travel
+                    .in_set(crate::ScriptStep::Run)
+                    .before(crate::script::run_scripts),
+            )
             .add_systems(
                 Update,
                 (step_phase4b_runtime, sync_cutscene_hud_ui)
@@ -1472,9 +1479,17 @@ impl Plugin for CodemodPhase4bPlugin {
     }
 }
 
+fn clear_picks_on_travel(
+    travels: Option<MessageReader<crate::Travel>>,
+    bridge: Res<Phase4bBridge>,
+) {
+    if travels.is_some_and(|mut r| r.read().count() > 0) {
+        bridge.clear_radio_picks();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn step_phase4b_runtime(
-    travels: Option<MessageReader<crate::Travel>>,
     time: Res<Time>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     player: Option<Res<crate::player::Player>>,
@@ -1490,9 +1505,6 @@ fn step_phase4b_runtime(
     mut sim: Option<ResMut<crate::sim::SimState>>,
     mut seen_quest_stages: Local<BTreeMap<u32, i32>>,
 ) {
-    if travels.is_some_and(|mut r| r.read().count() > 0) {
-        bridge.clear_radio_picks();
-    }
     if let Some(combat) = combat.as_deref_mut() {
         if combat.phase4b.is_none() {
             combat.phase4b = Some(bridge.clone());
@@ -2249,6 +2261,43 @@ mod tests {
         radio.toggle_codemod_row(token, false, Some(&bridge));
         radio.toggle_codemod_row(token, true, Some(&bridge));
         assert!(bridge.take_tune(&o, token));
+    }
+
+    #[test]
+    fn travel_discards_a_pick_before_the_same_ticks_hooks() {
+        use crate::ScriptStep::{CodeModHooks, CodeModPhase4b, Run};
+
+        #[derive(Resource, Default)]
+        struct Picks(Vec<bool>);
+
+        let mut app = App::new();
+        let token = HandleToken::new(1).unwrap();
+        let o = owner("mod.radio");
+        let bridge = Phase4bBridge::new();
+        register_test_station(&bridge, o.clone(), token);
+        let read = move |bridge: Res<Phase4bBridge>, mut picks: ResMut<Picks>| {
+            picks.0.push(bridge.take_tune(&o, token));
+        };
+        app.insert_resource(bridge.clone())
+            .init_resource::<Time>()
+            .init_resource::<Picks>()
+            .add_message::<crate::Travel>()
+            .add_plugins(CodemodPhase4bPlugin)
+            .configure_sets(Update, (Run, CodeModHooks, CodeModPhase4b).chain())
+            .add_systems(Update, read.in_set(CodeModHooks));
+
+        bridge.note_radio_pick(token);
+        app.world_mut().write_message(crate::Travel {
+            world: None,
+            interior: Some(2),
+            feet: [0.0; 3],
+            heading_deg: 0.0,
+            pitch_deg: None,
+        });
+        app.update();
+        bridge.note_radio_pick(token);
+        app.update();
+        assert_eq!(app.world().resource::<Picks>().0, [false, true]);
     }
 
     #[test]

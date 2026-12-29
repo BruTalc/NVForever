@@ -494,6 +494,7 @@ export type EventKindV02 =
     | "explosion"
 
 -- events permission. One callback per local authoritative blast, in game units.
+-- In co-op only host-simulated detonations count. Replayed effects never count.
 export type ExplosionInfo = {
     point: Vec3,
     radius: number,
@@ -1754,6 +1755,7 @@ declare nvf: {
         register_radio_station: (spec: RadioStationSpec) -> (number?, HostError?),
         unregister_radio_station: (handle: number) -> (boolean?, HostError?),
         -- audio.radio. True once per pending local Pip-Boy selection. Multiple picks coalesce.
+        -- Queued travel clears pending picks before the tick runs.
         take_tune: (handle: number) -> (boolean?, HostError?),
         queue_radio_dj_line: (station: number, asset: string, subtitle: string?, interrupt: boolean?) -> (boolean?, HostError?),
         set_music_stems: (spec: MusicStemsSpec) -> (number?, HostError?),

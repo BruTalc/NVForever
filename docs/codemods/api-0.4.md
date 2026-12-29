@@ -447,5 +447,6 @@ end
 
 The first successful read consumes the pick. A failed callback restores it.
 An uncaught Luau event error logs a warning. The next callback can retry the pick.
-Travel, load, unregistering and owner retirement clear pending picks.
+Queued travel clears pending picks before the tick runs. Loading a save,
+unregistering and owner retirement also clear pending picks.
 An invalid or foreign handle returns an error. In Rust use `radio_audio::take_tune`.

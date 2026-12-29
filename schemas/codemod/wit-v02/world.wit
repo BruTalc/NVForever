@@ -393,6 +393,7 @@ interface events-v02 {
     }
 
     /// One resolved blast in world game units, even when it hits nobody.
+    /// In co-op only host-simulated detonations count. Guest effects never count.
     record explosion-info {
         point: vec3,
         radius: f32,
