@@ -577,7 +577,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             XVal::Num(f64::from(u8::from(prev)))
         }
-        // [design] Suppress future quest notices until the next call. Discovery
+        // [hypothesis] Suppress future quest notices until the next call. Discovery
         // notices share the HUD queue but are not quest updates.
         "suppressquestmessages" => {
             g.ui.suppress_quest_messages = !g.ui.suppress_quest_messages;

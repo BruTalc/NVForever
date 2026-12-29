@@ -208,10 +208,9 @@ impl Hidden {
 }
 
 impl QuestMessages {
-    pub(crate) fn push_script(&mut self, n: QuestNotice, suppressed: bool) {
-        if !suppressed || matches!(n, QuestNotice::Discovered(_)) {
-            self.push(n);
-        }
+    /// [hypothesis] Discovery notices share the queue but remain visible.
+    pub(crate) fn script_notice_suppressed(n: &QuestNotice, suppressed: bool) -> bool {
+        suppressed && !matches!(n, QuestNotice::Discovered(_))
     }
 
     /// Whether this line waits or is on screen now.
@@ -602,16 +601,13 @@ mod tests {
 
     #[test]
     fn suppress_quest_messages_only_drops_new_quest_lines() {
-        let mut q = QuestMessages::default();
-        q.push_script(QuestNotice::Added("First".into()), false);
-        q.push_script(QuestNotice::Completed("Second".into()), true);
-        q.push_script(QuestNotice::Failed("Third".into()), true);
-        q.push_script(objectives(&[("Fourth", true)]), true);
-        assert_eq!(q.waiting(), 1);
-        q.push_script(QuestNotice::Discovered("Place".into()), true);
-        assert_eq!(q.waiting(), 2);
-        q.push_script(QuestNotice::Added("Fifth".into()), false);
-        assert_eq!(q.waiting(), 3);
+        let dropped = QuestMessages::script_notice_suppressed;
+        assert!(!dropped(&QuestNotice::Added("First".into()), false));
+        assert!(dropped(&QuestNotice::Added("First".into()), true));
+        assert!(dropped(&QuestNotice::Completed("Second".into()), true));
+        assert!(dropped(&QuestNotice::Failed("Third".into()), true));
+        assert!(dropped(&objectives(&[("Fourth", true)]), true));
+        assert!(!dropped(&QuestNotice::Discovered("Place".into()), true));
     }
 
     #[test]
