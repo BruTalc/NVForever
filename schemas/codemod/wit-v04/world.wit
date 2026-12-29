@@ -1276,7 +1276,7 @@ interface screen-v04 {
 interface vehicle-motion {
     use nvforever:api/types@0.1.0.{error};
     use nvforever:api/modifier-types@0.2.0.{owned-handle};
-    /// Local steering input, positive right, zero without a driver.
+    /// Local steering input, positive right, zero unless the local player drives without an AI override.
     get-steering: func(handle: owned-handle) -> result<f32, error>;
 }
 

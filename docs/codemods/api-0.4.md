@@ -4,7 +4,7 @@
 
 With `vehicles.control`, read the local driver's signed steering input through
 `vehicle-motion.get-steering`. It ranges from −1 to 1, positive to the right,
-and returns zero for an empty driver's seat. Remote input is unavailable.
+and returns zero unless the local player drives without an AI override.
 
 ```luau
 local turn = assert(vehicles.get_steering(cart))

@@ -735,10 +735,11 @@ impl Phase2dHost for Phase2dBridge {
             .get(&token)
             .filter(|v| &v.owner == owner)
             .ok_or_else(|| "unknown vehicle".to_owned())?;
-        let driven = v.spec.seats.iter().zip(&v.seats).any(|(seat, actor)| {
-            seat.role == fnv_codemod::phase2d::SeatRole::Driver && actor.is_some()
-        });
-        Ok(if driven { v.controls.steer } else { 0.0 })
+        let local = v.ai_drive.is_none()
+            && v.spec.seats.iter().zip(&v.seats).any(|(seat, actor)| {
+                seat.role == fnv_codemod::phase2d::SeatRole::Driver && *actor == Some(PLAYER_REF)
+            });
+        Ok(if local { v.controls.steer } else { 0.0 })
     }
 
     fn validate_mount(
@@ -1552,8 +1553,22 @@ mod tests {
             },
         });
         assert_eq!(bridge.steering(&own, token), Ok(0.0));
-        bridge.lock().vehicles.get_mut(&token).unwrap().seats[0] = Some(42);
+        bridge.lock().vehicles.get_mut(&token).unwrap().seats[0] = Some(PLAYER_REF);
         assert_eq!(bridge.steering(&own, token), Ok(-0.5));
+        apply(Phase2dCommand::AiDriveTo {
+            token,
+            spec: AiDriveSpec {
+                waypoints: vec![[1.0; 3]],
+                max_speed: 20.0,
+                loop_route: false,
+                arrival_radius: 1.0,
+                cruise_altitude: None,
+            },
+        });
+        assert_eq!(bridge.steering(&own, token), Ok(0.0));
+        apply(Phase2dCommand::ClearAiDrive { token });
+        bridge.lock().vehicles.get_mut(&token).unwrap().seats[0] = Some(42);
+        assert_eq!(bridge.steering(&own, token), Ok(0.0));
         apply(Phase2dCommand::SetPowerLimit { token, limit: 0.25 });
         assert_eq!(bridge.power_limit(&own, token), Ok(0.25));
         assert!(bridge.power_limit(&owner("other"), token).is_err());
