@@ -151,7 +151,9 @@ struct Phase2c1State {
     next_recipe_form: u32,
 
     quests: BTreeMap<(String, String), CodemodQuestRecord>,
-    quest_by_form: BTreeMap<u32, (String, String)>,
+    // The sole strong reference to each registration's (mod ID, quest key).
+    // Dropping it cancels HUD lines even if the last mod stops syncing.
+    quest_by_form: BTreeMap<u32, Arc<(String, String)>>,
     force_active_quest: Option<u32>,
     quest_notices: Vec<(u32, QuestNotice)>,
     /// Whether each changed quest was already over before this frame's updates.
@@ -299,7 +301,7 @@ impl Phase2c1State {
                 if rec.active {
                     self.force_active_quest = Some(form_id);
                 }
-                self.quest_by_form.insert(form_id, key.clone());
+                self.quest_by_form.insert(form_id, Arc::new(key.clone()));
                 if let Some(prev) = self.quests.insert(key, rec) {
                     self.quest_notices.retain(|(id, _)| *id != form_id);
                     self.quest_was_done.remove(&form_id);
@@ -623,13 +625,17 @@ impl Phase2c1State {
     }
 
     /// A mod can complete an objective and add the next in either order in one frame.
-    fn take_quest_notices(&mut self) -> Vec<QuestNotice> {
-        let mut lines: Vec<_> = self.quest_notices.drain(..).map(|(_, n)| n).collect();
+    fn take_quest_notices(&mut self) -> Vec<(u32, QuestNotice)> {
+        let mut lines = std::mem::take(&mut self.quest_notices);
         for (id, was_done) in std::mem::take(&mut self.quest_was_done) {
             if was_done || lines.len() == MAX_QUEST_NOTICES {
                 continue;
             }
-            let Some(q) = self.quest_by_form.get(&id).and_then(|k| self.quests.get(k)) else {
+            let Some(q) = self
+                .quest_by_form
+                .get(&id)
+                .and_then(|k| self.quests.get(k.as_ref()))
+            else {
                 continue;
             };
             if q.is_done() {
@@ -637,14 +643,23 @@ impl Phase2c1State {
                     .objectives
                     .values()
                     .all(|o| o.state == ObjectiveState::Failed);
-                lines.push(if failed {
+                let notice = if failed {
                     QuestNotice::Failed(q.title.clone())
                 } else {
                     QuestNotice::Completed(q.title.clone())
-                });
+                };
+                lines.push((id, notice));
             }
         }
         lines
+    }
+
+    fn publish_quest_notices(&mut self, hud: &mut crate::quest_messages::QuestMessages) {
+        for (id, notice) in self.take_quest_notices() {
+            if let Some(source) = self.quest_by_form.get(&id) {
+                hud.push_from(notice, Some(Arc::downgrade(source)));
+            }
+        }
     }
 
     fn release_token(&mut self, owner: &OwnerScope, token: HandleToken) {
@@ -842,7 +857,7 @@ impl Phase2c1Bridge {
     pub fn quest_by_form(&self, form_id: u32) -> Option<CodemodQuestRecord> {
         let st = self.lock();
         let key = st.quest_by_form.get(&form_id)?;
-        st.quests.get(key).cloned()
+        st.quests.get(key.as_ref()).cloned()
     }
 
     /// Take any newly registered `active: true` quest to make active in Pip-Boy.
@@ -1036,6 +1051,10 @@ impl Phase2c1Bridge {
         st.saved_quests.clear();
         st.quest_notices.clear();
         st.quest_was_done.clear();
+        // Dissociate any weak HUD references from before the load.
+        for key in st.quest_by_form.values_mut() {
+            let _ = Arc::make_mut(key);
+        }
         st.saved_markers.clear();
         st.saved_effects.clear();
         st.active_effects.clear();
@@ -1235,15 +1254,15 @@ pub fn sync_phase2c1_world(
     let mut st = bridge.lock();
 
     if !st.quest_notices.is_empty() || !st.quest_was_done.is_empty() {
-        let notices = st.take_quest_notices();
         let muted = script
             .as_deref()
             .and_then(|s| s.rt.as_ref())
             .is_some_and(|rt| rt.game.ui.quest_messages_off);
         if let Some(mut lines) = quest_lines.filter(|_| !muted) {
-            for notice in notices {
-                lines.push(notice);
-            }
+            st.publish_quest_notices(&mut lines);
+        } else {
+            st.quest_notices.clear();
+            st.quest_was_done.clear();
         }
     }
 
@@ -1851,7 +1870,14 @@ mod tests {
                 completed,
             }])
         };
-        let take = || bridge.lock().take_quest_notices();
+        let take = || {
+            bridge
+                .lock()
+                .take_quest_notices()
+                .into_iter()
+                .map(|(_, notice)| notice)
+                .collect::<Vec<_>>()
+        };
         assert!(take().is_empty());
         bridge.apply_actions(&[register()]);
         assert!(take().is_empty());
@@ -1899,6 +1925,27 @@ mod tests {
         bridge.apply_actions(&[set(20, "Fix it", ObjectiveState::Active)]);
         bridge.lock().retire_owner(&owner);
         assert!(take().is_empty());
+
+        for release in [true, false] {
+            let mut hud = crate::quest_messages::QuestMessages::default();
+            bridge.apply_actions(&[register(), set(10, "Find parts", ObjectiveState::Active)]);
+            bridge.lock().publish_quest_notices(&mut hud);
+            hud.step(0.0);
+            let title = QuestNotice::Added("Scrap Run".into());
+            assert_eq!(hud.showing(), Some(&title));
+            assert_eq!(hud.waiting(), 1);
+            let native = QuestNotice::Added("Other quest".into());
+            hud.push(native.clone());
+            if release {
+                let token = HandleToken::new(10).unwrap();
+                bridge.lock().release_token(&owner, token);
+            } else {
+                bridge.lock().retire_owner(&owner);
+            }
+            hud.step(10.0);
+            assert_eq!(hud.showing(), Some(&native));
+            assert_eq!(hud.waiting(), 0);
+        }
     }
 
     #[test]
