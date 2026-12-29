@@ -66,15 +66,24 @@ pub fn spin(rng: &mut ChaCha8Rng, reel_len: usize) -> [usize; REELS] {
     [(rng.next_u32() % n) as usize, (rng.next_u32() % n) as usize, (rng.next_u32() % n) as usize]
 }
 
-/// How often one cherry (2 times the bet) comes up at Luck 1 to 10, on the shipped reels
-/// (casino-luck.md §5) [observed: 2,000 spins a level in the original].
-pub const ONE_CHERRY: [f64; 10] = [0.117, 0.147, 0.154, 0.171, 0.208, 0.216, 0.240, 0.250, 0.271, 0.292];
-/// How often two cherries (5 times the bet) come up, at every Luck [observed: the same
-/// spins, all levels together: 348 of 20,000].
-pub const TWO_CHERRIES: f64 = 0.0174;
-/// How often three of a kind (10 times the bet and up, three cherries too) come up at
-/// Luck 1 to 10 [observed: the same spins].
-pub const THREE_ALIKE: [f64; 10] = [0.0005, 0.0025, 0.0025, 0.002, 0.002, 0.0095, 0.008, 0.0185, 0.0275, 0.033];
+/// The original's odds by Luck (casino-luck.md §5) [observed: the reels' stops in pictures;
+/// hypothesis: the rule, which passed a test on 27,000 new spins]. Its reels show 7
+/// symbols and 6 blanks, each as likely: how many of the 13 x 13 x 13 ways show one cherry,
+/// two cherries and three of a kind.
+const PLAIN: [f64; 3] = [3.0 * 12.0 * 12.0, 3.0 * 12.0, 7.0];
+const WAYS: f64 = 13.0 * 13.0 * 13.0;
+/// Below Luck 5 each level takes this share of the wins away.
+const UNLUCKY: f64 = 0.1;
+/// From Luck 5 a spin is dealt by Luck itself with chance ((Luck - 4) / 12)², always with these
+/// shares of one cherry, two cherries and three of a kind; the rest is lost.
+const DEALT: [f64; 3] = [0.62, 0.04, 0.14];
+/// The part of those of which the machine says "You feel lucky.", from Luck 6.
+const SAID: [f64; 3] = [0.60, 0.0, 0.13];
+
+/// The chance that Luck deals the spin itself.
+fn dealt(luck: u8) -> f64 {
+    (f64::from(luck.clamp(4, 10) - 4) / 12.0).powi(2)
+}
 
 /// A line's kind, for the odds by Luck: nothing, one cherry, two cherries, three of a kind.
 fn kind(line: [u8; REELS]) -> usize {
@@ -103,56 +112,40 @@ fn stops_at(n: usize, i: usize) -> [usize; REELS] {
     [i % n, i / n % n, i / n / n]
 }
 
-/// A spin at the player's Luck level (`crate::casino::luck_level`, casino-luck.md §5): the
-/// kind of line is drawn by the odds measured in the original at that Luck, then one of the
-/// stops that show such a line, each as likely. A record with other reel stops moves the
-/// odds by as much as its reels make a kind likelier or rarer than the shipped reels
-/// [design: every shipped casino has two stops of each symbol].
-pub fn spin_with_luck(rng: &mut ChaCha8Rng, reel: &[u8], luck: u8) -> [usize; REELS] {
+/// A spin at the player's Luck level (`crate::casino::luck_level`, casino-luck.md §5), and
+/// whether a win of it opens with "You feel lucky.". The kind of line is drawn first, plainly
+/// or by Luck, then one of the stops that show such a line, each as likely. A record with
+/// other reel stops moves the odds by as much as its reels make a kind likelier or rarer than
+/// the shipped reels [design: every shipped casino has two stops of each symbol].
+pub fn spin_with_luck(rng: &mut ChaCha8Rng, reel: &[u8], luck: u8) -> ([usize; REELS], bool) {
     if reel.is_empty() {
-        return spin(rng, 1);
+        return (spin(rng, 1), false);
     }
-    let level = luck.clamp(1, 10) as usize - 1;
+    let mut unit = || f64::from(rng.next_u32()) / (f64::from(u32::MAX) + 1.0);
+    let (lucky, mut roll) = (unit() < dealt(luck), unit());
+    let stands = 1.0 - UNLUCKY * f64::from(5 - luck.clamp(1, 5));
+    let odds: [f64; 3] = std::array::from_fn(|k| if lucky { DEALT[k] } else { stands * PLAIN[k] / WAYS });
     let (here, all) = (kinds(reel), reel.len().pow(REELS as u32) as f64);
-    let share = |k: usize, odds: f64| odds * (here[k] as f64 / all) / (SHIPPED[k] as f64 / STOPS.pow(REELS as u32) as f64);
-    let odds = [share(1, ONE_CHERRY[level]), share(2, TWO_CHERRIES), share(3, THREE_ALIKE[level])];
-    let mut roll = rng.next_u32() as f64 / (u32::MAX as f64 + 1.0);
+    let share = |k: usize| odds[k] * (f64::from(here[k + 1]) / all) / (f64::from(SHIPPED[k + 1]) / STOPS.pow(REELS as u32) as f64);
     // Reels with next to nothing but winning lines: no more than certain.
-    roll *= odds.iter().sum::<f64>().max(1.0);
-    let mut want = 0;
-    for (k, p) in odds.iter().enumerate() {
-        if roll < *p {
+    roll *= (0..3).map(share).sum::<f64>().max(1.0);
+    let (mut want, mut said) = (0, false);
+    for k in 0..3 {
+        if roll < share(k) {
             want = k + 1;
+            said = lucky && luck > 5 && roll < share(k) * SAID[k] / DEALT[k];
             break;
         }
-        roll -= p;
+        roll -= share(k);
     }
     if here[want] == 0 {
         // Reels that always pay have no losing line to show.
-        return spin(rng, reel.len());
+        return (spin(rng, reel.len()), false);
     }
     let nth = rng.next_u32() % here[want];
     let n = reel.len();
     let mut showing = (0..n.pow(REELS as u32)).map(|i| stops_at(n, i)).filter(|&s| kind(line_at(reel, s)) == want);
-    showing.nth(nth as usize).unwrap_or([0; REELS])
-}
-
-/// What opens the line of a win at this Luck level (casino-luck.md §5): from Luck 6 up,
-/// "You feel lucky." on a part of the single cherries and most of the threes of a kind,
-/// never on two cherries [observed: 78,000 spins at Luck 6 to 10; the two fractions are the
-/// simplest that keep within 5 points of the counts, not a rule known from the original].
-pub fn feel(rng: &mut ChaCha8Rng, line: [u8; REELS], luck: u8) -> Option<crate::casino::Feel> {
-    let above = luck.min(10).saturating_sub(5) as f64;
-    let share = match kind(line) {
-        1 => above / 10.0,
-        3 => above / (above + 1.0),
-        _ => 0.0,
-    };
-    if share == 0.0 {
-        return None;
-    }
-    let roll = rng.next_u32() as f64 / (u32::MAX as f64 + 1.0);
-    (roll < share).then_some(crate::casino::Feel::Lucky)
+    (showing.nth(nth as usize).unwrap_or([0; REELS]), said)
 }
 
 /// The payline's symbols with the reels stopped at `stops`.
@@ -307,23 +300,6 @@ mod tests {
     }
 
     #[test]
-    fn luck_says_so_on_a_share_of_the_wins() {
-        let mut rng = ChaCha8Rng::seed_from_u64(10500);
-        let (one, two, three) = ([W, 0, 1], [W, W, 1], [2, 2, 2]);
-        assert_eq!((kind(one), kind(two), kind(three)), (1, 2, 3));
-        let mut share = |line, luck| (0..20_000).filter(|_| feel(&mut rng, line, luck).is_some()).count() as f64 / 20_000.0;
-        // Of the one-cherry wins and the threes of a kind in the original at Luck 6 to 10
-        // (casino-luck.md §2).
-        let counts = [(6, 0.073, 0.505), (7, 0.182, 0.641), (8, 0.260, 0.737), (9, 0.391, 0.843), (10, 0.496, 0.873)];
-        for (luck, ones, threes) in counts {
-            assert!((share(one, luck) - ones).abs() < 0.05, "one cherry at Luck {luck}");
-            assert!((share(three, luck) - threes).abs() < 0.06, "three alike at Luck {luck}");
-            assert_eq!(share(two, luck), 0.0);
-        }
-        assert_eq!(share(one, 5) + share(three, 5) + share(one, 1), 0.0);
-    }
-
-    #[test]
     fn the_payout_screen_pays() {
         assert_eq!(multiple([0, 0, 0]), 10);
         assert_eq!(multiple([1, 1, 1]), 20);
@@ -368,7 +344,7 @@ mod tests {
         let mut rng = ChaCha8Rng::seed_from_u64(21);
         let mut c = [0.0; 4];
         for _ in 0..n {
-            c[kind(line_at(r, spin_with_luck(&mut rng, r, luck)))] += 1.0;
+            c[kind(line_at(r, spin_with_luck(&mut rng, r, luck).0))] += 1.0;
         }
         c.map(|x| x / n as f64)
     }
@@ -377,13 +353,36 @@ mod tests {
     fn luck_gives_the_originals_odds() {
         let r = reel(&[2; 7]);
         assert_eq!(kinds(&r), SHIPPED);
-        // The share of 2,000 spins that paid at each Luck in the original (casino-luck.md §2).
-        let paid = [0.128, 0.167, 0.171, 0.191, 0.229, 0.239, 0.264, 0.284, 0.316, 0.354];
-        for (i, want) in paid.iter().enumerate() {
-            let got = shares(&r, i as u8 + 1, 20_000);
-            // Within the 95% interval of the original's 2,000 spins (about 2 points).
-            assert!((1.0 - got[0] - want).abs() < 0.021, "Luck {}: {got:?} against {want}", i + 1);
-            assert!((got[1] - ONE_CHERRY[i]).abs() < 0.01 && (got[3] - THREE_ALIKE[i]).abs() < 0.005, "{got:?}");
+        // The original's spins at Luck 1 to 10 (casino-luck.md §2): all, one cherry, of these
+        // with "You feel lucky.", two cherries, three of a kind, of these with it.
+        let counts: [[u32; 6]; 10] = [
+            [8_000, 950, 0, 85, 15, 0],
+            [8_000, 1_150, 0, 91, 23, 0],
+            [8_120, 1_249, 0, 123, 22, 0],
+            [8_000, 1_369, 0, 126, 23, 0],
+            [10_180, 2_092, 0, 200, 32, 0],
+            [14_000, 2_967, 217, 231, 101, 51],
+            [14_000, 3_188, 579, 262, 156, 100],
+            [16_000, 3_935, 1_024, 313, 251, 185],
+            [14_000, 3_787, 1_480, 275, 414, 349],
+            [20_000, 5_962, 2_954, 441, 753, 657],
+        ];
+        let mut rng = ChaCha8Rng::seed_from_u64(10500);
+        for (i, want) in counts.iter().enumerate() {
+            let (luck, n) = (i as u8 + 1, 40_000);
+            let mut got = [0.0; 6];
+            for _ in 0..n {
+                let (stops, said) = spin_with_luck(&mut rng, &r, luck);
+                let k = kind(line_at(&r, stops));
+                assert!(!said || luck > 5 && (k == 1 || k == 3));
+                got[[0, 1, 3, 4][k]] += 1.0 / n as f64;
+                if said {
+                    got[[0, 2, 0, 5][k]] += 1.0 / n as f64;
+                }
+            }
+            for (g, w) in got.iter().zip(want).skip(1) {
+                assert!((g - f64::from(*w) / f64::from(want[0])).abs() < 0.013, "Luck {luck}: {got:?} against {want:?}");
+            }
         }
     }
 
@@ -396,7 +395,7 @@ mod tests {
         assert_eq!((z[1], z[2]), (0.0, 0.0));
         // One symbol only: the line always pays. No reel at all: nothing to stop on.
         assert_eq!(shares(&[W; 14], 1, 500)[3], 1.0);
-        assert_eq!(spin_with_luck(&mut ChaCha8Rng::seed_from_u64(1), &[], 5), [0; REELS]);
+        assert_eq!(spin_with_luck(&mut ChaCha8Rng::seed_from_u64(1), &[], 5), ([0; REELS], false));
     }
 
     #[test]

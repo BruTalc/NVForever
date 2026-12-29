@@ -97,9 +97,9 @@ player won:
   | 9 | 14,000 | 9,524 | 3,787 | 1,480 | 275 | 414 | 349 |
   | 10 | 20,000 | 12,844 | 5,962 | 2,954 | 441 | 753 | 657 |
 
-  Two cherries never say it. No rule behind these numbers is known: two short formulas
-  written down before the new spins were near them (within 1.7 points of the wins) and
-  failed the test.
+  Two cherries never say it. Two short formulas written down before the new spins came
+  near them (within 1.7 points of the wins) and failed the test; the rule of §5 came
+  after them.
 - **Blackjack** [observed]: standing on the deal won 10.1% at Luck 1, 38.2% at 5 and 49.5% at
   10. The player's naturals went from 4% of the deals at Luck 5 to 15% at 10; the dealer's
   from 4% to 8%, 10% and 12% at Luck 3, 2 and 1.
@@ -151,16 +151,54 @@ hypothesis for the other bets]. Every win from Luck 6 up opens with "You feel lu
 
 ## 5. Slots
 
-The kind of line is drawn first, by the shares counted in §2 (`ONE_CHERRY`, `TWO_CHERRIES`,
-`THREE_ALIKE` in `fnv_game::slots`), then one of the stops that show such a line, each as
-likely. A casino record with other reel stops than the shipped two of each symbol moves the
-shares by as much as its reels make the kind likelier or rarer [design]. A shared (co-op)
-machine still spins plain reels: its host does not know the guest's Luck [design].
+The rule [hypothesis; found in the counts of §2 and the pictures below, then tested on spins it
+was not made from], `fnv_game::slots::spin_with_luck`:
 
-From Luck 6 "You feel lucky." opens the line of a part of the wins (`slots::feel`): with n the
-levels above 5, n/10 of the single cherries and n/(n + 1) of the threes of a kind, never two
-cherries [observed: §2; the two fractions are the simplest that keep within 5 points of the
-counts, not a rule known from the original]. A shared machine does not say it.
+1. **Plain odds**: each reel stops on one of 13 places, each as likely: 7 symbols and 6 blanks.
+   One cherry comes on 19.7% of the spins, two on 1.6%, three of a kind on 0.3%.
+2. **Below Luck 5** each level takes away 10% of the wins: at Luck 1 a win stands with a chance
+   of 60%.
+3. **From Luck 5** Luck deals the spin itself with a chance of ((Luck - 4) / 12)², 25% at Luck 10,
+   always with the same shares: one cherry 62%, three of a kind 14%, two cherries 4%, lost 20%.
+   From Luck 6 "You feel lucky." opens the line of 60 of those 62 and 13 of those 14, and never
+   that of two cherries or of a plain win.
+
+The test [observed: the same setup, 2026-12-29]. The rule was written down with its numbers,
+then 27,000 new spins were played at Luck 2 to 4 and 6 to 9: chi-squared is 27.0 with 29 degrees
+of freedom (p 0.57), and no number was changed afterward. On 17,000 spins at Luck 1, 5 and 10
+that it was not made from, but that had been seen when it was written down, it is 10.0 with 11 (p
+0.53). On the 120,300 spins of §2, which it was made from, it is 53.7 with 40 (p 0.07). The
+shares of the 44,000:
+
+| Luck | Spins | Won | The rule | "You feel lucky." | The rule |
+|---|---|---|---|---|---|
+| 1 | 2,700 | 13.4% | 13.0% | 0 | 0 |
+| 2 | 3,000 | 16.0% | 15.1% | 0 | 0 |
+| 3 | 3,000 | 17.2% | 17.3% | 0 | 0 |
+| 4 | 3,000 | 19.2% | 19.5% | 0 | 0 |
+| 5 | 2,700 | 21.1% | 22.0% | 0 | 0 |
+| 6 | 4,500 | 23.1% | 23.2% | 2.1% | 2.0% |
+| 7 | 4,500 | 26.1% | 25.3% | 4.5% | 4.6% |
+| 8 | 4,500 | 28.8% | 28.1% | 8.5% | 8.1% |
+| 9 | 4,500 | 31.8% | 31.8% | 13.0% | 12.7% |
+| 10 | 11,600 | 35.9% | 36.2% | 17.8% | 18.3% |
+
+What the reels showed [observed: pictures at Luck 1, 5 and 10, 2026-12-29, of 2,998 spins and of
+the wins among 6,000 more; they hold the game's art and are not in the repository]:
+
+- A blank lies between each two symbols, 14 places in all. The blank just above the cherry came
+  up only at Luck 1, on lost spins (88 of 899): there a cherry has stopped one place too far.
+  At Luck 5 and 10 it never came, so 13 places count.
+- A cherry pays on any reel, not from the left reel on.
+- At Luck 10 about 2 pictures in 100 show one reel on another place than the prize says, nine
+  lost spins with a cherry on the line among them. Why is not known.
+
+NVForever's reels show two of each symbol and no blanks, and count cherries from the left: the
+kind of line is drawn by the rule, then one of the stops that show such a line, each as likely
+[design]. A casino record with other reel stops than the shipped two of each symbol moves the
+shares by as much as its reels make the kind likelier or rarer [design]. A shared (co-op)
+machine still spins plain reels and says nothing of Luck: its host does not know the guest's
+[design].
 
 ## 6. Blackjack
 
