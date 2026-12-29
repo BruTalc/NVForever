@@ -253,6 +253,8 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   length share a system and a material of their own (`AddonEmitter::puff`). Shots that raise
   dust on one spot faster than it settles lie deeper than that. Only impacts say how long
   they stay; muzzle flashes and explosions are blended as emitters that go on.
+  A model without an animation of its own (the Ripper's on flesh, 0.06 s) counts as well,
+  by the record's duration; until #10479 it was blended as an emitter that goes on.
 
 - **An impact's duration does not decide how much dust it raises** [observed:
   p84a_sword_impact_dust_10052]. The sword's and the 10mm pistol's dirt impacts name one model,
