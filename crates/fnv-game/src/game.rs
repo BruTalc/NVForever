@@ -698,6 +698,14 @@ pub struct RefExtra {
     /// Once Per Day packages: GameDaysPassed when the actor last chose each.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub package_chosen_at: BTreeMap<FormId, f32>,
+    /// GameDaysPassed when its current package began, when that is known: a change of
+    /// package, or the first one of an actor enabled in play ([`Game::package_age_hours`],
+    /// #9505). `None`: chosen first out of nowhere (it may have run since the game began).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub package_since: Option<f32>,
+    /// GameDaysPassed when it was last enabled in play (`Enable`).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub enabled_at: Option<f32>,
     /// Game time ([`Game::time`]) of the actor's next periodic package choice.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub package_due: Option<f64>,
@@ -4931,6 +4939,52 @@ impl fnv_script::compile::Env for GameEnv<'_, '_> {
     }
 }
 
+/// [`GameEnv`] for a typed console line: a FormID in front of a dot (`104f0a.Function`)
+/// names that reference, with or without `0x` and leading zeros, as it does for the
+/// commands the console reads word by word (`functions::console::form`, #10629). A mod's
+/// source keeps the compiler's own rules (docs/spec-notes/script-compiler.md §4).
+struct ConsoleEnv<'g, 'a> {
+    game: GameEnv<'g, 'a>,
+    /// Each FormID the line has in front of a dot, as it is written there.
+    receivers: Vec<(String, u32)>,
+}
+
+impl<'g, 'a> ConsoleEnv<'g, 'a> {
+    fn new(g: &'g Game<'a>, src: &str) -> Self {
+        let known = |id: FormId| id == FormId::PLAYER_REF || g.data.sig(id).is_some() || g.world.peek(id).is_some();
+        let receivers = fnv_script::compile::lex::tokens(src)
+            .iter()
+            .filter(|t| t.kind == fnv_script::compile::lex::Kind::Word)
+            .filter_map(|t| t.text.split_once('.'))
+            .filter_map(|(head, _)| Some((head.to_string(), crate::functions::console::hex_form_id(head).filter(|&id| known(id))?.0)))
+            .collect();
+        ConsoleEnv { game: GameEnv { g }, receivers }
+    }
+}
+
+impl fnv_script::compile::Env for ConsoleEnv<'_, '_> {
+    fn form(&self, editor_id: &str) -> Option<fnv_script::compile::FormInfo> {
+        // An Editor ID made of hex digits wins, as in `functions::console::form`.
+        self.game.form(editor_id).or_else(|| {
+            let form = self.receivers.iter().find(|(name, _)| name.eq_ignore_ascii_case(editor_id))?.1;
+            // A reference made during play has no record of its own.
+            Some(self.game.info(form).unwrap_or(fnv_script::compile::FormInfo { form, sig: *b"REFR" }))
+        })
+    }
+    fn info(&self, form: u32) -> Option<fnv_script::compile::FormInfo> {
+        self.game.info(form)
+    }
+    fn editor_id(&self, form: u32) -> Option<String> {
+        self.game.editor_id(form)
+    }
+    fn local_form(&self, local: u32) -> Option<u32> {
+        self.game.local_form(local)
+    }
+    fn script_vars(&self, form: u32) -> Option<Vec<fnv_script::VarDecl>> {
+        self.game.script_vars(form)
+    }
+}
+
 /// Canonical lowercase event name for xNVSE handler storage, lookup, removal, and
 /// dispatch: `OnEquip` aliases `OnActorEquip` (`onactorequip`) and `OnUnequip` aliases
 /// `OnActorUnequip` (`onactorunequip`) [observed: 2026-11-24, Fallout: New Vegas
@@ -6529,7 +6583,7 @@ impl<'a> Game<'a> {
         let (c, ref_vars) = fnv_script::compile::compile_runtime_with_locals(
             src,
             &self.data.table,
-            &GameEnv { g: self },
+            &ConsoleEnv::new(self, src),
             &self.console_locals.vars,
             &self.console_locals.ref_vars,
         );
@@ -10290,13 +10344,10 @@ impl<'a> Game<'a> {
             }
             let (placed, voice) = self.speech_bases(s);
             let lengths = self.response_lengths_voiced(placed, voice, s.info);
-            let total: f64 = lengths.iter().sum();
-            let mut end = 0.0;
-            let at = order.iter().position(|&r| {
-                end += lengths.get(r).copied().unwrap_or(0.0);
-                total - s.remaining < end
-            });
-            let at = at.unwrap_or(order.len() - 1);
+            let in_order: Vec<f64> = order.iter().map(|&r| lengths.get(r).copied().unwrap_or(0.0)).collect();
+            // The pause after a response keeps it in place (#9017).
+            let pause = self.response_pause();
+            let at = crate::voice::response_at(&in_order, pause, crate::voice::said_seconds(&in_order, pause) - s.remaining);
             if at > s.response {
                 started.push((s.speaker, s.target, (!s.remote).then_some(s.topic), s.info, order[at]));
                 self.speech[k].response = at;
@@ -10610,6 +10661,9 @@ impl<'a> Game<'a> {
     /// Enable and were there one frame later, layer5-captures.md §8.3 d].
     pub fn note_enabled(&mut self, r: FormId) {
         // The extender's OnLoad handlers hear every reference whose 3D loads, scripted or not.
+        if let Ok(c) = self.world.calendar() {
+            self.extra.entry(r).or_default().enabled_at = Some(c.days_passed);
+        }
         let has = self.has_onload(r) || self.handled("onload");
         // Enabled out of the loaded cells, it runs it when they come back, kept or not.
         self.kept.untell(r);
