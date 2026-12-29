@@ -1590,12 +1590,20 @@ impl Session {
             let plain = crate::progress::reward_without_award(&item);
             // One that did not agree to a placed blast's angles gets the blast without them.
             let unturned = crate::repl::blast_without_turn(&item);
+            // One that did not agree to a held blade's lasting impact gets plain ones and no end.
+            let unheld = crate::repl::impact_without_held(&item);
             let mut all = true;
             for p in self.peers.iter_mut().filter(|p| to.is_none_or(|t| t == p.id)) {
                 if radio && !p.agreed.as_ref().is_some_and(|a| a.has(features::RADIO_SYNC)) {
                     continue;
                 }
                 if spawn && !p.agreed.as_ref().is_some_and(|a| a.has(features::GUEST_PLACE)) {
+                    continue;
+                }
+                if let Some(plain) = unheld.as_ref().filter(|_| !p.agreed.as_ref().is_some_and(|a| a.has(features::HELD_IMPACT))) {
+                    if let Some(plain) = plain {
+                        all &= p.rel.push(plain.clone());
+                    }
                     continue;
                 }
                 let numbered = p.agreed.as_ref().is_some_and(|a| a.has(features::REWARD_EARLY));
@@ -1606,6 +1614,8 @@ impl Session {
             all
         } else if radio && !self.radio_sync() {
             true
+        } else if let Some(plain) = crate::repl::impact_without_held(&item).filter(|_| !self.host_agreement.as_ref().is_some_and(|a| a.has(features::HELD_IMPACT))) {
+            plain.is_none_or(|p| self.rel.push(p))
         } else {
             !spawn && self.rel.push(item)
         }

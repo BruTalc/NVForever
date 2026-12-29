@@ -3465,7 +3465,7 @@ pub(super) fn impacts_out(mut coop: ResMut<Coop>, mut stats: ResMut<nvf_play::co
     let host = host == Some(true);
     let theirs: Vec<u32> = if host { coop.peers.values().filter_map(|p| p.actor.map(|a| a.0)).collect() } else { Vec::new() };
     let shared = stats.take_shared_impacts();
-    for i in shared.into_iter().filter(|s| impact_goes(host, s.fx.shooter.0, s.flown, &theirs)).filter_map(|s| wire_impact(s.fx)) {
+    for i in shared.into_iter().filter(|s| impact_goes(host, s.fx.shooter.0, s.flown, &theirs)).filter_map(|s| wire_impact(s.fx, s.held)) {
         if host {
             coop.repl.impacts.push((None, i));
         } else if let Some(link) = coop.link.as_ref() {
@@ -3487,12 +3487,17 @@ fn impact_goes(host: bool, shooter: u32, flown: bool, theirs: &[u32]) -> bool {
 
 /// An impact as the item carries it (None: its place or its normal is not one the wire
 /// takes).
-fn wire_impact(fx: nvf_play::combat::ImpactFx) -> Option<Impact> {
+fn wire_impact(fx: nvf_play::combat::ImpactFx, held: nvf_play::combat::Held) -> Option<Impact> {
     let len = fx.normal.iter().map(|v| v * v).sum::<f32>().sqrt();
     if !fx.point.iter().all(|v| v.is_finite()) || !(0.9..=1.1).contains(&len) {
         return None;
     }
-    let flags = if fx.no_spray { Impact::NO_SPRAY } else { 0 } | if fx.no_decal { Impact::NO_DECAL } else { 0 };
+    let flags = if fx.no_spray { Impact::NO_SPRAY } else { 0 } | if fx.no_decal { Impact::NO_DECAL } else { 0 }
+        | match held {
+            nvf_play::combat::Held::No => 0,
+            nvf_play::combat::Held::On => Impact::HELD,
+            nvf_play::combat::Held::Over => Impact::HELD_OVER,
+        };
     Some(Impact { ipct: fx.impact.0, pos: fx.point, normal: fx.normal, actor: fx.actor.unwrap_or(0), flags })
 }
 
@@ -3508,6 +3513,11 @@ pub(super) fn impacts_in(mut coop: ResMut<Coop>, mut shown: MessageWriter<nvf_pl
             actor: Some(i.actor).filter(|a| *a != 0),
             no_spray: i.flags & Impact::NO_SPRAY != 0,
             no_decal: i.flags & Impact::NO_DECAL != 0,
+            held: match i.flags & (Impact::HELD | Impact::HELD_OVER) {
+                0 => nvf_play::combat::Held::No,
+                Impact::HELD => nvf_play::combat::Held::On,
+                _ => nvf_play::combat::Held::Over,
+            },
         });
     }
 }
@@ -5600,13 +5610,15 @@ mod tests {
 
     #[test]
     fn an_impact_goes_on_the_wire_only_as_one_the_wire_takes() {
-        use nvf_play::combat::ImpactFx;
+        use nvf_play::combat::{Held, ImpactFx};
         let fx = ImpactFx { impact: FormId(0x1234), shooter: FormId::PLAYER_REF, point: [1.0, 2.0, 3.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: Some(0x10_2030), no_spray: true, no_decal: false, splatter: false, shot: None, stump: None };
-        let i = wire_impact(fx).unwrap();
+        let i = wire_impact(fx, Held::No).unwrap();
+        assert_eq!(wire_impact(fx, Held::On).unwrap().flags, Impact::NO_SPRAY | Impact::HELD);
+        assert_eq!(wire_impact(fx, Held::Over).unwrap().flags, Impact::NO_SPRAY | Impact::HELD_OVER);
         assert_eq!((i.ipct, i.actor, i.flags), (0x1234, 0x10_2030, Impact::NO_SPRAY));
-        assert_eq!(wire_impact(ImpactFx { actor: None, no_decal: true, ..fx }).map(|i| (i.actor, i.flags)), Some((0, Impact::NO_SPRAY | Impact::NO_DECAL)));
-        assert!(wire_impact(ImpactFx { normal: [0.0; 3], ..fx }).is_none(), "no normal");
-        assert!(wire_impact(ImpactFx { point: [f32::NAN, 0.0, 0.0], ..fx }).is_none(), "not finite");
+        assert_eq!(wire_impact(ImpactFx { actor: None, no_decal: true, ..fx }, Held::No).map(|i| (i.actor, i.flags)), Some((0, Impact::NO_SPRAY | Impact::NO_DECAL)));
+        assert!(wire_impact(ImpactFx { normal: [0.0; 3], ..fx }, Held::No).is_none(), "no normal");
+        assert!(wire_impact(ImpactFx { point: [f32::NAN, 0.0, 0.0], ..fx }, Held::No).is_none(), "not finite");
     }
 
     #[test]

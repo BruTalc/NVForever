@@ -254,6 +254,14 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   dust on one spot faster than it settles lie deeper than that. Only impacts say how long
   they stay; muzzle flashes and explosions are blended as emitters that go on.
 
+- **A held blade's effect** (#10479). The Ripper held against a person: new red comes in
+  bursts about once a second while the hits land on every frame [observed: p164c]. The file
+  explains it without a timer: with the emitter on all the time the red mist's puffs fill the
+  system's room in about a quarter of a second, and no new ones come until those fade, so
+  they come in waves [hypothesis: that the hits keep it on; the waves and the colours worked
+  out from the file fit the original's pictures]. One blow a second filled about a quarter of
+  that room, and the red was too weak. So the effect of a held blade is one model for the
+  whole contact (`shot_fx` "Held blades"), blended as an emitter that goes on.
 - **An impact's duration does not decide how much dust it raises** [observed:
   p84a_sword_impact_dust_10052]. The sword's and the 10mm pistol's dirt impacts name one model,
   and the sword's lasts about a quarter as long. The pistol fired with either, three shots each

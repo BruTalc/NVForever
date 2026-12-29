@@ -162,6 +162,7 @@ use crate::sim::SimState;
 use crate::{space, PlaySet, PlayState, PlayWorld};
 
 pub(crate) mod hit_effects;
+mod held_blade;
 mod live_settings;
 pub mod held_grenade_probe;
 mod projectile_launch;
@@ -801,6 +802,31 @@ pub struct ImpactFx {
     pub stump: Option<Entity>,
 }
 
+/// The impact effect of a held automatic weapon's blade ([`held_blade`], #10479): one that
+/// lasts and moves with the contact, instead of one for each hit. Told again while the blade
+/// touches `fx`'s target; its model and particles only, the mark and the sounds are the
+/// blows' [`ImpactFx`].
+#[derive(Message, Clone, Copy, Debug)]
+pub struct HeldImpact {
+    pub fx: ImpactFx,
+    /// How long it lasts without another word, seconds; 0: it is over now.
+    pub secs: f32,
+}
+
+/// What an impact another game is told of has to do with a held blade ([`HeldImpact`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Held {
+    /// Nothing: a shot, a blow.
+    #[default]
+    No,
+    /// A blow of one: its effect lasts until the next word.
+    On,
+    /// The contact is over: nothing new to show, the effect ends.
+    Over,
+}
+
+pub use held_blade::{HELD_GRACE, HELD_GRACE_REMOTE};
+
 /// An explosion went off: its EXPL and where.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct ExplosionFx {
@@ -1436,6 +1462,7 @@ pub struct RemoteImpact {
     pub actor: Option<u32>,
     pub no_spray: bool,
     pub no_decal: bool,
+    pub held: Held,
 }
 
 impl RemoteImpact {
@@ -1444,7 +1471,7 @@ impl RemoteImpact {
     pub fn blast_ground(phys: &mut PhysState, sfx: &Sfx, set: FormId, at: V3) -> Option<Self> {
         let g = phys.ground_below(at, EXPLOSION_GROUND_UP, EXPLOSION_GROUND_REACH)?;
         let impact = sfx.forms.impact_id(set, fnv_combat::fx::impact_material(g.material))?;
-        Some(Self { impact, point: g.point, normal: g.normal, actor: None, no_spray: false, no_decal: false })
+        Some(Self { impact, point: g.point, normal: g.normal, actor: None, no_spray: false, no_decal: false, held: Held::No })
     }
 }
 
@@ -1456,6 +1483,8 @@ pub const SHARED_IMPACTS_MAX: usize = 64;
 #[derive(Clone, Copy, Debug)]
 pub struct SharedImpact {
     pub fx: ImpactFx,
+    /// A held blade's.
+    pub held: Held,
     /// It is where a flight that co-op sends as a whole shot landed ([`launch_worth`]: a
     /// flame, a beam, a flying missile): the other games draw that flight and its landing
     /// themselves.
@@ -1472,7 +1501,14 @@ impl CombatStats {
     /// session and the queue has room; `flown`: see [`SharedImpact::flown`].
     fn share_impact(&mut self, fx: ImpactFx, flown: bool) {
         if let Some(q) = self.shared_impacts.as_mut().filter(|q| q.len() < SHARED_IMPACTS_MAX) {
-            q.push(SharedImpact { fx, flown });
+            q.push(SharedImpact { fx, held: Held::No, flown });
+        }
+    }
+
+    /// Keep a held blade's impact for them: a blow's ([`Held::On`]), or the contact's end.
+    fn share_held(&mut self, fx: ImpactFx, held: Held) {
+        if let Some(q) = self.shared_impacts.as_mut().filter(|q| q.len() < SHARED_IMPACTS_MAX) {
+            q.push(SharedImpact { fx, held, flown: false });
         }
     }
 }
@@ -1841,6 +1877,8 @@ pub struct Combat {
     melee: bool,
     /// The melee swings (step C6).
     swings: Melee,
+    /// An automatic weapon held against something ([`held_blade`]).
+    held_blade: held_blade::HeldBlade,
     /// Blows that have knocked someone back so far ([`Knockback::blow`]).
     blows: u32,
     /// Explosions to set off this frame (impacts, detonations, destruction stages), with
@@ -2056,6 +2094,7 @@ impl Combat {
             self_ammo: false,
             melee: false,
             swings: Melee::default(),
+            held_blade: held_blade::HeldBlade::default(),
             blows: 0,
             boom: Vec::new(),
             set_burning: HashMap::new(),
@@ -3097,6 +3136,7 @@ impl Plugin for CombatPlugin {
             .add_message::<ActorHit>()
             .add_message::<RemoteHit>()
             .add_message::<RemoteImpact>()
+            .add_message::<HeldImpact>()
             .add_message::<ForcedHitReaction>()
             .add_message::<ActorPush>()
             .add_message::<Knockback>()
@@ -6510,7 +6550,7 @@ fn remote_impacts(
     script: Option<Res<ScriptState>>,
     sim: Res<SimState>,
     mut sounds: MessageWriter<PlaySound>,
-    mut impacts: MessageWriter<ImpactFx>,
+    (mut impacts, mut lasting): (MessageWriter<ImpactFx>, MessageWriter<HeldImpact>),
     mut picked: MessageWriter<crate::world_sounds::ImpactPicked>,
 ) {
     let Some(s) = sfx.as_deref() else {
@@ -6519,6 +6559,15 @@ fn remote_impacts(
     };
     for r in remote.read().copied() {
         let fx = ImpactFx { impact: r.impact, shooter: FormId(0), point: r.point, normal: r.normal, dir: vec::scale(r.normal, -1.0), actor: r.actor, no_spray: r.no_spray, no_decal: r.no_decal, splatter: false, shot: None, stump: None };
+        // A held blade's effect lasts from blow to blow; its end shows nothing new.
+        if r.held != Held::No {
+            let (spray, _) = r.actor.map_or((false, false), |a| blood_flags(script.as_deref(), &sim, a));
+            let secs = if r.held == Held::On { HELD_GRACE_REMOTE } else { 0.0 };
+            lasting.write(HeldImpact { fx: ImpactFx { no_spray: r.no_spray || spray, ..fx }, secs });
+            if r.held == Held::Over {
+                continue;
+            }
+        }
         show_impact(s, script.as_deref(), &sim, fx, &mut sounds, &mut impacts);
         let material = remote_impact_material(s, script.as_deref(), &sim, r.impact, r.actor);
         picked.write(crate::world_sounds::log_impact(s, r.actor, r.actor.is_some(), None, material, Some(r.impact)));
@@ -7628,6 +7677,16 @@ fn aimed_blow<T>(real_time: bool, lands: bool, trace: impl FnOnce() -> Option<T>
     Some(if lands { vec![hit] } else { Vec::new() })
 }
 
+/// Tells the drawing of a held blade's effect, and the other players' games of its end.
+fn show_held((shown, over): (Vec<HeldImpact>, Option<ImpactFx>), stats: &mut CombatStats, lasting: &mut MessageWriter<HeldImpact>) {
+    for h in shown {
+        lasting.write(h);
+    }
+    if let Some(fx) = over {
+        stats.share_held(fx, Held::Over);
+    }
+}
+
 /// Whether a blow of the player's strikes one person only, however many stand in reach
 /// (`projectile::primary_swing_target`): swings (#10187), power attacks and punches
 /// (#10289). What was not measured in the original strikes all of them as before: a held
@@ -7652,7 +7711,7 @@ fn melee(
     mut hud: Option<ResMut<HudMessage>>,
     (mut messages, mut pushes, mut broken, mut forced): (MessageWriter<ActorHit>, MessageWriter<ActorPush>, MessageWriter<WeaponBroken>, MessageWriter<ForcedHitReaction>),
     (parts, limbs): (Res<ActorParts>, Res<PlayerLimbs>),
-    (sfx, mut sounds, mut impacts, mut loops): (Option<Res<Sfx>>, MessageWriter<PlaySound>, MessageWriter<ImpactFx>, MessageWriter<LoopSound>),
+    (sfx, mut sounds, mut impacts, mut lasting, mut loops): (Option<Res<Sfx>>, MessageWriter<PlaySound>, MessageWriter<ImpactFx>, MessageWriter<HeldImpact>, MessageWriter<LoopSound>),
     (mut vats, mut dm, mut knocks): (Option<ResMut<crate::vats_mode::VatsMode>>, ResMut<crate::dismember::Dismemberment>, MessageWriter<Knockback>),
     (tweaks, mut p2b_hooks): (Option<Res<crate::tweaks::TweakSettings>>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
 ) {
@@ -7663,12 +7722,14 @@ fn melee(
     let vats_tap = vats.as_deref_mut().is_some_and(|v| v.take_swing());
     let was_held = std::mem::take(&mut anim.attack_held);
     let Some(id) = c.weapon.filter(|_| c.melee) else {
+        show_held(c.held_blade.end(), &mut stats, &mut lasting);
         melee_loop_sound(&mut c.melee_loop, None, &mut loops);
         return;
     };
     if !anim.ready {
         c.swings.reset();
         anim.swing = None;
+        show_held(c.held_blade.end(), &mut stats, &mut lasting);
         melee_loop_sound(&mut c.melee_loop, None, &mut loops);
         return;
     }
@@ -7708,6 +7769,8 @@ fn melee(
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
     let input = MeleeInput { trigger: (control.trigger || vats_tap) && !broken_in_hand(&sim, id), dt: own_dt, forward, right, first: &first, rolls: [c.swing_rng.next_f32(), c.swing_rng.next_f32()], power_override: w.power_attack_override.as_deref(), blocking, instant_power, automatic: w.automatic.then(|| automatic_blow_interval(&w)) };
     let mut strike = None;
+    // The step's time with an automatic weapon's blade held out.
+    let mut contact = None;
     // A script moved the blow's clip (its frequency, a set time): the blow goes with it.
     let beyond = anim.script.take_beyond(Some(fnv_combat::attack::ClipPart::Attack), own_dt);
     if let Some(s) = c.swings.swing.as_mut().filter(|_| beyond != 0.0) {
@@ -7777,6 +7840,7 @@ fn melee(
                 anim.attacks += 1;
             }
             MeleeEvent::Strike { power } => strike = Some(power),
+            MeleeEvent::Contact { secs } => contact = Some(secs),
             MeleeEvent::Ended => {}
         }
     }
@@ -7793,6 +7857,67 @@ fn melee(
             info!("combat: {name} held: the blade stays out, a blow each {:.2} s", automatic_blow_interval(&w));
         } else {
             info!("combat: {name} let go: the swing plays out");
+        }
+    }
+    // A held automatic weapon hurts what it touches by the time it touches it
+    // ([`held_blade`]). `parts`: this step's share for a target that gets a whole blow with
+    // it; `only`: the targets a blow out of turn is for. V.A.T.S. mode's swings are taps.
+    let mut parts_now: HashMap<FormId, (f32, bool)> = HashMap::new();
+    let mut only: Option<Vec<FormId>> = None;
+    match contact {
+        None => show_held(c.held_blade.end(), &mut stats, &mut lasting),
+        Some(secs) => {
+            let reach_mult = script.as_ref().and_then(|s| s.rt.as_ref()).map_or(1.0, |rt| rt.game.tweaks.melee_reach_mult);
+            let reach = player_melee_reach(phys.player.as_ref().map_or(0.0, |p| p.params.radius), damage::melee_reach(&c.rules, &w, 1.0), reach_mult);
+            let (eye, dir) = (player.eye(), player.look_dir());
+            let (touched, wall) = {
+                let mut world = view(&mut phys, script.as_deref(), Some(&sim)).for_melee();
+                world.protect(script.as_deref(), FormId::PLAYER_REF);
+                let hits = fnv_combat::projectile::swing_reaching(&world, &c.tuning, eye, player.feet[2], dir, reach, PLAYER);
+                let wall = hits.is_empty().then(|| world.ray(eye, vec::add(eye, vec::scale(dir, reach)), &[])).flatten().filter(|h| h.actor.is_none());
+                (hits, wall)
+            };
+            let fx = touched.iter().map(|(a, h)| (Some(*a), h)).chain(wall.iter().map(|h| (None, h))).filter(|(_, h)| h.part != Some(WEAPON_PART)).find_map(|(actor, h)| {
+                let (impact, _) = impact_for(sfx.as_deref()?, script.as_deref(), &sim, id, actor, h.material);
+                let (spray, decal) = actor.map_or((false, false), |a| blood_flags(script.as_deref(), &sim, a as u32));
+                Some(ImpactFx { impact: impact?, shooter: FormId::PLAYER_REF, point: h.point, normal: h.normal, dir, actor: actor.map(|a| a as u32), no_spray: spray, no_decal: decal, splatter: false, shot: None, stump: None })
+            });
+            show_held(c.held_blade.show(fx), &mut stats, &mut lasting);
+            if !touched.is_empty() {
+                c.held_blade.secs += secs;
+                c.held_blade.steps += 1;
+            }
+            let mut due = Vec::new();
+            for (actor, _) in &touched {
+                let target = FormId(*actor as u32);
+                let Some(rate) = c.held_blade.rate(target) else {
+                    due.push(target);
+                    continue;
+                };
+                let (part, critical) = rate.blow.part(secs, &mut rate.owed, || c.rng.next_f32());
+                let (scale, push) = (rate.scale, rate.push);
+                if strike.is_some() {
+                    parts_now.insert(target, (part, critical));
+                } else if part * scale > 0.0 {
+                    let fells = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
+                        with_world(rt, &mut sim, |rt| rt.game.held_damage(target, FormId::PLAYER_REF, Some(id), f64::from(part * scale)) == fnv_game::combat::HeldDamage::Fells)
+                    });
+                    if fells {
+                        parts_now.insert(target, (part, critical));
+                        due.push(target);
+                    } else {
+                        stats.damage += part * scale;
+                        c.held_blade.dealt += part * scale;
+                        if let Some(k) = push.and_then(|k| Knockback::of(k.form_id, dir, k.speed, k.secs).map(|now| now.by(FormId::PLAYER_REF, k.blow, false))) {
+                            knocks.write(k);
+                        }
+                    }
+                }
+            }
+            if strike.is_none() && !due.is_empty() {
+                strike = Some(None);
+                only = Some(due);
+            }
         }
     }
     if let Some(power) = strike {
@@ -7873,6 +7998,10 @@ fn melee(
                 hits
             }
         };
+        let hits = match &only {
+            Some(only) => hits.into_iter().filter(|(a, _)| only.contains(&FormId(*a as u32))).collect(),
+            None => hits,
+        };
         // A blow that lands wears the weapon, once however many it strikes (§17); the
         // blow itself is dealt at the condition the weapon had.
         // One111's damage vector at that condition (ext-one111.md §3.1).
@@ -7910,7 +8039,12 @@ fn melee(
                         stats.melee_impacts += 1;
                         debug!("combat: melee impact {impact} ({material}) at ({:.0}, {:.0}, {:.0})", h.point[0], h.point[1], h.point[2]);
                         let fx = ImpactFx { impact, shooter: FormId::PLAYER_REF, point: h.point, normal: h.normal, dir, actor: actor.map(|a| a as u32), no_spray: false, no_decal: false, splatter: false, shot: None, stump: None };
-                        stats.share_impact(fx, false);
+                        if contact.is_some() {
+                            let held = c.held_blade.tell(fx);
+                            stats.share_held(fx, held);
+                        } else {
+                            stats.share_impact(fx, false);
+                        }
                         show_impact(s, script.as_deref(), &sim, fx, &mut sounds, &mut impacts);
                     }
                     None => debug!("combat: {} has no impact for {material}", w.edid.as_deref().unwrap_or("?")),
@@ -7978,6 +8112,11 @@ fn melee(
         for (actor, hit) in hits {
             let target = FormId(actor as u32);
             stats.melee_hits += 1;
+            if contact.is_some() {
+                c.held_blade.touch(target);
+            }
+            // The blow's damage is spread over the contact ([`held_blade`]).
+            let held = contact.filter(|_| vats_mark.is_none() && vats_special.is_none() && special.is_none());
             let mut a = attacker(script.as_deref_mut(), &mut sim, &c.rules, FormId::PLAYER_REF, &w, vats_mark.is_some());
             a.sneaking = sneak_attack(script.as_deref(), FormId::PLAYER_REF, control.sneak, target);
             let bp = body_part(c, &parts, actor, hit.part);
@@ -7988,7 +8127,8 @@ fn melee(
                 a.sneaking = false;
             }
             let h = HitInput { weapon: &w, projectiles: 1, condition: weapon_condition, ammo_effects: &[], part, power: power_mult };
-            let roll = vats.as_deref_mut().and_then(|v| v.take_melee_crit_roll(target)).unwrap_or_else(|| c.rng.next_f32());
+            // A held blade's criticals come with its parts ([`HeldBlow::part`]).
+            let roll = vats.as_deref_mut().and_then(|v| v.take_melee_crit_roll(target)).unwrap_or_else(|| if held.is_some() { 1.0 } else { c.rng.next_f32() });
             let (ap, tp) = hit_perks(script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, id, Some(target));
             if hit.part == Some(WEAPON_PART) {
                 let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
@@ -8009,6 +8149,14 @@ fn melee(
             let mut events = one111_damage::Events::of(script.as_deref(), about);
             let mut d = damage::hit_with_steps(&c.rules, &c.tuning, &h, &a, &Target { dt: dt_v, dr, resist, nerve, ..Target::default() }, &ap, &tp, roll, &mut events.steps(script.as_deref_mut(), &mut sim));
             log_hit_perks(FormId::PLAYER_REF, Some(target), &ap, &tp, &d);
+            // What the blow is worth as it is, without a sneak attack, and with a critical:
+            // what a held blade's parts are made of.
+            let worth = held.map(|_| {
+                let t = Target { dt: dt_v, dr, resist, nerve, ..Target::default() };
+                let of = |sneaking: bool, roll: f32| damage::hit(&c.rules, &c.tuning, &h, &Attacker { sneaking, ..a }, &t, &ap, &tp, roll);
+                let (own, plain, critical) = (of(a.sneaking, roll), of(false, 1.0), of(false, -1.0));
+                (own.dealt, plain.dealt, if critical.critical { (critical.dealt - plain.dealt).max(0.0) } else { 0.0 })
+            });
             // A person blocking it from the front stops part of it (combat-ai.md §14.3); a
             // power attack breaks through and staggers it (combat-rules.md §12).
             let mut guard_broken = false;
@@ -8032,11 +8180,11 @@ fn melee(
             let agility = actor_av(script.as_deref_mut(), &mut sim, target, fnv_game::actor_values::AGILITY).unwrap_or(5.0);
             let armour_wear;
             (d.dealt, armour_wear) = events.dealt(script.as_deref_mut(), &mut sim, d.dealt, || condition::armor_wear(&c.rules, d.through_armour(), dt_v));
-            let push = damage::knockback_force(&c.rules, d.dealt, agility);
+            let mut push = damage::knockback_force(&c.rules, d.dealt, agility);
             let location = bp.as_ref().map_or(0, BodyPart::location);
             let mut limb = limb_hit(bp.as_ref(), &d, &w);
             events.limb(script.as_deref_mut(), &mut sim, &mut limb, w.limb_dmg_mult);
-            let info = HitInfo {
+            let mut info = HitInfo {
                 attacker: Some(FormId::PLAYER_REF),
                 weapon: Some(id),
                 location,
@@ -8080,8 +8228,28 @@ fn melee(
             // A co-op guest's power attack goes to the host with the blow: the host's NPC's block
             // does not stop it (`remote_hits`).
             stats.relay_power = stats.relay.is_some() && power.is_some();
+            // Only the contact's part of a held blade's blow comes off now; the rest follows
+            // step by step. A co-op guest's, and one on another player, go to the game that
+            // applies them as whole blows, at the blows' rate [design].
+            if let (Some(secs), Some((own, plain, critical))) = (held, worth) {
+                let changed = if own > 0.0 { dealt / own } else { 1.0 };
+                let every = automatic_blow_interval(&w);
+                let blow = fnv_combat::melee::HeldBlow { per_second: plain * changed / every, critical: critical * changed, chance: d.crit_chance };
+                let away = stats.relay.is_some() || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(target));
+                push = held_blade::held_push(&c.rules, &blow, agility);
+                let (part, crit) = c.held_blade.touch(target).struck(blow, secs, away.then_some(every), parts_now.remove(&target), || c.rng.next_f32());
+                dealt = part + (dealt - plain * changed).max(0.0);
+                info.critical |= crit;
+            }
             let r = apply_hit_in_vats(script.as_deref_mut(), &mut sim, target, dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &items, guard_broken, crit_effect(c, Some(id)), vats_mark.is_some());
             stats.relay_power = false;
+            if held.is_some() {
+                c.held_blade.dealt += r.as_ref().map_or(0.0, |r| r.dealt as f32);
+                c.held_blade.touch(target).scale = match &r {
+                    Some(r) if !r.immune => if dealt > 0.0 { r.dealt as f32 / dealt } else { 1.0 },
+                    _ => 0.0,
+                };
+            }
             armour_lines(script.as_deref_mut(), Some(FormId::PLAYER_REF), target, &d, c.tuning.dt_floor);
             spread_hit_areas(script.as_deref_mut(), &mut sim, &mut stats, target, &items, info.attacker);
             if r.as_ref().is_some_and(|r| !r.died && !r.immune && !r.knocked_out) {
@@ -8093,8 +8261,16 @@ fn melee(
             // A living actor struck is pushed back by the knockback (module notes).
             if r.as_ref().is_some_and(|r| !r.died && !r.immune && !r.knocked_out) {
                 if let Some(k) = Knockback::of(target.0, player.look_dir(), push, c.rules.knockback_time) {
-                    knocks.write(k.by(FormId::PLAYER_REF, c.next_blow(), power.is_some()));
+                    // A held blade's push is one for the hold.
+                    let going = held.and_then(|_| c.held_blade.touch(target).push).map(|k| k.blow);
+                    let k = k.by(FormId::PLAYER_REF, going.unwrap_or_else(|| c.next_blow()), power.is_some());
+                    if held.is_some() {
+                        c.held_blade.touch(target).push = Some(k);
+                    }
+                    knocks.write(k);
                 }
+            } else if held.is_some() {
+                c.held_blade.touch(target).push = None;
             }
             if r.as_ref().is_some_and(|r| !r.died && !r.immune) {
                 // Legion Assault knocks back (no DOBJ spell); the Knockdown Chance perks
@@ -11948,6 +12124,7 @@ mod tests {
                 self_ammo: false,
                 melee: false,
                 swings: Melee::default(),
+                held_blade: held_blade::HeldBlade::default(),
                 blows: 0,
                 boom: Vec::new(),
                 set_burning: HashMap::new(),
@@ -12242,6 +12419,7 @@ mod tests {
                 self_ammo: false,
                 melee: false,
                 swings: Melee::default(),
+                held_blade: held_blade::HeldBlade::default(),
                 blows: 0,
                 boom: Vec::new(),
                 set_burning: HashMap::new(),
@@ -12685,6 +12863,7 @@ mod tests {
                 self_ammo: false,
                 melee: false,
                 swings: Melee::default(),
+                held_blade: held_blade::HeldBlade::default(),
                 blows: 0,
                 boom: Vec::new(),
                 set_burning: HashMap::new(),
@@ -13040,6 +13219,7 @@ mod tests {
                 self_ammo: false,
                 melee: true,
                 swings: Melee::default(),
+                held_blade: held_blade::HeldBlade::default(),
                 blows: 0,
                 boom: Vec::new(),
                 set_burning: HashMap::new(),
