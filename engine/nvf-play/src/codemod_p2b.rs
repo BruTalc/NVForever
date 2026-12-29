@@ -3501,7 +3501,12 @@ fn sync_phase2b_inputs_and_events(
     mut hooks: ResMut<Phase2bEventQueue>,
     mut phys: Option<ResMut<PhysState>>,
     mut footstep_tracking_enabled: Local<bool>,
+    mut consumed: ResMut<ControlConsumeState>,
 ) {
+    // The tile writer runs before activation and must not inherit the last draw's hold.
+    if consumed.holds_prompt_off() {
+        consumed.prompt.clear();
+    }
     bridge.publish_input_snapshot(input.snapshot_action_states(), input.axes(), input.pad().clone());
     let mut out_events = Vec::new();
     for ev in input.drain_events() {
