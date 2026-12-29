@@ -90,7 +90,7 @@ fn index_binding_and_tagged_asset_urls_reject_substitutions() {
         ("permissions", json!(["game..read"])),
         ("api", json!("0.3.1.2")),
         ("sha256", json!("0".repeat(63))),
-        ("size_bytes", json!(MAX_DOWNLOAD + 1)),
+        ("size_bytes", json!(0)),
         (
             "download_url",
             json!("http://github.com/Community/CodeMods/releases/download/v1.0.0/mod.zip"),
@@ -418,6 +418,10 @@ fn the_launcher_knows_every_field_of_the_schema() {
     assert_eq!(
         keys(&release["properties"]["requires"]["items"]),
         known(REQUIREMENT_FIELDS)
+    );
+    assert_eq!(
+        keys(&release["properties"]["parts"]["items"]),
+        known(PART_FIELDS)
     );
 }
 

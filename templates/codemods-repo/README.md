@@ -80,6 +80,13 @@ Run the generator locally with Python 3.11 or later. Provide staged components
 at the paths declared in their manifests, or add `--build --fnvtool /path/to/fnvtool`
 to compile and check them. The output directory must be new.
 
+Large packages with assets beyond `32 MiB` compressed are split automatically into
+independent `.zip` parts: Part 1 stays at or under `32 MiB` (holding `codemod.toml`
+and small files so older `v0.10.x` launchers can still load the source catalog),
+while Parts 2+ (`<id>-<version>.part2.zip`, ...) roll at `1.9 GiB` by default
+(under GitHub Releases' `2 GiB` asset limit). Override the Part 2+ target with
+`--part-size <bytes>`. Small single-part releases omit `parts` and `expanded_bytes`.
+
 ```sh
 python3 scripts/generate_index.py --repo OWNER/REPO --tag v1.0.0 \
   --timestamp "$(git log -1 --format=%ct)" --output release

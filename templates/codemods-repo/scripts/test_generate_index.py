@@ -408,7 +408,10 @@ class GeneratorTests(unittest.TestCase):
         folder = self.mod()
         (folder / "config.toml").write_bytes(b"a" * (1024 * 64 + 1))
         index = self.index(self.generate("ok"))
+        # No artificial 32 MiB cap on size_bytes; only positive integers are required.
         index["mods"][0]["size_bytes"] = 32 * 1024 * 1024 + 1
+        validate_catalog(index, REPO)
+        index["mods"][0]["size_bytes"] = 0
         with self.assertRaisesRegex(ValueError, "asset size"):
             validate_catalog(index, REPO)
         valid = [">=1.0, <2", "^0.2.0", "~1.2", "1.2.*", "1.*.*", "*", "1.0.0-alpha.2"]
@@ -449,17 +452,97 @@ class GeneratorTests(unittest.TestCase):
                          "assets/.cache"):
                 self.assertIn(name, printed.getvalue())
 
-    def test_over_expanded_limit_lists_largest_files(self):
+    def test_small_single_part_omits_parts_and_expanded_bytes(self):
+        self.mod()
+        out = self.generate("small")
+        entry = self.index(out)["mods"][0]
+        self.assertNotIn("parts", entry)
+        self.assertNotIn("expanded_bytes", entry)
+
+    def test_over_legacy_expanded_or_file_count_emits_expanded_bytes(self):
         folder = self.mod()
         (folder / "assets").mkdir()
         with (folder / "assets" / "big.glb").open("wb") as stream:
             stream.truncate(1024)
-        with mock.patch.object(generate_index, "MAX_EXPANDED", 512):
-            with self.assertRaises(ValueError) as caught:
-                self.generate("over")
-        self.assertIn("largest files", str(caught.exception))
-        self.assertIn("assets/big.glb", str(caught.exception))
-        self.assertFalse((self.root / "over").exists())
+        with mock.patch.object(generate_index, "LEGACY_MAX_EXPANDED", 512):
+            out = self.generate("over-expanded")
+        entry = self.index(out)["mods"][0]
+        self.assertNotIn("parts", entry)
+        self.assertGreater(entry["expanded_bytes"], 512)
+
+        with mock.patch.object(generate_index, "LEGACY_MAX_FILES", 1):
+            out2 = self.generate("over-files")
+        entry2 = self.index(out2)["mods"][0]
+        self.assertNotIn("parts", entry2)
+        self.assertEqual(entry2["expanded_bytes"], entry["expanded_bytes"])
+
+    def test_multipart_split_and_history_detects_part_change(self):
+        import random
+        rng = random.Random(42)
+        folder = self.mod("big-mod", version="1.0.0")
+        assets = folder / "assets"
+        assets.mkdir()
+        # Incompressible blobs so part splitting hits the small --part-size cleanly.
+        blob1 = rng.randbytes(10 * 1024)
+        blob2 = rng.randbytes(10 * 1024)
+        blob3 = rng.randbytes(10 * 1024)
+        (assets / "a.bin").write_bytes(blob1)
+        (assets / "b.bin").write_bytes(blob2)
+        (assets / "c.bin").write_bytes(blob3)
+        out = self.root / "multi"
+        generate(self.root, out, REPO, "v1.0.0", STAMP, part_size=14 * 1024)
+        index = self.index(out)
+        validate_catalog(index, REPO)
+        entry = index["mods"][0]
+        self.assertIn("parts", entry)
+        self.assertIn("expanded_bytes", entry)
+        self.assertGreaterEqual(len(entry["parts"]), 2)
+        self.assertLessEqual(entry["size_bytes"], 14 * 1024)
+        p1_asset = entry["download_url"].rsplit("/", 1)[-1]
+        checksums = (out / "SHA256SUMS.txt").read_text(encoding="ascii")
+        self.assertIn(f"{entry['sha256']}  {p1_asset}\n", checksums)
+        all_names = []
+        total_unpacked = 0
+        with zipfile.ZipFile(out / p1_asset) as archive:
+            self.assertIn("codemod.toml", archive.namelist())
+            for info in archive.infolist():
+                all_names.append(info.filename)
+                total_unpacked += info.file_size
+        for part in entry["parts"]:
+            p_path = out / part["filename"]
+            self.assertTrue(p_path.is_file())
+            self.assertEqual(p_path.stat().st_size, part["size_bytes"])
+            digest = hashlib.sha256(p_path.read_bytes()).hexdigest()
+            self.assertEqual(digest, part["sha256"])
+            self.assertIn(f"{part['sha256']}  {part['filename']}\n", checksums)
+            with zipfile.ZipFile(p_path) as archive:
+                for info in archive.infolist():
+                    all_names.append(info.filename)
+                    total_unpacked += info.file_size
+        self.assertEqual(entry["expanded_bytes"], total_unpacked)
+        self.assertEqual(
+            sorted(all_names),
+            ["assets/a.bin", "assets/b.bin", "assets/c.bin", "codemod.toml", "wasm/mod.wasm"],
+        )
+        # Optional jsonschema check if installed in this environment.
+        try:
+            import jsonschema
+        except ImportError:
+            pass
+        else:
+            schema = json.loads(
+                (Path(__file__).resolve().parents[3] / "schemas/codemod/codemods-index.schema.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            jsonschema.validate(instance=index, schema=schema)
+
+        # Changing Part 2 without bumping version must be rejected.
+        (assets / "c.bin").write_bytes(rng.randbytes(10 * 1024))
+        with self.assertRaisesRegex(ValueError, "version bump"):
+            generate(self.root, self.root / "multi-changed", REPO, "v1.0.1", STAMP,
+                     previous=out / "codemods-index.json", part_size=14 * 1024)
+        self.assertFalse((self.root / "multi-changed").exists())
 
     @staticmethod
     def minimal_png(width=4, height=4):

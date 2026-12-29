@@ -9,10 +9,13 @@ mod version;
 pub(crate) mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use ureq::http::Uri;
 
 const OFFICIAL: &str = "LootJunkieAzza/NVForever-Codemods";
@@ -20,8 +23,25 @@ const INDEX: &str = "codemods-index.json";
 const EXTRAS: &str = "codemods-extras.json";
 const SUMS: &str = "SHA256SUMS.txt";
 const MAX_METADATA: u64 = 1024 * 1024;
-const MAX_DOWNLOAD: u64 = 32 * 1024 * 1024;
 const MAX_PICTURE: u64 = 512 * 1024;
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+const CANCELLED_ERR: &str = "Install cancelled.";
+
+pub(super) fn format_bytes(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GIB {
+        format!("{:.2} GiB", b / GIB)
+    } else if b >= MIB {
+        format!("{:.1} MiB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.1} KiB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
 const MAX_TAGS: usize = 5;
 const MAX_REASON_CHARS: usize = 200;
 /// The code-mod APIs and permissions the game takes (`fnv_codemod::API_VERSIONS` and
@@ -750,6 +770,22 @@ fn kind_valid(info: &ManifestInfo) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Part {
+    filename: String,
+    sha256: String,
+    size_bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+struct PartSpec {
+    filename: String,
+    url: String,
+    sha256: String,
+    size_bytes: u64,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Release {
@@ -763,6 +799,10 @@ struct Release {
     download_url: String,
     sha256: String,
     size_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expanded_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<Part>,
     changelog: String,
 }
 
@@ -859,15 +899,74 @@ impl Release {
                 .iter()
                 .any(|name| !install::safe_leaf(name) || !fnv_install::plugins::is_plugin(name))
             || !valid_hash(&self.sha256)
-            || !(1..=MAX_DOWNLOAD).contains(&self.size_bytes)
+            || self.size_bytes == 0
+            || self.expanded_bytes.is_some_and(|n| n == 0)
         {
             return Err(format!("Invalid release metadata for {}.", info.name));
         }
-        repo.check_asset_url(&self.download_url, &self.tag)
+        repo.check_asset_url(&self.download_url, &self.tag)?;
+        let mut seen = BTreeSet::new();
+        seen.insert(self.file().to_ascii_lowercase());
+        for part in &self.parts {
+            if !token(&part.filename, 180)
+                || !part.filename.ends_with(".zip")
+                || !seen.insert(part.filename.to_ascii_lowercase())
+                || !valid_hash(&part.sha256)
+                || part.size_bytes == 0
+            {
+                return Err(format!("Invalid release metadata for {}.", info.name));
+            }
+        }
+        Ok(())
     }
 
     fn file(&self) -> &str {
         self.download_url.rsplit('/').next().unwrap_or_default()
+    }
+
+    fn all_parts(&self, repo: &Repo) -> Vec<PartSpec> {
+        let mut out = Vec::with_capacity(1 + self.parts.len());
+        out.push(PartSpec {
+            filename: self.file().to_string(),
+            url: self.download_url.clone(),
+            sha256: self.sha256.clone(),
+            size_bytes: self.size_bytes,
+        });
+        for part in &self.parts {
+            out.push(PartSpec {
+                filename: part.filename.clone(),
+                url: repo.asset(&self.tag, &part.filename),
+                sha256: part.sha256.clone(),
+                size_bytes: part.size_bytes,
+            });
+        }
+        out
+    }
+
+    fn total_download_bytes(&self) -> u64 {
+        self.parts
+            .iter()
+            .fold(self.size_bytes, |acc, p| acc.saturating_add(p.size_bytes))
+    }
+
+    fn largest_part_bytes(&self) -> u64 {
+        self.parts
+            .iter()
+            .fold(self.size_bytes, |acc, p| acc.max(p.size_bytes))
+    }
+
+    fn canonical_hash(&self) -> String {
+        if self.parts.is_empty() {
+            return self.sha256.clone();
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(self.sha256.as_bytes());
+        hasher.update(b"\n");
+        for part in &self.parts {
+            hasher.update(part.sha256.as_bytes());
+            hasher.update(b"\n");
+        }
+        format!("{:x}", hasher.finalize())
     }
 }
 
@@ -931,10 +1030,12 @@ const ENTRY_FIELDS: &[&str] = &["id", "previous_versions"];
 const RELEASE_FIELDS: &[&str] = &[
     "name", "version", "api", "component", "runtime", "scripts", "description", "authors",
     "license", "function-prefix", "permissions", "script-permissions", "limits", "requires",
-    "after", "plugins", "tier", "tag", "download_url", "sha256", "size_bytes", "changelog",
+    "after", "plugins", "tier", "tag", "download_url", "sha256", "size_bytes", "expanded_bytes",
+    "parts", "changelog",
 ];
 const REQUIREMENT_FIELDS: &[&str] = &["id", "version"];
 const LIMIT_FIELDS: &[&str] = &["memory-mb", "motion-workers"];
+const PART_FIELDS: &[&str] = &["filename", "sha256", "size_bytes"];
 
 /// Shown for an entry this build can't read; it doesn't promise that updating helps.
 const UNREADABLE: &str = "This entry uses something this NVForever doesn't understand.";
@@ -956,6 +1057,9 @@ fn release_is_newer(fields: &Fields, own: &[&str]) -> bool {
             .as_array()
             .is_some_and(|a| a.iter().any(|r| outside(r, REQUIREMENT_FIELDS))),
         "limits" => outside(value, LIMIT_FIELDS),
+        "parts" => value
+            .as_array()
+            .is_some_and(|a| a.iter().any(|p| outside(p, PART_FIELDS))),
         key => !RELEASE_FIELDS.contains(&key) && !own.contains(&key),
     })
 }
@@ -992,7 +1096,7 @@ fn check_unread(fields: &Fields, repo: &Repo) -> Result<(String, (String, String
     if !fields
         .get("size_bytes")
         .and_then(serde_json::Value::as_u64)
-        .is_some_and(|n| (1..=MAX_DOWNLOAD).contains(&n))
+        .is_some_and(|n| n >= 1)
     {
         return Err(bad());
     }
@@ -1296,6 +1400,136 @@ fn local_source_optional(repo: &Repo, file: &str, cap: u64) -> Option<Result<Opt
 #[cfg(not(feature = "dev-source"))]
 fn local_source_optional(_: &Repo, _: &str, _: u64) -> Option<Result<Option<Vec<u8>>, String>> {
     None
+}
+
+#[cfg(feature = "dev-source")]
+fn local_source_open(repo: &Repo, file: &str) -> Option<Result<std::fs::File, String>> {
+    let mut path = std::path::PathBuf::from(std::env::var_os("NVF_LAUNCHER_CODEMODS_DIR")?);
+    path.extend(repo.0.split('/'));
+    path.push(file);
+    Some(
+        std::fs::File::open(path)
+            .map_err(|e| format!("Could not read {file} of {} locally: {e}", repo.0)),
+    )
+}
+
+#[cfg(not(feature = "dev-source"))]
+fn local_source_open(_: &Repo, _: &str) -> Option<Result<std::fs::File, String>> {
+    None
+}
+
+fn stream_to_file(
+    mut source: impl Read,
+    file: &str,
+    expected_size: u64,
+    expected_sha256: &str,
+    dest: &Path,
+    cancel: &AtomicBool,
+    on_bytes: &mut dyn FnMut(u64),
+) -> Result<(), String> {
+    let result = (|| {
+        let mut out = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; STREAM_CHUNK_BYTES];
+        let mut written: u64 = 0;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED_ERR.into());
+            }
+            let n = source.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            let next = written
+                .checked_add(n as u64)
+                .ok_or_else(|| format!("{file} exceeds its declared size."))?;
+            if next > expected_size {
+                return Err(format!("{file} exceeds its declared download size."));
+            }
+            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            hasher.update(&buf[..n]);
+            written = next;
+            on_bytes(n as u64);
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED_ERR.into());
+            }
+        }
+        out.flush().map_err(|e| e.to_string())?;
+        if written != expected_size {
+            return Err(format!(
+                "Downloaded archive {file} does not match its declared size."
+            ));
+        }
+        let digest = format!("{:x}", hasher.finalize());
+        if digest != expected_sha256 {
+            return Err(format!(
+                "Downloaded archive {file} does not match its expected SHA-256."
+            ));
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fetch_to_file(
+    repo: &Repo,
+    mut url: String,
+    file: &str,
+    expected_size: u64,
+    expected_sha256: &str,
+    dest: &Path,
+    cancel: &AtomicBool,
+    on_bytes: &mut dyn FnMut(u64),
+) -> Result<(), String> {
+    if let Some(local) = local_source_open(repo, file) {
+        let source = local?;
+        return stream_to_file(
+            source,
+            file,
+            expected_size,
+            expected_sha256,
+            dest,
+            cancel,
+            on_bytes,
+        );
+    }
+    for _ in 0..3 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_ERR.into());
+        }
+        let mut response = AGENT.get(&url).call().map_err(|e| match e {
+            ureq::Error::StatusCode(code) => {
+                format!("GitHub returned HTTP {code} for {} ({file}).", repo.0)
+            }
+            _ => format!("Could not download {file} from {}.", repo.0),
+        })?;
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|h| h.to_str().ok())
+                .ok_or("Missing GitHub redirect destination.")?;
+            url = redirect(repo, &url, location, file)?;
+            continue;
+        }
+        if response.status() != 200 {
+            return Err(format!("Unexpected download status {}.", response.status()));
+        }
+        return stream_to_file(
+            response.body_mut().as_reader(),
+            file,
+            expected_size,
+            expected_sha256,
+            dest,
+            cancel,
+            on_bytes,
+        );
+    }
+    Err("Too many GitHub release redirects.".into())
 }
 
 fn read_capped(source: impl Read, file: &str, cap: u64) -> Result<Vec<u8>, String> {
