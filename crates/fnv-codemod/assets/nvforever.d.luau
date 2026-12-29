@@ -491,6 +491,19 @@ export type EventKindV02 =
     | "vehicle-impact"
     | "vehicle-ai-arrived"
     | "vehicle-joint-broken"
+    | "explosion"
+
+-- events permission. One callback per local authoritative blast, in game units.
+export type ExplosionInfo = {
+    point: Vec3,
+    radius: number,
+    damage: number, -- the explosion's own, before distance and armour
+    force: number,
+    weapon: FormId, -- 0 when there is none
+    explosion: FormId,
+    shooter: FormId, -- 0 when nobody
+    shooter_key: string, -- the shooter for use as a table key
+}
 
 export type SweepHit = {
     point: Vec3,
@@ -641,6 +654,8 @@ export type DamageKind = "ballistic" | "melee" | "explosion" | "projectile" | "f
 export type PreDamageEvent = {
     attacker: FormId?, target: FormId, base_damage: number, weapon: FormId?,
     damage_kind: DamageKind, is_critical: boolean, is_headshot: boolean, hit_pos: Vec3?,
+    -- combat.write, only during on_pre_damage.
+    blast_center: Vec3?, source_pos: Vec3?, victim_pos: Vec3?,
 }
 export type DamageDecision = {
     scale: number?, flat_delta: number?, cancel: boolean?, reflect_to_attacker: number?,
@@ -1738,6 +1753,8 @@ declare nvf: {
     radio_audio: {
         register_radio_station: (spec: RadioStationSpec) -> (number?, HostError?),
         unregister_radio_station: (handle: number) -> (boolean?, HostError?),
+        -- audio.radio. True once per pending local Pip-Boy selection. Multiple picks coalesce.
+        take_tune: (handle: number) -> (boolean?, HostError?),
         queue_radio_dj_line: (station: number, asset: string, subtitle: string?, interrupt: boolean?) -> (boolean?, HostError?),
         set_music_stems: (spec: MusicStemsSpec) -> (number?, HostError?),
         update_music_stem_weights: (handle: number, weights: { [string]: number }, crossfade_ms: number?) -> (boolean?, HostError?),

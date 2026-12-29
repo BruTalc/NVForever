@@ -1784,6 +1784,10 @@ impl Host {
             .get_func(&mut store, "on-event")
             .map(|f| f.typed(&store))
             .transpose()?;
+        let on_explosion = instance
+            .get_func(&mut store, "on-explosion")
+            .map(|f| f.typed(&store))
+            .transpose()?;
         let on_event_v02 = instance
             .get_func(&mut store, "on-event-v02")
             .map(|f| f.typed(&store))
@@ -1915,6 +1919,7 @@ impl Host {
             on_visual_tick,
             call_function,
             on_event,
+            on_explosion,
             on_event_v02,
             on_event_v03,
             on_pipboy_input,
@@ -2394,7 +2399,10 @@ impl Host {
             let Some(tier) = self.mods[index].gameplay.as_ref() else {
                 continue;
             };
-            if tier.on_event_v02.is_none() {
+            if match &wit_event {
+                v02::EventCallback::Standard(_) => tier.on_event_v02.is_none(),
+                v02::EventCallback::Explosion(_) => tier.on_explosion.is_none(),
+            } {
                 continue;
             }
             let data = tier.store.data();
@@ -2700,6 +2708,7 @@ impl Host {
             return None;
         }
         let wit_event = v02::to_wit_pre_damage_event(event);
+        let origins = v02::to_wit_damage_origins(event);
         let mut decisions = Vec::new();
         for index in 0..self.mods.len() {
             let Some(tier) = self.mods[index].gameplay.as_ref() else {
@@ -2718,7 +2727,7 @@ impl Host {
             if let Ok((bridge::GuestOutput::PreDamage(decision), _)) = self.run_gameplay(
                 index,
                 game.as_deref_mut(),
-                GuestCall::PreDamage(wit_event),
+                GuestCall::PreDamage(wit_event, origins),
             ) {
                 decisions.push(v02::from_wit_damage_decision(decision));
             }
@@ -3590,6 +3599,7 @@ struct Tier {
     bindings: CodeModHost,
     on_visual_tick: Option<TypedFunc<(f32,), ()>>,
     on_event: Option<TypedFunc<(nvforever::api::events::Event,), ()>>,
+    on_explosion: Option<TypedFunc<(v02::events_v02::ExplosionInfo,), ()>>,
     on_event_v02: Option<TypedFunc<(v02::events_v02::EventV02,), ()>>,
     on_event_v03: Option<TypedFunc<(v03::events_v03::EventV03,), ()>>,
     on_pipboy_input: Option<TypedFunc<(String,), ()>>,

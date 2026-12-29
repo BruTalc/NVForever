@@ -138,6 +138,7 @@ impl ScopeAdapter for RecordingScopeAdapter {
 }
 
 enum Undo {
+    RadioPick(HandleToken),
     LayerRestore(ScopeTarget, LayerName, LayerEntry<f64>),
     LayerRemove(ScopeTarget, LayerName),
     HandleRestore(HandleToken, OwnedEntry),
@@ -411,6 +412,21 @@ impl ScopeState {
 
     pub(super) fn set_phase4b(&mut self, host: Arc<dyn Phase4bHost>) {
         self.phase4b = Some(host);
+    }
+
+    pub(super) fn take_tune(&mut self, owner: &OwnerScope, token: HandleToken) -> bool {
+        let Some(tx) = self.open.get_mut(owner) else {
+            return false;
+        };
+        if self
+            .phase4b
+            .as_ref()
+            .is_some_and(|host| host.take_tune(owner, token))
+        {
+            tx.undo.push(Undo::RadioPick(token));
+            return true;
+        }
+        false
     }
 
     pub(super) fn phase4b(&self) -> Option<Arc<dyn Phase4bHost>> {
@@ -1751,6 +1767,11 @@ impl ScopeState {
         };
         for undo in transaction.undo.into_iter().rev() {
             match undo {
+                Undo::RadioPick(token) => {
+                    if let Some(host) = &self.phase4b {
+                        host.restore_tune(owner, token);
+                    }
+                }
                 Undo::LayerRestore(target, name, entry) => {
                     self.layers.insert_unchecked(owner, target, name, entry);
                 }
@@ -2987,6 +3008,41 @@ mod tests {
                 value: 1.0,
             },
         }
+    }
+
+    #[test]
+    fn a_failed_callback_leaves_the_station_pick_available() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Station(AtomicBool);
+        impl Phase4bHost for Station {
+            fn execute(&self, _: Phase4bCommand) -> Result<(), String> {
+                Ok(())
+            }
+
+            fn take_tune(&self, _: &OwnerScope, _: HandleToken) -> bool {
+                self.0.swap(false, Ordering::Relaxed)
+            }
+
+            fn restore_tune(&self, _: &OwnerScope, _: HandleToken) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let mut state = ScopeState::default();
+        let station = HandleToken::new(1).unwrap();
+        let owner = owner(1);
+        state.register(&owner);
+        state.set_phase4b(Arc::new(Station(AtomicBool::new(true))));
+        state.begin(&owner);
+        assert!(state.take_tune(&owner, station));
+        assert!(!state.take_tune(&owner, station));
+        state.rollback(&owner);
+        state.begin(&owner);
+        assert!(state.take_tune(&owner, station));
+        state.commit(&owner);
+        state.begin(&owner);
+        assert!(!state.take_tune(&owner, station));
+        state.commit(&owner);
     }
 
     #[test]

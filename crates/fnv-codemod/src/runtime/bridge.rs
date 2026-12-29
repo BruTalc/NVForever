@@ -261,14 +261,17 @@ pub(super) enum GuestCall<'a> {
     Tick,
     Config(&'a str),
     Event(events::Event),
-    EventV02(super::v02::events_v02::EventV02),
+    EventV02(super::v02::EventCallback),
     EventV03(super::v03::events_v03::EventV03),
     PipboyInput(String),
     EventV031(super::v031::events_v031::ExtensionEvent),
     EventV04(super::v04::events_v04::EventV04),
     CoopReviveEvent(super::v04::coop_revive_v04::CoopReviveEvent),
     SecondAction(u32),
-    PreDamage(super::v02::combat_pipeline::PreDamageEvent),
+    PreDamage(
+        super::v02::combat_pipeline::PreDamageEvent,
+        super::v02::combat_pipeline::DamageOrigins,
+    ),
     DialogueChoice(super::v02::dialogue_audio::DialogueChoiceEvent),
     Hook(hooks::Hook, Vec<u8>),
     Shutdown,
@@ -317,7 +320,12 @@ impl GuestCall<'_> {
                     f.call_async(&mut tier.store, (event,)).await?;
                 }
             }
-            Self::EventV02(event) => {
+            Self::EventV02(super::v02::EventCallback::Explosion(blast)) => {
+                if let Some(f) = tier.on_explosion {
+                    f.call_async(&mut tier.store, (blast,)).await?;
+                }
+            }
+            Self::EventV02(super::v02::EventCallback::Standard(event)) => {
                 if let Some(f) = tier.on_event_v02 {
                     f.call_async(&mut tier.store, (event,)).await?;
                 }
@@ -352,9 +360,12 @@ impl GuestCall<'_> {
                     f.call_async(&mut tier.store, (target,)).await?;
                 }
             }
-            Self::PreDamage(event) => {
+            Self::PreDamage(event, origins) => {
                 if let Some(f) = tier.on_pre_damage {
-                    let (decision,) = f.call_async(&mut tier.store, (event,)).await?;
+                    tier.store.data_mut().extensions.damage_origins = Some(origins);
+                    let result = f.call_async(&mut tier.store, (event,)).await;
+                    tier.store.data_mut().extensions.damage_origins = None;
+                    let (decision,) = result?;
                     return Ok(GuestOutput::PreDamage(decision));
                 }
             }

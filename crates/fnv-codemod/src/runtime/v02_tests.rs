@@ -49,6 +49,15 @@ fn wit_roots_keep_frozen_01_copies_identical() {
 }
 
 #[test]
+fn an_older_component_needs_no_explosion_export() {
+    let mut h = host();
+    let wasm = fixture(&import("nvforever:api/mod-scope@0.2.0"), "", "", "", "");
+    h.load(&manifest_v02(), &wasm).unwrap();
+    assert!(h.mods[0].gameplay.as_ref().unwrap().on_explosion.is_none());
+    assert!(h.gameplay_active("hello"));
+}
+
+#[test]
 fn manifest_api_version_gates_capability_tokens() {
     let v01 = Manifest::parse(&with_permissions(MANIFEST, "\"game.read\", \"visual.world\"")).unwrap();
     assert_eq!(v01.api_version().unwrap(), ApiVersion::V01);

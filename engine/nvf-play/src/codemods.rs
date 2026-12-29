@@ -48,14 +48,17 @@ pub(crate) fn hook(
 pub(crate) fn run_pre_damage(
     rt: &mut crate::script::Runtime,
     sim: &mut crate::sim::SimState,
-    event: &fnv_codemod::phase2b1::PreDamageEvent,
+    event: impl FnOnce(&crate::sim::SimState) -> fnv_codemod::phase2b1::PreDamageEvent,
 ) -> Option<fnv_codemod::phase2b1::FoldedDamageDecision> {
     let host = rt.codemods.as_ref().and_then(|s| s.host.clone())?;
     let mut guard = host.try_lock().ok()?;
     if !guard.has_pre_damage_subscribers() {
         return None;
     }
-    crate::script::with_world(rt, sim, |rt| guard.run_pre_damage(Some(&mut rt.game), event))
+    let event = event(sim);
+    crate::script::with_world(rt, sim, |rt| {
+        guard.run_pre_damage(Some(&mut rt.game), &event)
+    })
 }
 
 pub(crate) fn run_dialogue_choice(
@@ -1233,6 +1236,9 @@ impl Session {
             engine_frame: None,
         });
         if let Some(launch) = launch {
+            if let Some(bridge) = launch.phase4b_bridge() {
+                bridge.clear_radio_picks();
+            }
             game.expect_code_mods();
             session.index(launch);
             if !launch.plan.order.is_empty()

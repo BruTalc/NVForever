@@ -194,6 +194,7 @@ pub trait CodeModV04 {
     fn on_event(_event: Event) {}
 
     fn on_event_v02(_event: EventV02) {}
+    fn on_explosion(_blast: crate::v02::ExplosionInfo) {}
 
     fn on_event_v03(_event: EventV03) {}
 
@@ -289,6 +290,9 @@ macro_rules! export_codemod_v04 {
             }
             fn on_event(event: $crate::Event) {
                 <$guest as $crate::v04::CodeModV04>::on_event(event);
+            }
+            fn on_explosion(blast: $crate::v02::ExplosionInfo) {
+                <$guest as $crate::v04::CodeModV04>::on_explosion(blast);
             }
             fn on_event_v02(event: $crate::v02::EventV02) {
                 <$guest as $crate::v04::CodeModV04>::on_event_v02(event);

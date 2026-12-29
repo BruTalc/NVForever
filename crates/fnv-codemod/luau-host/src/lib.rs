@@ -275,6 +275,18 @@ impl Guest for GuestHost {
         }));
     }
 
+    fn on_explosion(blast: nvforever_codemod::v02::ExplosionInfo) {
+        if is_v02_or_newer() {
+            log_error(with_host(|host| {
+                host.callback(
+                    "on_event_v02",
+                    |lua| api_v02::explosion_args(lua, blast),
+                    |_, _| Ok(()),
+                )
+            }));
+        }
+    }
+
     fn on_event_v02(event: nvforever_codemod::v02::EventV02) {
         if is_v02_or_newer() {
             log_error(with_host(|host| {

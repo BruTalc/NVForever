@@ -6686,7 +6686,25 @@ fn remote_hits(
         // On another player's actor it goes on to that player's game, with its push.
         stats.relay_push = blast.as_ref().map(|_| (more.hit_pos.or_else(|| sim.world.peek(hit.target).map(|s| s.pos)).unwrap_or_default(), push));
         let mut reflected = Vec::new();
-        let (r, landed) = hit_actor_inner(script.as_deref_mut(), &mut sim, hit.target, dealt, info, &mut stats, &mut feedback, None, &items, guard_broken, crit, &limbs, false, true, Some(&mut reflected)).unzip();
+        let (r, landed) = hit_actor_inner(
+            script.as_deref_mut(),
+            &mut sim,
+            hit.target,
+            dealt,
+            info,
+            &mut stats,
+            &mut feedback,
+            None,
+            &items,
+            guard_broken,
+            crit,
+            &limbs,
+            (phys.as_deref(), blast.as_ref().and(more.hit_pos)),
+            false,
+            true,
+            Some(&mut reflected),
+        )
+        .unzip();
         stats.relay_push = None;
         let mut landed = landed.flatten();
         if let (Some(c), Some(x), Some(r)) = (combat.as_deref_mut(), &blast, &r) {
@@ -7027,7 +7045,24 @@ fn apply_hit_in_vats(
     in_vats: bool,
 ) -> Option<HitResult> {
     let mut reflected = Vec::new();
-    let (r, hit) = hit_actor_inner(script, sim, target, dealt, info, stats, feedback, hud, effects, guard_broken, crit, &[], in_vats, true, Some(&mut reflected))?;
+    let (r, hit) = hit_actor_inner(
+        script,
+        sim,
+        target,
+        dealt,
+        info,
+        stats,
+        feedback,
+        hud,
+        effects,
+        guard_broken,
+        crit,
+        &[],
+        (None, None),
+        in_vats,
+        true,
+        Some(&mut reflected),
+    )?;
     if let Some(h) = hit {
         messages.write(h);
     }
@@ -7085,6 +7120,7 @@ fn hit_actor_inner(
     guard_broken: bool,
     crit: Option<(FormId, bool)>,
     blast: &[LimbHit],
+    contact: (Option<&PhysState>, Option<V3>),
     in_vats: bool,
     allow_pre_damage: bool,
     reflected_hits: Option<&mut Vec<ActorHit>>,
@@ -7123,17 +7159,36 @@ fn hit_actor_inner(
                     !blast.is_empty(),
                 );
                 let is_headshot = info.limb.is_some_and(|l| l.condition == fnv_game::combat::HEAD) || info.location == 1;
-                let pre_event = fnv_codemod::phase2b1::PreDamageEvent {
-                    attacker: info.attacker.map(|f| f.0),
-                    target: target.0,
-                    base_damage: dealt,
-                    weapon: info.weapon.map(|f| f.0),
-                    damage_kind,
-                    is_critical: info.critical,
-                    is_headshot,
-                    hit_pos: ref_pos(sim, target),
-                };
-                crate::codemods::run_pre_damage(rt, sim, &pre_event)
+                crate::codemods::run_pre_damage(rt, sim, |sim| {
+                    let position = |actor: FormId| {
+                        contact
+                            .0
+                            .and_then(|p| {
+                                if actor == FormId::PLAYER_REF {
+                                    p.player.as_ref().map(|c| c.feet)
+                                } else {
+                                    // Seated actors can have hit volumes without a walking controller.
+                                    p.npcs.get(&actor.0).map(|n| n.ch.feet).or_else(|| {
+                                        p.world.actor_volume(actor.0).map(|v| v.center())
+                                    })
+                                }
+                            })
+                            .or_else(|| ref_pos(sim, actor))
+                    };
+                    fnv_codemod::phase2b1::PreDamageEvent {
+                        attacker: info.attacker.map(|f| f.0),
+                        target: target.0,
+                        base_damage: dealt,
+                        weapon: info.weapon.map(|f| f.0),
+                        damage_kind,
+                        is_critical: info.critical,
+                        is_headshot,
+                        hit_pos: ref_pos(sim, target),
+                        blast_center: contact.1,
+                        source_pos: info.attacker.and_then(position),
+                        victim_pos: position(target),
+                    }
+                })
             });
         if let Some(folded) = folded {
             dealt = folded.effective_damage;
@@ -7157,6 +7212,7 @@ fn hit_actor_inner(
                         false,
                         None,
                         &[],
+                        (None, None),
                         false,
                         false,
                         None,
@@ -9473,7 +9529,38 @@ fn fly(
         let own = cause.is_some_and(|c| c.actor == FormId::PLAYER_REF);
         // A script may set off a body part's own blast.
         let gore = c.forms.body_part_blast(id);
-        effects.2.write(ExplosionFx { explosion: id, point: at, cause: cause.map(|c| c.actor), normal: ground.as_ref().map(|g| g.normal), turn, look, gore, shared, emitter, own, remote: false, stump: None });
+        if stats.relay.is_none() {
+            if let Some(q) = p2b_hooks
+                .as_deref_mut()
+                .filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Explosion))
+            {
+                q.push(crate::codemod_p2b::Phase2bEvent::Explosion(
+                    crate::codemod_p2b::BlastContact {
+                        point: at,
+                        radius: x.radius,
+                        damage: x.damage,
+                        force: x.force,
+                        weapon: cause.map_or(0, |c| c.weapon.0),
+                        explosion: id.0,
+                        shooter: cause.map(|c| c.actor).or(source).map_or(0, |a| a.0),
+                    },
+                ));
+            }
+        }
+        effects.2.write(ExplosionFx {
+            explosion: id,
+            point: at,
+            cause: cause.map(|c| c.actor),
+            normal: ground.as_ref().map(|g| g.normal),
+            turn,
+            look,
+            gore,
+            shared,
+            emitter,
+            own,
+            remote: false,
+            stump: None,
+        });
         if let Some((surface, receiver)) = water {
             let point = [at[0], at[1], surface];
             let blast = SurfaceBlast { radius: x.radius, depth: surface - at[2], reach };
@@ -9586,7 +9673,25 @@ fn fly(
             events.blast_limbs(script.as_deref_mut(), &mut sim, &mut limbs);
             let mut reflected = Vec::new();
             stats.relay_push = Some((at, b.push));
-            let (r, hit) = hit_actor_inner(script.as_deref_mut(), &mut sim, target, dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &items, false, None, &limbs, cause.is_some_and(|c| c.vats), true, Some(&mut reflected)).unzip();
+            let (r, hit) = hit_actor_inner(
+                script.as_deref_mut(),
+                &mut sim,
+                target,
+                dealt,
+                info,
+                &mut stats,
+                &mut feedback,
+                hud.as_deref_mut(),
+                &items,
+                false,
+                None,
+                &limbs,
+                (Some(&phys), Some(at)),
+                cause.is_some_and(|c| c.vats),
+                true,
+                Some(&mut reflected),
+            )
+            .unzip();
             stats.relay_push = None;
             for rh in reflected {
                 messages.write(rh);

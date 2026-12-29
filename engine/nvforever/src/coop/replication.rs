@@ -1143,6 +1143,8 @@ fn drain_start_backlog(r: &mut Repl, host_checks: &mut checks::HostChecks, now: 
 /// The host's side and the guest's, each frame (module notes).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn replicate(
+    mut hooks: Option<ResMut<nvf_play::codemod_p2b::Phase2bEventQueue>>,
+    combat: Option<Res<nvf_play::combat::Combat>>,
     mut commands: Commands,
     time: Res<Time>,
     mut coop: ResMut<Coop>,
@@ -1185,7 +1187,18 @@ pub(super) fn replicate(
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     send_carry(coop, grab.as_deref(), phys.as_deref(), now, &sim.world, game);
     let moved = if host {
-        host_side(coop, sim, script.as_deref_mut(), (actor_world.as_deref(), nav.as_deref().map(|n| n.graph.as_ref())), phys.as_deref(), now)
+        host_side(
+            coop,
+            sim,
+            script.as_deref_mut(),
+            (
+                actor_world.as_deref(),
+                nav.as_deref().map(|n| n.graph.as_ref()),
+            ),
+            phys.as_deref(),
+            now,
+            hooks.as_deref_mut().zip(combat.as_deref()),
+        )
     } else if solo.is_none() {
         // Not before this game is kept as the guest's own (`nvf_play::save::SoloBase`,
         // coop.rs module notes): what the host's stream changes here (an NPC dressed as the
@@ -1305,7 +1318,19 @@ fn send_carry(coop: &mut Coop, grab: Option<&nvf_play::grab::GrabState>, phys: O
 }
 
 /// The host's side; the references a guest's carry moved (their collision follows).
-fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Option<&mut nvf_play::script::ScriptState>, (aw, nav): (Option<&ActorWorld>, Option<&fnv_nav::NavGraph>), phys: Option<&nvf_play::phys::PhysState>, now: f32) -> Vec<u32> {
+#[allow(clippy::type_complexity)]
+fn host_side(
+    coop: &mut Coop,
+    sim: &mut nvf_play::sim::SimState,
+    mut script: Option<&mut nvf_play::script::ScriptState>,
+    (aw, nav): (Option<&ActorWorld>, Option<&fnv_nav::NavGraph>),
+    phys: Option<&nvf_play::phys::PhysState>,
+    now: f32,
+    mut blasts: Option<(
+        &mut nvf_play::codemod_p2b::Phase2bEventQueue,
+        &nvf_play::combat::Combat,
+    )>,
+) -> Vec<u32> {
     let mut moved = Vec::new();
     let Some(link) = coop.link.as_ref() else { return moved };
     let r = &mut coop.repl;
@@ -1636,6 +1661,35 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                     let from = guests.iter().find(|g| g.0 == id).map(|g| g.1);
                     if from.zip(r.host_was).is_some_and(|(at, (here, feet))| at == here && near_blast(&b, feet)) {
                         r.blasts_in.push(b);
+                    }
+                    // Only the host receives the original report. The surface splash is FX.
+                    if let Some((queue, combat)) = blasts.as_mut() {
+                        use nvf_play::codemod_p2b::{BlastContact, Phase2bEvent, Phase2bHook};
+                        if b.look != Blast::SURFACE && queue.wants(Phase2bHook::Explosion) {
+                            let shooter = coop
+                                .peers
+                                .get(&id)
+                                .filter(|peer| {
+                                    !peer.lost
+                                        && peer
+                                            .newest()
+                                            .is_some_and(|s| !s.loading() && near_blast(&b, s.feet))
+                                })
+                                .and_then(|peer| peer.actor);
+                            if let (Some(actor), Some(x)) =
+                                (shooter, combat.forms.explosions.get(&FormId(b.explosion)))
+                            {
+                                queue.push(Phase2bEvent::Explosion(BlastContact {
+                                    point: b.pos,
+                                    radius: x.radius,
+                                    damage: x.damage,
+                                    force: x.force,
+                                    weapon: 0,
+                                    explosion: b.explosion,
+                                    shooter: actor.0,
+                                }));
+                            }
+                        }
                     }
                     r.blasts.push(OwnBlast { from: Some(id), by: None, emitter: None, blast: b });
                 } else if let Some(i) = repl::unpack_impact(&item) {
@@ -7321,7 +7375,7 @@ mod tests {
         coop.link = Some(Link::new(session).unwrap());
         coop.repl.stages_was = Some(BTreeMap::new());
         let mut sim = shared_world();
-        let _ = host_side(&mut coop, &mut sim, None, (None, None), None, 1.0);
+        let _ = host_side(&mut coop, &mut sim, None, (None, None), None, 1.0, None);
         assert!(coop.repl.stages_was.is_none());
     }
 

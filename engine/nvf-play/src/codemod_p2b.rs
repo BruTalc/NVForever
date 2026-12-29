@@ -1293,6 +1293,19 @@ pub enum Phase2bHook {
     CrosshairTarget = 1 << 8,
     WeatherTick = 1 << 9,
     MovementTick = 1 << 10,
+    Explosion = 1 << 12,
+}
+
+/// One explosion as a mod is told of it, in world game units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlastContact {
+    pub point: [f32; 3],
+    pub radius: f32,
+    pub damage: f32,
+    pub force: f32,
+    pub weapon: u32,
+    pub explosion: u32,
+    pub shooter: u32,
 }
 
 /// Typed payload captured at each of the 11 audited commit boundaries.
@@ -1306,6 +1319,7 @@ pub enum Phase2bEvent {
         origin: Option<[f32; 3]>,
         dir: Option<[f32; 3]>,
     },
+    Explosion(BlastContact),
     ProjectileHit {
         shooter: FormId,
         weapon: FormId,
@@ -1379,6 +1393,7 @@ impl Phase2bEvent {
     pub fn hook(&self) -> Phase2bHook {
         match self {
             Self::WeaponFire { .. } => Phase2bHook::WeaponFire,
+            Self::Explosion(..) => Phase2bHook::Explosion,
             Self::ProjectileHit { .. } => Phase2bHook::ProjectileHit,
             Self::Jump { .. } => Phase2bHook::Jump,
             Self::Reload { .. } => Phase2bHook::Reload,
@@ -2360,6 +2375,7 @@ fn to_blend_op(mode: BlendMode) -> BlendOp {
 fn to_p2b_hook(kind: EventKindV02) -> Option<Phase2bHook> {
     Some(match kind {
         EventKindV02::WeaponFire => Phase2bHook::WeaponFire,
+        EventKindV02::Explosion => Phase2bHook::Explosion,
         EventKindV02::ProjectileHit => Phase2bHook::ProjectileHit,
         EventKindV02::Jump => Phase2bHook::Jump,
         EventKindV02::Reload => Phase2bHook::Reload,
@@ -2400,6 +2416,15 @@ fn to_event_v02(ev: Phase2bEvent) -> EventV02 {
             mods,
             origin,
             dir,
+        },
+        Phase2bEvent::Explosion(blast) => EventV02::Explosion {
+            point: blast.point,
+            radius: blast.radius,
+            damage: blast.damage,
+            force: blast.force,
+            weapon: blast.weapon,
+            explosion: blast.explosion,
+            shooter: blast.shooter,
         },
         Phase2bEvent::ProjectileHit {
             shooter,
@@ -5251,5 +5276,32 @@ mod tests {
         assert!(lazy.actors_in_radius([0.0; 3], 200.0, 10).is_empty());
         assert!(lazy.refs_in_radius([0.0; 3], 200.0, &[], 10).is_empty());
         assert_eq!(lazy.estimate_radial_count([0.0; 3], 200.0, true), 0);
+    }
+
+    #[test]
+    fn an_explosion_is_queued_only_for_a_listener() {
+        let blast = BlastContact {
+            point: [1.0, 2.0, 3.0],
+            radius: 900.0,
+            damage: 125.0,
+            force: 40.0,
+            weapon: 10,
+            explosion: 20,
+            shooter: 30,
+        };
+        let mut queue = Phase2bEventQueue::default();
+        queue.push(Phase2bEvent::Explosion(blast));
+        assert!(queue.drain().is_empty(), "nobody listens");
+        queue.subscribe("listener", Phase2bHook::Explosion);
+        queue.push(Phase2bEvent::Explosion(blast));
+        let events = queue.drain();
+        assert_eq!(events, vec![Phase2bEvent::Explosion(blast)]);
+        assert!(matches!(
+            to_event_v02(events[0].clone()),
+            EventV02::Explosion { radius, shooter: 30, explosion: 20, .. } if radius == 900.0
+        ));
+        queue.unsubscribe("listener", Phase2bHook::Explosion);
+        queue.push(Phase2bEvent::Explosion(blast));
+        assert!(queue.drain().is_empty());
     }
 }
