@@ -3400,7 +3400,7 @@ fn install_vehicles(lua: &Lua) -> Result<()> {
     }
     lib.set(
         "get_vehicle_state",
-        lua.create_function(|lua, hval: Value| {
+        lua.create_function(|lua, (hval, surfaces): (Value, Option<bool>)| {
             let h = handle(&hval)?;
             match vehicles::get_vehicle_state(h) {
                 Ok(st) => {
@@ -3413,18 +3413,24 @@ fn install_vehicles(lua: &Lua) -> Result<()> {
                     out.set("rpm", st.rpm)?;
                     out.set("altitude", st.altitude)?;
                     out.set("submerged", st.submerged)?;
-                    let (surface, wheel_surfaces) = vehicles::get_vehicle_surfaces(h)
-                        .unwrap_or_else(|_| ("road".into(), Vec::new()));
-                    out.set("surface", surface)?;
+                    let wheel_surfaces = if surfaces.unwrap_or(false) {
+                        let (surface, wheels) = match vehicles::get_vehicle_surfaces(h) {
+                            Ok(pair) => pair,
+                            Err(e) => return multi_err(lua, e),
+                        };
+                        out.set("surface", surface)?;
+                        Some(wheels)
+                    } else {
+                        None
+                    };
                     let wt = lua.create_table()?;
                     for (idx, w) in st.wheels.into_iter().enumerate() {
                         let row = lua.create_table()?;
                         row.set("grounded", w.grounded)?;
                         row.set("slip", w.slip)?;
-                        row.set(
-                            "surface",
-                            wheel_surfaces.get(idx).map_or("road", String::as_str),
-                        )?;
+                        if let Some(surface) = wheel_surfaces.as_ref().and_then(|s| s.get(idx)) {
+                            row.set("surface", surface.as_str())?;
+                        }
                         row.set("travel", w.travel)?;
                         row.set("contact_pos", vec3_table(lua, w.contact_pos)?)?;
                         row.set("spin_rad", w.spin_rad)?;

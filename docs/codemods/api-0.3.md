@@ -21,7 +21,8 @@ A label replaces the action word only. Use 1 to 160 UTF-8 bytes without control
 characters or all-blank text. Hiding the prompt leaves Activate alone. Default
 restores the nearest free seat or trunk action.
 
-The host can scale propulsion from 0 to 1 without changing steering or braking.
+The host can scale propulsion, including VTOL lift, from 0 to 1 without changing
+steering or braking.
 Only the host can replace the list of up to 64 references ignored by this
 vehicle's chassis and wheel rays. Both settings last for the current handle.
 Reads return committed values, so read back changes in a later callback.
@@ -35,14 +36,16 @@ assert(vehicles.set_power_limit(cart, 1))
 assert(vehicles.set_pass_through(cart, {}))
 ```
 
-`get_vehicle_state` includes `surface` on the vehicle and each wheel in definition
-order. The values are `road`, `dirt`, `rock` and `sand`. Only grounded wheels
+`vehicles.get_vehicle_state(cart, true)` adds `surface` to the vehicle and each
+wheel in definition order. Omit the flag or pass `false` to skip the surface
+query. If that query fails, the call returns `nil` and the error.
+The values are `road`, `dirt`, `rock` and `sand`. Only grounded wheels
 vote. The first wheel breaks ties. Unknown materials and no contact give
 `road`. Wasm callers can read the pair with `get-vehicle-surfaces` alongside
 the unchanged state record.
 
 ```luau
-local state = assert(vehicles.get_vehicle_state(cart))
+local state = assert(vehicles.get_vehicle_state(cart, true))
 for i, wheel in ipairs(state.wheels) do
     if wheel.grounded then print(i, wheel.surface, state.surface) end
 end

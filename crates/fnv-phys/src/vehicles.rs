@@ -1405,7 +1405,8 @@ impl PhysWorld {
             // 4. DriveKind::VtolAircraft collective lift + cyclic pitch/roll/yaw + aero drag.
             if matches!(drive_kind, DriveKind::VtolAircraft) {
                 let collective = (0.5 + 0.5 * controls.lift).clamp(0.0, 1.0);
-                let lift_f = collective * tuning.vtol_lift_force.clamp(0.0, MAX_VEHICLE_FORCE_N);
+                let lift_f = collective * power_limit
+                    * tuning.vtol_lift_force.clamp(0.0, MAX_VEHICLE_FORCE_N);
                 total_impulse += up_w * (lift_f * dt);
                 // Forward cruise thrust.
                 if controls.throttle.abs() > 1e-3 {
@@ -2056,6 +2057,11 @@ mod tests {
         )
         .expect("spawn vtol");
 
+        w.set_vehicle_controls(vid, VehicleControls { lift: 1.0, ..Default::default() });
+        w.set_vehicle_power_limit(vid, 0.0);
+        w.step();
+        assert!(w.vehicle_state(vid).unwrap().linear_vel[2] < 0.0);
+        w.set_vehicle_power_limit(vid, 1.0);
         w.set_vehicle_controls(vid, VehicleControls { lift: 0.8, throttle: 0.4, ..Default::default() });
         for _ in 0..90 {
             w.step();
