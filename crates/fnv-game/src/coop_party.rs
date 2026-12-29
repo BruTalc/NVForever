@@ -1313,6 +1313,13 @@ impl Game<'_> {
     /// the line cannot be said now with the guest's items.
     pub fn party_pick(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, index: usize, info: FormId) -> Reply {
         let Some(talk) = self.party.talks.get(&guest).cloned() else { return Reply::refused(Refusal::NoTalk) };
+        // The world kept running while the guest chose. An activator can speak
+        // through another actor, so only check a direct speaker here.
+        if talk.conv.through.is_none() && (self.is_dead(talk.speaker) || self.awareness.state(talk.speaker).in_combat()) {
+            self.party_echo_stop(guest);
+            self.party_leave(guest);
+            return Reply::refused(Refusal::NoTalk);
+        }
         let through = talk.conv.through;
         let place = through.unwrap_or(talk.speaker);
         if let Err(why) = self.party_reach(guest, at, place, PICK_REACH) {

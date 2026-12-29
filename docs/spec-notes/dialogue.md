@@ -908,6 +908,9 @@ All of it is in `GameSnapshot`.
   the stage reached [design: in co-op the world does not stop behind a conversation; the line keeps its end script]. Single player is unchanged. A chain of
   lines that never reaches a Goodbye keeps the conversation open as before [design: not special-cased;
   hypothesis: no stuck chain exists, none was seen in the NVForever playtest or the tests].
+- [design] Between replies in Party mode, the host checks a direct speaker again
+  when the guest picks a choice. Death or a combat state ends the stored talk
+  before the choice runs. Conversations through an activator keep their own rules.
 - **A line.** The begin result script runs when the line starts, the end result script
   when its last response is over [documented: Category:Dialogue]. Responses follow each
   other in number order; each lasts `Game::response_seconds` of real time (the one place a response

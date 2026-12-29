@@ -419,6 +419,29 @@ fn shown(g: &Game) -> Vec<FormId> {
 }
 
 #[test]
+fn interrupted_guest_delivery_cannot_run_a_new_line() {
+    let f = fixture();
+    for dead in [true, false] {
+        let (mut host, guest) = host_with_guest(&f, 100.0);
+        host.coop_game = true;
+        let carried = [(KEY, 1)];
+        let r = open(&mut host, guest, &carried);
+        let at = choices(&r).iter().position(|&i| i == FormId(I_DELIVER)).unwrap();
+        if dead {
+            host.extra.entry(clerk()).or_default().dead = true;
+        } else {
+            host.awareness.actors.entry(clerk()).or_default().state = fnv_game::awareness::State::Combat;
+        }
+        let r = host.party_pick(1, Some(guest), &items(&carried), at, FormId(I_DELIVER));
+        assert_eq!(r.then, Then::Refused(Refusal::NoTalk));
+        assert!(r.items.is_empty() && r.lines.is_empty());
+        assert!(!host.party.talks.contains_key(&1));
+        assert!(!host.party.echo.contains_key(&1));
+        assert_eq!(host.quests.get(&FormId(QC)).map(|q| q.stage()).unwrap_or(0), 0);
+    }
+}
+
+#[test]
 fn a_guest_talks_to_an_npc_the_host_runs_and_picks_what_the_host_offers() {
     let f = fixture();
     let (mut host, guest) = host_with_guest(&f, 100.0);
