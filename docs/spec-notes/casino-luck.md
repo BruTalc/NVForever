@@ -80,8 +80,26 @@ player won:
   8%, 13% and 17% of the spins; at blackjack the first from Luck 7 up, the second up to Luck
   3, and neither at 4 to 6. At roulette every win from Luck 6 up says it, though there are no
   more of them.
-- **Slots** [observed]: one cherry grows with Luck, two cherries do not, and three of a kind
-  are rare up to Luck 5 (1 in 400) and come mostly on "lucky" spins above it.
+- **Slots, counted again** [observed: the same setup, 2026-12-29, 90,000 more spins; with
+  the ones above 120,300]. Every kind of win grows with Luck. "Lucky" is a win whose line opens
+  with "You feel lucky.":
+
+  | Luck | Spins | Lost | One cherry | lucky | Two cherries | Three alike | lucky |
+  |---|---|---|---|---|---|---|---|
+  | 1 | 8,000 | 6,950 | 950 | 0 | 85 | 15 | 0 |
+  | 2 | 8,000 | 6,736 | 1,150 | 0 | 91 | 23 | 0 |
+  | 3 | 8,120 | 6,726 | 1,249 | 0 | 123 | 22 | 0 |
+  | 4 | 8,000 | 6,482 | 1,369 | 0 | 126 | 23 | 0 |
+  | 5 | 10,180 | 7,856 | 2,092 | 0 | 200 | 32 | 0 |
+  | 6 | 14,000 | 10,701 | 2,967 | 217 | 231 | 101 | 51 |
+  | 7 | 14,000 | 10,394 | 3,188 | 579 | 262 | 156 | 100 |
+  | 8 | 16,000 | 11,501 | 3,935 | 1,024 | 313 | 251 | 185 |
+  | 9 | 14,000 | 9,524 | 3,787 | 1,480 | 275 | 414 | 349 |
+  | 10 | 20,000 | 12,844 | 5,962 | 2,954 | 441 | 753 | 657 |
+
+  Two cherries never say it. No rule behind these numbers is known: two short formulas
+  written down before the new spins were near them (within 1.7 points of the wins) and
+  failed the test.
 - **Blackjack** [observed]: standing on the deal won 10.1% at Luck 1, 38.2% at 5 and 49.5% at
   10. The player's naturals went from 4% of the deals at Luck 5 to 15% at 10; the dealer's
   from 4% to 8%, 10% and 12% at Luck 3, 2 and 1.
@@ -120,7 +138,8 @@ outcomes (`NVF_PLAY_TEST_*`: stacked cards, a forced pocket, a forced line) are 
 ## 4. Roulette
 
 Luck does nothing: every pocket is as likely at every level [observed for the split of §2;
-hypothesis for the other bets].
+hypothesis for the other bets]. Every win from Luck 6 up opens with "You feel lucky."
+[observed: §2] (`roulette::feel`).
 
 ## 5. Slots
 
@@ -129,6 +148,11 @@ The kind of line is drawn first, by the shares counted in §2 (`ONE_CHERRY`, `TW
 likely. A casino record with other reel stops than the shipped two of each symbol moves the
 shares by as much as its reels make the kind likelier or rarer [design]. A shared (co-op)
 machine still spins plain reels: its host does not know the guest's Luck [design].
+
+From Luck 6 "You feel lucky." opens the line of a part of the wins (`slots::feel`): with n the
+levels above 5, n/10 of the single cherries and n/(n + 1) of the threes of a kind, never two
+cherries [observed: §2; the two fractions are the simplest that keep within 5 points of the
+counts, not a rule known from the original]. A shared machine does not say it.
 
 ## 6. Blackjack
 

@@ -137,28 +137,20 @@ pub fn spin_with_luck(rng: &mut ChaCha8Rng, reel: &[u8], luck: u8) -> [usize; RE
     showing.nth(nth as usize).unwrap_or([0; REELS])
 }
 
-/// How much one level of Luck above 1 adds to the chance of one cherry (casino-luck.md §5)
-/// [hypothesis: the simplest formula that fits the spins counted in the original].
-pub const LUCK_CHERRY: f64 = 0.0198;
-/// The three-of-a-kind wins with "You feel lucky." for each one-cherry win with it.
-pub const LUCKY_THREES: f64 = 0.225;
-
 /// What opens the line of a win at this Luck level (casino-luck.md §5): from Luck 6 up,
-/// "You feel lucky." on a part of the single cherries and most of the threes of a kind, on
-/// two cherries never [observed; hypothesis: the formula].
+/// "You feel lucky." on a part of the single cherries and most of the threes of a kind,
+/// never on two cherries [observed: 78,000 spins at Luck 6 to 10; the two fractions are the
+/// simplest that keep within 5 points of the counts, not a rule known from the original].
 pub fn feel(rng: &mut ChaCha8Rng, line: [u8; REELS], luck: u8) -> Option<crate::casino::Feel> {
-    let level = luck.clamp(1, 10);
-    if level < 6 {
+    let above = luck.min(10).saturating_sub(5) as f64;
+    let share = match kind(line) {
+        1 => above / 10.0,
+        3 => above / (above + 1.0),
+        _ => 0.0,
+    };
+    if share == 0.0 {
         return None;
     }
-    // Of the cherries Luck adds, a sixth says so at Luck 6 and a sixth more with each level.
-    let said = LUCK_CHERRY * (level - 1) as f64 * (level - 5) as f64 / 6.0;
-    let i = level as usize - 1;
-    let share = match kind(line) {
-        1 => said / ONE_CHERRY[i],
-        3 => said * LUCKY_THREES / THREE_ALIKE[i],
-        _ => return None,
-    };
     let roll = rng.next_u32() as f64 / (u32::MAX as f64 + 1.0);
     (roll < share).then_some(crate::casino::Feel::Lucky)
 }
@@ -312,6 +304,23 @@ mod tests {
         assert_eq!(skew.iter().filter(|&&s| s == W).count(), 3);
         assert_eq!(reel(&[0; 7]).len(), 14);
         assert_eq!(stop_of(&r, 5), Some(5));
+    }
+
+    #[test]
+    fn luck_says_so_on_a_share_of_the_wins() {
+        let mut rng = ChaCha8Rng::seed_from_u64(10500);
+        let (one, two, three) = ([W, 0, 1], [W, W, 1], [2, 2, 2]);
+        assert_eq!((kind(one), kind(two), kind(three)), (1, 2, 3));
+        let mut share = |line, luck| (0..20_000).filter(|_| feel(&mut rng, line, luck).is_some()).count() as f64 / 20_000.0;
+        // Of the one-cherry wins and the threes of a kind in the original at Luck 6 to 10
+        // (casino-luck.md §2).
+        let counts = [(6, 0.073, 0.505), (7, 0.182, 0.641), (8, 0.260, 0.737), (9, 0.391, 0.843), (10, 0.496, 0.873)];
+        for (luck, ones, threes) in counts {
+            assert!((share(one, luck) - ones).abs() < 0.05, "one cherry at Luck {luck}");
+            assert!((share(three, luck) - threes).abs() < 0.06, "three alike at Luck {luck}");
+            assert_eq!(share(two, luck), 0.0);
+        }
+        assert_eq!(share(one, 5) + share(three, 5) + share(one, 1), 0.0);
     }
 
     #[test]
