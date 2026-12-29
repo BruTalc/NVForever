@@ -229,10 +229,32 @@ fn picture(ui: &Ui, art: &Art, rect: Rect) -> egui::Shape {
 
 /// [`picture`] with its colours multiplied by `tint`.
 fn tinted(ui: &Ui, art: &Art, rect: Rect, tint: Color32) -> egui::Shape {
-    let mut mesh = egui::Mesh::with_texture(art.texture.id());
+    let t = crate::skin_anim::frame_time();
+    if let (Some(t), Some(anim)) = (t, &art.anim) {
+        return match anim {
+            crate::skin_anim::Uploaded::Frames { frames, hz, phase } => {
+                let idx = crate::skin_anim::frame_index(frames.len(), *hz, *phase, t);
+                sliced_mesh(ui, frames[idx].id(), &art.cut, rect, tint)
+            }
+            crate::skin_anim::Uploaded::Overlay { texture, cut, mode, hz, min_alpha, max_alpha, phase } => {
+                let base = sliced_mesh(ui, art.texture.id(), &art.cut, rect, tint);
+                let alpha = crate::skin_anim::overlay_alpha(*mode, *hz, *min_alpha, *max_alpha, *phase, t);
+                if alpha <= 0.0 {
+                    base
+                } else {
+                    egui::Shape::Vec(vec![base, sliced_mesh(ui, texture.id(), cut, rect, tint.gamma_multiply(alpha))])
+                }
+            }
+        };
+    }
+    sliced_mesh(ui, art.texture.id(), &art.cut, rect, tint)
+}
+
+fn sliced_mesh(ui: &Ui, texture: egui::TextureId, cut: &crate::skin_geometry::Slice, rect: Rect, tint: Color32) -> egui::Shape {
+    let mut mesh = egui::Mesh::with_texture(texture);
     // On a light page a shadow that lies twice shows, with a hard end.
     if worn(ui).is_some_and(|w| w.shade.is_some()) {
-        for c in crossed(rect, &art.cut, ui.ctx().pixels_per_point()) {
+        for c in crossed(rect, cut, ui.ctx().pixels_per_point()) {
             let first = mesh.vertices.len();
             mesh.add_rect_with_uv(c.quad.rect, c.quad.uv, tint);
             for (v, colour) in mesh.vertices[first..].iter_mut().zip(c.colour) {
@@ -242,10 +264,10 @@ fn tinted(ui: &Ui, art: &Art, rect: Rect, tint: Color32) -> egui::Shape {
         }
         return egui::Shape::mesh(mesh);
     }
-    for q in nine_slice(rect, &art.cut, ui.ctx().pixels_per_point()) {
+    for q in nine_slice(rect, cut, ui.ctx().pixels_per_point()) {
         mesh.add_rect_with_uv(q.rect, q.uv, tint);
     }
-    for j in joints(rect, &art.cut, ui.ctx().pixels_per_point()) {
+    for j in joints(rect, cut, ui.ctx().pixels_per_point()) {
         let first = mesh.vertices.len();
         mesh.add_rect_with_uv(j.quad.rect, j.quad.uv, tint);
         for v in &mut mesh.vertices[first..] {
@@ -744,7 +766,7 @@ pub(crate) mod tests {
 
     fn art(range: Range) -> Art {
         let texture = egui::Context::default().load_texture("a", egui::ColorImage::filled([4, 4], Color32::WHITE), Default::default());
-        Art { texture, cut: Slice { size: [4, 4], insets: Insets::ZERO, text: Insets::ZERO, face: Insets::ZERO, corner: 0, density: 1, edge: EdgeMode::Stretch }, anchor: Default::default(), around: false, clear: false, range, ink: None }
+        Art { texture, cut: Slice { size: [4, 4], insets: Insets::ZERO, text: Insets::ZERO, face: Insets::ZERO, corner: 0, density: 1, edge: EdgeMode::Stretch }, anchor: Default::default(), around: false, clear: false, range, ink: None, anim: None }
     }
 
     /// A style with one bar whose middle is `v`.
@@ -2091,5 +2113,55 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn anim_overlay_and_frames_paint_and_bench_at_1180x760() {
+        let base = crate::skin::tests::framed(120, 48, 0, 20);
+        let glow = crate::skin::tests::framed(120, 48, 0, 240);
+        let json = r#"{"format":1,"author":"A",
+            "top_bar_centre":{"file":"base.png","keep":true,"anim":{"kind":"overlay","file":"glow.png","mode":"pulse","hz":1.0,"min_alpha":0.0,"max_alpha":1.0}},
+            "bottom_bar_strip":{"file":"base.png","keep":true,"anim":{"kind":"frames","files":["base.png","glow.png"],"hz":1.0}}}"#;
+        let s = crate::skin::tests::styles(&[("anim", json, &[("base.png", base), ("glow.png", glow)])]);
+        let (loaded, ctx) = skins::load(s, "anim");
+        let worn = loaded.worn().expect("anim style loads");
+        let ov_art = worn.art("top_bar_centre").unwrap().clone();
+        let fr_art = worn.art("bottom_bar_strip").unwrap().clone();
+
+        let run_frame = |t: Option<f32>| {
+            crate::skin_anim::set_frame_time(t);
+            let mut shapes = Vec::new();
+            let out = ctx.run_ui(
+                egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 760.0))), focused: true, ..Default::default() },
+                |ui| {
+                    part(ui, &ov_art, Rect::from_min_size(egui::pos2(360.0, 8.0), egui::vec2(460.0, 48.0)));
+                    part(ui, &fr_art, Rect::from_min_size(egui::pos2(16.0, 700.0), egui::vec2(600.0, 44.0)));
+                },
+            );
+            for c in &out.shapes {
+                shapes.push(c.shape.clone());
+            }
+            out.drop_without_applying_deltas();
+            crate::skin_anim::set_frame_time(None);
+            shapes
+        };
+
+        // Static (`None`): 2 meshes (one base each).
+        assert_eq!(run_frame(None).len(), 2);
+        // Active pulse at t=0.5 (peak alpha): overlay emits Vec([base, glow]) -> 2 shapes + 1 frame shape.
+        let peak = run_frame(Some(0.5));
+        assert!(peak.iter().any(|s| matches!(s, egui::Shape::Vec(v) if v.len() == 2)), "expected overlay Vec at t=0.5");
+
+        // Headless tessellation timing across 100 frames at 1180x760.
+        let mut samples_ms = Vec::with_capacity(100);
+        for i in 0..100 {
+            let start = std::time::Instant::now();
+            let _ = run_frame(Some(i as f32 * 0.05));
+            samples_ms.push(start.elapsed().as_secs_f32() * 1000.0);
+        }
+        samples_ms.sort_by(|a, b| a.total_cmp(b));
+        let p95 = samples_ms[94];
+        println!("phase6a headless 1180x760 anim frame time: p50={:.3} ms, p95={:.3} ms, max={:.3} ms", samples_ms[50], p95, samples_ms[99]);
+        assert!(p95 < 16.0, "expected p95 < 16 ms at 1180x760, got {p95:.3} ms");
     }
 }

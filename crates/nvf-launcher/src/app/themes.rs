@@ -18,7 +18,7 @@ const SEEN_KEY: &str = "ThemeUpdateSeen";
 /// The most the dropdown's list of themes takes before it scrolls (points).
 const THEME_LIST_HEIGHT: f32 = 200.0;
 /// The same with the styles under it, so that all of the dropdown fits the smallest window.
-const THEME_LIST_HEIGHT_STYLES: f32 = 130.0;
+const THEME_LIST_HEIGHT_STYLES: f32 = 104.0;
 /// Why nothing can be switched while the editor is open.
 pub(super) const CLOSE_EDITOR: &str = "Close the theme editor first.";
 /// The editor's standing line.
@@ -238,7 +238,18 @@ impl App {
         for n in [self.themes.note.clone(), self.style_note(), self.picture_note()].into_iter().flatten() {
             hover = format!("{hover}\n{n}");
         }
-        let view = Dropdown { styles: STYLES, style: self.style_named(), trouble: self.skins.trouble(), editing, in_use: &in_use, customs: &customs, editable: current.as_ref().map(|(name, based_on)| (name.as_str(), builtin(based_on))) };
+        let view = Dropdown {
+            styles: STYLES,
+            style: self.style_named(),
+            trouble: self.skins.trouble(),
+            editing,
+            in_use: &in_use,
+            customs: &customs,
+            editable: current.as_ref().map(|(name, based_on)| (name.as_str(), builtin(based_on))),
+            animations_on: self.animations_enabled(),
+            anim_note: self.anim_gov.note(),
+            anim_paused: self.anim_gov.state() == crate::skin_anim::GovernorState::Paused,
+        };
         // As wide as the place a style's bar has for it.
         let end = skin_paint::metrics(ui).map_or(0.0, |m| ui.clip_rect().left() + m.theme_box_end);
         let width = (end - ui.cursor().left()).max(130.0);
@@ -276,6 +287,12 @@ impl App {
             self.open_editor(false);
         } else if picked.edit {
             self.open_editor(true);
+        }
+        if let Some(on) = picked.animations {
+            self.set_animations(on);
+        }
+        if picked.anim_reenable {
+            self.anim_gov.re_enable();
         }
         if lines != self.scanlines {
             self.scanlines = lines;
@@ -651,6 +668,10 @@ pub(super) struct Dropdown<'a> {
     pub(super) customs: &'a [(String, String, String)],
     /// The name of the player's theme in use, which Edit… opens, and the built-in it was made from.
     pub(super) editable: Option<(&'a str, &'static Theme)>,
+    /// Effective Phase 6a animation toggle and optional governor status note.
+    pub(super) animations_on: bool,
+    pub(super) anim_note: Option<&'a str>,
+    pub(super) anim_paused: bool,
 }
 
 /// What was clicked in it.
@@ -661,6 +682,8 @@ pub(super) struct Picked {
     style: Option<Option<&'static str>>,
     customise: bool,
     edit: bool,
+    animations: Option<bool>,
+    anim_reenable: bool,
 }
 
 /// The theme dropdown's closed box. Its list is tall enough for the fixed parts: the themes scroll on
@@ -702,6 +725,19 @@ pub(super) fn dropdown(ui: &mut egui::Ui, v: &Dropdown, lines: &mut theme::Scanl
                 ui.radio_value(lines, l, l.label()).on_hover_text("Lines like an old monitor's, across the window, or across the page while a style is on. Text stays as readable.");
             }
         });
+    });
+    ui.horizontal(|ui| {
+        let mut anim = v.animations_on;
+        let tip = match v.anim_note {
+            Some(note) => format!("Animate decorative style parts (lamps, glow) while focused.\n{note}"),
+            None => "Animate decorative style parts (lamps, glow) while focused. Pauses while the game runs or the window is unfocused.".to_string(),
+        };
+        if ui.checkbox(&mut anim, "Animations").on_hover_text(tip).clicked() {
+            picked.animations = Some(anim);
+        }
+        if v.anim_paused && ui.add(theme::button(theme::Kind::Regular, "Re-enable").small()).clicked() {
+            picked.anim_reenable = true;
+        }
     });
     ui.separator();
     ui.add_enabled_ui(!v.editing, |ui| {

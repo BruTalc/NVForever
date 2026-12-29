@@ -289,6 +289,9 @@ pub struct App {
     /// The style in use, and whether it was picked just now (src/app/styles.rs).
     skins: crate::skin::Skins,
     style_retry: bool,
+    anim_gov: crate::skin_anim::Governor,
+    anim_epoch: Option<std::time::Instant>,
+    anim_ticking: bool,
     words: HashMap<&'static str, &'static [&'static str]>,
     lists: HashMap<&'static str, &'static [&'static str]>,
     stored: BTreeMap<String, String>,
@@ -1092,6 +1095,9 @@ impl App {
             pictures: pictures::Pictures::default(),
             skins: crate::skin::Skins::new(crate::skin::STYLES),
             style_retry: false,
+            anim_gov: crate::skin_anim::Governor::default(),
+            anim_epoch: None,
+            anim_ticking: false,
             words: catalog::step_words(),
             lists: catalog::list_choices(),
             stored: BTreeMap::new(),
@@ -2219,7 +2225,9 @@ impl eframe::App for App {
         self.auto_refresh(ctx);
         #[cfg(windows)]
         self.poll_ffx();
+        let frame_start = std::time::Instant::now();
         let running = self.running();
+        self.tick_animations(ctx, running);
         self.poll_update(ctx, running);
         self.poll_home_move(ctx);
         if self.upd.refuses_close() && ctx.input(|i| i.viewport().close_requested()) {
@@ -2343,6 +2351,7 @@ impl eframe::App for App {
                     }
                 })
             });
+        self.record_animation_frame(frame_start);
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Separator) {
             self.separator_window(ctx);
         }

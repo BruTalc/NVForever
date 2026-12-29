@@ -230,6 +230,9 @@ struct Part {
     /// The picture in its place while its page is open.
     selected: Option<Box<Part>>,
     ink: Option<Label>,
+    /// Optional Phase 6a animation (overlay or 2-4 discrete frames).
+    #[serde(default)]
+    anim: Option<crate::skin_anim::Spec>,
 }
 
 fn one() -> u8 {
@@ -352,6 +355,8 @@ pub struct Art {
     pub range: Range,
     /// The style's own words, if it has any.
     pub ink: Option<Ink>,
+    /// Optional Phase 6a animation uploaded alongside the base picture.
+    pub anim: Option<crate::skin_anim::Uploaded>,
 }
 
 /// What the window wears.
@@ -365,6 +370,10 @@ pub struct Worn {
     pub looks: [Option<Look>; 3],
     /// Play keeps the launcher's triangle on the style's picture.
     pub play_mark: bool,
+    /// Whether any part carries a Phase 6a animation.
+    pub has_animations: bool,
+    /// Whether any animation uses a smooth cosine pulse (wants 20 Hz focused cadence).
+    pub wants_smooth_step: bool,
     /// All its pictures, by the names of [`File::pictures`].
     art: BTreeMap<String, Rc<Art>>,
 }
@@ -453,12 +462,31 @@ fn marked<R>(home: Option<&Path>, id: &str, read: impl FnOnce() -> R) -> Option<
     result
 }
 
+/// Decoded animation pictures referenced by a [`Read`] part.
+enum ReadAnim {
+    Overlay {
+        file: usize,
+        cut: Slice,
+        mode: crate::skin_anim::OverlayMode,
+        hz: f32,
+        min_alpha: f32,
+        max_alpha: f32,
+        phase: f32,
+    },
+    Frames {
+        files: Vec<usize>,
+        hz: f32,
+        phase: f32,
+    },
+}
+
 /// One picture, read: its file's index, and how it is drawn.
 struct Read {
     file: usize,
     part: Part,
     cut: Slice,
     range: Range,
+    anim: Option<ReadAnim>,
 }
 
 /// A style's files, decoded and measured, ready to become textures.
@@ -492,33 +520,80 @@ fn read(style: &BuiltIn, max_side: u32, p: &Palette) -> Option<Files> {
     let ink = file.ink.or(blend.and_then(|b| b.ink).filter(|_| theme::dark_text(p)));
     let play_mark = file.main_button.get("normal").is_some_and(|part| part.mark);
     let painter = blend.and_then(|b| b.painter(p));
-    let mut pictures: Vec<(String, Decoded, bool)> = Vec::new();
+    struct PicLoader<'a> {
+        style: &'a BuiltIn,
+        max_side: u32,
+        painter: Option<&'a crate::blend::Painter>,
+        pictures: Vec<(String, Decoded, bool)>,
+        total_bytes: usize,
+    }
+    impl PicLoader<'_> {
+        fn load(&mut self, name: &str, pic_file: &str, keep: bool, whole_insets: bool) -> Option<usize> {
+            let known = self.pictures.iter().position(|(n, ..)| n == pic_file);
+            let idx = known.unwrap_or(self.pictures.len());
+            if known.is_none() {
+                let &(_, bytes) = self.style.pictures.iter().find(|(n, _)| *n == pic_file)?;
+                let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
+                if width.max(height) > self.max_side {
+                    return None;
+                }
+                let mut d = pic::decode(bytes, self.max_side).ok()?;
+                let bytes_len = (d.width as usize).checked_mul(d.height as usize)?.checked_mul(4)?;
+                self.total_bytes = self.total_bytes.checked_add(bytes_len)?;
+                if self.total_bytes > crate::skin_anim::MAX_STYLE_BYTES {
+                    return None;
+                }
+                if let Some(painter) = self.painter {
+                    painter.paint(if keep { Role::Keep } else { role(name) }, &mut d);
+                }
+                self.pictures.push((pic_file.to_string(), d, true));
+            }
+            let (_, _, whole) = &mut self.pictures[idx];
+            *whole &= whole_insets;
+            Some(idx)
+        }
+    }
+    let mut loader = PicLoader { style, max_side, painter: painter.as_ref(), pictures: Vec::new(), total_bytes: 0 };
     let mut parts = Vec::new();
     for (name, part) in file.pictures() {
-        let known = pictures.iter().position(|(n, ..)| *n == part.file);
-        let file = known.unwrap_or(pictures.len());
-        if known.is_none() {
-            let &(_, bytes) = style.pictures.iter().find(|(n, _)| *n == part.file)?;
-            let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
-            if width.max(height) > max_side {
-                return None;
-            }
-            let mut d = pic::decode(bytes, max_side).ok()?;
-            if let Some(painter) = &painter {
-                painter.paint(if part.keep { Role::Keep } else { role(&name) }, &mut d);
-            }
-            pictures.push((part.file.clone(), d, true));
-        }
-        let (_, d, whole) = &mut pictures[file];
-        *whole &= part.insets == Insets::ZERO;
+        let file = loader.load(&name, &part.file, part.keep, part.insets == Insets::ZERO)?;
         // A small button's label reaches over the frame at the top and the bottom, to 3 points from them.
         let edge = 3 * u32::from(part.density);
         let usual = if name.contains("button.") { Insets { top: edge, bottom: edge, ..part.insets } } else { part.insets };
         let text = part.text.unwrap_or(usual);
-        let cut = Slice { size: [d.width, d.height], insets: part.insets, text, face: part.face.unwrap_or(text), corner: part.corner, density: part.density, edge: part.edge };
-        parts.push((name, Read { file, cut, range: range_inside(d, text), part }));
+        let cut = Slice { size: [loader.pictures[file].1.width, loader.pictures[file].1.height], insets: part.insets, text, face: part.face.unwrap_or(text), corner: part.corner, density: part.density, edge: part.edge };
+        let mut range = range_inside(&loader.pictures[file].1, text);
+        let anim = match &part.anim {
+            None => None,
+            Some(spec) => {
+                if !spec.validate() {
+                    return None;
+                }
+                match spec {
+                    crate::skin_anim::Spec::Overlay { file: ov_file, mode, hz, min_alpha, max_alpha, phase } => {
+                        let ov_idx = loader.load(&name, ov_file, true, part.insets == Insets::ZERO)?;
+                        let od = &loader.pictures[ov_idx].1;
+                        let ov_cut = Slice { size: [od.width, od.height], insets: part.insets, text, face: part.face.unwrap_or(text), corner: part.corner, density: part.density, edge: part.edge };
+                        let ov_range = range_inside(od, text);
+                        range = crate::skin_anim::overlay_range(range, ov_range, *min_alpha, *max_alpha);
+                        Some(ReadAnim::Overlay { file: ov_idx, cut: ov_cut, mode: *mode, hz: *hz, min_alpha: *min_alpha, max_alpha: *max_alpha, phase: *phase })
+                    }
+                    crate::skin_anim::Spec::Frames { files: frame_files, hz, phase } => {
+                        let mut idxs = Vec::with_capacity(frame_files.len());
+                        for ff in frame_files {
+                            let fi = loader.load(&name, ff, part.keep, part.insets == Insets::ZERO)?;
+                            let fr = range_inside(&loader.pictures[fi].1, text);
+                            range = range.union(fr);
+                            idxs.push(fi);
+                        }
+                        Some(ReadAnim::Frames { files: idxs, hz: *hz, phase: *phase })
+                    }
+                }
+            }
+        };
+        parts.push((name, Read { file, cut, range, part, anim }));
     }
-    Some(Files { metrics, colours: blend.map(|b| b.colours(p)), shade: blend.and_then(|b| b.page_shade(p)), play_mark, ink, pictures, parts })
+    Some(Files { metrics, colours: blend.map(|b| b.colours(p)), shade: blend.and_then(|b| b.page_shade(p)), play_mark, ink, pictures: loader.pictures, parts })
 }
 
 /// A picture that is cut keeps its size, so it needs no mipmaps; one drawn whole (an icon) may be
@@ -534,17 +609,30 @@ fn upload(id: &str, files: Files, ctx: &Context) -> Worn {
     });
     let (textures, ink) = (textures.collect::<Vec<_>>(), files.ink);
     let (mut art, mut pics) = (BTreeMap::new(), BTreeMap::new());
-    for (name, Read { file, part, cut, range }) in files.parts {
+    let (mut has_animations, mut wants_smooth_step) = (false, false);
+    for (name, Read { file, part, cut, range, anim }) in files.parts {
         let texture = textures[file].clone();
         let label = part.ink.map(|own| (own.plate, own.text)).or(ink.map(|i| (i.plate, i.text)));
+        let uploaded_anim = anim.map(|a| match a {
+            ReadAnim::Overlay { file: ov_file, cut: ov_cut, mode, hz, min_alpha, max_alpha, phase } => {
+                crate::skin_anim::Uploaded::Overlay { texture: textures[ov_file].clone(), cut: ov_cut, mode, hz, min_alpha, max_alpha, phase }
+            }
+            ReadAnim::Frames { files: frame_files, hz, phase } => {
+                crate::skin_anim::Uploaded::Frames { frames: frame_files.into_iter().map(|i| textures[i].clone()).collect(), hz, phase }
+            }
+        });
+        if let Some(a) = &uploaded_anim {
+            has_animations = true;
+            wants_smooth_step |= a.wants_smooth_step();
+        }
         pics.insert(name.clone(), Pic { id: texture.id(), range, slice: Some(cut), ink: label });
-        art.insert(name, Rc::new(Art { texture, cut, anchor: part.anchor, around: part.around, clear: part.clear, range, ink }));
+        art.insert(name, Rc::new(Art { texture, cut, anchor: part.anchor, around: part.around, clear: part.clear, range, ink, anim: uploaded_anim }));
     }
     let looks = ["main_button", "button", "page_button"].map(|kind| {
         let of = |state: &str| pics.get(&format!("{kind}.{state}")).copied();
         of("normal").map(|normal| Look { normal, hover: of("hovered"), pressed: of("pressed"), selected: of("selected"), disabled: of("disabled"), on_page: true })
     });
-    Worn { metrics: files.metrics, colours: files.colours, shade: files.shade, looks, play_mark: files.play_mark, art }
+    Worn { metrics: files.metrics, colours: files.colours, shade: files.shade, looks, play_mark: files.play_mark, has_animations, wants_smooth_step, art }
 }
 
 /// Which style the player wants, how far it has got, and its textures.
@@ -1183,5 +1271,39 @@ pub(crate) mod tests {
             let m = worn.metrics.fit(egui::vec2(900.0, 560.0));
             assert!(896.0 - SIDE_BAR_WIDTH - 2.0 * m.content_margin >= MIN_CONTENT_WIDTH, "{}: the smallest window", s.id);
         }
+    }
+
+    #[test]
+    fn anim_overlay_and_frames_load_union_range_and_enforce_limits() {
+        let base = framed(32, 16, 0, 20);
+        let glow = framed(32, 16, 0, 240);
+        let ov_json = r#"{"format":1,"author":"A","top_bar_centre":{"file":"base.png","keep":true,"anim":{"kind":"overlay","file":"glow.png","mode":"pulse","hz":1.0,"min_alpha":0.0,"max_alpha":1.0}}}"#;
+        let ov_styles = styles(&[("ov", ov_json, &[("base.png", base.clone()), ("glow.png", glow.clone())])]);
+        let (loaded, _ctx) = load(ov_styles, "ov");
+        let worn = loaded.worn().expect("overlay style loads");
+        assert!(worn.has_animations && worn.wants_smooth_step);
+        let art = worn.art("top_bar_centre").unwrap();
+        assert_eq!(art.range.lo, [20, 20, 20]);
+        assert_eq!(art.range.hi, [240, 240, 240]);
+
+        let fr_json = r#"{"format":1,"author":"A","bottom_bar_strip":{"file":"f0.png","keep":true,"anim":{"kind":"frames","files":["f0.png","f1.png"],"hz":2.0}}}"#;
+        let fr_styles = styles(&[("fr", fr_json, &[("f0.png", base.clone()), ("f1.png", glow.clone())])]);
+        let (loaded, _ctx) = load(fr_styles, "fr");
+        let worn = loaded.worn().expect("frames style loads");
+        assert!(worn.has_animations && !worn.wants_smooth_step);
+        let art = worn.art("bottom_bar_strip").unwrap();
+        assert_eq!(art.range.lo, [20, 20, 20]);
+        assert_eq!(art.range.hi, [240, 240, 240]);
+
+        // > 2 Hz is rejected whole.
+        let fast_json = r#"{"format":1,"author":"A","top_bar_centre":{"file":"base.png","anim":{"kind":"overlay","file":"glow.png","hz":2.5}}}"#;
+        let fast_styles = styles(&[("fast", fast_json, &[("base.png", base.clone()), ("glow.png", glow.clone())])]);
+        assert!(read(&fast_styles[0], 4096, &theme::builtin("classic").palette).is_none());
+
+        // > 64 MiB total RGBA across a style is rejected whole (2500 x 2500 x 4 = 25 MiB each; 3 = 75 MiB).
+        let big = framed(2500, 2500, 0, 10);
+        let big_json = r#"{"format":1,"author":"A","top_bar_centre":{"file":"a.png","anim":{"kind":"frames","files":["b.png","c.png"],"hz":1.0}}}"#;
+        let big_styles = styles(&[("big", big_json, &[("a.png", big.clone()), ("b.png", big.clone()), ("c.png", big)])]);
+        assert!(read(&big_styles[0], 4096, &theme::builtin("classic").palette).is_none());
     }
 }

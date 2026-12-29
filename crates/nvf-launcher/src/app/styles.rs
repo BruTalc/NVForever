@@ -98,6 +98,71 @@ impl App {
         skin::set(worn);
     }
 
+    /// Reads `[Launcher] Animations` from the INI.
+    pub(super) fn animations_setting(&self) -> crate::skin_anim::Setting {
+        crate::skin_anim::parse_setting(&self.ini_text)
+    }
+
+    /// Whether animations are enabled after combining `[Launcher] Animations` and OS reduced-motion.
+    pub(super) fn animations_enabled(&self) -> bool {
+        crate::skin_anim::effective_enabled(self.animations_setting(), crate::skin_anim::os_allows_animations())
+    }
+
+    /// Writes `[Launcher] Animations=0|1` and resets the session governor when turned on.
+    pub(super) fn set_animations(&mut self, on: bool) {
+        self.save_theme_key(crate::skin_anim::ANIMATIONS_KEY, if on { "1" } else { "0" });
+        if on {
+            self.anim_gov.re_enable();
+        }
+    }
+
+    /// Updates the Phase 6a frame clock and schedules at most one capped repaint when eligible.
+    pub(super) fn tick_animations(&mut self, ctx: &egui::Context, running: bool) {
+        let worn = self.skins.worn().filter(|_| self.styled());
+        let has_animated_parts = worn.as_ref().is_some_and(|w| w.has_animations);
+        let smooth = worn.as_ref().is_some_and(|w| w.wants_smooth_step);
+        let editor_show = self.themes.editor.as_ref().is_some_and(|e| e.show);
+        let enabled = self.animations_enabled();
+        let shot = self.shot.is_some();
+        if shot && enabled && has_animated_parts && !editor_show {
+            crate::skin_anim::set_frame_time(Some(0.0));
+            self.anim_ticking = false;
+            self.anim_gov.reset_window();
+            return;
+        }
+        let gates = crate::skin_anim::Gates {
+            enabled,
+            running,
+            focused: ctx.input(|i| i.focused),
+            minimized: ctx.input(|i| i.viewport().minimized.unwrap_or(false)),
+            shot,
+            editor_show,
+            has_animated_parts,
+        };
+        if crate::skin_anim::can_animate(gates) {
+            if let Some(step) = self.anim_gov.step(smooth) {
+                let epoch = *self.anim_epoch.get_or_insert_with(std::time::Instant::now);
+                crate::skin_anim::set_frame_time(Some(epoch.elapsed().as_secs_f32()));
+                ctx.request_repaint_after(step);
+                self.anim_ticking = true;
+                return;
+            }
+        }
+        crate::skin_anim::set_frame_time(None);
+        self.anim_ticking = false;
+        self.anim_gov.reset_window();
+    }
+
+    /// Feeds one UI-pass timing sample to the session-only governor while animating.
+    pub(super) fn record_animation_frame(&mut self, started: std::time::Instant) {
+        if !self.anim_ticking {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let frame_ms = now.saturating_duration_since(started).as_secs_f32() * 1000.0;
+        self.anim_gov.observe(now, crate::skin_anim::process_cpu_time(), frame_ms);
+    }
+
     /// The closed dropdown's words about the style in use.
     pub(super) fn style_note(&self) -> Option<String> {
         let id = self.style_named()?;
@@ -239,7 +304,7 @@ mod tests {
             let height = theme::scoped(&egui::Context::default(), t.palette, || {
                 let ctx = egui::Context::default();
                 theme::apply(&ctx);
-                let view = Dropdown { styles: &THREE, style: Some("a"), trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)) };
+                let view = Dropdown { styles: &THREE, style: Some("a"), trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)), animations_on: true, anim_note: None, anim_paused: false };
                 let draw = |ui: &mut egui::Ui| {
                     ui.scope(|ui| {
                         ui.set_max_width(160.0);
@@ -265,7 +330,7 @@ mod tests {
             let drawn = theme::scoped(&egui::Context::default(), t.palette, || {
                 let ctx = egui::Context::default();
                 theme::apply(&ctx);
-                let view = Dropdown { styles: &THREE, style: None, trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)) };
+                let view = Dropdown { styles: &THREE, style: None, trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)), animations_on: true, anim_note: None, anim_paused: false };
                 let draw = |ui: &mut egui::Ui| {
                     let mut lines = theme::Scanlines::Strong;
                     theme_box("Theme 1", 130.0).show_ui(ui, |ui| dropdown(ui, &view, &mut lines)).response.rect.center()
