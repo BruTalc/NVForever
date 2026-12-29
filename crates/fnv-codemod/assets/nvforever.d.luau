@@ -3,6 +3,7 @@
 -- Point luau-lsp at this file (definitionFiles) for full autocomplete & typechecking.
 
 export type FormId = number
+-- Whole numbers outside signed 32-bit range use Number. All integers through ±2^53 are exact.
 export type ScriptValue = nil | number | string | { form: FormId }
 
 export type ParamKind = "int" | "number" | "form" | "ref" | "text" | "actor-value" | "any"

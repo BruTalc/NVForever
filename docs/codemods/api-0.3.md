@@ -13,6 +13,16 @@ The canonical WIT contract lives in
 the architecture specification is in
 [`docs/design/code-mods-0.3.md`](../design/code-mods-0.3.md).
 
+## Luau numeric keys and script values
+
+All 32-bit form IDs work as numeric keys, including IDs with the high bit set.
+For example, `local seen = { [0xFF000001] = true }` makes `seen[0xFF000001]` true.
+When a script passes a value through the shared script API, whole numbers from
+−2,147,483,648 through 2,147,483,647 use `int`. Other finite numbers use
+`number` (f64). Every integer from −2^53 through 2^53 is exact. Beyond that
+range, consecutive integers can share a key. Use strings for larger identifiers.
+Fields declared as signed 32-bit integers still require values in range.
+
 ## Manifest (`codemod.toml`) & capabilities
 
 Set `api = "0.3"` or `api = "0.3.1"` in `codemod.toml` and request the capability

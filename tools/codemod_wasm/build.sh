@@ -55,7 +55,9 @@ cargo metadata --manifest-path examples/codemods/cape/Cargo.toml --locked --form
 python3 tools/codemod_wasm/license_inputs.py "$out"/*-metadata.json --output "$out"
 
 export CARGO_TARGET_DIR="$RUNNER_TEMP/codemod-wasm-luau"
-export LUAU_CXXFLAGS="-fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false $prefix"
+# Luau tests whether a numeric table key fits an int by casting it and comparing back.
+# The optimizer must not assume the cast always fits.
+export LUAU_CXXFLAGS="-fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -fno-strict-float-cast-overflow $prefix"
 export CFLAGS_wasm32_wasip2="-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false $prefix"
 export CXXFLAGS_wasm32_wasip2="$LUAU_CXXFLAGS"
 export RUSTFLAGS="$base_flags -L native=$WASI_SDK_PATH/share/wasi-sysroot/lib/wasm32-wasip2/eh -L native=$WASI_SDK_PATH/share/wasi-sysroot/lib/wasm32-wasip2 -l static=c++abi -l static=unwind"

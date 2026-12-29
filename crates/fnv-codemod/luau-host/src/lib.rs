@@ -14,6 +14,11 @@ mod api_v031;
 mod api_v04;
 mod payload;
 
+fn lua_integer_to_i32(value: mlua::Integer) -> Result<i32, std::num::TryFromIntError> {
+    // Widen exactly first so the checked conversion works for either Lua integer width.
+    i32::try_from(i128::from(value))
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the canonical ABI flattens WIT records"
