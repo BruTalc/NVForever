@@ -515,7 +515,7 @@ fn shared_vendor_fixed_speaker_does_not_need_the_hosts_learned_topics() {
     f.data.infos.get_mut(&FormId(I_STORE)).unwrap().speaker = Some(FormId(DOCTOR));
     let mut host = game(&f, false);
     assert!(host.guest_barter_vendor(doctor()));
-    assert!(!host.guest_repair_vendor(doctor()));
+    assert!(host.guest_repair_vendor(doctor()), "the repair line is the speaker's own too");
 }
 
 #[test]
