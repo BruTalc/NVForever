@@ -12,6 +12,14 @@ use fnv_esm::{LoadOrder, Plugin, Schema};
 use bevy::app::{App, Update};
 use bevy::state::app::AppExtStates;
 use fnv_sim::SimConfig;
+use crate::codemod_p2c::Phase2cBridge;
+use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
+use fnv_codemod::owned_handles::{HandleKind, HandleToken, OwnedResource};
+use fnv_codemod::phase2c::{
+    Phase2cAction, Phase2cCommand, Phase2cHost, RuntimeFormKind, RuntimeFormSpec,
+    WorldObjectDef, WorldObjectKind,
+};
+use fnv_codemod::ScopeEvent;
 
 fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
     Subrecord { sig: *sig, data, extended: false }
@@ -2247,11 +2255,97 @@ fn quantity_confirmation_uses_the_latest_deposit_limit() {
     assert_eq!(count(&mut w, BOX_REF, BULLETS), 4);
 }
 
+fn runtime_box(forms: &FormStore) -> (Phase2cBridge, u32, OwnerScope, HandleToken) {
+    let bridge = Phase2cBridge::default();
+    let owner = OwnerScope::new(SessionEpoch(1), "rack", InstanceGeneration(1), TierKind::Gameplay);
+    let token = HandleToken::new(1).unwrap();
+    let base = bridge.allocate_runtime_form("rack", "box", RuntimeFormKind::WorldContainer).unwrap();
+    bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
+        owner: owner.clone(),
+        token,
+        form_id: base,
+        spec: RuntimeFormSpec::WorldObject(WorldObjectDef {
+            key: "box".into(),
+            clone_from: Some(BOX),
+            kind: WorldObjectKind::Container,
+            name: "Box".into(),
+            model: None,
+            light_radius: None,
+            light_color: None,
+        }),
+    })]);
+    let mut form = forms.bases[&FormId(BOX)].clone();
+    form.id = FormId(base);
+    forms.upsert_runtime_base(form);
+    (bridge, base, owner, token)
+}
+
+#[test]
+fn pending_deposit_allows_a_clear_but_requires_a_live_definition() {
+    let f = fixture();
+    let (bridge, base, owner, token) = runtime_box(&f.forms);
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let c = w.place(FormId(base), None, [0.0; 3], [0.0; 3], 1).unwrap();
+    let mut m = MenuModel::open_container(&mut w, c).unwrap();
+    let set = |rules| {
+        bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SetContainerRules {
+            owner: owner.clone(),
+            container: c.0,
+            base,
+            rules,
+        })]);
+    };
+    let refresh = |m: &mut MenuModel, w: &World<'_>| {
+        super::super::refresh_container_rules(m, w, c, Some(&bridge))
+    };
+    set(Some(ContainerRules::default()));
+    assert!(refresh(&mut m, &w) && m.container_rules.is_some());
+    select(&mut m, Side::Player, "Ammo");
+    m.apply(&mut w, Command::One);
+    assert!(m.quantity.is_some());
+    set(None);
+    assert!(refresh(&mut m, &w) && m.container_rules.is_none());
+    set(Some(ContainerRules::default()));
+    assert!(refresh(&mut m, &w) && m.container_rules.is_some());
+    bridge.apply_actions(&[Phase2cAction::Scope(ScopeEvent::HandlesReleased {
+        owner,
+        released: vec![(token, OwnedResource::new(HandleKind::RuntimeForm, u64::from(base)))],
+    })]);
+    assert!(!w.peek(c).unwrap().deleted());
+    assert!(bridge.container_rules(c.0, base).is_none());
+    assert!(!refresh(&mut m, &w));
+}
+
+#[test]
+fn deposit_weight_follows_cloned_ammo_in_both_modes() {
+    let f = fixture();
+    let ammo = FormId(0xFF00_0176);
+    for hardcore in [false, true] {
+        let mut w = World::new(&f.forms, &f.refs, SimConfig { hardcore, ..Default::default() });
+        assert!(w.add_clone_item(ammo, FormId(BULLETS)));
+        w.add_item(PLAYER, ammo, 1).unwrap();
+        let mut m = MenuModel::open_container(&mut w, FormId(BOX_REF)).unwrap();
+        m.container_rules = Some(Arc::new(ContainerRules {
+            max_weight: Some(0.0),
+            ..Default::default()
+        }));
+        m.focus = Side::Player;
+        m.selected[Side::Player as usize] = m.list(Side::Player).rows.iter()
+            .position(|r| r.item == ammo).unwrap();
+        assert_eq!(m.selected_row(Side::Player).unwrap().kind, None);
+        assert_eq!(w.effective_weight(ammo), Some(0.1));
+        let result = m.apply(&mut w, Command::One);
+        assert_eq!((result.changed, result.refused), (!hardcore, hardcore));
+        assert_eq!(count(&mut w, BOX_REF, ammo.0), i32::from(!hardcore));
+    }
+}
+
 #[test]
 fn retired_spawn_cannot_receive_a_pending_transfer() {
     let f = fixture();
+    let (bridge, base, _, _) = runtime_box(&f.forms);
     let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
-    let c = w.place(FormId(BOX), None, [0.0; 3], [0.0; 3], 1).unwrap();
+    let c = w.place(FormId(base), None, [0.0; 3], [0.0; 3], 1).unwrap();
     w.mark_transient_reference(c).unwrap();
     let mut m = MenuModel::open_container(&mut w, c).unwrap();
     m.container_rules = Some(restricted_box(BULLETS, None));
@@ -2259,7 +2353,7 @@ fn retired_spawn_cannot_receive_a_pending_transfer() {
     m.apply(&mut w, Command::One);
     assert!(m.quantity.is_some());
     w.set_enabled(c, false).unwrap();
-    let bridge = crate::codemod_p2c::Phase2cBridge::default();
+    assert!(bridge.has_container_definition(base));
     assert!(!super::super::refresh_container_rules(
         &mut m,
         &w,

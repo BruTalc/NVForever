@@ -198,6 +198,7 @@ export type ContainerRules = {
 
 declare inventory: {
     -- API 0.4, game.write. A live reference to this mod's container. nil clears its rules.
+    -- Up to 32 changes per callback, including replacements and clears.
     set_rules: (container: FormId, rules: ContainerRules?) -> (boolean?, HostError?),
     count: (holder: FormId, item: FormId) -> number,
     items: (holder: FormId) -> { InventoryStack },

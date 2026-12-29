@@ -1054,6 +1054,13 @@ impl Phase2cBridge {
         (sets, clears)
     }
 
+    pub(crate) fn has_container_definition(&self, base: u32) -> bool {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.runtime_forms
+            .get(&base)
+            .is_some_and(|form| form.spec.kind() == RuntimeFormKind::WorldContainer)
+    }
+
     pub(crate) fn container_rules(&self, container: u32, base: u32) -> Option<Arc<ContainerRules>> {
         let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let (expected, rules) = st.container_rules.get(&container)?;

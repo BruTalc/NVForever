@@ -1298,6 +1298,7 @@ interface container-rules {
     /// machine. What is refused never leaves the player. The newest rules count, also with
     /// the menu open; none takes them away. Taking out is never refused, and what scripts and
     /// mods put in is not looked at. Not saved: set them again after a load.
+    /// Up to 32 changes per callback, including replacements and clears.
     set-rules: func(container: u32, rules: option<rules>) -> result<_, error>;
 }
 

@@ -163,9 +163,10 @@ message the menu uses `text`, then “That does not go in here.”
 Stack and Store All move what fits. The menu checks a confirmed quantity
 again and refuses it in full if the rules have changed and it no longer fits.
 Withdrawals and scripted transfers are unaffected. Each new call replaces
-the previous rules for that reference. Up to 1,024 references can have rules
-at once. Rules are local to this machine and end with the reference, its
-definition or the mod. Reapply them after a load or a change of exterior worldspace.
+the previous rules for that reference. A callback can make up to 32 changes,
+including replacements and clears. Up to 1,024 references can have rules at
+once. Rules are local to this machine and end with the reference, its definition
+or the mod. Reapply them after a load or a change of exterior worldspace.
 
 These rules apply to the local menu. A host does not apply them to another
 machine's deposit messages. A spawned reference is transient and its contents

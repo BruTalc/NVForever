@@ -807,7 +807,9 @@ fn refresh_container_rules(
 ) -> bool {
     let target = world.peek(c);
     if m.container_rules.is_some()
-        && (target.is_none_or(|r| r.deleted())
+        && (target.is_none_or(|r| {
+            r.deleted() || bridge.is_none_or(|b| !b.has_container_definition(r.base.0))
+        })
             || (world.is_transient_reference(c)
                 && bridge.is_none_or(|b| b.resolve_bridge_ref(c.0) == c.0)))
     {

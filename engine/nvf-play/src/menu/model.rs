@@ -2874,14 +2874,12 @@ impl MenuModel {
         if let Some(cap) = rules.max_weight {
             // Match inventory totals, including live weight changes and weapon mods.
             let weight = world.effective_weight(r.item).unwrap_or_default();
-            let delta = world.resolve_item(r.item).map_or(0.0, |item| {
+            let unit = world.resolve_item(r.item).map_or(weight, |item| {
                 let base = item.weight.unwrap_or(weight);
-                base - item.weight_with_mods(r.mods).unwrap_or(base)
-            });
-            let unit = r.kind.map_or(weight, |kind| {
+                let delta = base - item.weight_with_mods(r.mods).unwrap_or(base);
                 world.weight_rules(c).counted_unit(
                     (weight - delta).max(0.0),
-                    kind,
+                    item.kind,
                     false,
                     false,
                     world.config().hardcore,

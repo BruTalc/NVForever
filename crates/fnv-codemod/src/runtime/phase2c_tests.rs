@@ -875,6 +875,7 @@ function on_second_action(target)
     if target == 3 then
         assert(mod_scope.release_handle(rack.handle))
         refused("denied", 0x109, {})
+        storage.set("after_release", "denied")
         return
     end
     assert(inventory.set_rules(0x109, { text = "Changed." }))
@@ -892,7 +893,7 @@ end
     let pkg = v04_package(
         dir.path(),
         "rack",
-        r#""content.define", "game.write", "input.bind""#,
+        r#""content.define", "game.write", "input.bind", "save""#,
         &script.replace("RETIRED_ID", &stale.0.to_string()),
     );
     let recording = RecordingPhase2cHost::new();
@@ -948,7 +949,49 @@ assert(not ok and err.code == "denied")
         .unwrap();
     h.dispatch_second_action("rack", 3, Some(&mut game));
     assert!(h.gameplay_active("rack"));
+    assert_eq!(h.snapshot()["rack"].storage["after_release"], b"denied");
     assert_eq!(normalize_commands(&recording.actions()).len(), 6);
+}
+
+#[test]
+fn container_rule_write_limit_resets_each_callback() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = v04_package(
+        dir.path(),
+        "rack",
+        r#""content.define", "game.write", "input.bind", "save""#,
+        r#"
+assert(content.define_world_object({key = "rack", kind = "container", name = "Rack"}))
+function on_second_action(target)
+    for i = 1, 31 do assert(inventory.set_rules(0x109, { max_weight = i })) end
+    assert(inventory.set_rules(0x109, nil))
+    local ok, err = inventory.set_rules(0x109, {})
+    assert(not ok and err.code == "failed")
+    storage.set("limited", tostring(target))
+end
+"#,
+    );
+    let fixture = WorldFixture::placing(0x109, CODEMOD_RUNTIME_FORM_BASE);
+    let mut game = fixture.game();
+    let recording = RecordingPhase2cHost::new();
+    let mut h = host();
+    h.set_phase2c_host(Arc::clone(&recording) as Arc<dyn Phase2cHost>)
+        .unwrap();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
+    for target in 1..=2 {
+        h.dispatch_second_action("rack", target, Some(&mut game));
+        assert_eq!(
+            h.snapshot()["rack"].storage["limited"],
+            target.to_string().as_bytes()
+        );
+        let writes = recording
+            .actions()
+            .iter()
+            .filter(|a| matches!(a, Phase2cAction::Command(Phase2cCommand::SetContainerRules { .. })))
+            .count();
+        assert_eq!(writes, 32 * target as usize);
+    }
 }
 
 /// Code Mods 0.4 `second-action-v04` from Luau (#9732): a claim reaches the engine

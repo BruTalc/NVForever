@@ -200,12 +200,14 @@ enum ScopeAction {
 type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 
 const MAX_TRANSACTION_ACTIONS: usize = 4096;
+const MAX_CONTAINER_WRITES: u8 = 32;
 
 /// Changes staged by one guest call. Commit publishes the events; rollback
 /// restores the registries and drops the events.
 #[derive(Default)]
 struct Transaction {
     rollback_on_script_error: bool,
+    container_writes: u8,
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
@@ -1905,6 +1907,9 @@ impl ScopeState {
             .open
             .get(owner)
             .ok_or_else(|| error(ErrorCode::WrongStage, "no active guest transaction"))?;
+        if tx.container_writes >= MAX_CONTAINER_WRITES || tx.actions.len() >= MAX_TRANSACTION_ACTIONS {
+            return Err(error(ErrorCode::Failed, "container rules quota exceeded"));
+        }
         let mut definition = host.container_token(owner, base);
         let mut active: BTreeSet<_> = host.ruled_containers().into_iter().collect();
         // A nested call can commit before its caller. Reserve the caller's additions,
@@ -1956,15 +1961,12 @@ impl ScopeState {
                 "expected a live container defined by this mod",
             ));
         }
-        if tx.actions.len() >= MAX_TRANSACTION_ACTIONS
-            || (rules.is_some()
-                && active.len() >= MAX_CONTAINER_RULES
-                && !active.contains(&container))
-        {
+        if rules.is_some() && active.len() >= MAX_CONTAINER_RULES && !active.contains(&container) {
             return Err(error(ErrorCode::Failed, "container rules quota exceeded"));
         }
         if let Some(tx) = self.open.get_mut(owner) {
             tx.rollback_on_script_error = true;
+            tx.container_writes += 1;
         }
         self.record_phase2c_command(
             owner,
@@ -3092,6 +3094,25 @@ mod tests {
                 value: 1.0,
             },
         }
+    }
+
+    #[test]
+    fn full_queue_rejects_rules_before_looking_for_a_definition() {
+        let mut state = ScopeState::new(Box::new(RecordingScopeAdapter::default()));
+        state.set_phase2c(crate::phase2c::RecordingPhase2cHost::new());
+        let m = owner(1);
+        state.register(&m);
+        state.begin(&m);
+        let tx = state.open.get_mut(&m).unwrap();
+        tx.actions.resize_with(MAX_TRANSACTION_ACTIONS, || {
+            ScopeAction::Scope(ScopeEvent::HandlesReleased {
+                owner: m.clone(),
+                released: Vec::new(),
+            })
+        });
+        let err = state.stage_container_rules(&m, 1, None, 2, None).unwrap_err();
+        assert!(matches!(err.code, super::super::ErrorCode::Failed));
+        assert_eq!(state.open[&m].container_writes, 0);
     }
 
     #[test]
