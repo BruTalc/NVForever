@@ -534,6 +534,12 @@ end
         .unwrap();
     assert!(p2c.resolve_runtime_form(ID, "bad").is_none());
     h.dispatch_second_action(ID, 1, Some(&mut game));
+    assert!(!p2c.actions().iter().any(|action| matches!(
+        action,
+        Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
+            spec: RuntimeFormSpec::Npc(npc), ..
+        }) if npc.key == "third"
+    )));
     h.dispatch_second_action(ID, 2, Some(&mut game));
     let sources: Vec<_> = p2c
         .actions()

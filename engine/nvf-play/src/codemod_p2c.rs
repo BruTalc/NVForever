@@ -1824,10 +1824,11 @@ pub(crate) fn sync_phase2c_world(
             let mut face_donor = None;
             let actor_def = spec_opt.as_ref().and_then(|s| match s {
                 RuntimeFormSpec::Npc(npc) => {
-                    let mut def = npc
+                    let template = npc
                         .clone_from
-                        .and_then(|src| rt.game.data.actors.get(&FormId(src)).cloned())
-                        .unwrap_or_default();
+                        .and_then(|src| rt.game.data.actors.get(&FormId(src)))
+                        .filter(|actor| npc.face_from.is_none() || actor.sig == *b"NPC_");
+                    let mut def = template.cloned().unwrap_or_default();
                     def.sig = *b"NPC_";
                     def.female = npc.female;
                     if let Some(race) = npc.race {
@@ -1842,6 +1843,8 @@ pub(crate) fn sync_phase2c_world(
                         face_donor = Some(id);
                         def.race = actor.race;
                         def.female = actor.female;
+                    } else if template.is_some() {
+                        face_donor = npc.clone_from;
                     }
                     def.factions = npc
                         .factions
@@ -1866,7 +1869,7 @@ pub(crate) fn sync_phase2c_world(
                 .data
                 .upsert_runtime_form_meta(fid, sig, edid, full_name, actor_def);
             if let Some(RuntimeFormSpec::Npc(npc)) = &spec_opt {
-                if face_donor.is_some() || (npc.face_from.is_some() && npc.clone_from.is_none()) {
+                if npc.face_from.is_some() {
                     rt.game.data.set_runtime_face_donor(fid, face_donor);
                 } else if let Some(src) = npc.clone_from {
                     rt.game.data.set_runtime_template_base(fid, src);
@@ -2294,7 +2297,10 @@ fn runtime_perk_def(
 
 fn build_base_form(forms: &fnv_sim::FormStore, id: FormId, spec: &RuntimeFormSpec) -> BaseForm {
     if let Some(clone_from) = spec.clone_from() {
-        if let Some(src) = forms.bases.get(&FormId(clone_from)) {
+        if let Some(src) = forms.bases.get(&FormId(clone_from)).filter(|src| {
+            !matches!(spec, RuntimeFormSpec::Npc(n) if n.face_from.is_some())
+                || (src.sig == *b"NPC_" && matches!(&src.data, BaseData::Actor(_)))
+        }) {
             let mut b = src.clone();
             b.id = id;
             b.edid = Some(spec.key().to_string());
@@ -3033,6 +3039,8 @@ mod tests {
 
     const SYNC_NPC_BASE: u32 = 0x200;
     const SYNC_BOONE_BASE: u32 = 0x201;
+    const SYNC_ITEM: u32 = 0x202;
+    const SYNC_CREATURE: u32 = 0x203;
     const SYNC_CELL: u32 = 0x300;
     const SYNC_NPC_REF: u32 = 0x400;
     const SYNC_BOONE_REF: u32 = 0x401;
@@ -3105,6 +3113,8 @@ mod tests {
         );
         let groups = vec![
             top(b"NPC_", &npcs),
+            top(b"MISC", &record(b"MISC", 0, SYNC_ITEM, &[sub(b"EDID", z("SyncItem"))])),
+            top(b"CREA", &record(b"CREA", 0, SYNC_CREATURE, &[aidt(1, 4)])),
             top(
                 b"CELL",
                 &cell_group(
@@ -3155,7 +3165,7 @@ mod tests {
     #[test]
     fn face_donor_changes_appearance_and_keeps_the_clone_and_runtime_identity() {
         use bevy::ecs::system::RunSystemOnce;
-        use fnv_codemod::phase2c::NpcDef;
+        use fnv_codemod::phase2c::{NpcDef, NpcItem};
 
         let dir = tempfile::tempdir().unwrap();
         let bridge = Phase2cBridge::default();
@@ -3167,6 +3177,11 @@ mod tests {
         let fid = FormId(form_id);
         let clone = Some(SYNC_BOONE_BASE);
         let donor = Some(SYNC_NPC_BASE);
+        let forms = world.resource::<crate::sim::SimState>().forms;
+        assert_eq!(forms.bases[&FormId(SYNC_ITEM)].sig, *b"MISC");
+        let script = world.resource::<crate::script::ScriptState>();
+        let data = &script.rt.as_ref().unwrap().game.data;
+        assert_eq!(data.actors[&FormId(SYNC_CREATURE)].confidence, Some(4));
         for (token, clone_from, face_from, expected) in [
             (1, clone, None, clone),
             (2, None, None, clone),
@@ -3174,6 +3189,8 @@ mod tests {
             (4, clone, Some(SYNC_CELL), clone),
             (5, clone, donor, donor),
             (6, None, None, None),
+            (7, Some(SYNC_ITEM), donor, donor),
+            (8, Some(SYNC_CREATURE), Some(SYNC_CELL), None),
         ] {
             bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
                 owner: owner.clone(),
@@ -3189,7 +3206,7 @@ mod tests {
                     level: 1,
                     health: None,
                     factions: vec![],
-                    inventory: vec![],
+                    inventory: vec![NpcItem { item: SYNC_ITEM, count: 2, equip: false }],
                 }),
             })]);
             world.run_system_once(sync_phase2c_world).unwrap();
@@ -3198,11 +3215,20 @@ mod tests {
             assert_eq!(data.runtime_template_base(fid), expected);
             assert_eq!(data.name(fid), "Scout");
             let actor = data.runtime_actor(fid).unwrap();
+            let base = forms.get(fid).unwrap();
+            assert_eq!(base.sig, *b"NPC_");
+            let BaseData::Actor(npc) = &base.data else { panic!("expected an NPC") };
+            if clone_from == clone {
+                assert!(npc.entries.is_empty());
+                let template = data.runtime_actor(FormId(SYNC_BOONE_BASE)).unwrap();
+                assert_eq!(actor.confidence, template.confidence);
+            } else {
+                assert_eq!(npc.entries, [Entry::new(FormId(SYNC_ITEM), 2)]);
+                assert_eq!(actor.confidence, None);
+            }
             if face_from == donor {
                 let source = data.runtime_actor(FormId(SYNC_NPC_BASE)).unwrap();
-                let template = data.runtime_actor(FormId(SYNC_BOONE_BASE)).unwrap();
                 assert_eq!((actor.race, actor.female), (source.race, source.female));
-                assert_eq!(actor.confidence, template.confidence);
             } else {
                 assert_eq!((actor.race, actor.female), (Some(FormId(123)), true));
             }

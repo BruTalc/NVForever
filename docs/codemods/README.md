@@ -34,10 +34,12 @@ local scout = assert(content.define_npc({
 ```
 
 Use a loaded NPC base FormID for `face_from`. The donor supplies the visual
-template, race and sex for new spawns. This does not redraw an existing
-resident. The new NPC keeps its own form ID, name,
-factions and inventory. Omit the donor to keep the usual clone appearance.
-An unavailable or non-NPC donor falls back to the clone. Zero is invalid.
+template, race and sex for new spawns. Existing residents keep their appearance.
+The definition supplies the new ID, name and factions. A matching NPC clone
+supplies the starting inventory and overrides `inventory`. Without a matching
+clone the definition supplies the inventory. Omit `face_from` for normal clone
+appearance. An unavailable or non-NPC donor falls back to a matching NPC
+clone. Zero is invalid.
 Rust guests can use `content::define_npc_with_face` with `NpcFaceDef` or keep
 using `define_npc` and the original `NpcDef`.
 
