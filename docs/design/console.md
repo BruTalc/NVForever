@@ -191,7 +191,7 @@ the named ordinary lateral-clearance source handlers, or the engine's own words 
 `AdvLevel`, `bat`) and that no
 master script calls are counted by `console::unhandled_unused`. The test
 `registered_names_are_catalogue_console_commands` pins the two numbers: **33** in the
-wiki's "Console Functions" category, **54** others. Implementing one lowers a number
+wiki's "Console Functions" category, **53** others. Implementing one lowers a number
 there; a catalogue update that adds one raises it. Sorted (2026-10-31):
 
 A selected actor's LoopGroup uses the same numbered script dispatch as PlayGroup.
@@ -239,6 +239,7 @@ SameRaceAsPC and GetPCIsClass (#9047) by three. `SetRigidBodyMass` lowers it
 by one through the named object and console handlers. Its command-map opcode
 0x1156 resolves to the same named call (see [physics](../spec-notes/physics.md#scripted-reference-mass)).
 `DuplicateNPCStats` (0x114F) and `LoopGroup` (0x1014) each lower the other-functions count by one more.
+`TriggerHUDShudder` (#10321) lowers it by one as a script and console no-op.
 Earlier partial results remain recorded in PR #2772. Native
 encoding remains unmeasured: [player source commands](../spec-notes/player-source-commands.md). Thirteen that Fallout 3's scripts call came
 off the list on 2026-11-03 (`functions::fo3`, Tale of Two Wastelands), and fourteen more
