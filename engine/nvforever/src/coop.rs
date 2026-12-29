@@ -3248,6 +3248,9 @@ fn take_events(
                 // Keep this game as the guest's own before the host's world reaches it,
                 // and leave the story to the host (`Game::coop_guest`).
                 if !is_host {
+                    if let Some(nvf_signal::code::JoinForm::Online(code)) = coop.joined_code.as_deref().and_then(nvf_signal::code::JoinForm::parse) {
+                        commands.queue(move |world: &mut World| nvf_play::lobby_settings::welcomed(world, code));
+                    }
                     commands.insert_resource(nvf_play::save::KeepSolo);
                     if let Some(rt) = rt.as_deref_mut() {
                         rt.game.coop_guest = true;

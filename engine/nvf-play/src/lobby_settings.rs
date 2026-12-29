@@ -80,6 +80,17 @@ use std::path::PathBuf;
 /// The file beside `NVForever.ini`, and its INI section.
 pub const FILE_NAME: &str = "coop-lobby.ini";
 pub const SECTION: &str = "Lobby";
+// [design] Local to Join Lobby, outside ROWS so the host never sends or sets it.
+const LAST_CODE: &str = "last-online-code";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Remember {
+    #[default]
+    Off,
+    On,
+    Last(nvf_coop::online::Code),
+}
+
 /// A row's old place, for the migration.
 const LEGACY_SECTION: &str = crate::settings::SECTION;
 /// What a guest's rows say while the host's values are shown.
@@ -319,6 +330,7 @@ lobby_rows! {
 /// guest in its session.
 #[derive(Resource, Default, Clone, Debug, PartialEq, Eq)]
 pub struct LobbySettings {
+    pub(crate) remember: Remember,
     /// Row key -> kept text, for the rows that were set (or read from a file); the others
     /// are at their default.
     own: BTreeMap<String, String>,
@@ -511,7 +523,12 @@ impl LobbySettings {
     /// there takes its old `[Settings]` line of `legacy` (the settings INI's text, or empty),
     /// else its default. The second value says what was wrong: lines that are not valid.
     pub fn parse_in(rows: &[RowSpec], text: &str, legacy: &str) -> (LobbySettings, Vec<String>) {
-        let mut out = LobbySettings::default();
+        let remember = match ini_get(text, SECTION, LAST_CODE).as_deref() {
+            Some("on") => Remember::On,
+            Some(code) => nvf_coop::online::Code::parse(code).map_or(Remember::Off, Remember::Last),
+            None => Remember::Off,
+        };
+        let mut out = LobbySettings { remember, ..default() };
         let mut bad = Vec::new();
         for r in rows {
             match ini_get(text, SECTION, r.key) {
@@ -544,7 +561,13 @@ impl LobbySettings {
     /// `[Lobby]`, its other lines kept. A row never set has no line, so it follows its default
     /// (and, for the rows that moved, the old settings line) until it is.
     pub fn render_in(&self, rows: &[RowSpec], base: &str) -> String {
-        rows.iter().filter(|r| self.own.contains_key(r.key)).fold(base.to_string(), |t, r| ini_set(&t, SECTION, r.key, &self.raw_in(rows, r.key, false)))
+        let text = rows.iter().filter(|r| self.own.contains_key(r.key)).fold(base.to_string(), |t, r| ini_set(&t, SECTION, r.key, &self.raw_in(rows, r.key, false)));
+        match self.remember {
+            Remember::Off if ini_get(base, SECTION, LAST_CODE).is_none() => text,
+            Remember::Off => ini_set(&text, SECTION, LAST_CODE, "off"),
+            Remember::On => ini_set(&text, SECTION, LAST_CODE, "on"),
+            Remember::Last(code) => ini_set(&text, SECTION, LAST_CODE, &code.to_string()),
+        }
     }
 }
 
@@ -603,6 +626,21 @@ pub fn load(world: &mut World) {
     world.insert_resource(settings);
 }
 
+pub(crate) fn set_remember(world: &mut World, remember: Remember) {
+    let Some(mut settings) = world.get_resource_mut::<LobbySettings>() else { return };
+    if settings.remember != remember {
+        settings.remember = remember;
+        save(world);
+    }
+}
+
+/// [design] Only a host's welcome can replace a remembered online code.
+pub fn welcomed(world: &mut World, code: nvf_coop::online::Code) {
+    if world.get_resource::<LobbySettings>().is_some_and(|s| s.remember != Remember::Off) {
+        set_remember(world, Remember::Last(code));
+    }
+}
+
 /// Write the lobby settings, keeping the file's other lines.
 fn save(world: &World) {
     let Some(path) = world.get_resource::<LobbySettingsFile>().and_then(|f| f.0.clone()) else { return };
@@ -617,7 +655,7 @@ fn save(world: &World) {
         Ok(()) => {
             // Read the file back as the next start reads it: it must hold what was written.
             let (back, _) = LobbySettings::parse_in(ROWS, &read(&path), "");
-            if back.own == settings.own {
+            if back.own == settings.own && back.remember == settings.remember {
                 info!("lobby settings: {} row(s) written to {} and read back", settings.own.len(), path.display());
             } else {
                 warn!("lobby settings: {} read back differs from what was written", path.display());
@@ -775,6 +813,27 @@ mod tests {
         app.add_plugins(LobbySettingsPlugin);
         app.world_mut().run_system_once(load).unwrap();
         app
+    }
+
+    #[test]
+    fn last_online_code_is_local_opt_in_and_can_be_forgotten() {
+        let dir = temp_dir("last-code");
+        let ini = dir.join("NVForever.ini");
+        let path = file_for(&ini);
+        let mut app = app_with_file(Some(ini.clone()));
+        let code = nvf_coop::online::Code::parse("k7qm2x").unwrap();
+        welcomed(app.world_mut(), code);
+        assert!(!path.exists());
+        set_remember(app.world_mut(), Remember::On);
+        welcomed(app.world_mut(), code);
+        let mut next = app_with_file(Some(ini));
+        let settings = next.world().resource::<LobbySettings>();
+        assert_eq!(settings.remember, Remember::Last(code));
+        assert!(!settings.host_rows().iter().any(|(key, _)| key == LAST_CODE));
+        set_remember(next.world_mut(), Remember::Off);
+        assert!(!read(&path).contains("K7Q-M2X"));
+        assert_eq!(LobbySettings::parse_in(ROWS, &read(&path), "").0.remember, Remember::Off);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
