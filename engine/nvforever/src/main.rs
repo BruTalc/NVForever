@@ -55,6 +55,7 @@ mod log_queue;
 mod lost_exit;
 mod run_end;
 mod stall_watch;
+mod system_marks;
 #[cfg(target_os = "linux")]
 mod native_crash_unix;
 mod camera_overlay;
@@ -93,6 +94,7 @@ mod extra_camera;
 #[path = "../../../crates/fnv-game/tests/common/mod.rs"]
 mod authored_test_records;
 mod anim_paths;
+mod clip_edits;
 mod actor_feet;
 mod tumble;
 mod menu_view;
@@ -148,6 +150,7 @@ mod decals;
 mod deferred_present;
 mod dismember;
 mod distant_lights;
+mod get_ups;
 mod knockouts;
 mod coop;
 mod emote_play;
@@ -239,6 +242,7 @@ mod lockpick_view;
 mod roulette_view;
 mod blackjack_view;
 mod body_weapons;
+mod body_shapes;
 mod body_watch;
 #[cfg(feature = "dialogue-model-capture")]
 pub mod dialogue_capture;
@@ -399,6 +403,7 @@ mod underwater_caustics;
 mod vigor_view;
 mod walk_probe;
 mod water;
+mod weapon_anims;
 mod weapon_models;
 mod wind_dust;
 mod window_icon;
@@ -2146,7 +2151,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         nvf_assets::morph::play_vertex_morphs
             .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
             .before(bevy::asset::AssetEventSystems)
-            .run_if(nvf_play::photo_mode::view_live),
+            .run_if(nvf_play_photo::photo_mode::view_live),
     )
     // [design, #2685] Manager morphs follow the active rig, including restored groups.
     // [design, #5231] Like the free morphs: only shapes visible this frame, and only when
@@ -2160,7 +2165,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .init_resource::<activators::ActivatorStats>()
     .add_systems(
         Update,
-        (nvf_assets::material_anim::bind_rig_materials, activators::drive, nvf_assets::material_anim::animate_rig_materials.run_if(nvf_play::photo_mode::view_live))
+        (nvf_assets::material_anim::bind_rig_materials, activators::drive, nvf_assets::material_anim::animate_rig_materials.run_if(nvf_play_photo::photo_mode::view_live))
             .chain()
             .after(advance_animations)
             .after(nvf_play::PlaySet::Scripts),
@@ -2307,6 +2312,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             })
         }));
         app.add_plugins(nvf_play::PlayPlugin(data))
+            .add_plugins(nvf_play_photo::PlayPhotoPlugin)
             .add_plugins(nvf_coop_voice::CoopVoicePlugin)
             .init_resource::<world::ZeroEspClimateBackup>()
             .add_systems(Update, (worldspace::switch, world::travel, world::cell_image_space, world::cell_lighting).chain().after(nvf_play::PlaySet::Input).before(world::stream).before(sky::weather_region))
@@ -2502,6 +2508,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             // Where chosen actors' bodies hang, this place or the staged one
             // (NVF_PLAY_TEST_BODY_WATCH; nothing without it).
             app.add_plugins(body_watch::BodyWatchPlugin);
+            // Whether every shape of the player's body is drawn in every frame
+            // (NVF_PLAY_TEST_BODY_SHAPES; nothing without it).
+            app.add_plugins(body_shapes::BodyShapesPlugin);
             // Heads held by a script's Look (script_look.rs).
             app.add_plugins(script_look::ScriptLookPlugin);
             // Actors in Combat attack their target (npc_combat.rs).
@@ -2543,6 +2552,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(extra_camera::ExtraCameraPlugin);
             // kNVSE's replacement animations on the drawn actors (anim_paths.rs).
             app.add_plugins(anim_paths::AnimPathsPlugin);
+            app.add_plugins(clip_edits::ClipEditsPlugin);
         }
     }
     #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
@@ -2996,6 +3006,10 @@ impl Plugin for SingleThreadedSchedulesPlugin {
             }
             ScheduleExecutorMode::Multi => {}
         }
+        // Here for the same reason: every schedule is there and none has run.
+        let main = system_marks::install(app.world_mut());
+        let render = app.get_sub_app_mut(bevy::render::RenderApp).map_or(0, |r| system_marks::install(r.world_mut()));
+        info!("stall watch: {main} systems of the main world and {render} of the renderer's can be marked");
     }
 }
 

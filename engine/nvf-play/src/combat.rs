@@ -204,6 +204,42 @@ mod steady_sights_tests;
 /// The shooter's id for projectiles (the player has no hit volume).
 const PLAYER: ActorId = u64::MAX;
 
+/// How many times their own speed scripts play the player's weapon clips
+/// (SetAnimSequenceFrequency), and where a script's set time moved one (nvforever
+/// `clip_edits.rs`); set by the body, 1 without.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScriptClips {
+    pub attack: f32,
+    pub reload_open: f32,
+    pub reload: f32,
+    pub jam: f32,
+    /// Seconds of the cycle skipped (back: negative), and whether the attack's clip did
+    /// rather than a reload's or a jam's. Combat takes it.
+    pub skip: Option<(bool, f32)>,
+}
+
+impl Default for ScriptClips {
+    fn default() -> Self {
+        ScriptClips { attack: 1.0, reload_open: 1.0, reload: 1.0, jam: 1.0, skip: None }
+    }
+}
+
+impl ScriptClips {
+    /// How much further than `dt` seconds scripts moved the clip of `part` on in them.
+    pub fn take_beyond(&mut self, part: Option<fnv_combat::attack::ClipPart>, dt: f32) -> f32 {
+        use fnv_combat::attack::ClipPart;
+        let skip = self.skip.take();
+        let Some(part) = part else { return 0.0 };
+        let rate = match part {
+            ClipPart::Attack => self.attack,
+            ClipPart::ReloadOpen => self.reload_open,
+            ClipPart::Reload => self.reload,
+            ClipPart::Jam => self.jam,
+        };
+        dt * (rate - 1.0) + skip.filter(|(attack, _)| *attack == (part == ClipPart::Attack)).map_or(0.0, |s| s.1)
+    }
+}
+
 /// What the player body and the combat systems tell each other.
 #[derive(Resource, Default, Debug, Clone)]
 pub struct WeaponAnim {
@@ -227,6 +263,8 @@ pub struct WeaponAnim {
     /// weapon's Animation and Animation Attack multipliers and the Modify Attack Speed
     /// perks; the shot cycle takes the same share of time. 0 before combat has set it.
     pub attack_rate: f32,
+    /// Set by the body: what scripts do to these clips.
+    pub script: ScriptClips,
     /// Set by combat: how fast the draw and holster clips play (the Equip Speed perks:
     /// Quick Draw); the draw and holster take the same share of time. 0: read as 1.
     pub equip_rate: f32,
@@ -279,6 +317,15 @@ pub struct WeaponAnim {
     /// Counted up by the body when the attack clip of the rig in view passes its
     /// `Eject` key; combat throws a casing from [`Self::casing`] then.
     pub ejects: u32,
+}
+
+impl WeaponAnim {
+    /// The clips of a weapon with the stats `w`: its attack, reload and jam.
+    fn name_clips(&mut self, w: &WeaponStats) {
+        self.attack = w.attack_anim.clone();
+        self.reload = w.reload_anim.clone();
+        self.jam = w.reload_anim.as_deref().and_then(jam_anim);
+    }
 }
 
 /// The player fired a shot this frame: the PROJ it fires. The renderer shows the
@@ -1984,7 +2031,7 @@ impl Combat {
     /// Build a [`Combat`] resource from [`CombatForms`] with default runtime state.
     /// Shared by [`init_combat`] and unit tests so adding a field to `Combat` updates one
     /// production constructor.
-    pub(crate) fn from_forms(forms: CombatForms) -> Self {
+    pub fn from_forms(forms: CombatForms) -> Self {
         let rules = Rules::from_forms(&forms);
         // A thrown grenade's restitution (combat-rules.md §5).
         let grenade_restitution = forms.setting(live_settings::GRENADE_RESTITUTION).unwrap_or(CombatTuning::default().grenade_restitution);
@@ -2214,8 +2261,8 @@ impl Combat {
         None
     }
 
-    #[cfg(test)]
-    pub(crate) fn insert_test_flying(&mut self, id: u64, pos: V3, vel: V3) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_test_flying(&mut self, id: u64, pos: V3, vel: V3) {
         let speed = vec::len(vel).max(1.0);
         let dir = if vec::len(vel) > 1e-3 { vec::normalize(vel) } else { [0.0, 1.0, 0.0] };
         let stats = fnv_combat::data::ProjectileStats { kind: Some("Missile".into()), speed, range: 4000.0, ..Default::default() };
@@ -2287,8 +2334,8 @@ impl Combat {
         });
     }
 
-    #[cfg(test)]
-    pub(crate) fn move_test_flying(&mut self, id: u64, pos: V3, vel: V3) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn move_test_flying(&mut self, id: u64, pos: V3, vel: V3) {
         if let Some(f) = self.flying.iter_mut().find(|f| f.id == id) {
             f.p.pos = pos;
             f.p.vel = vel;
@@ -2298,8 +2345,8 @@ impl Combat {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn remove_test_flying(&mut self, id: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn remove_test_flying(&mut self, id: u64) {
         self.flying.retain(|f| f.id != id);
     }
 
@@ -2956,10 +3003,16 @@ pub struct VatsWeapon {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LocalizedDtDr(pub bool);
 
-/// Keep [`Combat::localized_dt_dr`] aligned with the live [`LocalizedDtDr`] setting so
-/// toggling it from the pause menu takes effect immediately.
-pub(crate) fn sync_localized_dt_dr(setting: Option<Res<LocalizedDtDr>>, mut combat: ResMut<Combat>) {
-    let want = setting.as_deref().is_some_and(|s| s.0);
+/// Keep [`Combat::localized_dt_dr`] aligned with the live [`LocalizedDtDr`] setting and
+/// any `SetOptionalPatch "bLocalizedDTDR"` script override so toggling either takes
+/// effect immediately.
+pub(crate) fn sync_localized_dt_dr(
+    setting: Option<Res<LocalizedDtDr>>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
+    mut combat: ResMut<Combat>,
+) {
+    let setting_on = setting.as_deref().is_some_and(|s| s.0);
+    let want = crate::script::optional_patch_setting(&mut script, "bLocalizedDTDR", setting_on);
     if combat.localized_dt_dr != want {
         combat.localized_dt_dr = want;
     }
@@ -4287,9 +4340,7 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
             }
         }
     }
-    anim.attack = w.attack_anim.clone();
-    anim.reload = w.reload_anim.clone();
-    anim.jam = w.reload_anim.as_deref().and_then(jam_anim);
+    anim.name_clips(&w);
     info!(
         "combat: weapon {} ({id}), ammo {}, magazine {}/{}, {} projectile(s) per shot",
         w.edid.as_deref().unwrap_or("?"),
@@ -4314,9 +4365,28 @@ fn model_base(script: Option<&ScriptState>, sim: &SimState, actor: u32) -> Optio
 }
 
 /// An actor's Impact Material Type (NPC_ / CREA `NAM4`) from its Model/Animation source
-/// ([`model_base`]), organic without one [design].
+/// ([`model_base`]), organic without one [design]; a screen's is glass
+/// ([`shown_material`]).
 fn actor_material(s: &Sfx, script: Option<&ScriptState>, sim: &SimState, actor: u32) -> &'static str {
-    model_base(script, sim, actor).and_then(|b| s.forms.actor_material(b)).unwrap_or("organic")
+    let own = model_base(script, sim, actor).and_then(|b| s.forms.actor_material(b)).unwrap_or("organic");
+    // Asked only for flesh: anything else is already no flesh.
+    shown_material(own, own.starts_with("organic") && is_screen(script, sim, actor))
+}
+
+/// What an actor whose Impact Material Type is `own` is struck as: glass for a machine's
+/// screen ([`fnv_game::Game::is_screen_base`]) whose record calls it flesh, else its own
+/// [design, #10555: the owner wants sparks or broken glass, not blood, from Mr. House's
+/// and Yes Man's penthouse screens; their models hold no collision material to go by].
+fn shown_material(own: &'static str, screen: bool) -> &'static str {
+    if screen && own.starts_with("organic") { "glass" } else { own }
+}
+
+/// Whether `actor` is a machine's screen ([`fnv_game::Game::is_screen_base`]); no without
+/// the game.
+fn is_screen(script: Option<&ScriptState>, sim: &SimState, actor: u32) -> bool {
+    let (Some(rt), Some(b)) = (script.and_then(|s| s.rt.as_ref()), sim.base_of(actor)) else { return false };
+    let (seed, at) = sim.pick(&rt.game, FormId(actor));
+    rt.game.is_screen_base(b, seed, at)
 }
 
 /// The impact a weapon's impact data set names for what a hit struck, and the material
@@ -5139,7 +5209,7 @@ pub(crate) fn fire(
     mut sounds: MessageWriter<PlaySound>,
     mut casings: MessageWriter<CasingFx>,
     mut loops: MessageWriter<LoopSound>,
-    (mut hud, mut vats, lens_sway, inertia, mut scaled, tweaks, location, ws, kill_cam): (Option<ResMut<HudMessage>>, Option<ResMut<crate::vats_mode::VatsMode>>, Option<Res<crate::aim_zoom::LensSway>>, Option<Res<crate::inertia::MovementInertia>>, MessageWriter<ScaledSound>, Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::Location>>, Option<Res<crate::world_sounds::WorldSounds>>, Option<Res<crate::kill_cam::KillCam>>),
+    (mut hud, mut vats, lens_sway, inertia, mut scaled, tweaks, location, ws, kill_cam): (Option<ResMut<HudMessage>>, Option<ResMut<crate::vats_mode::VatsMode>>, Option<Res<crate::aim_zoom::LensSway>>, Option<Res<crate::inertia::MovementInertia>>, MessageWriter<ScaledSound>, Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::Location>>, Option<Res<crate::world_sounds::WorldSounds>>, Option<Res<crate::camera_hooks::KillCamState>>),
 ) {
     let keep_chosen = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);
     let dt = time.delta_secs();
@@ -5376,6 +5446,11 @@ pub(crate) fn fire(
     // The weapon's cycle goes at the player's own pace while a VATS camera shot plays (its
     // Player time multiplier), as the body's clips do: a throw leaves at its clip's key.
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
+    // A script moved the weapon's clip (its frequency, a set time): the cycle goes with it.
+    let beyond = anim.script.take_beyond(cycle.clip_part(), own_dt);
+    if beyond != 0.0 {
+        cycle.move_clip(beyond);
+    }
     // The player's Hold and Release Throwables tweak: a throw wound up to its release waits
     // there while the trigger is held, and leaves when it is let go [design:
     // docs/design/tweaks.md]. Not VATS mode's throws.
@@ -5689,7 +5764,7 @@ pub(crate) fn fire(
                 note_launch(&mut c.launched, shots.first(), proj, id, FormId::PLAYER_REF, leaving.seen.at(leaving.origin, 0.0));
                 // ShowOff's SetProjectileTracerChanceOverride and SetForceDrawHitscanProjectiles.
                 let (tracer_over, draw_hitscan) = shot_switches(script.as_deref());
-                let suppress_tracer = kill_cam.as_deref().is_some_and(crate::kill_cam::KillCam::no_tracer) && c.tracer_hold.is_none();
+                let suppress_tracer = kill_cam.as_deref().is_some_and(crate::camera_hooks::KillCamState::no_tracer) && c.tracer_hold.is_none();
                 let vats_weakpoint = if vats_shot.is_some() {
                     vats.as_deref()
                         .and_then(|v| v.active_shooting_part())
@@ -7194,7 +7269,7 @@ fn hit_actor_inner(
     }
     if r.died {
         if mine {
-            // For a kill camera outside VATS mode (`crate::kill_cam`, the player's tweak):
+            // For a kill camera outside VATS mode (`nvf_play_photo::kill_cam`, the player's tweak):
             // skip VATS-originated hits and hits while VATS is active so they never leak
             // into real-time kill cameras if VATS ends on the same frame or a slow VATS
             // projectile lands after `WATCH_AFTER`.
@@ -7255,8 +7330,8 @@ fn hit_actor_inner(
 
 /// A limb's name by its condition code (25–31).
 /// The player's kills this frame: the actor, the weapon and the condition of the part
-/// struck (`crate::kill_cam` takes them for its camera outside VATS mode).
-pub(crate) static PLAYER_KILLS: std::sync::Mutex<Vec<(FormId, FormId, Option<u16>)>> = std::sync::Mutex::new(Vec::new());
+/// struck (`nvf_play_photo::kill_cam` takes them for its camera outside VATS mode).
+pub static PLAYER_KILLS: std::sync::Mutex<Vec<(FormId, FormId, Option<u16>)>> = std::sync::Mutex::new(Vec::new());
 
 /// How long the critical-hit corner message shows, seconds [design].
 const CRIT_NOTE_SECONDS: f32 = 2.0;
@@ -7541,6 +7616,11 @@ fn melee(
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
     let input = MeleeInput { trigger: (control.trigger || vats_tap) && !broken_in_hand(&sim, id), dt: own_dt, forward, right, first: &first, rolls: [c.swing_rng.next_f32(), c.swing_rng.next_f32()], power_override: w.power_attack_override.as_deref(), blocking, instant_power, automatic: w.automatic.then(|| automatic_blow_interval(&w)) };
     let mut strike = None;
+    // A script moved the blow's clip (its frequency, a set time): the blow goes with it.
+    let beyond = anim.script.take_beyond(Some(fnv_combat::attack::ClipPart::Attack), own_dt);
+    if let Some(s) = c.swings.swing.as_mut().filter(|_| beyond != 0.0) {
+        s.t += beyond;
+    }
     for e in c.swings.tick(input, &c.tuning, SwingTiming::of(None, None, None, speed, fallback)) {
         match e {
             MeleeEvent::Started { stem, power, chained } => {
@@ -8262,7 +8342,7 @@ fn actor_attacks(
     mut dm: ResMut<crate::dismember::Dismemberment>,
     mut grenade_probe: ResMut<held_grenade_probe::Probe>,
     mut launch_probe: Option<ResMut<projectile_launch_probe::Probe>>,
-    (time, kill_cam): (Res<Time>, Option<Res<crate::kill_cam::KillCam>>),
+    (time, kill_cam): (Res<Time>, Option<Res<crate::camera_hooks::KillCamState>>),
 ) {
     sync_condition_penalty(&mut c, script.as_deref());
     let c = &mut *c;
@@ -8352,7 +8432,7 @@ fn actor_attacks(
         let probe_created = ps.len();
         note_launch(&mut c.launched, ps.first(), proj, s.weapon, s.shooter, seen_from);
         let (tracer_over, draw_hitscan) = shot_switches(script.as_deref());
-        let suppress_tracer = kill_cam.as_deref().is_some_and(crate::kill_cam::KillCam::no_tracer) && c.tracer_hold.is_none();
+        let suppress_tracer = kill_cam.as_deref().is_some_and(crate::camera_hooks::KillCamState::no_tracer) && c.tracer_hold.is_none();
         for p in ps {
             let roll = c.rng.next_f32() < tracer_chance;
             let rolled = !suppress_tracer && (tracer_over.map_or(roll, |o| o && tracer_chance > 0.0) || c.tracer_hold.is_some());
@@ -8805,7 +8885,7 @@ fn fly(
     anim: Res<WeaponAnim>,
     sfx: Option<Res<Sfx>>,
     mut effects: ShotEffects,
-    (mut dm, mut snap, kill_cam, mut p2b_hooks): (ResMut<crate::dismember::Dismemberment>, Option<ResMut<crate::bullet_snap::BulletSnap>>, Option<Res<crate::kill_cam::KillCam>>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
+    (mut dm, mut snap, kill_cam, mut p2b_hooks): (ResMut<crate::dismember::Dismemberment>, Option<ResMut<crate::bullet_snap::BulletSnap>>, Option<Res<crate::camera_hooks::KillCamState>>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
 ) {
     sync_condition_penalty(&mut c, script.as_deref());
     let dt = time.delta_secs();
@@ -8980,7 +9060,7 @@ fn fly(
     {
         let mut world = view(&mut phys, script.as_deref(), Some(&sim));
         let hold = c.tracer_hold;
-        let suppress_tracer = kill_cam.as_deref().is_some_and(crate::kill_cam::KillCam::no_tracer) && hold.is_none();
+        let suppress_tracer = kill_cam.as_deref().is_some_and(crate::camera_hooks::KillCamState::no_tracer) && hold.is_none();
         for f in &mut c.flying {
             let before = f.p.pos;
             // Where it is drawn: from the muzzle, closing on its path (`Seen`).
@@ -10333,6 +10413,16 @@ mod tests {
         assert_eq!(weapon_wear(&rules, Some(&script), gun, &w, &[&hot]), 1.0);
         // Another weapon keeps the setting's value.
         assert_eq!(weapon_wear(&rules, Some(&script), other, &w, &[]), base);
+    }
+
+    /// #10555: Mr. House's screen gives glass; flesh stays flesh, metal metal.
+    #[test]
+    fn a_screen_called_flesh_is_struck_as_glass() {
+        assert_eq!(super::shown_material("organic", true), "glass");
+        assert_eq!(super::shown_material("organic", false), "organic", "people, animals");
+        assert_eq!(super::shown_material("metal", true), "metal", "its own material is no flesh");
+        // No blood on the wall behind it either.
+        assert_eq!(super::splatter_impact(&fnv_combat::fx::FxForms::default(), None, None, "glass"), None);
     }
 
     #[test]
