@@ -2585,9 +2585,13 @@ impl split_premades_v04::Host for Data {
 }
 
 impl coop_players::Host for Data {
-    fn friendly_fire_on(&mut self) -> Result<bool, types::Error> {
-        self.v04_read_stage("coop-players", "net.sync")?;
-        Ok(self.phase4b_host()?.friendly_fire())
+    async fn friendly_fire_on(&mut self) -> wasmtime::Result<Result<bool, types::Error>> {
+        if let Err(e) = self.v04_read_stage("coop-players", "net.sync") {
+            return Ok(Err(e));
+        }
+        Ok(self
+            .game("net.sync", |g| Ok(!g.coop_no_friendly_fire))
+            .await)
     }
 }
 

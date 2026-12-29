@@ -203,6 +203,7 @@ type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 /// restores the registries and drops the events.
 #[derive(Default)]
 struct Transaction {
+    callback_failed: bool,
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
@@ -1476,6 +1477,12 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn callback_failed(&mut self, owner: &OwnerScope) {
+        if let Some(tx) = self.open.get_mut(owner) {
+            tx.callback_failed = true;
+        }
+    }
+
     pub(super) fn surface_request(
         &mut self,
         owner: &OwnerScope,
@@ -1540,6 +1547,10 @@ impl ScopeState {
                             phase3c.apply_actions(&[Phase3cAction::Command { owner, command }]);
                         }
                     }
+                    ScopeAction::Phase3e {
+                        command: Phase3eCommand::SampleBone { .. },
+                        ..
+                    } if transaction.callback_failed => {}
                     ScopeAction::Phase3e { owner, command } => {
                         if let Some(phase3e) = &self.phase3e {
                             phase3e.apply_actions(&[Phase3eAction::Command { owner, command }]);

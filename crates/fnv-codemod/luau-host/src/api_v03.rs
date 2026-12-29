@@ -1674,11 +1674,7 @@ pub fn install(lua: &Lua) -> Result<()> {
     aik.set(
         "actor_bone",
         lua.create_function(|lua, (actor, name): (Value, String)| {
-            let sample = anim_ik::actor_bone(checked_u32(&actor, "actor")?, &name);
-            if sample.is_ok() {
-                crate::BONE_REQUEST.set(true);
-            }
-            match sample {
+            match anim_ik::actor_bone(checked_u32(&actor, "actor")?, &name) {
                 Ok(Some(pose)) => {
                     let out = lua.create_table()?;
                     out.set("pos", vec3_table(lua, pose.pos)?)?;

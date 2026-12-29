@@ -434,6 +434,49 @@ end
 }
 
 #[test]
+fn warned_bone_reads_cancel_only_pending_samples_and_allow_the_next_tick() {
+    for attached in [false, true] {
+        let tmp = tempdir().unwrap();
+        let pkg = write_p5_package(
+            tmp.path(),
+            "bone-retry",
+            "0.3",
+            r#""anim.rig", "events", "save""#,
+            GuestKind::Luau,
+            Some(
+                r#"
+local first = true
+function on_init() events.subscribe("tick") end
+function on_event()
+    assert(anim_ik.actor_bone(20, "Hand") == nil)
+    if first then
+        first = false
+        error("skip this sample")
+    end
+    storage.set("seen", "again")
+end
+"#,
+            ),
+        );
+        let fixture = WorldFixture::combat();
+        let mut game = fixture.game();
+        let rec = RecordingPhase3eHost::new();
+        let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
+        if attached {
+            host.set_phase3e_host(rec.clone()).unwrap();
+        }
+        host.load_package_in_game(&pkg, tmp.path(), None, &mut game)
+            .unwrap();
+        host.gameplay_stage(&mut game, Some(0.016));
+        assert!(rec.commands().is_empty());
+        assert!(host.gameplay_active("bone-retry"));
+        host.gameplay_stage(&mut game, Some(0.016));
+        assert_eq!(host.snapshot()["bone-retry"].storage["seen"], b"again");
+        assert_eq!(rec.commands().len(), usize::from(attached));
+    }
+}
+
+#[test]
 fn trap_rolls_back_staged_phase3e_commands() {
     let tmp = tempdir().unwrap();
     let pkg = write_p5_package(

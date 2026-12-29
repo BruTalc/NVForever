@@ -446,6 +446,38 @@ end
 }
 
 #[test]
+fn friendly_fire_reads_the_current_game_policy_without_a_combat_bridge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = script_pkg(
+        tmp.path(),
+        "coop-policy",
+        "0.4",
+        "luau",
+        "luau",
+        r#""net.sync", "events", "save""#,
+        r#"
+function on_init() events.subscribe("tick") end
+function on_event()
+    local on, err = coop_net.friendly_fire()
+    assert(err == nil)
+    storage.set("seen", tostring(on))
+end
+"#,
+    );
+    let world = WorldFixture::combat();
+    let mut game = world.game();
+    let mut h = host();
+    h.load_package_in_game(&pkg, tmp.path(), None, &mut game)
+        .unwrap();
+    for off in [false, true, false] {
+        game.coop_no_friendly_fire = off;
+        h.gameplay_stage(&mut game, Some(0.016));
+        let seen = String::from_utf8(h.snapshot()["coop-policy"].storage["seen"].clone()).unwrap();
+        assert_eq!(seen, (!off).to_string());
+    }
+}
+
+#[test]
 fn a_mod_asks_how_high_the_water_stands() {
     const SRC: &str = r#"
 function on_init()

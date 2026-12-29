@@ -352,4 +352,5 @@ each gameplay frame. The first request schedules a sample after transforms propa
 A missing body or bone gives nil. If present, `pose.pos` and `pose.rot` give the
 bone's position and orientation in game space. Requests expire each frame.
 Each mod can request 16 distinct samples per frame, up to 128 across mods.
-An uncaught event error after a sample request stops that guest and discards its pending requests.
+An uncaught event error logs a warning and discards that callback's pending
+samples. Later callbacks can request them again.

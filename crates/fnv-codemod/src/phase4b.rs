@@ -418,11 +418,6 @@ pub enum Phase4bCommand {
 
 /// Host boundary for Code Mods 0.4 Cut 4A (radio/stems, VATS/cinematics, destructibles).
 pub trait Phase4bHost: Send + Sync {
-    /// Outside co-op there is no friendly-fire restriction.
-    fn friendly_fire(&self) -> bool {
-        true
-    }
-
     fn execute(&self, command: Phase4bCommand) -> Result<(), String>;
 
     fn get_vats_part_hp(&self, _owner: &OwnerScope, _token: HandleToken) -> Option<f32> {
