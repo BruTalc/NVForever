@@ -717,8 +717,14 @@ pub(crate) fn show_actor(
         return Ok(());
     }
     let before = (t.translation, tr_heading(&t));
-    t.translation = Vec3::from_array(feet);
-    t.rotation = Quat::from_rotation_z(-heading);
+    let want_translation = Vec3::from_array(feet);
+    let want_rotation = Quat::from_rotation_z(-heading);
+    if t.translation != want_translation {
+        t.translation = want_translation;
+    }
+    if t.rotation != want_rotation {
+        t.rotation = want_rotation;
+    }
     // Locomotion takes the velocity in the actor's axes and own scale (y forward)
     // and the turn rate (positive = left, counter-clockwise; the compass heading
     // turns the other way).
