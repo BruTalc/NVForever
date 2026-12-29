@@ -220,9 +220,9 @@ impl Prompt {
                     _ => None,
                 });
             let label = if bindings.is_some_and(|b| b.device == InputDevice::Controller) {
-                pad.or(keyboard)
+                pad
             } else {
-                keyboard.or(pad)
+                keyboard
             };
             format!("{})", label.as_deref().unwrap_or("?"))
         };
@@ -748,6 +748,18 @@ pub fn under_bar(t: &Targeted, bar_form_id: u32) -> bool {
     t.form_id == bar_form_id
 }
 
+/// Only a visible replacement can fill the crosshair on its own.
+fn prompt_visibility(
+    target: Option<&Targeted>,
+    bar: Option<u32>,
+    hud_allows: bool,
+    replacement: bool,
+) -> (bool, bool) {
+    let show = hud_allows && !target.zip(bar).is_some_and(|(t, id)| under_bar(t, id));
+    let aimed = (show && replacement) || target.is_some_and(Targeted::prompted);
+    (show, aimed)
+}
+
 /// Whether the crosshair's arrows part with the weapon's spread (module notes).
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct DynamicCrosshair(pub bool);
@@ -1159,8 +1171,6 @@ fn draw(
     let bout = arm_seat.is_some_and(|a| a.hud);
     locks.movement |= pip_up || bout;
     locks.rollover |= wrestling;
-    let replacement = consumed.as_deref().and_then(|c| c.requested_prompt());
-    let aimed = replacement.is_some() || target.0.as_ref().is_some_and(Targeted::prompted);
     let foe = hostile.is_some_and(|h| h.0);
     // The chosen colour, red over a hostile, at the crosshair's opacity.
     let colour = look.faded(if foe || target.0.as_ref().is_some_and(|t| t.crime) { crime_colour() } else { look.colour() });
@@ -1203,6 +1213,14 @@ fn draw(
     let hud_ui = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game.ui_tree);
     let info_hide = hud_ui.and_then(hud_info_hide);
     let info_hidden = info_hide.is_some();
+    let replacement = consumed.as_deref().and_then(|c| c.requested_prompt());
+    // Quick Loot's list stands for the prompt while it shows.
+    let (show_prompt, aimed) = prompt_visibility(
+        target.0.as_ref(),
+        bar.as_ref().and_then(|b| b.0.as_ref()).map(|b| b.form_id),
+        !info_hidden && !locks.rollover && !crate::quick_loot::holds_input(),
+        replacement.is_some(),
+    );
     // The prompt's hide as the crosshair's below: a player's log then says which trait took
     // the prompt away (#9003).
     if *info_logged != Some(info_hidden) {
@@ -1251,11 +1269,6 @@ fn draw(
             }
         }
     }
-    let barred = |t: &Targeted| bar.as_ref().and_then(|b| b.0.as_ref()).is_some_and(|b| under_bar(t, b.form_id));
-    // Quick Loot's list stands for the prompt while it shows (`crate::quick_loot`);
-    // a HUD mod that hides or moves `HUDMainMenu/Info` (or `InfoWrap`) offscreen
-    // suppresses the hand-built prompt so no duplicate draws alongside its replacement.
-    let show_prompt = !info_hidden && !locks.rollover && !crate::quick_loot::holds_input();
     let want = if !show_prompt {
         None
     } else if let Some(prompt) = replacement {
@@ -1265,7 +1278,7 @@ fn draw(
         target
             .0
             .as_ref()
-            .filter(|t| t.prompted() && !barred(t))
+            .filter(|t| t.prompted())
             .map(|t| {
                 let claim = p2c.as_deref().and_then(|b| b.second_action_for(t.form_id));
                 let own = Prompt::bound(t, &sim, bindings.as_deref()).with_second(
@@ -1835,10 +1848,56 @@ mod tests {
     }
 
     #[test]
+    fn mod_hints_only_use_the_active_device() {
+        use crate::bindings::{Bindings, InputDevice};
+        use crate::codemod_p2b::DynamicBind;
+        use crate::pad::PadInput;
+        use fnv_codemod::phase2b::{PromptLine, PromptSpec};
+
+        let spec = PromptSpec {
+            action: "Use".into(),
+            key: Some("use".into()),
+            lines: vec![PromptLine {
+                action: "Inspect".into(),
+                key: Some("inspect".into()),
+                hold: false,
+            }],
+            ..default()
+        };
+        let pad = PadInput::Button(GamepadButton::South);
+        let draw = |device| {
+            let mut bindings = Bindings::game_defaults();
+            bindings.device = device;
+            Prompt::from_mod(spec.clone(), None, Some(&bindings), |id| match id {
+                "use" => Some(DynamicBind::key(KeyCode::KeyG)),
+                "inspect" => Some(DynamicBind::pad(pad)),
+                _ => None,
+            })
+        };
+        let keyboard = draw(InputDevice::KeyboardMouse);
+        assert_eq!(keyboard.key, "G)");
+        assert_eq!(keyboard.lines[0].0, "?)");
+        let controller = draw(InputDevice::Controller);
+        assert_eq!(controller.key, "?)");
+        assert_eq!(controller.lines[0].0, format!("{})", crate::pad::pad_shown(pad)));
+    }
+
+    #[test]
+    fn hidden_replacements_do_not_fill_the_crosshair() {
+        assert_eq!(prompt_visibility(None, None, true, true), (true, true));
+        assert_eq!(prompt_visibility(None, None, false, true), (false, false));
+    }
+
+    #[test]
     fn the_prompt_steps_aside_for_the_bar_over_the_same_actor() {
         let t = Targeted { form_id: 0x1234, name: "Stinger".into(), action: Action::Name, distance: 100.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
         assert!(under_bar(&t, 0x1234));
         assert!(!under_bar(&t, 0x5678));
+        assert_eq!(prompt_visibility(Some(&t), Some(0x1234), true, true), (false, true));
+        assert_eq!(prompt_visibility(Some(&t), Some(0x5678), true, true), (true, true));
+        assert_eq!(prompt_visibility(Some(&t), None, false, false), (false, true));
+        let hostile = Targeted { action: Action::Hostile, ..t };
+        assert_eq!(prompt_visibility(Some(&hostile), Some(0x1234), true, true), (false, false));
     }
 
     /// Issue #2536: a living hostile under the crosshair is a target with no prompt (and

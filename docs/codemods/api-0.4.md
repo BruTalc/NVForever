@@ -459,3 +459,5 @@ A replacement hides the world prompt, including any secondary action on it.
 Use `second_action_v04` to register a real second action. The first mod in load
 order wins, with its last request for the frame. Requests expire on the next
 frame or unload. The normal HUD and Quick Loot visibility rules still apply.
+The prompt stays hidden while the enemy bar names the current target.
+A hidden replacement does not change the crosshair.
