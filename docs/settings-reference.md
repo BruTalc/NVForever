@@ -189,7 +189,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - In full: When a VATS shot kills its last mark, a cinematic camera can show the kill. Last
   enemy: only when no other enemy is still fighting you. Every kill: whoever is left. Off:
   never.
-- Registered in `engine/nvf-play/src/kill_cam.rs`
+- Registered in `engine/nvf-play-photo/src/kill_cam.rs`
 
 ## Gameplay › Camera
 
@@ -2727,7 +2727,8 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 
 Who can skip scenes (`coop-skip-scenes`, below) is the one host's choice on this page: the host's row decides
 for its session. The host's other choices for a lobby (friendly fire, extra co-op games, players killing NPCs in conversation, asking before
-players join, the difficulty lock, sharing quest progress) are not rows of this page or of the launcher: they are the Lobby menu's, on its
+players join, the difficulty lock, sharing quest progress, whether listeners' skills count in conversations) and each player's own
+switch to listen in on conversations (Listen to Conversation, #5218) are not rows of this page or of the launcher: they are the Lobby menu's, on its
 Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-op and Photo Mode, with Co-op on), and are kept in `coop-lobby.ini` beside
 `NVForever.ini` (module notes of `engine/nvf-play/src/lobby_settings.rs`).
 
