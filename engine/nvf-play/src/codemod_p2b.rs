@@ -2116,11 +2116,25 @@ pub fn parse_control_name(name: &str) -> Option<Control> {
 pub struct ControlConsumeState {
     wheel: [bool; 2],
     entries: Vec<(String, Control)>,
+    prompts: BTreeMap<(u32, String), crate::reticle::Prompt>,
 }
 
 impl ControlConsumeState {
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && !self.wheel.contains(&true)
+        self.entries.is_empty() && !self.wheel.contains(&true) && self.prompts.is_empty()
+    }
+
+    pub(crate) fn request_prompt(
+        &mut self,
+        order: u32,
+        owner: String,
+        prompt: crate::reticle::Prompt,
+    ) {
+        self.prompts.insert((order, owner), prompt);
+    }
+
+    pub(crate) fn requested_prompt(&self) -> Option<&crate::reticle::Prompt> {
+        self.prompts.first_key_value().map(|(_, prompt)| prompt)
     }
 
     pub fn wheel_consumed(&self, delta: f32) -> bool {
@@ -2154,14 +2168,16 @@ impl ControlConsumeState {
     /// Clear all per-frame suppressions (runs automatically every `PreUpdate`).
     pub fn clear_frame(&mut self) {
         self.wheel = [false; 2];
+        self.prompts.clear();
         self.entries.clear();
     }
 
     /// Retire all suppressions owned by `owner`.
     pub fn retire_owner(&mut self, owner: &str) -> usize {
-        let before = self.entries.len();
+        let before = self.entries.len() + self.prompts.len();
         self.entries.retain(|(o, _)| o != owner);
-        before - self.entries.len()
+        self.prompts.retain(|(_, o), _| o != owner);
+        before - self.entries.len() - self.prompts.len()
     }
 }
 
@@ -3830,6 +3846,26 @@ fn drive_phase2b_play(
                         ramp.2 = duration;
                     }
                 }
+                Phase2bCommand::Prompt {
+                    owner,
+                    load_ordinal,
+                    spec,
+                } => {
+                    let resolve = |name: &str| {
+                        input
+                            .actions
+                            .get(&namespaced_action_key(&owner.mod_id, name))
+                            .filter(|a| a.owner == owner.mod_id.as_ref() && a.name == name)
+                            .map(|a| a.active_bind)
+                    };
+                    let prompt = crate::reticle::Prompt::from_mod(
+                        *spec,
+                        sim.as_deref(),
+                        bindings.as_deref(),
+                        resolve,
+                    );
+                    consumed.request_prompt(load_ordinal, owner_scope_key(&owner), prompt);
+                }
                 Phase2bCommand::ConsumeControl {
                     owner,
                     control_name,
@@ -4289,6 +4325,65 @@ mod tests {
         assert!(ts.is_empty());
         assert_eq!(ts.effective_world_scale(), 1.0);
         assert_eq!(ts.player_compensation(), 1.0);
+    }
+
+    #[test]
+    fn prompt_order_retirement_and_expiry_follow_the_control_frame() {
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+        use fnv_codemod::phase2b::PromptSpec;
+        let mut app = App::new();
+        app.init_resource::<Phase2bBridge>()
+            .init_resource::<Phase2bPlayRuntime>()
+            .init_resource::<DynamicInputRegistry>()
+            .init_resource::<ControlConsumeState>()
+            .init_resource::<CameraLayerState>()
+            .init_resource::<TimeScaleLayerState>()
+            .init_resource::<Phase2bEventQueue>()
+            .insert_resource(Bindings::game_defaults())
+            .add_systems(Update, drive_phase2b_play);
+        let owner = |id: &str| {
+            OwnerScope::new(
+                SessionEpoch(1),
+                id.to_owned(),
+                InstanceGeneration(1),
+                TierKind::Gameplay,
+            )
+        };
+        let first = owner("z-first");
+        let later = owner("a-later");
+        let bridge = app.world().resource::<Phase2bBridge>().clone();
+        let submit = |owner: &OwnerScope, load_ordinal, action: &str| {
+            bridge.apply_action(Phase2bAction::Command(Phase2bCommand::Prompt {
+                owner: owner.clone(),
+                load_ordinal,
+                spec: Box::new(PromptSpec {
+                    action: action.into(),
+                    ..default()
+                }),
+            }));
+        };
+        submit(&later, 2, "Later");
+        submit(&first, 0, "Old");
+        submit(&first, 0, "First");
+        app.update();
+        let held = app.world().resource::<ControlConsumeState>();
+        assert!(!held.is_consumed(Control::Activate));
+        assert_eq!(held.requested_prompt().unwrap().action, "First");
+        bridge.apply_action(Phase2bAction::Scope(ScopeEvent::OwnerRetired {
+            owner: first,
+            reason: fnv_codemod::RetireReason::Unload,
+            targets: vec![],
+            released: vec![],
+        }));
+        app.update();
+        let held = app.world().resource::<ControlConsumeState>();
+        assert_eq!(held.requested_prompt().unwrap().action, "Later");
+        app.world_mut()
+            .resource_mut::<ControlConsumeState>()
+            .clear_frame();
+        let held = app.world().resource::<ControlConsumeState>();
+        assert!(held.is_empty());
+        assert!(held.requested_prompt().is_none());
     }
 
     #[test]

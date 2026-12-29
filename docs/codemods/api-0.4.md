@@ -430,3 +430,32 @@ with no mod at all. A mod can do two things around it.
   of the screen but their widths and radii in logical pixels; with the size you can
   convert between the two, for example to place a dot at a given distance inside a circle.
 - Luau: `local s = nvf.screen_v04.size()` then `s.width`, `s.height`.
+
+## Replacing the activation prompt for one frame
+
+In 0.4, `nvf.hud_overlay.prompt(spec)` (`ui.overlay`) returns `true` or
+`nil, err`. Call it each tick while the interaction is available.
+
+```luau
+nvf.hud_overlay.prompt({
+    action = "Take", name = "Coolant Pump", weight = 1.5, value = 7,
+    note = "Auxiliary unit", lines = {{key = "inspect", hold = true, action = "Inspect"}},
+})
+```
+
+Only `action` is required (1–64 UTF-8 bytes). `name` allows 0–96 bytes
+and `note` up to 64 bytes below the name. Text cannot contain control
+characters. `key` names your registered input action. Its current binding
+follows the input device, with `?` for an unavailable binding. Omit it to
+show Activate. `lines` accepts up to four more rows, each with `action`
+under the same limit, optional `key` and optional `hold` (default false).
+
+Supply an item base `form` for the game's WG/VAL figures. These take priority
+over optional finite, nonnegative `weight` and `value`. Omit all three for
+a prompt without the divider. Set `grey = true` to dim the text.
+
+This only changes what the player sees. Handle input and hold timing separately.
+A replacement hides the world prompt, including any secondary action on it.
+Use `second_action_v04` to register a real second action. The first mod in load
+order wins, with its last request for the frame. Requests expire on the next
+frame or unload. The normal HUD and Quick Loot visibility rules still apply.

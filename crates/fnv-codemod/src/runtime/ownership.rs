@@ -1828,6 +1828,13 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn discard_prompt(&mut self, owner: &OwnerScope) {
+        if let Some(tx) = self.open.get_mut(owner) {
+            tx.actions
+                .retain(|a| !matches!(a, ScopeAction::Phase2b(Phase2bCommand::Prompt { .. })));
+        }
+    }
+
     pub(super) fn record_command(&mut self, owner: &OwnerScope, command: Phase2aCommand) {
         match self.open.get_mut(owner) {
             Some(transaction) => transaction.actions.push(ScopeAction::Phase2a(command)),
