@@ -147,7 +147,13 @@ enum Undo {
     Interop(InteropUndo),
 }
 
+const MAX_TRANSACTION_ACTIONS: usize = 4096;
+
 enum ScopeAction {
+    RadioSource {
+        key: String,
+        spec: Option<crate::phase4b::RadioSource>,
+    },
     Phase2a(Phase2aCommand),
     Phase2b(Phase2bCommand),
     Phase2b1(Phase2b1Command),
@@ -1490,6 +1496,17 @@ impl ScopeState {
             }
             for action in transaction.actions {
                 match action {
+                    ScopeAction::RadioSource { key, spec } => {
+                        if let Some(host) = &self.phase4b {
+                            if let Err(err) = host.execute(Phase4bCommand::SetRadioSource {
+                                owner: owner.clone(),
+                                key,
+                                spec,
+                            }) {
+                                tracing::warn!("codemod[{owner}]: {err}");
+                            }
+                        }
+                    }
                     ScopeAction::Phase2a(command) => {
                         if let Some(phase2a) = &self.phase2a {
                             phase2a.apply_action(Phase2aAction::Command(command));
@@ -1828,6 +1845,51 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn stage_radio_source(
+        &mut self,
+        owner: &OwnerScope,
+        key: String,
+        spec: Option<crate::phase4b::RadioSource>,
+    ) -> Result<(), String> {
+        let host = self.phase4b.as_ref().ok_or("radio host unavailable")?;
+        let tx = self.open.get_mut(owner).ok_or("no active callback")?;
+        if tx.actions.len() >= MAX_TRANSACTION_ACTIONS {
+            return Err("per-call command queue full".into());
+        }
+        // Replay pending stops and starts in order before promising a free slot.
+        let mut keys: BTreeSet<_> = host.radio_source_keys().into_iter().collect();
+        let mut writes = 0;
+        for action in &tx.actions {
+            if let ScopeAction::RadioSource { key, spec } = action {
+                writes += 1;
+                let id = (owner.clone(), key.clone());
+                if spec.is_some() {
+                    keys.insert(id);
+                } else {
+                    keys.remove(&id);
+                }
+            }
+        }
+        if writes >= 32 {
+            return Err("too many radio writes in one callback".into());
+        }
+        if spec.is_some()
+            && keys.len() >= crate::phase4b::MAX_RADIO_SOURCES
+            && !keys.contains(&(owner.clone(), key.clone()))
+        {
+            return Err("too many radio sources".into());
+        }
+        tx.actions.push(ScopeAction::RadioSource { key, spec });
+        Ok(())
+    }
+
+    pub(super) fn discard_sources(&mut self, owner: &OwnerScope) {
+        if let Some(tx) = self.open.get_mut(owner) {
+            tx.actions
+                .retain(|a| !matches!(a, ScopeAction::RadioSource { .. }));
+        }
+    }
+
     pub(super) fn record_command(&mut self, owner: &OwnerScope, command: Phase2aCommand) {
         match self.open.get_mut(owner) {
             Some(transaction) => transaction.actions.push(ScopeAction::Phase2a(command)),
@@ -1840,7 +1902,6 @@ impl ScopeState {
     }
 
     fn push_bounded_action(owner: &OwnerScope, transaction: &mut Transaction, action: ScopeAction) {
-        const MAX_TRANSACTION_ACTIONS: usize = 4096;
         if transaction.actions.len() < MAX_TRANSACTION_ACTIONS {
             transaction.actions.push(action);
         } else if transaction.actions.len() == MAX_TRANSACTION_ACTIONS {
