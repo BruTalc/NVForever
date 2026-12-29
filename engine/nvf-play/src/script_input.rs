@@ -93,9 +93,25 @@ pub fn admitted_virtual_controls(input: &ControlInput) -> std::collections::BTre
     GAME_CONTROLS[..GAME_INI_CONTROLS].iter().enumerate().filter_map(|(i,(c,_,_))|
         (matches!(c,Control::Forward|Control::Back|Control::SlideLeft|Control::SlideRight) && input.touch_movement_pressed(*c)).then_some(i as u8)).collect()
 }
-fn publish_virtual_controls(input: ControlInput, mut script: Option<ResMut<crate::script::ScriptState>>) {
-    if let Some(rt)=script.as_deref_mut().and_then(|s|s.rt.as_mut()) {
-        rt.game.input.virtual_controls=admitted_virtual_controls(&input);
+fn publish_virtual_controls(
+    input: ControlInput,
+    play: Option<Res<State<crate::PlayState>>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
+) {
+    if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
+        rt.game.input.virtual_controls = admitted_virtual_controls(&input);
+        // Reuse the physical event mask. No extra device pass or synthetic input.
+        rt.game.input.played_controls = rt.codemods.as_ref().and_then(|mods| {
+            mods.host.as_ref()?;
+            let playing = play.is_none_or(|s| *s.get() == crate::PlayState::Playing)
+                && !input.suppressed()
+                && windows.single().map_or(true, |w| w.focused);
+            rt.game
+                .input
+                .event_controls
+                .map(|held| if playing { held } else { 0 })
+        });
     }
 }
 
@@ -641,7 +657,7 @@ fn sync_pad_state(game: &mut fnv_game::game::Game, pads: &crate::pad::ActionPads
 /// whether the sights are up (`Combat::player_sights_up`: not while blocking with a melee
 /// weapon or while a reload holds them down), for SUP's HUD bars' aiming condition.
 #[allow(clippy::too_many_arguments)]
-fn tell_player_state(
+pub(crate) fn tell_player_state(
     control: Option<Res<crate::control::PlayerControl>>,
     combat: Option<Res<crate::combat::Combat>>,
     anim: Option<Res<crate::combat::WeaponAnim>>,
@@ -1290,6 +1306,92 @@ mod pad_trigger_event_tests {
         assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.input.key_layout.is_none());
         app.update();
         assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.input.key_layout.is_some());
+    }
+
+    #[test]
+    fn code_mods_read_a_held_control_only_during_focused_play() {
+        use crate::bindings::KeyboardCapture;
+        use crate::pad::{binding::PadBinding, PadInput};
+
+        let mut app = setup_app(false);
+        app.add_systems(PreUpdate, publish_virtual_controls.after(script_input))
+            .insert_resource(State::new(crate::PlayState::Playing))
+            .init_resource::<KeyboardCapture>();
+        let window = app
+            .world_mut()
+            .spawn((
+                Window {
+                    focused: true,
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        let held = |app: &mut App| {
+            app.update();
+            let state = app.world().resource::<ScriptState>();
+            state.rt.as_ref().unwrap().game.input.control_played(9)
+        };
+        app.update();
+        {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            let input = &script.rt.as_ref().unwrap().game.input;
+            assert!(input.played_controls.is_none());
+            crate::codemods::m3b_tests::load_hooks(&mut script);
+        }
+        {
+            let mut b = app.world_mut().resource_mut::<Bindings>();
+            b.device = InputDevice::KeyboardMouse;
+            b.automatic_input_switching = false;
+            b.set(
+                Control::Run,
+                Binding {
+                    key: Some(KeyCode::KeyK),
+                    mouse: Some(MouseButton::Middle),
+                },
+            );
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyK);
+        assert!(held(&mut app));
+        app.insert_resource(State::new(crate::PlayState::Menu));
+        assert!(!held(&mut app));
+        app.insert_resource(State::new(crate::PlayState::Playing));
+        assert!(held(&mut app));
+        app.world_mut().resource_mut::<KeyboardCapture>().0 = true;
+        assert!(!held(&mut app));
+        app.world_mut().resource_mut::<KeyboardCapture>().0 = false;
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        assert!(!held(&mut app));
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release_all();
+        assert!(!held(&mut app));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Middle);
+        assert!(held(&mut app));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release_all();
+        {
+            let mut b = app.world_mut().resource_mut::<Bindings>();
+            b.device = InputDevice::Controller;
+            b.set_pad_binding(
+                Control::Run,
+                Some(PadBinding::Press(PadInput::Button(GamepadButton::West))),
+            );
+        }
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        assert!(!held(&mut app));
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::West);
+        assert!(held(&mut app));
     }
 
     #[test]
