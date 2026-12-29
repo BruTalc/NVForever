@@ -1280,9 +1280,9 @@ interface vehicle-shot-boxes {
     /// `vehicle-spec.half-extents` is.
     record shot-box { center: vec3, half-extents: vec3 }
 
-    /// Boxes, at most 4, that weapon fire meets on this mod's vehicles of `vehicle-key` as it
-    /// does the chassis: guns, projectiles, and the fire of others. Nothing else does: no body,
-    /// No movement collider is added. An empty list clears the definition.
+    /// Set up to four boxes for weapon rays on this mod's vehicles of `vehicle-key`.
+    /// Scripted projectiles and movement use ordinary collision geometry.
+    /// An empty list clears the definition.
     set-shot-boxes: func(vehicle-key: string, boxes: list<shot-box>) -> result<_, error>;
 }
 

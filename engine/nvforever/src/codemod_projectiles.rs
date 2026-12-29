@@ -27,7 +27,8 @@ use fnv_codemod::phase2b1::{
 };
 use fnv_codemod::ScopeEvent;
 use nvf_play::codemod_p2a::Phase2aBridge;
-use nvf_play::codemod_p2b::actors_in_radius;
+use nvf_play::codemod_p2b::{actors_in_radius, Phase2bEventQueue, Phase2bHook, VehicleContact};
+use nvf_play::codemod_p4b::Phase4bBridge;
 use nvf_play::codemod_p2b1::{CodemodProjectileImpact, Phase2b1Bridge};
 use nvf_assets::model::ModelCtx;
 use nvf_play::combat::Combat;
@@ -55,7 +56,52 @@ struct LiveProjectile {
     vel: Vec3, // Fallout Z-up velocity
     age: f32,
     bounces_left: u8,
-    reported_vehicle: bool,
+    hit_vehicle: bool,
+}
+
+impl LiveProjectile {
+    fn sweep_world(
+        &mut self,
+        world: &mut fnv_phys::PhysWorld,
+        dir: Vec3,
+        distance: f32,
+        vehicles: Option<&Phase4bBridge>,
+        hooks: Option<&mut Phase2bEventQueue>,
+    ) -> Option<fnv_phys::RayHit> {
+        // The separate torso sweep sees passengers that a shot-box ray would miss.
+        let filter = fnv_phys::Filter {
+            exclude_layers: fnv_phys::layers::object_ignores()
+                .union(fnv_phys::layers::actor_volumes()),
+            ..Default::default()
+        };
+        let hit = world.queries().ray(self.pos.to_array(), dir.to_array(), distance, &filter)?;
+        if let (false, fnv_phys::Owner::Ref { form_id, .. }, Some(bridge)) =
+            (self.hit_vehicle, hit.owner, vehicles)
+        {
+            if let Some(queue) = hooks.filter(|q| q.wants(Phase2bHook::VehicleHit)) {
+                self.hit_vehicle = queue.vehicle_hit(
+                    bridge,
+                    form_id,
+                    VehicleContact {
+                        point: hit.point,
+                        normal: hit.normal,
+                        damage: self.spec.damage,
+                        weapon: 0,
+                        projectile: match &self.spec.visual {
+                            ProjectileVisual::Form(id) => *id,
+                            ProjectileVisual::Asset(_) => 0,
+                        },
+                        shooter: self.spec.shooter.unwrap_or_default(),
+                        hitscan: false,
+                    },
+                );
+            } else if self.bounces_left > 0 {
+                // A later subscription cannot turn a bounce into the first hit.
+                self.hit_vehicle = bridge.vehicle_token_for_hit(form_id).is_some();
+            }
+        }
+        Some(hit)
+    }
 }
 
 struct ImpactFlash {
@@ -406,8 +452,8 @@ pub fn drive_codemod_projectiles(
     (mut pbr_materials, mut asset_cache, mut inverse_bindposes): crate::codemod_gltf_pbr::CodemodGltfCacheParams,
     mut transforms: Query<&mut Transform>,
     combat: Option<Res<Combat>>,
-    vehicles: Option<Res<nvf_play::codemod_p4b::Phase4bBridge>>,
-    mut hooks: Option<ResMut<nvf_play::codemod_p2b::Phase2bEventQueue>>,
+    vehicles: Option<Res<Phase4bBridge>>,
+    mut hooks: Option<ResMut<Phase2bEventQueue>>,
 ) {
     let dt = time.delta_secs().clamp(0.0, 0.05);
 
@@ -468,7 +514,7 @@ pub fn drive_codemod_projectiles(
                         vel,
                         age: 0.0,
                         bounces_left,
-                        reported_vehicle: false,
+                        hit_vehicle: false,
                     },
                 );
                 state.projectiles_spawned += 1;
@@ -505,12 +551,6 @@ pub fn drive_codemod_projectiles(
     if dt <= 0.0 || state.projectiles.is_empty() {
         return;
     }
-
-    let ray_filter = fnv_phys::world::Filter {
-        exclude_layers: fnv_phys::layers::object_ignores()
-            .union(fnv_phys::layers::actor_volumes()),
-        ..Default::default()
-    };
 
     struct FinishedProjectile {
         key: (OwnerScope, HandleToken),
@@ -572,42 +612,13 @@ pub fn drive_codemod_projectiles(
         if step_len > 1e-3 {
             if let Some(phys_mut) = phys.as_deref_mut() {
                 let dir = step / step_len;
-                if let Some(hit) = phys_mut.world.queries().shot_ray(
-                    proj.pos.to_array(),
-                    dir.to_array(),
+                if let Some(hit) = proj.sweep_world(
+                    &mut phys_mut.world,
+                    dir,
                     step_len,
-                    &ray_filter,
-                    proj.spec.shooter,
+                    vehicles.as_deref(),
+                    hooks.as_deref_mut(),
                 ) {
-                    if let (
-                        false,
-                        fnv_phys::world::Owner::Ref { form_id, .. },
-                        Some(bridge),
-                        Some(queue),
-                    ) = (
-                        proj.reported_vehicle,
-                        hit.owner,
-                        vehicles.as_deref(),
-                        hooks.as_deref_mut(),
-                    ) {
-                        let projectile = match &proj.spec.visual {
-                            ProjectileVisual::Form(id) => *id,
-                            ProjectileVisual::Asset(_) => 0,
-                        };
-                        proj.reported_vehicle = queue.vehicle_hit(
-                            bridge,
-                            form_id,
-                            nvf_play::codemod_p2b::VehicleContact {
-                                point: hit.point,
-                                normal: hit.normal,
-                                damage: proj.spec.damage,
-                                weapon: 0,
-                                projectile,
-                                shooter: proj.spec.shooter.unwrap_or_default(),
-                                hitscan: false,
-                            },
-                        );
-                    }
                     let hit_pt = Vec3::from_array(hit.point);
                     let normal = Vec3::from_array(hit.normal).normalize_or_zero();
                     if proj.bounces_left > 0 && normal.length_squared() > 0.5 {
@@ -711,6 +722,79 @@ pub fn drive_codemod_projectiles(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fnv_phys::vehicles::{DriveKind, ShotBox, VehicleSpawnSpec, VEHICLE_PHYS_ID_BASE};
+
+    fn vehicle(world: &mut fnv_phys::PhysWorld, id: u32, x: f32) {
+        world.add_vehicle(id, VehicleSpawnSpec {
+            drive_kind: DriveKind::Wheeled,
+            mass: 900.0,
+            half_extents: [30.0, 50.0, 20.0],
+            com_offset: [0.0; 3],
+            wheels: vec![],
+            tuning: Default::default(),
+            position: [x, 0.0, 60.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        }).unwrap();
+    }
+
+    fn projectile(z: f32) -> LiveProjectile {
+        LiveProjectile {
+            entity: Entity::PLACEHOLDER,
+            spec: spec(ProjectileVisual::Form(FORM_A)),
+            pos: Vec3::new(0.0, 0.0, z),
+            vel: Vec3::X * 1200.0,
+            age: 0.0,
+            bounces_left: 0,
+            hit_vehicle: false,
+        }
+    }
+
+    #[test]
+    fn late_subscription_cannot_report_a_second_vehicle() {
+        let mut world = fnv_phys::PhysWorld::new(Default::default());
+        let bridge = Phase4bBridge::new();
+        let a = VEHICLE_PHYS_ID_BASE + 1;
+        let b = a + 1;
+        vehicle(&mut world, a, 150.0);
+        vehicle(&mut world, b, -150.0);
+        bridge.bind_vehicle_ref(HandleToken::new(1).unwrap(), a);
+        bridge.bind_vehicle_ref(HandleToken::new(2).unwrap(), b);
+        for listening in [false, true] {
+            let mut hooks = Phase2bEventQueue::default();
+            if listening {
+                hooks.subscribe("observer", Phase2bHook::VehicleHit);
+            }
+            let mut p = projectile(60.0);
+            p.bounces_left = 1;
+            p.sweep_world(&mut world, Vec3::X, 300.0, Some(&bridge), Some(&mut hooks)).unwrap();
+            assert_eq!(hooks.drain().len(), usize::from(listening));
+            hooks.subscribe("owner", Phase2bHook::VehicleHit);
+            p.bounces_left = 0;
+            p.sweep_world(&mut world, -Vec3::X, 300.0, Some(&bridge), Some(&mut hooks)).unwrap();
+            assert!(hooks.is_empty());
+        }
+    }
+
+    #[test]
+    fn scripted_sweep_leaves_the_seated_torso_reachable() {
+        let mut world = fnv_phys::PhysWorld::new(Default::default());
+        let id = VEHICLE_PHYS_ID_BASE + 1;
+        vehicle(&mut world, id, 150.0);
+        assert!(world.set_vehicle_occupants(id, [17]));
+        assert!(world.set_vehicle_shot_boxes(id, &[ShotBox {
+            center: [0.0, 0.0, 88.0],
+            half_extents: [60.0, 30.0, 15.0],
+        }]));
+        let mut p = projectile(148.0);
+        let end = p.pos + Vec3::X * 300.0;
+        assert!(world.queries().shot_ray(
+            p.pos.to_array(), Vec3::X.to_array(), 300.0, &Default::default(), None,
+        ).is_some());
+        assert!(p.sweep_world(&mut world, Vec3::X, 300.0, None, None).is_none());
+        assert!(segment_hits_actor_torso(
+            p.pos, end, [150.0, 0.0, 100.0], PROJECTILE_ACTOR_HIT_RADIUS,
+        ).is_some());
+    }
 
     #[test]
     fn segment_vs_torso_catches_high_speed_step_and_homing_aim() {

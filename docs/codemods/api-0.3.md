@@ -21,7 +21,8 @@ end
 
 `cart` is the handle your mod spawned. The point and normal are in world space.
 `kind` is `"hitscan"` or `"projectile"`. Unavailable form IDs are zero.
-A scripted projectile reports its first vehicle contact. Use
+A scripted projectile reports only its first vehicle contact. Subscribing
+after that contact does not produce an event on a later bounce. Use
 `events_v02.unsubscribe("vehicle-hit")` to stop. Wasm uses
 `set-vehicle-hit-subscription` and the optional `on-vehicle-hit` export, whose
 record carries a `hitscan` boolean. Ordinary gunfire from a co-op guest does

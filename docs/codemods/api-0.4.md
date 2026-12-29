@@ -5,8 +5,9 @@
 With `vehicles.control`, set up to four boxes on a key after defining it.
 Each replaces part of the area that bullets can pass through, leaving movement,
 melee, prompts and sight queries unchanged. The list replaces all previous boxes
-on current and future instances of that definition. The boxes let shots pass
-when the shooter or target occupies the vehicle. Mounts, transfers and
+on current and future instances of that definition. Scripted projectiles use
+ordinary collision geometry only. Weapon rays ignore extra boxes when the
+shooter or ordinary ray target occupies that vehicle. Mounts, transfers and
 dismounts affect this exemption in the same physics step.
 
 ```luau
