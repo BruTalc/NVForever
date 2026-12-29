@@ -100,14 +100,10 @@ winit = { version = "0.30", default-features = false, optional = true }
 # #10482: RegGetValueW finds where 7-Zip and WinRAR are installed (src/archive_tools.rs).
 windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading"], optional = true }
 
-# Free disk space check before downloading large code-mod packages (#8481).
-# Pinned from 1.1.6 to clear RUSTSEC-2026-0486 (matching #9870).
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"], optional = true }
-
 # The AppImage's update (src/update/appimage.rs, #9864): whether its folder can be written to
 # (access), how much room it has (statvfs) before anything is downloaded, O_NOFOLLOW on temp-file
 # creation/chmod, and kill_process_group when try_out times out; all safe calls.
+# Also used for free disk space checks before downloading large code-mod packages (#8481).
 # The version winit and trash already bring, from the one without RUSTSEC-2026-0486 on.
 # Apache-2.0/MIT.
 [target.'cfg(unix)'.dependencies]
