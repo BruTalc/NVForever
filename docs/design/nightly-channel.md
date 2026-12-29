@@ -230,8 +230,9 @@ who finds it can still download a nightly zip by hand and unpack it into its own
   manifest version of the nightly that opened and can return to the AppImage. The AppImage
   hands over at start only when that version matches the installed nightly. See
   [linux-appimage.md](linux-appimage.md#nightly-channel-from-the-appimage-9871).
-- **Look.** On Nightly the launcher shows a clear "NIGHTLY" badge and the build's date; the
-  game's pause-menu version line says the same (§3).
+- **Look.** On Nightly the launcher highlights the "Nightly <date>" version line in the
+  theme's accent colour with a hover tooltip explaining what a nightly is (instead of a
+  separate "NIGHTLY" badge); the game's pause-menu version line says the same (§3).
 - **Updates on Nightly.** The nightly launcher reads
   `api.github.com/repos/LootJunkieAzza/NVForever-Nightly/releases/latest` (one request, with
   the news fetch, the same 60-an-hour budget) and offers "Update to Nightly 11 Dec" when its
