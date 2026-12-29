@@ -86,6 +86,19 @@ fn actual_script_message_opened_after_vendor_raw_confirmation_keeps_caps_until_f
     assert_eq!(count(&app, CAPS), 1000 - cost as i32);
 }
 
+#[test]
+fn shared_vendor_repair_all_splits_a_large_stack_without_losing_units() {
+    let app = vendor_app(false);
+    let mut row = app.world().resource::<RepairServices>().0.as_ref().unwrap().drawn.as_ref().unwrap().rows[0].clone();
+    row.count = nvf_coop::loot::PUT_MAX + 1;
+    let first = repair_request(VENDOR, 0.0, vec![row]).unwrap();
+    assert_eq!(first.rows[0].count, nvf_coop::loot::PUT_MAX);
+    let last = repair_request(VENDOR, 0.0, first.rest).unwrap();
+    assert_ne!(first.request.id, last.request.id);
+    assert_eq!(last.rows[0].count, 1);
+    assert!(last.rest.is_empty());
+}
+
 /// A co-op guest's repair (docs/spec-notes/coop-guest-services.md): the menu a guest's line
 /// opens runs in the guest's own game, so the repair mends the guest's own item and the
 /// caps come from the guest's own purse.
@@ -114,6 +127,13 @@ fn a_co_op_guests_repair_mends_the_guests_item_and_charges_the_guest() {
         let mut wrong = order.clone();
         if let Body::Repair { cost, .. } = &mut wrong.body { *cost += 1; }
         assert!(credit_repair(rt, &mut sim, &wrong).is_none());
+        let mut oversized = order.clone();
+        if let Body::Repair { lines, cost, .. } = &mut oversized.body {
+            let limit = nvf_coop::loot::PUT_MAX;
+            lines.push(Line { count: limit, ..lines[0] });
+            *cost *= limit + 1;
+        }
+        assert!(credit_repair(rt, &mut sim, &oversized).is_none());
         assert_eq!(sim.world.item_count(VENDOR, CAPS).unwrap(), 0);
         credit_repair(rt, &mut sim, &order).unwrap();
         assert_eq!(sim.world.item_count(VENDOR, CAPS).unwrap(), cost as i32);

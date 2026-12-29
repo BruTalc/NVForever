@@ -1274,6 +1274,8 @@ impl Coop {
     /// Discard the old run's positions and action counts. Retire its body too so a
     /// clip already playing cannot continue while we wait for the first new state.
     fn restart_peer(&mut self, id: u8, fighters: &mut Fighters) {
+        // A new process reuses order numbers. Only a stream reset can retry an old order.
+        self.repl.vendors.left(id);
         if let Some(p) = self.peers.get_mut(&id) {
             fighters.set_puppet(p.reference(id), None);
             p.undraw();
@@ -6726,6 +6728,21 @@ mod tests {
             assert_eq!(inbox.len(), 1);
             assert!(audio.set_pipboy(1, Some(43)));
         }
+    }
+
+    #[test]
+    fn vendor_answers_survive_stream_resets_but_not_a_new_guest_run() {
+        use nvf_coop::vendor::{Body, Vendor};
+        let mut coop = Coop::new("Host".into());
+        let answer = Vendor { merchant: 42, id: 2, body: Body::Granted(Vec::new()) };
+        for id in [1, 2] {
+            coop.repl.vendors.answered.insert(id, answer.clone());
+        }
+        coop.repl.vendors.restart(1);
+        assert_eq!(coop.repl.vendors.answered.get(&1), Some(&answer));
+        coop.restart_peer(1, &mut Fighters::default());
+        assert!(!coop.repl.vendors.answered.contains_key(&1));
+        assert_eq!(coop.repl.vendors.answered.get(&2), Some(&answer));
     }
 
     #[test]

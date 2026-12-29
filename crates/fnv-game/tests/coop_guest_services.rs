@@ -486,6 +486,39 @@ fn the_data_finds_the_doctors_service_lines_and_the_repair_line() {
 }
 
 #[test]
+fn shared_vendor_checks_the_specific_menu_even_without_service_flags() {
+    let mut f = fixture();
+    {
+        let mut host = game(&f, false);
+        assert_eq!(host.services(doctor()), 0);
+        assert!(host.guest_barter_vendor(doctor()), "store reached through added topics");
+        assert!(host.guest_repair_vendor(doctor()));
+    }
+    f.data.infos.get_mut(&FormId(I_REPAIR)).unwrap().end = None;
+    {
+        let mut host = game(&f, false);
+        assert!(host.guest_can_talk(doctor()));
+        assert!(host.guest_barter_vendor(doctor()));
+        assert!(!host.guest_repair_vendor(doctor()));
+    }
+    f.data.infos.get_mut(&FormId(I_STORE)).unwrap().end = None;
+    let mut host = game(&f, false);
+    assert!(host.guest_can_talk(doctor()));
+    assert!(!host.guest_barter_vendor(doctor()));
+    assert!(!host.guest_repair_vendor(doctor()));
+}
+
+#[test]
+fn shared_vendor_fixed_speaker_does_not_need_the_hosts_learned_topics() {
+    let mut f = fixture();
+    f.data.infos.get_mut(&FormId(I_HELLO)).unwrap().choices = vec![FormId(T_HEAL)];
+    f.data.infos.get_mut(&FormId(I_STORE)).unwrap().speaker = Some(FormId(DOCTOR));
+    let mut host = game(&f, false);
+    assert!(host.guest_barter_vendor(doctor()));
+    assert!(!host.guest_repair_vendor(doctor()));
+}
+
+#[test]
 fn a_guest_is_offered_the_doctors_services_and_repair_and_no_quest_topic() {
     let f = fixture();
     // The host is offered all of it.

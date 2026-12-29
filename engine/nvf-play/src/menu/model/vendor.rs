@@ -123,10 +123,15 @@ impl MenuModel {
     pub fn vendor_answer(&mut self, world: &mut World<'_>, answer: &Vendor) -> Option<Applied> {
         let request = self.vendor_request()?;
         if (request.merchant, request.id) != (answer.merchant, answer.id) { return None; }
+        if !matches!(answer.body, Body::Granted(_) | Body::Refused) { return None; }
+        // A terminal answer cannot be retried, even if the player's inventory changed.
+        let request = self.counter.as_mut()?.pending.take()?;
+        self.clear_offer();
         let Body::Trade { lines, paid, .. } = &request.body else { return None };
         let mut out = Applied::default();
         match &answer.body {
             Body::Granted(goods) => {
+                self.status = Some("Inventory changed. Trade could not be applied.".into());
                 let t = self.trade.as_ref()?;
                 let player = world.inventory_mut(PLAYER).ok()?;
                 let mut after = player.clone();
@@ -157,8 +162,6 @@ impl MenuModel {
             Body::Refused => self.status = Some("Trade refused. Review the vendor's stock.".into()),
             _ => return None,
         }
-        self.counter.as_mut()?.pending = None;
-        self.clear_offer();
         Some(out)
     }
 
@@ -263,9 +266,11 @@ fn commit(world: &mut World<'_>, t: &Trade, lines: &[Line], paid: i32) -> Option
 pub fn host_menu(script: &mut ScriptState, sim: &mut SimState, merchant: FormId) -> Option<MenuModel> {
     let stock = super::super::merchant_stock(Some(script), sim, merchant);
     let rt = script.rt.as_mut()?;
-    let (services, factions) = crate::script::with_world(rt, sim, |rt| (rt.game.services(merchant), rt.game.allow_sell_factions(merchant)));
+    if stock == PLAYER || merchant == PLAYER { return None; }
+    let (services, factions) = crate::script::with_world(rt, sim, |rt| {
+        rt.game.guest_barter_vendor(merchant).then(|| (rt.game.services(merchant), rt.game.allow_sell_factions(merchant)))
+    })?;
     let data: &'static fnv_game::GameData = rt.game.data;
-    if stock == PLAYER || (services == 0 && stock == merchant) { return None; }
     let mut m = MenuModel::barter_screen(&mut sim.world, merchant, stock, CAPS, 0.0, 0).ok()?;
     m.counter = Some(Counter { side: Side::Player, items: Inventory::new(), caps: 0, id: 0, ready: false, pending: None });
     let t = m.trade.as_mut()?;

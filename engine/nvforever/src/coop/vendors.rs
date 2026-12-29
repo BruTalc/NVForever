@@ -14,8 +14,8 @@ struct Watch {
 pub(super) struct State {
     pub inbox: Vec<(u8, Vendor)>,
     watching: BTreeMap<u8, Watch>,
-    // A stream restart may repeat the last order. Keep its answer until peer departure.
-    answered: BTreeMap<u8, Vendor>,
+    // A stream restart may repeat the last order. Keep its answer for this run.
+    pub(super) answered: BTreeMap<u8, Vendor>,
     sweep: f32,
     open: Option<(u32, u32)>,
     stock: Vec<Line>,

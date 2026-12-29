@@ -846,6 +846,29 @@ fn shared_vendor_last_item_and_caps_are_decided_once_on_the_host() {
 }
 
 #[test]
+fn shared_vendor_failed_grant_releases_the_menu_without_partial_payment() {
+    use nvf_coop::vendor::{Body, Vendor};
+    let f = fixture();
+    let mut guest = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut screen = barter(&mut guest);
+    let (caps, rows) = screen.vendor_stock();
+    screen.wait_for_vendor();
+    screen.show_vendor(caps, &rows);
+    screen.refresh(&mut guest).unwrap();
+    select(&mut screen, Side::Player, "Pistol");
+    screen.apply(&mut guest, Command::One);
+    screen.apply(&mut guest, Command::Accept);
+    let grant = Vendor { body: Body::Granted(Vec::new()), ..screen.vendor_request().unwrap().clone() };
+    guest.remove_item(PLAYER, FormId(PISTOL), 1).unwrap();
+    assert!(screen.vendor_answer(&mut guest, &grant).is_none());
+    assert!(screen.vendor_request().is_none());
+    assert!(screen.trade.as_ref().unwrap().is_empty());
+    assert!(screen.vendor_answer(&mut guest, &grant).is_none());
+    assert_eq!(count(&mut guest, 0x14, CAPS), 5);
+    assert!(screen.apply(&mut guest, Command::Close).close);
+}
+
+#[test]
 fn shared_vendor_refuses_a_stale_payout_without_taking_the_sale() {
     let f = fixture();
     let mut host = World::new(&f.forms, &f.refs, SimConfig::default());
