@@ -209,6 +209,7 @@ type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 /// restores the registries and drops the events.
 #[derive(Default)]
 struct Transaction {
+    radio_writes: u8,
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
@@ -1852,33 +1853,49 @@ impl ScopeState {
         spec: Option<crate::phase4b::RadioSource>,
     ) -> Result<(), String> {
         let host = self.phase4b.as_ref().ok_or("radio host unavailable")?;
-        let tx = self.open.get_mut(owner).ok_or("no active callback")?;
+        let tx = self.open.get(owner).ok_or("no active callback")?;
         if tx.actions.len() >= MAX_TRANSACTION_ACTIONS {
             return Err("per-call command queue full".into());
         }
-        // Replay pending stops and starts in order before promising a free slot.
-        let mut keys: BTreeSet<_> = host.radio_source_keys().into_iter().collect();
-        let mut writes = 0;
-        for action in &tx.actions {
-            if let ScopeAction::RadioSource { key, spec } = action {
-                writes += 1;
-                let id = (owner.clone(), key.clone());
-                if spec.is_some() {
-                    keys.insert(id);
-                } else {
-                    keys.remove(&id);
-                }
-            }
-        }
-        if writes >= 32 {
+        if tx.radio_writes >= 32 {
             return Err("too many radio writes in one callback".into());
         }
+        // Replay pending stops and starts in order before promising a free slot.
+        let mut keys: BTreeSet<_> = host.radio_source_keys().into_iter().collect();
+        let mut reserved = 0;
+        for (who, pending) in &self.open {
+            if pending.radio_writes == 0 {
+                continue;
+            }
+            // A nested call may commit before its caller. Reserve the caller's
+            // peak demand, without depending on a stop it could roll back.
+            let mut live = keys.clone();
+            let mut peak = live.len();
+            for action in &pending.actions {
+                if let ScopeAction::RadioSource { key, spec } = action {
+                    let id = (who.clone(), key.clone());
+                    if spec.is_some() {
+                        live.insert(id);
+                        peak = peak.max(live.len());
+                    } else {
+                        live.remove(&id);
+                    }
+                }
+            }
+            if who == owner {
+                keys = live;
+            } else {
+                reserved += peak - keys.len();
+            }
+        }
         if spec.is_some()
-            && keys.len() >= crate::phase4b::MAX_RADIO_SOURCES
+            && keys.len() + reserved >= crate::phase4b::MAX_RADIO_SOURCES
             && !keys.contains(&(owner.clone(), key.clone()))
         {
             return Err("too many radio sources".into());
         }
+        let tx = self.open.get_mut(owner).expect("active callback");
+        tx.radio_writes += 1;
         tx.actions.push(ScopeAction::RadioSource { key, spec });
         Ok(())
     }
@@ -3048,6 +3065,53 @@ mod tests {
                 value: 1.0,
             },
         }
+    }
+
+    #[test]
+    fn nested_radio_calls_respect_reservations_and_discard_keeps_the_write_limit() {
+        let mut state = ScopeState::new(Box::new(RecordingScopeAdapter::default()));
+        state.set_phase4b(Arc::new(crate::phase4b::RecordingPhase4bHost::default()));
+        let outer = owner(1);
+        let inner = OwnerScope::new(
+            SessionEpoch::FIRST,
+            "inner",
+            InstanceGeneration(1),
+            TierKind::Gameplay,
+        );
+        let source = crate::phase4b::RadioSource {
+            station: 1,
+            pos: [0.0; 3],
+            range: 100.0,
+            volume: 1.0,
+            listener_inside: false,
+            line: None,
+        };
+        for who in [&outer, &inner] {
+            state.register(who);
+        }
+        state.begin(&outer);
+        for i in 0..crate::phase4b::MAX_RADIO_SOURCES {
+            state
+                .stage_radio_source(&outer, i.to_string(), Some(source.clone()))
+                .unwrap();
+        }
+        state.stage_radio_source(&outer, "0".into(), None).unwrap();
+        state.begin(&inner);
+        assert!(state
+            .stage_radio_source(&inner, "new".into(), Some(source.clone()))
+            .is_err());
+        state.rollback(&inner);
+        state.rollback(&outer);
+        state.begin(&inner);
+        for _ in 0..32 {
+            state
+                .stage_radio_source(&inner, "new".into(), Some(source.clone()))
+                .unwrap();
+            state.discard_sources(&inner);
+        }
+        assert!(state
+            .stage_radio_source(&inner, "new".into(), None)
+            .is_err());
     }
 
     #[test]

@@ -444,7 +444,7 @@ impl Programme {
 /// What something plays.
 #[derive(Debug, Clone, PartialEq)]
 enum Track {
-    Given(String),
+    Given(String, bool),
     Line { info: FormId, part: usize },
     Loop(String),
 }
@@ -516,6 +516,7 @@ pub struct CodemodPipboyStation {
 #[derive(Resource, Default)]
 pub struct Radio {
     mod_sources: Vec<ModSource>,
+    source_context: Option<(u64, Space)>,
     /// Seconds the programmes have run (stands still while held, but for the Pip-Boy's
     /// line behind a travel's loading screen: [`Radio::run_through_travel`]).
     clock: f64,
@@ -1112,20 +1113,26 @@ fn play(
     let second = second.as_deref();
     // The player's tweak turns the radio down in a conversation [design: docs/design/tweaks.md].
     let talk = if *state.get() == PlayState::Dialogue { tweaks.as_ref().map_or(1.0, |t| t.dialogue_radio_volume) } else { 1.0 };
+    let space = Space::of(&loc);
+    let context = (sim.world.instance_id(), space);
+    let moved = travels.is_some_and(|mut events| events.read().count() > 0);
+    let reset = moved
+        || *state.get() == PlayState::Loading
+        || radio.source_context.is_some_and(|old| old != context);
     let bridge = phase4b.as_deref();
     if let Some(bridge) = bridge {
         let changes = bridge.radio_sources();
-        if changes.is_some() || !radio.mod_sources.is_empty() {
-            let reset = *state.get() == PlayState::Loading
-                || travels.is_some_and(|mut events| events.read().count() > 0);
-            if reset {
+        if reset {
+            if changes.is_some() || radio.source_context.is_some() {
                 bridge.reset_radio_sources();
                 radio.replace_sources(&mut commands, Vec::new());
-            } else if let Some(sources) = changes {
-                radio.replace_sources(&mut commands, sources);
+                radio.source_context = None;
             }
+        } else if let Some(sources) = changes {
+            radio.source_context = Some(context);
+            radio.replace_sources(&mut commands, sources);
         }
-    } else if !radio.mod_sources.is_empty() {
+    } else if radio.source_context.take().is_some() {
         radio.replace_sources(&mut commands, Vec::new());
     }
     let (Some(places), Some(sfx), Some(player), Some(data)) = (places, sfx, player, data) else { return };
@@ -1143,7 +1150,6 @@ fn play(
     // Held by a travel's loading screen alone: the Pip-Boy's own sounds go on.
     let travelling = held && !menu_held && loading.as_ref().is_some_and(|l| l.moves_player());
     let eye = player.eye();
-    let space = Space::of(&loc);
     if radio.space != Some(space) {
         // The Pip-Boy goes with the player.
         for (_, p) in radio.playing.extract_if(|&k, _| k != PIPBOY && k != PIPBOY_STATIC) {
@@ -1220,7 +1226,8 @@ fn play(
         sh.stations_out = Some(places.transmitters.values().flatten().copied().filter(|&r| enabled(&sim, &places, None, r)).collect());
     }
     let received_now = pipboy_list(&sim, &places, host_enabled, &listener, None);
-    if let Some(bridge) = bridge.filter(|b| b.wants_stations()) {
+    if let Some(bridge) = bridge.filter(|b| !reset && b.wants_stations()) {
+        radio.source_context = Some(context);
         bridge.set_game_stations(mod_sources::stations(&places, &received_now));
     }
     radio.received_once.extend(received_now.iter().copied());
@@ -1358,7 +1365,7 @@ fn play(
         }
         for source in &radio.mod_sources {
             if source.spec.line.is_none() && source.available(&places) {
-                if let Some((gain, at)) = source.heard(eye) {
+                if let Some((gain, at)) = source.heard(eye, second) {
                     heard.push((
                         source.want_key(),
                         source.spec.station,
@@ -1393,7 +1400,6 @@ fn play(
         }
     }
     if let Some(sh) = shared.as_deref_mut() {
-        sh.heard = heard.iter().map(|h| h.1).collect();
         sh.pipboy = shared_pipboy(pip_station.map(|(_, b)| b), pip_share.is_some());
     }
     // Heard at all: on, tuned to a station received here, sound on, not at the poker table.
@@ -1440,6 +1446,10 @@ fn play(
                 .filter(|s| s.spec.line.is_none() && s.available(&places))
                 .map(|s| s.spec.station),
         );
+    }
+    // A guest also needs the host's programme for a distant receiver.
+    if let Some(sh) = shared.as_deref_mut() {
+        sh.heard.clone_from(&stations);
     }
     stations.extend(radio.programmes.keys().copied());
     if let Some(sh) = shared.as_deref().filter(|s| s.on && s.host) {
@@ -1656,7 +1666,8 @@ fn play(
             if !s.available(&places) {
                 continue;
             }
-            let (Some(line), Some((level, at))) = (s.spec.line.as_ref(), s.heard(eye)) else {
+            let (Some(line), Some((level, at))) = (s.spec.line.as_ref(), s.heard(eye, second))
+            else {
                 continue;
             };
             let path = if at.is_none() {
@@ -1667,9 +1678,16 @@ fn play(
             wants.push(Want {
                 key: s.want_key(),
                 station: s.spec.station,
-                track: Track::Given(path.clone()),
+                track: Track::Given(path.clone(), line.song),
                 path,
-                level,
+                level: level
+                    * tweaks.as_ref().map_or(1.0, |t| {
+                        if line.song {
+                            t.radio_music_volume
+                        } else {
+                            t.radio_talk_volume
+                        }
+                    }),
                 into: (now - s.started).max(0.0),
                 response: None,
                 at,
@@ -1690,7 +1708,8 @@ fn play(
     let mut sounding: HashSet<u32> = HashSet::new();
     let cover_now = std::time::Instant::now();
     for w in &mut wants {
-        let song = w.response.is_some_and(|(_, _, song)| song);
+        let song =
+            matches!(w.track, Track::Given(_, true)) || w.response.is_some_and(|(_, _, song)| song);
         let gain = w.level * volume * heard_part(song, music_on);
         sounding.insert(w.key);
         // A radio at a place, heard at the listener (`crate::sound_cover`).
@@ -1783,7 +1802,7 @@ fn play(
         };
         let what = match (&w.track, w.response) {
             (Track::Line { .. }, Some((_, r, _))) => format!("response {r}"),
-            (Track::Given(_), _) => "supplied line".to_string(),
+            (Track::Given(..), _) => "supplied line".to_string(),
             _ => "loop".to_string(),
         };
         info!(
@@ -1861,10 +1880,14 @@ fn play(
     ) || (inside_source
         && !held
         && radio_volume > 0.0
-        && radio
-            .mod_sources
-            .iter()
-            .any(|s| s.spec.listener_inside && radio.playing.contains_key(&s.want_key())));
+        && radio.mod_sources.iter().any(|s| {
+            s.spec.listener_inside
+                && radio.playing.get(&s.want_key()).is_some_and(|p| {
+                    !matches!(p.track, Track::Loop(_))
+                        && f32::from_bits(p.level.load(Ordering::Relaxed)) > 0.0
+                        && sinks.contains(p.entity)
+                })
+        }));
     for (e, sink) in &sinks {
         match (held && !(travelling && radio.is_pipboys(e)), sink.is_paused()) {
             (true, false) => sink.pause(),

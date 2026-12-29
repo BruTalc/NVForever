@@ -1571,8 +1571,8 @@ export type EventV04Kind =
 -- API 0.4, permission audio.radio: the game's own stations, played from a mod's source (a car radio).
 declare radio_audio: {
     stations: (() -> ({ { form: FormId, name: string, receivable: boolean } }?, HostError?)),
-    set_source: ((key: string, spec: { station: FormId, pos: Vec3, range: number, volume: number, listener_inside: boolean?, line: { file: string, flat_file: string, into: number }? }?) -> (boolean?, HostError?)),
-    source_line: ((key: string) -> ({ file: string, flat_file: string, into: number }?, HostError?)),
+    set_source: ((key: string, spec: { station: FormId, pos: Vec3, range: number, volume: number, listener_inside: boolean?, line: { file: string, flat_file: string, into: number, song: boolean? }? }?) -> (boolean?, HostError?)),
+    source_line: ((key: string) -> ({ file: string, flat_file: string, into: number, song: boolean }?, HostError?)),
     register_radio_station: (spec: RadioStationSpec) -> (number?, HostError?),
     unregister_radio_station: (handle: number) -> (boolean?, HostError?),
     queue_radio_dj_line: (station: number, asset: string, subtitle: string?, interrupt: boolean?) -> (boolean?, HostError?),

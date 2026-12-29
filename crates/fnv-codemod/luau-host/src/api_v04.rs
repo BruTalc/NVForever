@@ -219,6 +219,7 @@ fn install_radio_audio(lua: &Lua, nvf: &Table) -> Result<()> {
         let t = lua.create_table()?;
         t.set("file", line.file)?;
         t.set("flat_file", line.flat_file)?;
+        t.set("song", line.song)?;
         t.set("into", line.into)?;
         Ok(t)
     }
@@ -256,6 +257,7 @@ fn install_radio_audio(lua: &Lua, nvf: &Table) -> Result<()> {
                         Some(l) => Some(radio_audio::SourceLine {
                             file: l.get("file")?,
                             flat_file: l.get("flat_file")?,
+                            song: opt_bool(&l, "song")?.unwrap_or(false),
                             into: l.get("into")?,
                         }),
                         None => None,

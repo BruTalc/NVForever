@@ -1215,6 +1215,7 @@ impl radio_audio::Host for Data {
             line: s.line.map(|l| phase4b::SourceLine {
                 file: l.file,
                 flat_file: l.flat_file,
+                song: l.song,
                 into: l.into,
             }),
         });
@@ -1241,6 +1242,7 @@ impl radio_audio::Host for Data {
             .map(|l| radio_audio::SourceLine {
                 file: l.file,
                 flat_file: l.flat_file,
+                song: l.song,
                 into: l.into,
             }))
     }

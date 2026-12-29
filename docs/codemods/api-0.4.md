@@ -467,8 +467,11 @@ Set `listener_inside = true` for flat playback in place of the local
 Pip-Boy. The player's tuning is preserved.
 
 `source_line` returns the last reported line or nil. Pass it as `line` on
-another source to join at the same offset. It contains `file`, `flat_file`
-and `into` (seconds, 0–86400). Both files must be game sound paths under
+another source to join at the same offset. It contains `file`, `flat_file`,
+`song` and `into` (seconds, 0–86400). Keep `song` so the listener's music
+settings apply. It defaults to false on input. A line outside these limits
+is not reported. Both files must be game sound paths under
 `sound\` with a WAV, Ogg or MP3 extension. Clear or update a supplied line
 when it ends. Omit it to follow the game programme. Sources are local,
-expire on travel or unload and are never saved. Failed calls return `nil, err`.
+expire on travel or unload and are never saved. The host returns `nil, err`
+for rejected requests. Malformed Luau arguments can raise a script error.

@@ -37,19 +37,24 @@ impl ModSource {
     }
 
     /// Its gain for a listener at `eye`, and where it is panned from; `None` out of range.
-    pub(super) fn heard(&self, eye: [f32; 3]) -> Option<(f32, Option<[f32; 3]>)> {
-        heard(&self.spec, eye)
+    pub(super) fn heard(
+        &self,
+        eye: [f32; 3],
+        second: Option<&SecondListener>,
+    ) -> Option<(f32, Option<[f32; 3]>)> {
+        heard(&self.spec, eye, second)
     }
 }
 
-fn heard(s: &RadioSource, eye: [f32; 3]) -> Option<(f32, Option<[f32; 3]>)> {
+fn heard(
+    s: &RadioSource,
+    eye: [f32; 3],
+    second: Option<&SecondListener>,
+) -> Option<(f32, Option<[f32; 3]>)> {
     if s.listener_inside {
         return Some((s.volume, None));
     }
-    let d = (0..3)
-        .map(|i| (s.pos[i] - eye[i]).powi(2))
-        .sum::<f32>()
-        .sqrt();
+    let d = heard_distance(eye, second, s.pos);
     (d < s.range).then_some((s.volume * (1.0 - d / s.range), Some(s.pos)))
 }
 
@@ -93,6 +98,7 @@ impl Radio {
                     (Some(a), Some(b))
                         if a.file == b.file
                             && a.flat_file == b.flat_file
+                            && a.song == b.song
                             && (a.into == b.into || (s.started - old.started).abs() < 0.5) =>
                     {
                         s.started = old.started;
@@ -134,12 +140,14 @@ impl Radio {
                 let file = part.path.clone()?;
                 let line = SourceLine {
                     flat_file: part.stereo.clone().unwrap_or_else(|| file.clone()),
+                    song: part.song,
                     file,
                     into: (self.clock - on.started).max(0.0) as f32,
                 };
 
                 Some((id, line))
             })
+            .filter(|(_, line)| fnv_codemod::phase4b::validate_source_line(line).is_ok())
             .collect()
     }
 }
@@ -166,11 +174,19 @@ mod tests {
             listener_inside: true,
             line: None,
         };
-        assert_eq!(heard(&s, [5000.0, 0.0, 0.0]), Some((0.8, None)));
+        assert_eq!(heard(&s, [5000.0, 0.0, 0.0], None), Some((0.8, None)));
         s.listener_inside = false;
-        let (gain, at) = heard(&s, [500.0, 0.0, 0.0]).expect("in range");
+        let (gain, at) = heard(&s, [500.0, 0.0, 0.0], None).expect("in range");
         assert!((gain - 0.4).abs() < 1.0e-5);
         assert_eq!(at, Some([0.0; 3]));
-        assert_eq!(heard(&s, [1000.0, 0.0, 0.0]), None);
+        assert_eq!(heard(&s, [1000.0, 0.0, 0.0], None), None);
+        let second = SecondListener(Some(crate::sfx::Ear {
+            eye: s.pos,
+            heading: 0.0,
+        }));
+        assert_eq!(
+            heard(&s, [1000.0, 0.0, 0.0], Some(&second)),
+            Some((0.8, at))
+        );
     }
 }

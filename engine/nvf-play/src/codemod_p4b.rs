@@ -1693,6 +1693,7 @@ mod tests {
         let line = fnv_codemod::phase4b::SourceLine {
             file: "sound\\a.wav".into(),
             flat_file: "sound\\b.wav".into(),
+            song: true,
             into: 1.0,
         };
         bridge.set_radio_report(BTreeMap::from([(

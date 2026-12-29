@@ -205,6 +205,90 @@ fn screen_down(app: &mut App) {
     panic!("the screen never came down");
 }
 
+#[test]
+fn guest_requests_distant_programme_and_shared_songs_obey_music_setting() {
+    use crate::coop_audio::SharedAudio;
+    use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
+    use fnv_codemod::phase4b::{Phase4bCommand, Phase4bHost, RadioSource};
+
+    let (mut app, _files) = app();
+    let bridge = crate::codemod_p4b::Phase4bBridge::new();
+    app.insert_resource(bridge.clone());
+    app.world_mut()
+        .resource_mut::<RadioPlaces>()
+        .receivers
+        .clear();
+    app.init_resource::<SharedAudio>();
+    app.world_mut().resource_mut::<SharedAudio>().on = true;
+    let owner = OwnerScope::new(
+        SessionEpoch(1),
+        "test",
+        InstanceGeneration(1),
+        TierKind::Gameplay,
+    );
+    let set = |line, listener_inside| {
+        bridge
+            .execute(Phase4bCommand::SetRadioSource {
+                owner: owner.clone(),
+                key: "car".into(),
+                spec: Some(RadioSource {
+                    station: OTHER.0,
+                    pos: MAST,
+                    range: 100.0,
+                    volume: 1.0,
+                    listener_inside,
+                    line,
+                }),
+            })
+            .unwrap();
+    };
+    set(None, false);
+    step(&mut app, 0.1, 1);
+    assert!(app
+        .world()
+        .resource::<SharedAudio>()
+        .heard
+        .contains(&OTHER.0));
+    let key = app.world().resource::<Radio>().mod_sources[0].want_key();
+    assert!(entity(&app, key).is_none());
+    let line = bridge.radio_source_line(&owner, "car").unwrap();
+    assert!(line.song);
+    app.insert_resource(crate::music::MusicSettings {
+        play: false,
+        volume: 1.0,
+    });
+    set(Some(line), true);
+    until(&mut app, "supplied song", |w| {
+        w.resource::<Radio>().playing.contains_key(&key)
+    });
+    let playing = &app.world().resource::<Radio>().playing[&key];
+    assert!(playing.song);
+    assert_eq!(f32::from_bits(playing.level.load(Ordering::Relaxed)), 0.0);
+    assert!(!app.world().resource::<Radio>().pipboy_playing);
+    let mut radio = app.world_mut().resource_mut::<Radio>();
+    radio.mod_sources[0].started = radio.clock - 86_401.0;
+    step(&mut app, 0.1, 1);
+    assert!(bridge.radio_source_line(&owner, "car").is_none());
+}
+
+#[test]
+fn station_snapshots_expire_even_without_receivers() {
+    use fnv_codemod::phase4b::Phase4bHost;
+    let (mut app, _files) = app();
+    let bridge = crate::codemod_p4b::Phase4bBridge::new();
+    app.insert_resource(bridge.clone());
+    assert!(bridge.game_stations().is_empty());
+    step(&mut app, 0.1, 1);
+    assert!(!bridge.game_stations().is_empty());
+    app.insert_resource(SimState::over_placed([]));
+    step(&mut app, 0.1, 1);
+    assert!(bridge.game_stations().is_empty());
+    step(&mut app, 0.1, 1);
+    assert!(!bridge.game_stations().is_empty());
+    travel(&mut app, None);
+    assert!(bridge.game_stations().is_empty());
+}
+
 /// Out of the room: the very sound that played goes on, in every frame, and the clock with
 /// it; the frame the player arrives in too, when the body's eye is still inside.
 #[test]

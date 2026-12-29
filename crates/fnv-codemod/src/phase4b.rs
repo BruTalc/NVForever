@@ -430,6 +430,7 @@ pub const MAX_RADIO_SOURCES: usize = 8;
 pub struct SourceLine {
     pub file: String,
     pub flat_file: String,
+    pub song: bool,
     pub into: f32,
 }
 
@@ -462,21 +463,26 @@ pub fn validate_radio_source(key: &str, spec: &RadioSource) -> Result<(), &'stat
         return Err("invalid source position, range or volume");
     }
     if let Some(line) = &spec.line {
-        let sound = |f: &str| {
-            f.len() <= 260
-                && f.starts_with("sound\\")
-                && !f.contains(['/', ':'])
-                && !f.contains(char::is_control)
-                && f.split('\\').all(|part| !matches!(part, "" | "." | ".."))
-                && f.rsplit_once('.').is_some_and(|(_, ext)| {
-                    ["wav", "ogg", "mp3"]
-                        .iter()
-                        .any(|e| ext.eq_ignore_ascii_case(e))
-                })
-        };
-        if !sound(&line.file) || !sound(&line.flat_file) || !(0.0..=86_400.0).contains(&line.into) {
-            return Err("invalid source line");
-        }
+        validate_source_line(line)?;
+    }
+    Ok(())
+}
+
+pub fn validate_source_line(line: &SourceLine) -> Result<(), &'static str> {
+    let sound = |f: &str| {
+        f.len() <= 260
+            && f.starts_with("sound\\")
+            && !f.contains(['/', ':'])
+            && !f.contains(char::is_control)
+            && f.split('\\').all(|part| !matches!(part, "" | "." | ".."))
+            && f.rsplit_once('.').is_some_and(|(_, ext)| {
+                ["wav", "ogg", "mp3"]
+                    .iter()
+                    .any(|e| ext.eq_ignore_ascii_case(e))
+            })
+    };
+    if !sound(&line.file) || !sound(&line.flat_file) || !(0.0..=86_400.0).contains(&line.into) {
+        return Err("invalid source line");
     }
     Ok(())
 }
@@ -910,6 +916,7 @@ mod radio_source_tests {
             Some(SourceLine {
                 file: f.into(),
                 flat_file: f.into(),
+                song: true,
                 into: 1.0,
             })
         };

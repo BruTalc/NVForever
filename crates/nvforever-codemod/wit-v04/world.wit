@@ -448,7 +448,7 @@ interface radio-audio {
     }
 
     record game-station { form: u32, name: string, receivable: bool }
-    record source-line { file: string, flat-file: string, into: f32 }
+    record source-line { file: string, flat-file: string, into: f32, song: bool }
     record radio-source {
         station: u32,
         pos: vec3,
