@@ -1034,7 +1034,11 @@ fn step(
             // [hypothesis: the original's words are not in the plugins; these are NVForever's]
             // In the chosen language (`lang/*.toml`, #3146); the log's line above is English.
             let result = match rules::win_words(line) {
-                Some(w) => trf("{win}: you win {back} chips.", &[("win", &tr(w)), ("back", &back)]),
+                Some(w) => {
+                    // A shared machine's reels don't know the player's Luck (casino-luck.md §5).
+                    let feel = if s.coop.is_none() { rules::feel(&mut s.rng, line, s.luck) } else { None };
+                    casino::with_feel(feel, trf("{win}: you win {back} chips.", &[("win", &tr(w)), ("back", &back)]))
+                }
                 None => trf("You lose {n} chips.", &[("n", &s.bet)]),
             };
             s.status = Some(if s.banned { trf("{result} You have been banned from {casino}.", &[("result", &result), ("casino", &s.casino_name)]) } else { result });

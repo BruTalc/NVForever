@@ -137,6 +137,32 @@ pub fn spin_with_luck(rng: &mut ChaCha8Rng, reel: &[u8], luck: u8) -> [usize; RE
     showing.nth(nth as usize).unwrap_or([0; REELS])
 }
 
+/// How much one level of Luck above 1 adds to the chance of one cherry (casino-luck.md §5)
+/// [hypothesis: the simplest formula that fits the spins counted in the original].
+pub const LUCK_CHERRY: f64 = 0.0198;
+/// The three-of-a-kind wins with "You feel lucky." for each one-cherry win with it.
+pub const LUCKY_THREES: f64 = 0.225;
+
+/// What opens the line of a win at this Luck level (casino-luck.md §5): from Luck 6 up,
+/// "You feel lucky." on a part of the single cherries and most of the threes of a kind, on
+/// two cherries never [observed; hypothesis: the formula].
+pub fn feel(rng: &mut ChaCha8Rng, line: [u8; REELS], luck: u8) -> Option<crate::casino::Feel> {
+    let level = luck.clamp(1, 10);
+    if level < 6 {
+        return None;
+    }
+    // Of the cherries Luck adds, a sixth says so at Luck 6 and a sixth more with each level.
+    let said = LUCK_CHERRY * (level - 1) as f64 * (level - 5) as f64 / 6.0;
+    let i = level as usize - 1;
+    let share = match kind(line) {
+        1 => said / ONE_CHERRY[i],
+        3 => said * LUCKY_THREES / THREE_ALIKE[i],
+        _ => return None,
+    };
+    let roll = rng.next_u32() as f64 / (u32::MAX as f64 + 1.0);
+    (roll < share).then_some(crate::casino::Feel::Lucky)
+}
+
 /// The payline's symbols with the reels stopped at `stops`.
 pub fn line_at(reel: &[u8], stops: [usize; REELS]) -> [u8; REELS] {
     stops.map(|s| reel.get(s % reel.len().max(1)).copied().unwrap_or(0))
