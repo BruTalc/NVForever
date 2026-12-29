@@ -164,6 +164,7 @@ struct Phase4bState {
     /// world-reference `FormId`s (distinct identities; never `FormId == HandleToken`).
     vehicle_ref_by_token: BTreeMap<HandleToken, u32>,
     vehicle_token_by_ref: BTreeMap<u32, HandleToken>,
+    vehicle_ref_by_body: BTreeMap<u32, u32>,
     /// Bidirectional bindings between live spawned Rig `HandleToken`s and their
     /// world-reference `FormId`s (distinct identities; never `FormId == HandleToken`).
     rig_ref_by_token: BTreeMap<HandleToken, u32>,
@@ -482,21 +483,38 @@ impl Phase4bBridge {
         let mut s = self.state.lock().unwrap();
         if let Some(old_ref) = s.vehicle_ref_by_token.insert(token, ref_id) {
             if old_ref != ref_id {
+                s.vehicle_ref_by_body.retain(|_, r| *r != old_ref);
                 s.vehicle_token_by_ref.remove(&old_ref);
                 s.bound_object_poses.remove(&old_ref);
             }
         }
         if let Some(old_tok) = s.vehicle_token_by_ref.insert(ref_id, token) {
             if old_tok != token {
+                s.vehicle_ref_by_body.retain(|_, r| *r != ref_id);
                 s.vehicle_ref_by_token.remove(&old_tok);
             }
         }
+    }
+
+    pub fn bind_vehicle_body(&self, body: u32, reference: u32) {
+        self.state
+            .lock()
+            .unwrap()
+            .vehicle_ref_by_body
+            .insert(body, reference);
+    }
+
+    pub fn vehicle_token_for_hit(&self, object: u32) -> Option<HandleToken> {
+        let s = self.state.lock().unwrap();
+        let reference = s.vehicle_ref_by_body.get(&object).unwrap_or(&object);
+        s.vehicle_token_by_ref.get(reference).copied()
     }
 
     /// Remove the world-reference binding for a despawned/retired Vehicle `HandleToken`.
     pub fn unbind_vehicle_ref(&self, token: HandleToken) {
         let mut s = self.state.lock().unwrap();
         if let Some(ref_id) = s.vehicle_ref_by_token.remove(&token) {
+            s.vehicle_ref_by_body.retain(|_, r| *r != ref_id);
             s.vehicle_token_by_ref.remove(&ref_id);
             s.bound_object_poses.remove(&ref_id);
         }

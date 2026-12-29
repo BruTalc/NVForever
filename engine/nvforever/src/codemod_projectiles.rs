@@ -55,6 +55,7 @@ struct LiveProjectile {
     vel: Vec3, // Fallout Z-up velocity
     age: f32,
     bounces_left: u8,
+    reported_vehicle: bool,
 }
 
 struct ImpactFlash {
@@ -405,6 +406,8 @@ pub fn drive_codemod_projectiles(
     (mut pbr_materials, mut asset_cache, mut inverse_bindposes): crate::codemod_gltf_pbr::CodemodGltfCacheParams,
     mut transforms: Query<&mut Transform>,
     combat: Option<Res<Combat>>,
+    vehicles: Option<Res<nvf_play::codemod_p4b::Phase4bBridge>>,
+    mut hooks: Option<ResMut<nvf_play::codemod_p2b::Phase2bEventQueue>>,
 ) {
     let dt = time.delta_secs().clamp(0.0, 0.05);
 
@@ -465,6 +468,7 @@ pub fn drive_codemod_projectiles(
                         vel,
                         age: 0.0,
                         bounces_left,
+                        reported_vehicle: false,
                     },
                 );
                 state.projectiles_spawned += 1;
@@ -568,12 +572,42 @@ pub fn drive_codemod_projectiles(
         if step_len > 1e-3 {
             if let Some(phys_mut) = phys.as_deref_mut() {
                 let dir = step / step_len;
-                if let Some(hit) = phys_mut.world.queries().ray(
+                if let Some(hit) = phys_mut.world.queries().shot_ray(
                     proj.pos.to_array(),
                     dir.to_array(),
                     step_len,
                     &ray_filter,
+                    proj.spec.shooter,
                 ) {
+                    if let (
+                        false,
+                        fnv_phys::world::Owner::Ref { form_id, .. },
+                        Some(bridge),
+                        Some(queue),
+                    ) = (
+                        proj.reported_vehicle,
+                        hit.owner,
+                        vehicles.as_deref(),
+                        hooks.as_deref_mut(),
+                    ) {
+                        let projectile = match &proj.spec.visual {
+                            ProjectileVisual::Form(id) => *id,
+                            ProjectileVisual::Asset(_) => 0,
+                        };
+                        proj.reported_vehicle = queue.vehicle_hit(
+                            bridge,
+                            form_id,
+                            nvf_play::codemod_p2b::VehicleContact {
+                                point: hit.point,
+                                normal: hit.normal,
+                                damage: proj.spec.damage,
+                                weapon: 0,
+                                projectile,
+                                shooter: proj.spec.shooter.unwrap_or_default(),
+                                hitscan: false,
+                            },
+                        );
+                    }
                     let hit_pt = Vec3::from_array(hit.point);
                     let normal = Vec3::from_array(hit.normal).normalize_or_zero();
                     if proj.bounces_left > 0 && normal.length_squared() > 0.5 {

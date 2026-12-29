@@ -82,6 +82,7 @@ struct LiveVehicle {
     trunk_initialized: bool,
     restored_trunk_items: Vec<SavedVehicleTrunkItem>,
     controls: VehicleControls,
+    pending_shot_boxes: Option<Vec<fnv_phys::vehicles::ShotBox>>,
     ai_drive: Option<AiDriveSpec>,
     ai_drive_dirty: bool,
     pending_forces: Vec<([f32; 3], [f32; 3])>,
@@ -111,6 +112,7 @@ struct PendingDismount {
 #[derive(Default)]
 struct Phase2dState {
     defs: BTreeMap<(String, String), VehicleSpec>,
+    shot_boxes: BTreeMap<(String, String), Vec<fnv_phys::vehicles::ShotBox>>,
     vehicles: BTreeMap<HandleToken, LiveVehicle>,
     joints: BTreeMap<HandleToken, LiveVehicleJoint>,
     phys_to_token: BTreeMap<u32, HandleToken>,
@@ -228,6 +230,31 @@ impl Phase2dState {
                     self.defs.insert(key, spec);
                 }
             }
+            Phase2dCommand::SetShotBoxes { vehicle_key, boxes } => {
+                let key = (owner.mod_id.to_string(), vehicle_key);
+                if !self.defs.contains_key(&key) {
+                    return;
+                }
+                let boxes: Vec<_> = boxes
+                    .into_iter()
+                    .map(|b| fnv_phys::vehicles::ShotBox {
+                        center: b.center,
+                        half_extents: b.half_extents,
+                    })
+                    .collect();
+                for v in self
+                    .vehicles
+                    .values_mut()
+                    .filter(|v| v.owner == owner && v.vehicle_key == key.1)
+                {
+                    v.pending_shot_boxes = Some(boxes.clone());
+                }
+                if boxes.is_empty() {
+                    self.shot_boxes.remove(&key);
+                } else {
+                    self.shot_boxes.insert(key, boxes);
+                }
+            }
             Phase2dCommand::SpawnVehicle {
                 token,
                 vehicle_key,
@@ -256,6 +283,8 @@ impl Phase2dState {
                 }
                 let phys_id = self.alloc_phys_id();
                 let trunk_base = spec.trunk_capacity.map(|_| self.alloc_trunk_id());
+                let pending_shot_boxes =
+                    self.shot_boxes.get(&(mod_id, vehicle_key.clone())).cloned();
                 let seat_count = spec.seats.len();
                 let wheel_count = spec.wheels.len();
                 self.phys_to_token.insert(phys_id, token);
@@ -273,6 +302,7 @@ impl Phase2dState {
                         spawned_in_phys: false,
                         trunk_initialized: false,
                         restored_trunk_items,
+                        pending_shot_boxes,
                         controls: VehicleControls::default(),
                         ai_drive: None,
                         ai_drive_dirty: false,
@@ -422,7 +452,10 @@ impl Phase2dState {
                 for tok in to_retire {
                     self.retire_vehicle(tok);
                 }
-                self.defs.retain(|(m, _), _| m.as_str() != owner.mod_id.as_ref());
+                self.shot_boxes
+                    .retain(|(m, _), _| m.as_str() != owner.mod_id.as_ref());
+                self.defs
+                    .retain(|(m, _), _| m.as_str() != owner.mod_id.as_ref());
                 self.pending_mount.retain(|(o, _, _, _)| o != &owner);
                 self.pending_dismount.retain(|(o, _, _)| o != &owner);
                 self.pending_trunk_open.retain(|(o, _)| o != &owner);
@@ -615,6 +648,7 @@ impl Phase2dBridge {
         for tok in active {
             st.retire_vehicle(tok);
         }
+        st.shot_boxes.clear();
         st.defs.clear();
         st.pending_mount.clear();
         st.pending_dismount.clear();
@@ -851,6 +885,9 @@ pub(crate) fn pre_physics_vehicles(
                     continue;
                 }
             }
+        }
+        if let Some(boxes) = v.pending_shot_boxes.take() {
+            phys.world.set_vehicle_shot_boxes(v.phys_id, &boxes);
         }
         if just_spawned || v.ai_drive_dirty {
             v.ai_drive_dirty = false;

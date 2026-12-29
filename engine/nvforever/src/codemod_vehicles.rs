@@ -206,6 +206,7 @@ pub fn drive_vehicles(
             }
             if let Some(p4b) = p4b.as_deref() {
                 p4b.bind_vehicle_ref(item.token, ref_id);
+                p4b.bind_vehicle_body(item.phys_id, ref_id);
                 p4b.update_bound_object_pose(ref_id, item.pos);
             }
             state.vehicles.insert(

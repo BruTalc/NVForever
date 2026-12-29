@@ -1,5 +1,31 @@
 # Code Mods API 0.3 authoring guide
 
+## Shots on an owned vehicle
+
+Subscribe with `events` (inherited from 0.2). The live vehicle's owner receives
+the shot without needing `combat.write`. This notification cannot change damage.
+The existing `vehicle-impact` event continues to describe physical collisions.
+
+```luau
+function on_init()
+    assert(events_v02.subscribe("vehicle-hit"))
+end
+
+function on_event_v02(kind, hit)
+    if kind == "vehicle-hit" and hit.vehicle == mod_scope.token(cart) then
+        print(hit.kind, hit.damage, hit.shooter, hit.weapon, hit.projectile)
+        print(hit.point.x, hit.point.y, hit.point.z, hit.normal.z)
+    end
+end
+```
+
+`cart` is the handle your mod spawned. The point and normal are in world space.
+`kind` is `"hitscan"` or `"projectile"`. Unavailable form IDs are zero.
+A scripted projectile reports its first vehicle contact. Use
+`events_v02.unsubscribe("vehicle-hit")` to stop. Wasm uses
+`set-vehicle-hit-subscription` and the optional `on-vehicle-hit` export, whose
+record carries a `hitscan` boolean. No remote hit forwarding is added.
+
 Code Mods `0.3` (`api = "0.3"`) extends NVForever's sandboxed WebAssembly
 Component Model platform (`0.1` + `0.2`) across eight pillars. API `0.1` is
 frozen; APIs `0.2` and `0.3` are unstable until a named release freezes them and
