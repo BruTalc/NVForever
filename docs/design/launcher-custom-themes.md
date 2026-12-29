@@ -448,8 +448,74 @@ similar) and sit beside its licence text, and the credit names its author.
 
 ### Phase 6: animation (decided)
 
-All items are `[design]` (#6949, decided by the maintainer). Animated parts (lamps, tube glow) come after Phase 5, as their own design. Styles up to Phase 5 are static.
-The cost to weigh then is repaint load on weak hardware.
+All items are `[design]` (#6949, #9517; agreed as design-first before any code). Styles up to
+Phase 5 remain static. Implementation splits into two follow-up code phases:
+
+- **Phase 6a — built-in style animations and governor (zero new dependencies):** `skin.json`
+  emissive/glow overlays and optional discrete frame swaps, the master off-switch, OS
+  reduced-motion handling, the two-stage weak-hardware governor, and measured idle cost at
+  `1180×760`.
+- **Phase 6b — player-made custom-theme animations:** animated WebP, APNG, and GIF on background
+  and buttons (adds `image`'s `"gif"` feature), per-slot caps, worst-case `Range` across frames,
+  and editor refusal messages.
+
+**6a — Built-in styles (`skin.json`):**
+
+- **Mechanisms** (on decorative, non-text parts such as `top_bar_centre`, `bottom_bar_strip`,
+  `title_ornament`, `content_decoration`):
+  1. **Emissive/glow overlay:** a small alpha-modulated overlay texture blended over the
+     existing static WebP for smooth breathing or slow pulsing without rewriting 9-slice UVs.
+  2. **Discrete frame swaps (optional):** 2–4 separate frame WebPs stepped on a timer (e.g.
+     marquee chase bulbs), staying within the existing `64 MiB` total style texture budget.
+- **Safety and readability:** built-in blink/flash rate is capped at `<= 2 Hz` (WCAG 2.3.1,
+  enforced by unit test). Any animated part overlapping text computes the worst-case
+  `theme_picture::Range` union across all states and frames so text stays at 4.5:1.
+
+**6b — Player-made custom themes (`theme.json`):**
+
+- **Formats and slots:** animated **WebP**, **APNG**, and **GIF** on **Background** and
+  **Buttons** (`play`, `regular`, `tab` × `normal`, `hover`, `pressed`). **The window icon stays
+  static frame 0.**
+- **Hard per-slot caps and refusal:**
+  - **Background:** `<= 1920 px` long side, `<= 32` frames, `<= 64 MiB` total RGBA.
+  - **Buttons:** `<= 512 px` long side, `<= 32` frames, `<= 16 MiB` total RGBA per button kind
+    (`play`, `regular`, `tab`), for a `112 MiB` hard ceiling across a whole theme.
+  - Existing `20 MB` file cap, `200 MiB` theme folder cap, `512 MiB` decode-memory estimate cap,
+    worker-thread `catch_unwind`, and `picture-loading` crash marker all apply.
+  - Files exceeding frame count, dimension, or VRAM caps are **refused with a clear `Reason`** in
+    the editor (never silently downgraded to frame 0).
+- **Timing and readability:** frame delays are floored at **`50 ms` (20 Hz max)**. Animated
+  buttons compute the worst-case `theme_picture::Range` across all frames for their readability
+  plate. The editor shows a caution note for rapid or high-contrast custom animations (matching
+  Phase 2's opacity stance).
+
+**Repaint cadence, hard stops, and two-stage weak-hardware governor:**
+
+- **Focused cadence:** up to **15–20 Hz** (`50–66 ms` `request_repaint_after`) while focused and
+  animating.
+- **Hard stops (`0 Hz`, no repaint requested):** whenever `self.running()` (#6520), the window is
+  unfocused or minimized, `NVF_LAUNCHER_SHOT` is active (frozen deterministically at `t = 0`),
+  Theme Editor **Show** is on (for worn built-in styles), or no active animated part is present.
+- **Two-stage governor (session-only; never silently rewrites `NVForever.ini`):** samples process
+  CPU (`GetProcessTimes` on Windows via the existing `Win32_System_Threading` feature; `getrusage`
+  on Linux — zero new dependencies) and P95 frame time over a `3 s` sliding window while animating:
+  1. **Stage 1 (step down):** sustained CPU `> 5%` or P95 frame time `> 16 ms` drops cadence to
+     **2 Hz** (`500 ms`, advancing by wall-clock elapsed time so playback speed stays consistent)
+     and shows a tooltip note in the theme dropdown.
+  2. **Stage 2 (pause):** still over threshold for another `3 s` at `2 Hz` pauses animations for
+     the session, with a dropdown note and a **Re-enable** action.
+- **Acceptance gate before enabling by default (#9517):** Phase 6a must measure idle CPU/GPU and
+  frame time at `1180×760` on weak/integrated hardware (and a software renderer); if the cost
+  cannot be kept small, Phase 6 stays closed.
+
+**Player control and OS reduced-motion:**
+
+- **One master switch:** `[Launcher] Animations=0|1`, exposed as a single tick box in the theme
+  dropdown covering both built-in styles and custom themes.
+- **Default = auto:** when the key is missing, animations are on unless Windows
+  `SPI_GETCLIENTAREAANIMATION` is disabled (Linux defaults on; no `zbus`/D-Bus per `deny.toml`).
+  Explicit `0` or `1` always overrides the OS setting.
+- **Android untouched:** all new code stays behind the `desktop` feature.
 
 ### Tests
 
@@ -468,6 +534,11 @@ The cost to weigh then is repaint load on weak hardware.
   the brightest colour of test-made pictures, for every built-in's colours, with and without a tint, and
   is absent over a picture easy to read on; both lines of a big button keep 4.5:1 on it; themes without
   pictures draw exactly as before; the three kinds are dressed on a page and nothing else is.
+- Phase 6 (planned): 6a checks the `<= 2 Hz` built-in flash ceiling, worst-case `Range` across
+  states/frames, hard stops (`running()`, unfocused, minimized, `NVF_LAUNCHER_SHOT` frozen at
+  `t = 0`), two-stage governor step-down/pause transitions, `[Launcher] Animations=0|1` INI
+  round-trip, and measured `1180×760` idle cost; 6b checks per-slot cap refusals, the `50 ms`
+  delay floor, and animated button worst-case plate contrast.
 - Android untouched: `android()` and its test stay; all new code is behind the `desktop` feature.
 
 ## Left to the builder
