@@ -2891,6 +2891,16 @@ impl Data {
     ) -> Result<content::RuntimeFormResult, types::Error> {
         self.v02_stage("content", "content.define", true)?;
         phase2c::validate_runtime_form_spec(&spec).map_err(invalid_arg)?;
+        // A successful definition promises a usable handle. Reject a donor
+        // before reserving its ID if the bounded command would be dropped.
+        if matches!(&spec, phase2c::RuntimeFormSpec::Npc(npc) if npc.face_from.is_some())
+            && self.scope.state().command_queue_full(&self.scope.owner)
+        {
+            return Err(gameplay::error(
+                ErrorCode::Failed,
+                "per-call command queue full",
+            ));
+        }
         self.check_bounded_handle_quota(
             owned_handles::HandleKind::RuntimeForm,
             256,

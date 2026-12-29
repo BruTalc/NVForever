@@ -1155,6 +1155,7 @@ struct GameDataRuntimeOverlay {
     full_names: HashMap<FormId, String>,
     actors: HashMap<FormId, ActorDef>,
     template_base: HashMap<FormId, u32>,
+    face_donors: HashMap<FormId, u32>,
     leveled_actor_injections: HashMap<FormId, Vec<(u64, FormId, u16, u16)>>,
     recipes: HashMap<FormId, crate::crafting::RecipeDef>,
     /// The perks code mods registered (`content.define`'s `define-perk`), by FormID.
@@ -3291,8 +3292,9 @@ impl GameData {
                 ov.full_names.insert(id, n);
             }
             if let Some(a) = actor {
-                // A replacement definition can omit both the old donor and the clone.
-                ov.template_base.remove(&id);
+                // A donor belongs to one definition. Preserve the legacy clone
+                // association when an old caller only updates actor metadata.
+                ov.face_donors.remove(&id);
                 ov.actors.insert(id, a);
             }
             self.has_runtime_overlay.store(true, std::sync::atomic::Ordering::Release);
@@ -3303,7 +3305,22 @@ impl GameData {
     /// can build its 3D humanoid rig/appearance when spawned via `spawn-world-ref`.
     pub fn set_runtime_template_base(&self, id: FormId, template_base: u32) {
         if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.face_donors.remove(&id);
             ov.template_base.insert(id, template_base);
+            self.has_runtime_overlay
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Replace the previous appearance for an explicit face request. A missing
+    /// donor with no clone must not fall back to an unrelated older definition.
+    pub fn set_runtime_face_donor(&self, id: FormId, donor: Option<u32>) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.template_base.remove(&id);
+            ov.face_donors.remove(&id);
+            if let Some(base) = donor {
+                ov.face_donors.insert(id, base);
+            }
             self.has_runtime_overlay.store(true, std::sync::atomic::Ordering::Release);
         }
     }
@@ -3313,10 +3330,12 @@ impl GameData {
         if !self.has_runtime_overlay.load(std::sync::atomic::Ordering::Acquire) {
             return None;
         }
-        self.runtime_overlay
-            .read()
-            .ok()
-            .and_then(|ov| ov.template_base.get(&id).copied())
+        self.runtime_overlay.read().ok().and_then(|ov| {
+            ov.face_donors
+                .get(&id)
+                .or_else(|| ov.template_base.get(&id))
+                .copied()
+        })
     }
 
     /// Remove a runtime-defined form from `GameData`'s runtime overlay.
@@ -3327,6 +3346,7 @@ impl GameData {
             ov.full_names.remove(&id);
             ov.actors.remove(&id);
             ov.template_base.remove(&id);
+            ov.face_donors.remove(&id);
             ov.perks.remove(&id);
             ov.coop_only_perks.remove(&id);
             ov.edids.retain(|_, v| *v != id);

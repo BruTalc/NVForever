@@ -199,6 +199,8 @@ enum ScopeAction {
 
 type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 
+const MAX_TRANSACTION_ACTIONS: usize = 4096;
+
 /// Changes staged by one guest call. Commit publishes the events; rollback
 /// restores the registries and drops the events.
 #[derive(Default)]
@@ -1851,8 +1853,13 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn command_queue_full(&self, owner: &OwnerScope) -> bool {
+        self.open
+            .get(owner)
+            .is_some_and(|tx| tx.actions.len() >= MAX_TRANSACTION_ACTIONS)
+    }
+
     fn push_bounded_action(owner: &OwnerScope, transaction: &mut Transaction, action: ScopeAction) {
-        const MAX_TRANSACTION_ACTIONS: usize = 4096;
         if transaction.actions.len() < MAX_TRANSACTION_ACTIONS {
             transaction.actions.push(action);
         } else if transaction.actions.len() == MAX_TRANSACTION_ACTIONS {
@@ -3011,6 +3018,31 @@ mod tests {
                 value: 1.0,
             },
         }
+    }
+
+    #[test]
+    fn donor_definition_needs_one_free_command_slot() {
+        let mut state = ScopeState::new(Box::new(NullScopeAdapter));
+        let m = owner(1);
+        state.register(&m);
+        state.begin(&m);
+        let action = || {
+            ScopeAction::Scope(ScopeEvent::HandlesReleased {
+                owner: m.clone(),
+                released: Vec::new(),
+            })
+        };
+        state
+            .open
+            .get_mut(&m)
+            .unwrap()
+            .actions
+            .resize_with(MAX_TRANSACTION_ACTIONS - 1, action);
+        assert!(!state.command_queue_full(&m));
+        state.open.get_mut(&m).unwrap().actions.push(action());
+        assert!(state.command_queue_full(&m));
+        state.rollback(&m);
+        assert!(!state.command_queue_full(&m));
     }
 
     #[test]

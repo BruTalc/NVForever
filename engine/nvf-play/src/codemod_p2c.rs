@@ -1821,7 +1821,7 @@ pub(crate) fn sync_phase2c_world(
 
         // Mirror metadata (and ActorDef for NPCs) into `GameData`.
         if let Some(ref rt) = script.rt {
-            let mut visual_template = None;
+            let mut face_donor = None;
             let actor_def = spec_opt.as_ref().and_then(|s| match s {
                 RuntimeFormSpec::Npc(npc) => {
                     let mut def = npc
@@ -1838,8 +1838,8 @@ pub(crate) fn sync_phase2c_world(
                         let actor = rt.game.data.actors.get(&FormId(id))?;
                         (actor.sig == *b"NPC_").then_some((id, actor))
                     });
-                    visual_template = donor.map(|(id, _)| id).or(npc.clone_from);
-                    if let Some((_, actor)) = donor {
+                    if let Some((id, actor)) = donor {
+                        face_donor = Some(id);
                         def.race = actor.race;
                         def.female = actor.female;
                     }
@@ -1865,8 +1865,12 @@ pub(crate) fn sync_phase2c_world(
             rt.game
                 .data
                 .upsert_runtime_form_meta(fid, sig, edid, full_name, actor_def);
-            if let Some(src) = visual_template {
-                rt.game.data.set_runtime_template_base(fid, src);
+            if let Some(RuntimeFormSpec::Npc(npc)) = &spec_opt {
+                if face_donor.is_some() || (npc.face_from.is_some() && npc.clone_from.is_none()) {
+                    rt.game.data.set_runtime_face_donor(fid, face_donor);
+                } else if let Some(src) = npc.clone_from {
+                    rt.game.data.set_runtime_template_base(fid, src);
+                }
             }
         }
 
@@ -3165,9 +3169,11 @@ mod tests {
         let donor = Some(SYNC_NPC_BASE);
         for (token, clone_from, face_from, expected) in [
             (1, clone, None, clone),
-            (2, clone, Some(SYNC_CELL), clone),
-            (3, clone, donor, donor),
-            (4, None, None, None),
+            (2, None, None, clone),
+            (3, None, Some(SYNC_CELL), None),
+            (4, clone, Some(SYNC_CELL), clone),
+            (5, clone, donor, donor),
+            (6, None, None, None),
         ] {
             bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
                 owner: owner.clone(),
