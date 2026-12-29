@@ -1071,6 +1071,11 @@ impl Phase2cHost for Phase2cBridge {
         )
     }
 
+    fn resolve_world_ref(&self, ref_id: u32) -> u32 {
+        // The inherent lookup: its map from the ids `spawn-world-ref` hands out (#8461).
+        Phase2cBridge::resolve_world_ref(self, ref_id)
+    }
+
     fn allocate_runtime_form(
         &self,
         mod_id: &str,
@@ -1745,6 +1750,7 @@ pub(crate) fn sync_phase2c_world(
     mut combat: Option<ResMut<crate::combat::Combat>>,
     mut pcm_assets: Option<ResMut<Assets<crate::sfx::PcmSound>>>,
     bridge2a: Option<Res<crate::codemod_p2a::Phase2aBridge>>,
+    mut changed: Option<ResMut<Messages<crate::RefChanged>>>,
 ) {
     {
         let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1987,7 +1993,7 @@ pub(crate) fn sync_phase2c_world(
                     st.retire_spawned_ref(ref_id);
                 }
             }
-            for ref_id in despawns {
+            for &ref_id in &despawns {
                 let actor = FormId(ref_id);
                 let _ = rt.game.world.set_enabled(actor, false);
                 rt.game.set_mod_companion(actor, false);
@@ -2129,6 +2135,13 @@ pub(crate) fn sync_phase2c_world(
                 }
             }
         });
+    }
+    // A released reference is gone from physics too, not only from the drawing, which polls
+    // what is present: its collision follows a `RefChanged` (`phys::sync_ref`, #8647).
+    if let Some(changed) = changed.as_mut() {
+        for &ref_id in &despawns {
+            changed.write(crate::RefChanged::new(ref_id));
+        }
     }
 
     // 4. Play any queued `say-line` voice clips + compute PCM amplitude envelope for `lips.rs`.
@@ -2676,6 +2689,25 @@ mod tests {
             InstanceGeneration(generation),
             TierKind::Gameplay,
         )
+    }
+
+    /// A reference the sync disables for a released handle is reported changed, so physics
+    /// drops its collision too (#8647: released window planks left an invisible wall).
+    #[test]
+    fn released_references_are_reported_changed_for_their_collision() {
+        use bevy::ecs::system::RunSystemOnce;
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Phase2cBridge::default();
+        let mut world = build_actor_play_world(dir.path(), &bridge);
+        world.init_resource::<Messages<crate::RefChanged>>();
+        bridge.state.lock().unwrap().pending_despawn_refs.push(SYNC_NPC_REF);
+        world.run_system_once(sync_phase2c_world).unwrap();
+        let changed: Vec<u32> = world
+            .resource::<Messages<crate::RefChanged>>()
+            .iter_current_update_messages()
+            .map(|m| m.form_id)
+            .collect();
+        assert_eq!(changed, [SYNC_NPC_REF]);
     }
 
     #[test]
@@ -3247,7 +3279,9 @@ assert(#actors.equipped(ref) == 0)
         world.run_system_once(sync_phase2c_world).unwrap();
         for id in [alias, guest.0] {
             assert_eq!(bridge.spawn_target(&owner, id), SpawnTarget::Live(guest.0));
+            assert_eq!(Phase2cHost::resolve_world_ref(&bridge, id), guest.0);
         }
+        assert_eq!(bridge.spawn_target(&other, alias), SpawnTarget::Invalid);
         {
             let mut sim = world.resource_mut::<SimState>();
             assert_eq!(sim.world.equipment(guest).unwrap(), [FormId(0x500)]);
@@ -3475,10 +3509,11 @@ assert(#actors.equipped(ref) == 0)
         assert_eq!((got.mod_id.as_str(), got.word.as_str(), got.activate_word.as_deref()), ("mod-a", "Light fire", Some("Craft")));
         assert_eq!(bridge.second_action_for(0x502), None, "another reference has none");
         // One a mod spawned: the crosshair has the world's id, the mod the bridge's.
-        bridge.state.lock().unwrap().world_to_bridge.insert(0xFF00_0801, 0xFF80_0001);
-        claim(&last, 1, Some((0xFF80_0001, "Kick over", None)));
+        let alias = WORLD_REF_ALIAS_BASE + 1;
+        bridge.state.lock().unwrap().world_to_bridge.insert(0xFF00_0801, alias);
+        claim(&last, 1, Some((alias, "Kick over", None)));
         let got = bridge.second_action_for(0xFF00_0801).unwrap();
-        assert_eq!((got.mod_id.as_str(), got.target), ("mod-b", 0xFF80_0001), "told by the id it claimed");
+        assert_eq!((got.mod_id.as_str(), got.target), ("mod-b", alias), "told by the id it claimed");
         claim(&last, 1, Some((0x501, "Kick over", None)));
         assert_eq!(bridge.second_action_for(0x501).unwrap().mod_id, "mod-b", "the later mod's");
         // A mod's new claim replaces its old one.

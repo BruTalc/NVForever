@@ -372,6 +372,8 @@ and `nvf.hud_overlay`/`nvf.combat`):
     interactive wedges firing `events-v02::radial-select`) are bounded at `128` active handles
     per mod and retired automatically on TTL expiry, failed icon decode, `release-handle`,
     reload, or unload.
+  - A text's `x` is where its `align` puts it: its left edge (`left`), its middle (`center`,
+    lines centered there) or its right edge (`right`); `y` is its top (#8467).
 - **`combat-pipeline` (`combat.write`):**
   - `on-pre-damage(event) -> damage-decision` runs at the authoritative pre-HP-subtraction
     boundary (`engine/nvf-play/src/combat.rs` `hit_actor`) with a zero-overhead fast path when
@@ -417,6 +419,11 @@ across Rust SDK (`nvforever_codemod::v02`) and Luau (`content`, `ai_patrols`/`ai
     `.gltf`, or `procedural:*`), `spawn-world-ref`, additive `inject-leveled-item` /
     `inject-leveled-actor`, and non-destructive layered `patch-form-layer` / `clear-form-layer`,
     including Base-Object-Swapper-style `.glb`/`.gltf` model swaps (`engine/nvforever/src/codemod_content.rs`).
+  - `spawn-world-ref` returns an alias in `fnv_sim::world::WORLD_REF_ALIASES`. Gameplay
+    calls resolve it to the live reference after placement. Before placement the owner
+    can queue up to 64 `actors.equip` or `actors.unequip` changes per spawn (`game.write`).
+    `actors.equipped` (`game.read`) returns an empty list until the actor exists.
+    Rolling back the callback discards its changes. Releasing a spawn drops its queue.
   - `define-perk` registers a PERK the engine treats as a plugin's (#6540, step 1): the
     game's data holds it (`GameData::perk`, `perk_ids`), so the level-up list offers it
     when it is playable and its least level is 1 or more, the Pip-Boy lists it once
