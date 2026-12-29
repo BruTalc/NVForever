@@ -318,6 +318,54 @@ fn gameplay_imports_enforce_permissions_before_linking() {
 }
 
 #[test]
+fn spawn_equipment_reports_a_full_transaction() {
+    use crate::owned_handles::HandleToken;
+    use crate::phase2c::{Phase2cCommand, SpawnRefSpec, SpawnTarget};
+
+    let mut host = host();
+    host.load(&allowed(), &fixture("", "", "", "", "")).unwrap();
+    let mut tier = host.mods[0].gameplay.take().unwrap();
+    let data = tier.store.data_mut();
+    let bridge = data.bridge.clone();
+    let owner = data.scope.owner.clone();
+    data.scope.begin();
+    {
+        let mut state = data.scope.state();
+        state.record_phase2c_command(
+            &owner,
+            Phase2cCommand::SpawnWorldRef {
+                owner: owner.clone(),
+                token: HandleToken::new(1).unwrap(),
+                ref_id: COLD_ACTOR,
+                spec: SpawnRefSpec {
+                    base: ACTOR,
+                    cell: None,
+                    position: [0.0; 3],
+                    rotation: [0.0; 3],
+                    scale: 1.0,
+                },
+            },
+        );
+        for _ in 1..4096 {
+            assert!(state.record_phase2c_command(
+                &owner,
+                Phase2cCommand::SetHeldDown {
+                    owner: owner.clone(),
+                    actor: PLAYER,
+                    held: true,
+                },
+            ));
+        }
+        let target = state.spawn_target(&owner, COLD_ACTOR);
+        assert_eq!(target, SpawnTarget::Pending(0));
+    }
+    let equip = actors::Host::equip(data, COLD_ACTOR, ITEM, true);
+    let error = bridge.drive(&mut host, None, equip).unwrap().unwrap_err();
+    assert_eq!(error.message, "command queue full");
+    data.scope.rollback();
+}
+
+#[test]
 fn typed_imports_operate_on_a_real_game_and_enforce_stage_and_budget() {
     let fixture_game = WorldFixture::new();
     let mut game = fixture_game.game();

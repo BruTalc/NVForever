@@ -516,7 +516,7 @@ impl Data {
                             "invalid item or full spawn queue",
                         ));
                     }
-                    state.record_phase2c_command(
+                    let queued = state.record_phase2c_command(
                         owner,
                         Phase2cCommand::ChangeSpawnEquipment {
                             owner: owner.clone(),
@@ -524,6 +524,9 @@ impl Data {
                             change,
                         },
                     );
+                    if !queued {
+                        return Err(fail("command queue full"));
+                    }
                     return Ok(());
                 }
             }

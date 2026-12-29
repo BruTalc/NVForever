@@ -560,6 +560,30 @@ fn add_item_before_a_container_is_read_is_kept() {
 }
 
 #[test]
+fn spawn_equipment_aliases_are_never_created_references() {
+    use fnv_sim::world::WORLD_REF_ALIASES;
+
+    let f = fixture();
+    for via_drop in [false, true] {
+        let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+        let item = id(STIMPAK);
+        w.number_created_from(WORLD_REF_ALIASES.start - 1);
+        let last = w.place(item, None, [0.0; 3], [0.0; 3], 1).unwrap();
+        assert_eq!(last.0, WORLD_REF_ALIASES.start - 1);
+        let next = if via_drop {
+            let player = FormId::PLAYER_REF;
+            w.activate(player, id(STIM_REF)).unwrap();
+            w.drop_item(player, item, 1).unwrap()[0]
+        } else {
+            w.place(item, None, [0.0; 3], [0.0; 3], 1).unwrap()
+        };
+        assert_eq!(next, FormId(0xFFF0_1000));
+        let alias = FormId(WORLD_REF_ALIASES.start);
+        assert!(w.place_as(alias, item, None, [0.0; 3], [0.0; 3]).is_err());
+    }
+}
+
+#[test]
 fn picking_up_and_dropping_items() {
     let f = fixture();
     let mut w = World::new(&f.forms, &f.refs, SimConfig::default());

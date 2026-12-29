@@ -269,8 +269,9 @@ actors.unequip(actor.ref_id, oldHat, true)
 actors.equip(actor.ref_id, newHat, true)
 ```
 
-[design] Your mod can queue up to 64 changes per pending spawn. A failed
-callback discards its requests. Releasing the spawn before placement drops
+[design] Your mod can queue up to 64 changes per pending spawn. If the
+callback's 4,096-action queue is full, the equipment call returns an error.
+A failed callback discards its requests. Releasing the spawn before placement drops
 its queue. The engine runs the normal equipment commands in order once the
 actor exists, so acceptance does not guarantee the actor can wear the item.
 With `game.read`, `actors.equipped(actor.ref_id)` returns an empty list until

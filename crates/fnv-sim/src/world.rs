@@ -22,6 +22,20 @@ use crate::inventory::{unequipped, Extra, Inventory, Pick};
 use crate::leveled::{self, LeveledError};
 use crate::refs::{EnableParent, PlacedHot, PlacedRef, RefTable};
 
+/// [design] Code mod spawn aliases, immediately followed by 4,096 path sounds
+/// (fnv-extender's PATH_SOUND_BASE and MAX_PATH_SOUNDS).
+pub const WORLD_REF_ALIASES: std::ops::Range<u32> = 0xFFE0_0000..0xFFF0_0000;
+
+fn next_world_ref(next: &mut u32) -> Result<FormId, SimError> {
+    let reserved = WORLD_REF_ALIASES.start..WORLD_REF_ALIASES.end + 4096;
+    if reserved.contains(next) {
+        *next = reserved.end;
+    }
+    let id = FormId(*next);
+    *next = next.checked_add(1).ok_or(SimError::Taken(id))?;
+    Ok(id)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SimConfig {
     pub seed: u64,
@@ -2092,8 +2106,7 @@ impl<'a> World<'a> {
                 Placing::Ahead => ahead,
                 Placing::Ring => self.player_drop_place(&holder),
             };
-            let id = FormId(self.next_dynamic);
-            self.next_dynamic += 1;
+            let id = next_world_ref(&mut self.next_dynamic)?;
             self.note_presence(Some(id));
             self.touch(id);
             self.touched_refs.insert(id);
@@ -3101,8 +3114,7 @@ impl<'a> World<'a> {
         if self.forms.sig(base).is_none() {
             return Err(SimError::UnknownForm(base));
         }
-        let id = FormId(self.next_dynamic);
-        self.next_dynamic += 1;
+        let id = next_world_ref(&mut self.next_dynamic)?;
         self.put_new(id, base, cell, pos, rot, count)
     }
 
@@ -3128,7 +3140,11 @@ impl<'a> World<'a> {
         if self.forms.sig(base).is_none() {
             return Err(SimError::UnknownForm(base));
         }
-        if !id.is_dynamic() || self.refs.contains_key(&id) || self.placed.get(id).is_some() {
+        if !id.is_dynamic()
+            || WORLD_REF_ALIASES.contains(&id.0)
+            || self.refs.contains_key(&id)
+            || self.placed.get(id).is_some()
+        {
             return Err(SimError::Taken(id));
         }
         let made = self.put_new(id, base, cell, pos, rot, 1)?;
@@ -3259,8 +3275,7 @@ impl<'a> World<'a> {
         self.validate_scene_alias(alias, &descriptor)?;
         let mut next = self.next_dynamic.max(floor);
         let id = loop {
-            let id = FormId(next);
-            next = next.checked_add(1).ok_or(SimError::Taken(id))?;
+            let id = next_world_ref(&mut next)?;
             if !self.refs.contains_key(&id) && !self.deleted_created.contains_key(&id) && self.placed.get(id).is_none() {
                 break id;
             }

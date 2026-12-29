@@ -285,9 +285,8 @@ struct Phase2cState {
     visual_epoch: u64,
 }
 
-// Leave room for guest-created references starting at 0xFF80_0000 and script sounds above.
-const WORLD_REF_ALIAS_BASE: u32 = 0xFFE0_0000;
-const WORLD_REF_ALIAS_END: u32 = 0xFFF0_0000;
+const WORLD_REF_ALIAS_BASE: u32 = fnv_sim::world::WORLD_REF_ALIASES.start;
+const WORLD_REF_ALIAS_END: u32 = fnv_sim::world::WORLD_REF_ALIASES.end;
 
 impl Phase2cState {
     fn ensure_allocators(&mut self) {
