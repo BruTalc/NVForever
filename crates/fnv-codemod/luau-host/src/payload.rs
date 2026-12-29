@@ -82,6 +82,24 @@ pub fn script_value(_lua: &Lua, value: LuaValue) -> Result<Value> {
     })
 }
 
+#[cfg(all(test, target_pointer_width = "64"))]
+#[test]
+fn wide_integer_payload_preserves_value_and_tag() {
+    let lua = Lua::new();
+    for n in [i64::from(i32::MIN) - 1, i64::from(i32::MAX) + 1, 4_294_967_295] {
+        assert!(matches!(
+            script_value(&lua, LuaValue::Integer(n)),
+            Ok(Value::Number(x)) if x == n as f64
+        ));
+    }
+    for n in [i32::MIN, i32::MAX] {
+        assert!(matches!(
+            script_value(&lua, LuaValue::Integer(i64::from(n))),
+            Ok(Value::Int(x)) if x == n
+        ));
+    }
+}
+
 pub fn call(lua: &Lua, id: u32, args: Vec<Value>, call_ctx: CallCtx) -> Result<MultiValue> {
     let values = lua.create_table()?;
     values.set("n", args.len())?;
