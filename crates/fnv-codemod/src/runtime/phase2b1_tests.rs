@@ -412,3 +412,74 @@ end
     // Unload triggers `on_shutdown` which verifies `wrong-stage` guard.
     assert!(h.unload("p2b1-lifecycle").unwrap());
 }
+
+#[test]
+fn placed_refs_are_bounded_and_friendly_fire_requires_net_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = script_pkg(
+        tmp.path(),
+        "read-bounds",
+        "0.4",
+        "luau",
+        "luau",
+        r#""game.read""#,
+        r#"
+function on_init()
+    local function find(ids, max)
+        return world.find_refs{base_ids = ids, center = {x=0,y=0,z=0}, radius = 100, max = max}
+    end
+    assert(#find({1, 1}, 1) == 0)
+    for _, ids in {{}, {0}, table.create(65, 1)} do
+        local rows, err = find(ids, 1)
+        assert(rows == nil and err.code == "invalid-arg")
+    end
+    assert(find({1}, 257) == nil)
+    local on, err = coop_net.friendly_fire()
+    assert(on == nil and err.code == "denied")
+end
+"#,
+    );
+    let world = WorldFixture::new();
+    host()
+        .load_package_in_game(&pkg, tmp.path(), None, &mut world.game())
+        .unwrap();
+}
+
+#[test]
+fn a_mod_asks_how_high_the_water_stands() {
+    const SRC: &str = r#"
+function on_init()
+    events.subscribe("tick")
+end
+
+function on_event()
+    local z, err = spatial.water_height({ x = 1, y = 2, z = 3 })
+    storage.set("seen", z and string.format("%g", z) or err and err.code or "dry")
+end
+"#;
+    let seen = |id: &str, permissions: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = script_pkg(tmp.path(), id, "0.4", "luau", "luau", permissions, SRC);
+        let p2b = Arc::new(crate::phase2b::RecordingPhase2bHost::default());
+        let mut h = host();
+        h.set_phase2b_host(Arc::clone(&p2b) as Arc<dyn crate::phase2b::Phase2bHost>)
+            .unwrap();
+        let world = WorldFixture::combat();
+        let mut game = world.game();
+        h.load_package_in_game(&pkg, tmp.path(), None, &mut game)
+            .unwrap();
+        [Some(0.0), None].map(|surface| {
+            p2b.set_water_surface(surface);
+            h.gameplay_stage(&mut game, Some(0.016));
+            String::from_utf8(h.snapshot()[id].storage["seen"].clone()).unwrap()
+        })
+    };
+    assert_eq!(
+        seen("water-height", r#""game.read", "events", "save""#),
+        ["0", "dry"]
+    );
+    assert_eq!(
+        seen("water-height-denied", r#""events", "save""#),
+        ["denied", "denied"]
+    );
+}

@@ -2255,6 +2255,35 @@ impl animations::Host for Data {
 }
 
 impl spatial_query::Host for Data {
+    fn find_refs(
+        &mut self,
+        mut bases: Vec<u32>,
+        center: types::Vec3,
+        radius: f32,
+        max: u32,
+    ) -> Result<Vec<spatial_query::PlacedRef>, types::Error> {
+        self.v02_stage("spatial-query", "game.read", false)?;
+        let center = from_wit_vec3(center);
+        phase2b::validate_spatial_radius(center, radius, max).map_err(invalid_arg)?;
+        if bases.is_empty() || bases.len() > 64 || bases.contains(&0) {
+            return Err(invalid_arg("expected 1..64 nonzero base IDs".into()));
+        }
+        bases.sort_unstable();
+        bases.dedup();
+        let Some(host) = self.phase2b_host() else {
+            return Ok(Vec::new());
+        };
+        Ok(host
+            .find_refs(&bases, center, radius, max)
+            .into_iter()
+            .map(|(reference, base, pos)| spatial_query::PlacedRef {
+                reference,
+                base,
+                pos: to_wit_vec3(pos),
+            })
+            .collect())
+    }
+
     fn actors_in_radius(
         &mut self,
         pos: types::Vec3,

@@ -449,6 +449,7 @@ function on_init()
         asset_path = "assets/a.glb",
         pos = { x = 1, y = 2, z = 3 },
     }))
+    assert(anim_ik.actor_bone(20, "Hand") == nil)
     error("boom after spawn")
 end
 "#,

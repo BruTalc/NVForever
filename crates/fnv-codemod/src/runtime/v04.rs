@@ -30,6 +30,7 @@ pub(super) use wit_v04::nvforever::api0_4_0::{
     world_destruct,
 };
 pub(super) use wit_v04::nvforever::api0_4_0::{actor_control_v04, coop_revive_v04, lang_v04, screen_v04, second_action_v04, split_premades_v04, world_read_v04};
+use wit_v04::nvforever::api0_4_0::{water, coop_players};
 pub(super) use wit_v04::{CodeModHostV04, CodeModHostV04Pre};
 
 /// `on-event-v04`: `(event) -> ()`.
@@ -2580,6 +2581,22 @@ impl split_premades_v04::Host for Data {
             .state()
             .record_phase2c_command(&owner, crate::phase2c::Phase2cCommand::RegisterPremade { owner: owner.clone(), premade });
         Ok(())
+    }
+}
+
+impl coop_players::Host for Data {
+    fn friendly_fire_on(&mut self) -> Result<bool, types::Error> {
+        self.v04_read_stage("coop-players", "net.sync")?;
+        Ok(self.phase4b_host()?.friendly_fire())
+    }
+}
+
+impl water::Host for Data {
+    fn surface_at(&mut self, point: types::Vec3) -> Result<Option<f32>, types::Error> {
+        self.v04_read_stage("water", "game.read")?;
+        let point = [point.x, point.y, point.z];
+        crate::phase2a::validate_vec3(point, "point").map_err(invalid_arg)?;
+        Ok(self.phase2b_host().and_then(|h| h.water_surface_at(point)))
     }
 }
 

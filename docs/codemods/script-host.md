@@ -160,3 +160,12 @@ permission failures, and fuel exhaustion.
 no `refs.position` or `refs.place_at` binding. For Luau spawning, see
 `content.spawn_world_ref`. API 0.4 tables such as `nvf.events_v04` and
 `nvf.world_builder_v04` are fields of `nvf`.
+
+### Reading an item before a trade
+
+In API 0.3 and later with `game.read`, use `local weight = forms.weight(id)` for one unit and
+`local flags = forms.keywords_or_flags(id)` for a sorted list. For example,
+`if table.find(flags, "Quest Item") then return end` leaves a quest item alone.
+Look for `Weapon` or `Armor` before moving an item whose condition matters.
+An unknown form gives nil for weight and an empty list for flags.
+In 0.4, `forms.name(id)` reads the display name. `forms.value(id)` wraps the ID for a script call.

@@ -430,3 +430,13 @@ with no mod at all. A mod can do two things around it.
   of the screen but their widths and radii in logical pixels; with the size you can
   convert between the two, for example to place a dot at a given distance inside a circle.
 - Luau: `local s = nvf.screen_v04.size()` then `s.width`, `s.height`.
+
+### Swimming water and friendly fire
+
+With `game.read`, `local z, err = spatial.water_height(point)` reads the swimming
+surface at a finite point. Nil without an error means no water. Zero is a valid
+height. Compare with ground height because a dry bank may share a water cell.
+
+With `net.sync`, `local allowed, err = coop_net.friendly_fire()` reads the host's
+policy. It returns true outside co-op. Apply a scripted hit to a teammate only
+when `allowed == true`, since permission errors also give nil.

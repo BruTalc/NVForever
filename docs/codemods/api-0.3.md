@@ -337,3 +337,19 @@ See [the choice handler](../../engine/nvf-play/src/codemod_p2c.rs#L2312-L2364).
   package LIP and channels to a map of channel names to targets. Set jaw to a
   target for an amplitude-only fallback without a LIP. Optional fade_ms blends
   facial weights at the ends (0–5000 ms). Explicit weights take priority.
+
+### Loaded references and actor bones
+
+With `game.read` (0.2+), call
+`local rows, err = world.find_refs{base_ids = {base}, center = point, radius = 512, max = 16}`.
+Supply 1–64 nonzero base IDs. The search examines up to 65,536 loaded candidates,
+skips disabled and runtime-created references, and returns rows with `ref`, `base`
+and `pos` ordered by distance then reference ID. Radius is 0–100,000 game units.
+The default limit is 64 rows, with 1–256 allowed. No matches gives an empty list.
+
+With `anim.rig` (0.3+), use `local pose, err = anim_ik.actor_bone(actor, "Hand")`
+each gameplay frame. The first request schedules a sample after transforms propagate.
+A missing body or bone gives nil. If present, `pose.pos` and `pose.rot` give the
+bone's position and orientation in game space. Requests expire each frame.
+Each mod can request 16 distinct samples per frame, up to 128 across mods.
+An uncaught event error after a sample request stops that guest and discards its pending requests.

@@ -146,6 +146,7 @@ struct PendingEventV04 {
 
 #[derive(Default)]
 struct Phase4bState {
+    friendly_fire_off: bool,
     stations: BTreeMap<HandleToken, ActiveRadioStation>,
     music_stems: BTreeMap<HandleToken, ActiveMusicStems>,
     vats_parts: BTreeMap<HandleToken, ActiveVatsPart>,
@@ -965,6 +966,10 @@ impl Phase4bBridge {
 }
 
 impl Phase4bHost for Phase4bBridge {
+    fn friendly_fire(&self) -> bool {
+        !self.state.lock().unwrap().friendly_fire_off
+    }
+
     fn execute(&self, command: Phase4bCommand) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
         match command {
@@ -1434,11 +1439,22 @@ impl Plugin for CodemodPhase4bPlugin {
             .init_resource::<DispatchedCutsceneActorCues>()
             .add_systems(
                 Update,
+                share_friendly_fire
+                    .before(crate::script::run_scripts)
+                    .run_if(crate::codemods::host_active),
+            )
+            .add_systems(
+                Update,
                 (step_phase4b_runtime, sync_cutscene_hud_ui)
                     .chain()
                     .in_set(crate::ScriptStep::CodeModPhase4b),
             );
     }
+}
+
+fn share_friendly_fire(bridge: Res<Phase4bBridge>, stats: Option<Res<crate::combat::CombatStats>>) {
+    bridge.state.lock().unwrap().friendly_fire_off =
+        stats.is_some_and(|s| s.coop_friendly_fire_off);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1546,6 +1562,16 @@ mod tests {
     use fnv_codemod::phase4b::{
         CameraKeyframe, FractureStage, MusicStem, MusicStemsSpec, RadioTrack, RadioTransmitter,
     };
+
+    #[test]
+    fn friendly_fire_follows_the_host_policy() {
+        let bridge = Phase4bBridge::new();
+        assert!(bridge.friendly_fire());
+        for off in [true, false] {
+            bridge.state.lock().unwrap().friendly_fire_off = off;
+            assert_eq!(bridge.friendly_fire(), !off);
+        }
+    }
 
     fn owner(id: &str) -> OwnerScope {
         OwnerScope::new(SessionEpoch(1), id, InstanceGeneration(1), TierKind::Gameplay)
