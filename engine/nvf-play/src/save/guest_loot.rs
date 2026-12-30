@@ -97,13 +97,18 @@ impl Looted {
         }
         let Ok(inv) = sim.world.inventory_mut(id) else { return };
         let mut next = inv.clone();
-        let protect = |item| self.least.get(&item) == Some(&None) || recoverable(sim, item);
+        let had = inv.clone();
+        let own = solo.game.sim.refs.get(&id).and_then(|s| s.inventory.as_ref());
+        let quest = |item| self.least.get(&item) == Some(&None) || (quest_gear(sim, item) && uncarried(sim, item));
+        // [design] For a script alone, one unit, and only if this container had the item itself:
+        // one the guest put in and took out again must not come back as a copy.
+        let spare = |item| i32::from(scripted(sim, item) && uncarried(sim, item) && (had.count(item) > 0 || own.is_some_and(|i| i.count(item) > 0)));
         if let Some(left) = self.left.as_ref().filter(|_| !solo.game.sim.refs.contains_key(&id)) {
             // Keep live units, runtime forms and uncarried quest gear. Change
             // only the difference, preserving extra data on surviving units.
             for (item, n) in next.free_iter().collect::<Vec<_>>() {
-                let keep = left.get(&item).copied().unwrap_or(0);
-                if n > keep && persistent(item) && !protect(item) && next.remove(item, n - keep) != n - keep {
+                let keep = left.get(&item).copied().unwrap_or(0).max(spare(item));
+                if n > keep && persistent(item) && !quest(item) && next.remove(item, n - keep) != n - keep {
                     return;
                 }
             }
@@ -119,12 +124,17 @@ impl Looted {
         }
         for (&item, &limit) in &self.least {
             let n = next.free_count(item);
-            if let Some(limit) = limit.filter(|_| !recoverable(sim, item)) {
-                if n > limit && next.remove(item, n - limit) != n - limit {
+            let back = if let Some(limit) = limit.filter(|_| !quest(item)) {
+                let keep = limit.max(spare(item));
+                if n > keep && next.remove(item, n - keep) != n - keep {
                     return;
                 }
-            } else if next.count(item) == 0 {
-                // Even a previously opened container can lack a scripted addition.
+                spare(item) > 0
+            } else {
+                // Even a previously opened container can lack an item a script added.
+                true
+            };
+            if back && next.count(item) == 0 {
                 next.add(item, 1);
             }
         }
@@ -138,9 +148,21 @@ impl Looted {
     }
 }
 
+fn quest_gear(sim: &SimState, item: FormId) -> bool {
+    sim.world.is_quest_item(item) || sim.forms.is_quest_item(item)
+}
+
+fn scripted(sim: &SimState, item: FormId) -> bool {
+    sim.forms.get(item).is_some_and(|b| b.script.is_some())
+}
+
+fn uncarried(sim: &SimState, item: FormId) -> bool {
+    sim.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).is_none_or(|i| i.count(item) == 0)
+}
+
+/// A placed item that stays in the world while the guest does not carry it.
 fn recoverable(sim: &SimState, item: FormId) -> bool {
-    (sim.world.is_quest_item(item) || sim.forms.is_quest_item(item) || sim.forms.get(item).is_some_and(|b| b.script.is_some()))
-        && sim.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).is_none_or(|i| i.count(item) == 0)
+    (quest_gear(sim, item) || scripted(sim, item)) && uncarried(sim, item)
 }
 
 /// A flag set beside the host can be the only sign this is quest gear.

@@ -5695,6 +5695,9 @@ mod tests {
 
     const NEIGHBOUR: u32 = SAFE + 1;
 
+    /// An item with a script and no quest flag.
+    const SCRIPTED: u32 = 0x34;
+
     fn loot_world(respawns: bool) -> nvf_play::sim::SimState {
         use fnv_sim::clock::{GAME_DAY, GAME_DAYS_PASSED, GAME_HOUR, GAME_MONTH, GAME_YEAR};
         let mut forms = fnv_sim::forms::FormStore::default();
@@ -5707,8 +5710,8 @@ mod tests {
         }
         let entries = if respawns { vec![fnv_sim::forms::Entry::new(FormId(0x30), 3)] } else { Vec::new() };
         let safe = fnv_sim::forms::BaseData::Container(fnv_sim::forms::Container { respawns, entries });
-        for (id, sig, data) in [(0x30u32, *b"MISC", item.clone()), (0x33, *b"MISC", item), (0x31, *b"ACTI", fnv_sim::forms::BaseData::Activator), (0x32, *b"CONT", safe)] {
-            forms.bases.insert(FormId(id), fnv_sim::forms::BaseForm { id: FormId(id), sig, edid: None, name: Some(format!("Item {id}")), script: None, prompt: None, voice_filter: false, data });
+        for (id, sig, data) in [(0x30u32, *b"MISC", item.clone()), (0x33, *b"MISC", item.clone()), (SCRIPTED, *b"MISC", item), (0x31, *b"ACTI", fnv_sim::forms::BaseData::Activator), (0x32, *b"CONT", safe)] {
+            forms.bases.insert(FormId(id), fnv_sim::forms::BaseForm { id: FormId(id), sig, edid: None, name: Some(format!("Item {id}")), script: (id == SCRIPTED).then_some(FormId(0x360)), prompt: None, voice_filter: false, data });
             forms.sigs.insert(FormId(id), sig);
         }
         let mut refs = fnv_sim::RefTable::default();
@@ -5755,6 +5758,12 @@ mod tests {
     }
 
     fn visit_world(record: serde_json::Value, stable: bool, quest: bool, carried: bool, shared: Option<bool>, respawns: bool) -> App {
+        visit_stocked(record, stable, quest, carried, shared, respawns, [0, 0])
+    }
+
+    /// `scripted`: how many of [`SCRIPTED`] the safe holds in the guest's own game, and how many
+    /// when the guest arrives.
+    fn visit_stocked(record: serde_json::Value, stable: bool, quest: bool, carried: bool, shared: Option<bool>, respawns: bool, scripted: [i32; 2]) -> App {
         use nvf_play::save::Solo;
 
         let mut sim = loot_world(respawns);
@@ -5765,12 +5774,16 @@ mod tests {
         if carried {
             sim.world.get(FormId::PLAYER_REF).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
             sim.world.add_item(FormId::PLAYER_REF, item, 1).unwrap();
+            sim.world.add_item(FormId::PLAYER_REF, FormId(SCRIPTED), 1).unwrap();
         }
         if respawns {
             assert_eq!(sim.world.item_count(safe, item).unwrap(), 3);
             sim.world.remove_item(FormId(NEIGHBOUR), item, 3).unwrap();
         } else if stable {
             sim.world.add_item(safe, item, 3).unwrap();
+        }
+        if scripted[0] > 0 {
+            sim.world.add_item(safe, FormId(SCRIPTED), scripted[0]).unwrap();
         }
         let frozen = fnv_sim::World::restore(sim.forms, sim.refs, &sim.world.snapshot()).unwrap();
         let game = crate::outfits::tests::game(frozen).snapshot();
@@ -5782,6 +5795,13 @@ mod tests {
         taken_there(&mut host, &mut sim, SAFE, false);
         assert!(sim.world.peek(safe).is_some());
         sim.world.add_item(safe, FormId(0x33), 2).unwrap();
+        match scripted[1] - scripted[0] {
+            0 => {}
+            n @ 1.. => {
+                sim.world.add_item(safe, FormId(SCRIPTED), n).unwrap();
+            }
+            n => assert_eq!(sim.world.remove_item(safe, FormId(SCRIPTED), -n).unwrap(), -n),
+        }
         join_visit(sim, solo, record, shared, respawns)
     }
 
@@ -6083,6 +6103,65 @@ mod tests {
             let mut sim = app.world_mut().resource_mut::<nvf_play::sim::SimState>();
             assert_eq!(sim.world.peek(FormId(PLATE)).is_some_and(|s| s.deleted()), carried);
             assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x30)).unwrap(), count);
+        }
+    }
+
+    /// Put into the safe, taken out and sold: no visit after that finds a copy.
+    #[test]
+    fn a_scripted_item_put_in_and_taken_out_never_comes_back() {
+        use nvf_play::sim::SimState;
+        let (safe, scripted) = (FormId(SAFE), FormId(SCRIPTED));
+        for stable in [false, true] {
+            let mut app = private_visit(serde_json::json!({"visits": {}}), stable, false, false, false);
+            app.world_mut().resource_mut::<SimState>().world.add_item(safe, scripted, 1).unwrap();
+            take_from_safe(&mut app, scripted, 1);
+            assert_eq!(save_visit(&app)["visits"]["peer"]["containers"][safe.to_string()]["least"][scripted.to_string()], 0);
+            for visit in 0..3 {
+                app = private_visit(save_visit(&app), stable, false, false, false);
+                let held = app.world_mut().resource_mut::<SimState>().world.item_count(safe, scripted).unwrap();
+                assert_eq!(held, 0, "stable {stable}, visit {visit}");
+            }
+        }
+    }
+
+    /// A quest item is recovered from the same steps, on each visit without it.
+    #[test]
+    fn a_quest_item_comes_back_to_a_container_that_never_had_one() {
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x30));
+        let mut app = private_visit(serde_json::json!({"visits": {}}), false, true, false, false);
+        app.world_mut().resource_mut::<SimState>().world.add_item(safe, item, 1).unwrap();
+        take_from_safe(&mut app, item, 1);
+        for _ in 0..2 {
+            app = private_visit(save_visit(&app), false, true, false, false);
+            assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item).unwrap(), 1);
+        }
+    }
+
+    /// One comes back where the guest's own game or the new roll had it, however many were
+    /// taken, and none while the guest still carries it.
+    #[test]
+    fn a_scripted_item_the_container_had_comes_back_once() {
+        use nvf_play::sim::SimState;
+        let (safe, scripted) = (FormId(SAFE), FormId(SCRIPTED));
+        for (stable, stock, back) in [
+            (true, [1, 1], 1),
+            (true, [3, 3], 1),
+            (true, [1, 0], 1),
+            (false, [0, 1], 1),
+            (false, [0, 3], 1),
+            (false, [0, 0], 0),
+        ] {
+            let mut record = empty_safe(0, serde_json::json!({}));
+            record["visits"]["peer"]["containers"][safe.to_string()]["least"][scripted.to_string()] = 0.into();
+            for carried in [false, true] {
+                let mut app = visit_stocked(record.clone(), stable, false, carried, Some(false), false, stock);
+                let mut sim = app.world_mut().resource_mut::<SimState>();
+                let expected = if carried { 0 } else { back };
+                assert_eq!(sim.world.item_count(safe, scripted).unwrap(), expected, "stable {stable}, stock {stock:?}, carried {carried}");
+                // The plain item taken beside it stays taken.
+                assert_eq!(sim.world.item_count(safe, FormId(0x30)).unwrap(), 0);
+            }
         }
     }
 

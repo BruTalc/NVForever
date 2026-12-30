@@ -118,9 +118,14 @@ docs/design/coop-social.md), what a guest took stays taken for that guest:
   gets ceilings only on the forms taken. For a new roll, keep the last remainder too
   (including empty), even if replication materializes the reference before restore.
   Depositing and taking the same form cannot raise its ceiling.
-- Leave uncarried quest gear and scripted items accessible. Use the authored and
-  current quest flags. If a taken form is missing from the container, restore one.
-  A quest flag set only during the visit can vanish with the host's story. Leave
+- Leave uncarried quest gear accessible. Use the authored and current quest flags.
+  If a taken quest form is missing from the container, restore one, whether or not
+  the container had one of its own: losing it could block a quest.
+- An uncarried item that only has a script comes back as one unit, and only to a
+  container that had it in the guest's own game or in the new roll. One the guest put
+  in and took out again does not come back, so it cannot be sold again and again. A
+  placed scripted item stays where it lies while the guest does not carry it.
+- A quest flag set only during the visit can vanish with the host's story. Leave
   those loose items out of the record and mark those container forms as protected
   (`null` ceiling), even if carried. A hand-in or storage can thus leave duplicates.
 - A respawning container in a resettable cell loses its ceiling on a return after
