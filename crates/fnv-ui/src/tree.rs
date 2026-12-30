@@ -760,8 +760,6 @@ pub struct Ui {
     /// [design] Evaluated list entries and cumulative outcomes for this tree's lifetime.
     pub uio: crate::uio::Report,
     uio_tiles: IndexSet<TileId>,
-    /// The file's own text tiles whose `zoom` a loose UIO include wrote ([`Ui::zoom_from_uio`]).
-    uio_zoomed: IndexSet<TileId>,
     /// While [`Ui::load_menu`] builds a menu: the normalized prefab paths its content
     /// included so far, so a `Target::Menu` UIO entry naming one of them is not
     /// included a second time (#9269).
@@ -1232,7 +1230,6 @@ impl Ui {
     pub fn configure_uio(&mut self, src: &dyn Source, plugin: impl Fn(&str) -> bool) {
         self.uio = crate::uio::Report::read(src, &plugin);
         self.uio_tiles.clear();
-        self.uio_zoomed.clear();
         self.recount_mod_tiles();
     }
 
@@ -1426,7 +1423,6 @@ impl Ui {
                 match self.read_doc(src, &path) {
                     Some(doc) => {
                         let start = self.tile(tile).children.len();
-                        let zoom_before = self.trait_write_serial(tile, "zoom");
                         self.fill(src, tile, &doc.nodes, depth + 1, &included_origin);
                         // [design] Track this inclusion's tiles, rather than all uses of
                         // its filename: the same prefab may also occur in vanilla content.
@@ -1441,9 +1437,6 @@ impl Ui {
                                     self.count_mod_tile(id, true);
                                 }
                             }
-                            if self.tile(tile).kind == "text" && self.trait_write_serial(tile, "zoom") != zoom_before {
-                                self.uio_zoomed.insert(tile);
-                            }
                         }
                     }
                     None => self.warnings.push(format!("include {file}: not found")),
@@ -1455,11 +1448,12 @@ impl Ui {
         crate::input::init_drag_traits(self, tile);
     }
 
-    /// [design] Whether a loose file UIO includes gave this tile its `zoom`: written onto one
-    /// of the menu's own text tiles, or on a tile the include made. An include spliced into a
-    /// template's body is not told apart from the template.
-    pub fn zoom_from_uio(&self, tile: TileId) -> bool {
-        self.uio_zoomed.contains(&tile) || (self.uio_tiles.contains(&tile) && self.tile(tile).trait_index("zoom").is_some())
+    /// What a text's `zoom` makes of its size: a percentage with UIO installed, whichever
+    /// file or code wrote it, and nothing without UIO; 0 and less leave the size as it is
+    /// [observed: tools/capture/menu_text_probe.py, menu-xml.md "Text and zoom"].
+    pub fn text_zoom_scale(&self, tile: TileId) -> f64 {
+        let zoom = self.tile(tile).get("zoom").map_or(0.0, Value::num);
+        if self.uio.installed && zoom > 0.0 && zoom.is_finite() { zoom / 100.0 } else { 1.0 }
     }
 
     /// A template's content with its includes spliced in, so that tiles made from it
@@ -1669,10 +1663,9 @@ impl Ui {
             self.free.push(Reverse(t.index));
         }
         // Forget what was kept by the tiles' ids, so nothing grows as menus open and close.
-        if !self.uio_tiles.is_empty() || !self.uio_zoomed.is_empty() || !self.code_written.is_empty() || !self.code_seeded.is_empty() {
+        if !self.uio_tiles.is_empty() || !self.code_written.is_empty() || !self.code_seeded.is_empty() {
             let gone: IndexSet<TileId> = gone.into_iter().collect();
             self.uio_tiles.retain(|t| !gone.contains(t));
-            self.uio_zoomed.retain(|t| !gone.contains(t));
             self.code_written.retain(|(t, _), _| !gone.contains(t));
             self.code_seeded.retain(|(t, _), _| !gone.contains(t));
         }

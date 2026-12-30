@@ -26,10 +26,11 @@ pub const HOTRECT_FILL: &str = "_NVFHotrectFill";
 /// The private trait of a text tile whose zoom scales its glyphs and its written box.
 /// [design] An engine-written mark, in no game file, mirroring CLIP_WINDOW_BY_CLIPS
 /// (fnv_ui::input, PR 7020): an ordinary trait to the tree, so generic trait dumps list
-/// it and a file naming it would be read too. mark_zoom_scaled_texts writes it only on a
-/// text whose zoom a loose UIO include gave it and under a ConditionInfo carrying the
-/// mod-only ConditionLabel runs, so no stock file, whose zoom the original does not apply
-/// (menu-xml.md T12e), can trigger scaling.
+/// it and a file naming it would be read too. Only mark_zoom_scaled_texts writes it, and
+/// only under a ConditionInfo carrying the mod-only ConditionLabel runs, so no stock
+/// file, whose zoom the original does not apply (menu-xml.md T12e), can trigger scaling.
+/// With UIO installed every text's zoom counts and no mark is needed
+/// ([`Ui::text_zoom_scale`]).
 pub const ZOOM_SCALE_TEXT: &str = "_NVFZoomScaleText";
 
 /// Whether text_scale may scale this tile: it carries the engine mark above.
@@ -256,10 +257,7 @@ fn is_condition_run(tile: &Tile) -> bool {
         .any(|name| tile.name.eq_ignore_ascii_case(name))
 }
 
-/// Stamp [`ZOOM_SCALE_TEXT`] on each of `texts` whose zoom comes from a loose UIO include
-/// ([`Ui::zoom_from_uio`]; Pip-Boy UI Tweaks hides the weapon skill number with zoom 0.1)
-/// [hypothesis: Vanilla UI Plus's `textscale.xml` says that scaling a text by its zoom needs
-/// UIO 2.30 or later, so with UIO the original applies it], and on each standing under a `ConditionInfo` that
+/// Stamp [`ZOOM_SCALE_TEXT`] on each of `texts` standing under a `ConditionInfo` that
 /// carries a live mod-only `ConditionLabel` run ([design]: the engine identifies the
 /// mod's subtree by those names the way `modern_minimap::mark_window` finds its window,
 /// then writes its own mark; written once, guarded like that mark).
@@ -268,10 +266,6 @@ fn is_condition_run(tile: &Tile) -> bool {
 pub fn mark_zoom_scaled_texts(ui: &mut Ui, texts: &[TileId]) {
     for &t in texts {
         if zoom_scaled_text(ui.tile(t)) {
-            continue;
-        }
-        if ui.zoom_from_uio(t) {
-            ui.set_trait(t, ZOOM_SCALE_TEXT, Value::Num(1.0));
             continue;
         }
         let mut ancestor = ui.tile(t).parent;
@@ -289,16 +283,16 @@ pub fn mark_zoom_scaled_texts(ui: &mut Ui, texts: &[TileId]) {
 }
 
 /// Resolve a marked text tile's scale from its zoom trait (100 = 1.0, non-positive or
-/// omitted = 1.0). Unmarked tiles return 1.0 whatever their zoom: stock text ignores
-/// zoom in the original (menu-xml.md T12e: the Hardcore HUD words at zoom 75 draw full
-/// size), and only the engine mark above, which no stock file triggers, opts a mod tile
-/// in. For TrueCondition's three side-by-side runs inside ConditionInfo, also clamp the
+/// omitted = 1.0). An unmarked tile's zoom counts only with UIO installed
+/// ([`Ui::text_zoom_scale`]): without it text ignores zoom in the original (menu-xml.md
+/// T12e: the Hardcore HUD words at zoom 75 draw full size), and only the engine mark
+/// above, which no stock file triggers, opts a mod tile in. For TrueCondition's three side-by-side runs inside ConditionInfo, also clamp the
 /// group uniformly to the ConditionMeter backing width so the last glyph stays inside
 /// the meter [design].
 pub fn text_scale(ui: &Ui, id: TileId, measure: &Measure<'_>) -> f64 {
     let tile = ui.tile(id);
     if !zoom_scaled_text(tile) {
-        return 1.0;
+        return ui.text_zoom_scale(id);
     }
     let zoom = text_zoom(tile);
     let Some(parent) = tile.parent.map(|parent| ui.tile(parent)).filter(|parent| is_condition_run(tile) && parent.name.eq_ignore_ascii_case("ConditionInfo")) else {

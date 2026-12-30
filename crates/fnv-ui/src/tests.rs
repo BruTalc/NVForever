@@ -2978,33 +2978,31 @@ fn a_feed_rows_trait_inside_a_tile_level_add_is_kept_on_the_row() {
 }
 
 #[test]
-fn a_zoom_from_a_loose_uio_include_is_told_from_the_files_own() {
-    let src = MemSource::default()
-        .with("menus/m.xml", r#"<menu name="M"><text name="Shrunk"/><text name="Given"><zoom>75</zoom></text><text name="Own"><zoom>75</zoom></text><text name="Other"><zoom>75</zoom></text><rect name="Card"/></menu>"#)
+fn a_texts_zoom_scales_it_only_with_uio() {
+    let menu = r#"<menu name="M"><text name="Own"><zoom>75</zoom></text><text name="Shrunk"/><text name="Zero"><zoom>0</zoom></text><text name="Minus"><zoom>-1</zoom></text><text name="Plain"/><rect name="Card"/></menu>"#;
+    let without = MemSource::default().with("menus/m.xml", menu);
+    let with = MemSource::default()
+        .with("menus/m.xml", menu)
         .with_loose("menus/prefabs/mod/zoom.xml", "<zoom>0.1</zoom>")
-        .with_loose("menus/prefabs/mod/font.xml", "<font>2</font>")
-        .with_loose("menus/prefabs/mod/card.xml", r#"<text name="Small"><zoom>60</zoom></text><text name="Plain"/>"#)
-        .with(
-            "uio/public/mod.txt",
-            "mod\\zoom.xml::M::Shrunk\ntrue\nmod\\zoom.xml::M::Given\ntrue\nmod\\font.xml::M::Other\ntrue\nmod\\card.xml::M::Card\ntrue\n",
-        );
-    let mut ui = Ui::new();
-    ui.configure_uio(&src, |_| false);
-    let menu = ui.load_menu(&src, "menus/m.xml").unwrap();
-    ui.update();
-    let from_uio = |ui: &Ui, path: &str| ui.zoom_from_uio(ui.find_tile(path).unwrap_or_else(|| panic!("{path}")));
-    assert_eq!(ui.get_float("M/Shrunk/zoom"), Some(0.1));
-    assert!(from_uio(&ui, "M/Shrunk") && from_uio(&ui, "M/Given"));
-    assert!(from_uio(&ui, "M/Card/Small"), "on a tile the include made");
-    assert!(!from_uio(&ui, "M/Own"), "the file's own zoom");
-    assert!(!from_uio(&ui, "M/Other"), "an include that writes no zoom");
-    assert!(!from_uio(&ui, "M/Card/Plain"), "a made tile without one");
-    // Nothing is kept of a dropped menu, and a reloaded one is told apart again.
-    let shrunk = ui.find_tile("M/Shrunk").unwrap();
-    ui.unload_tile(menu);
-    assert!(!ui.zoom_from_uio(shrunk));
-    ui.load_menu(&src, "menus/m.xml").unwrap();
-    assert!(from_uio(&ui, "M/Shrunk") && !from_uio(&ui, "M/Own"));
+        .with_loose("menus/prefabs/mod/card.xml", r#"<text name="Small"><zoom>60</zoom></text>"#)
+        .with("uio/public/mod.txt", "mod\\zoom.xml::M::Shrunk\ntrue\nmod\\card.xml::M::Card\ntrue\n");
+    let load = |src: &MemSource| {
+        let mut ui = Ui::new();
+        ui.configure_uio(src, |_| false);
+        ui.load_menu(src, "menus/m.xml").unwrap();
+        ui.update();
+        ui
+    };
+    let scale = |ui: &Ui, name: &str| ui.text_zoom_scale(ui.find_tile(&format!("M/{name}")).unwrap());
+    let ui = load(&with);
+    assert_eq!((scale(&ui, "Own"), scale(&ui, "Shrunk"), scale(&ui, "Card/Small")), (0.75, 0.001, 0.6));
+    assert_eq!((scale(&ui, "Zero"), scale(&ui, "Minus"), scale(&ui, "Plain")), (1.0, 1.0, 1.0));
+    assert_eq!(scale(&load(&without), "Own"), 1.0);
+    // UIO alone, before any mod uses it: its own list is enough.
+    assert_eq!(scale(&load(&without.with("uio/supported.txt", "")), "Own"), 0.75);
+}
+
+#[test]
 fn alpha_and_brightness_operators_without_a_copy_start_from_the_default() {
     let src = MemSource::default().with(
         "start.xml",
