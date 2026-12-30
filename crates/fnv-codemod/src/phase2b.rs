@@ -857,6 +857,12 @@ pub trait Phase2bHost: Send + Sync {
         Ok(out)
     }
 
+    /// Whether a prompt can still reach this frame's HUD. Adapters without a
+    /// frame schedule accept requests throughout a gameplay transaction.
+    fn accepts_prompts(&self) -> bool {
+        true
+    }
+
     /// Apply a committed Phase 2B command or scope event in chronological order.
     fn apply_action(&self, action: Phase2bAction);
 

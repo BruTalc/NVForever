@@ -1191,6 +1191,9 @@ impl crosshair::Host for Data {
     fn prompt(&mut self, spec: crosshair::PromptSpec) -> Result<(), types::Error> {
         use crate::phase2b::{Phase2bCommand, PromptLine, PromptSpec};
         self.v04_claim_stage("crosshair", "ui.overlay")?;
+        if self.in_audio_decide || self.phase2b_host().is_some_and(|host| !host.accepts_prompts()) {
+            return Err(wrong_stage("request a crosshair prompt before the HUD update"));
+        }
         if spec.lines.len() > 4 {
             return Err(invalid_arg("prompt allows at most four extra lines"));
         }

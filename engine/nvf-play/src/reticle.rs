@@ -38,7 +38,7 @@ use crate::activate::{Target, Targeted};
 use crate::control::ControlLocks;
 use crate::interface::{amber, at, bc_supported, plain_font, set_text, Face, Picture, Pictures, Set};
 use crate::sim::SimState;
-use crate::tiles::vanilla::{DrawnByTiles, PromptTexts as Texts};
+use crate::tiles::vanilla::{DrawnByTiles, PromptPart};
 use crate::vector_hud::{Decor, Decoration};
 use crate::{PlaySet, PlayState};
 use bevy::image::CompressedImageFormatSupport;
@@ -824,11 +824,16 @@ pub fn pipboy_hides_crosshair(glance: Option<&crate::pipboy::glance::Glance>) ->
     glance.is_some_and(|g| g.shown())
 }
 
+/// The tile renderer yields only to a replacement the reticle actually shows.
+#[derive(Resource, Default)]
+pub(crate) struct ShownModPrompt(pub bool);
+
 pub struct ReticlePlugin;
 
 impl Plugin for ReticlePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DynamicCrosshair>()
+            .init_resource::<ShownModPrompt>()
             .init_resource::<CrosshairStyle>()
             .init_resource::<look::ArrowPicture>()
             .add_systems(Update, (draw.in_set(PlaySet::Ui).in_set(crate::test_aid::activation_sweep::Draw).after(crate::menu::MenuCommands), look::update_preview));
@@ -896,6 +901,9 @@ impl Kit {
 
 #[derive(Component)]
 pub(crate) struct Root;
+
+#[derive(Component)]
+struct Texts;
 
 /// One of the two crosshairs: the filled one is shown while something can be used. The
 /// plain one is drawn in two halves (`side` −1 left, 1 right) that the spread moves apart.
@@ -968,13 +976,13 @@ fn spawn(commands: &mut Commands, kit: &Kit) {
             }
         }
         match kit.filled.clone() {
-            Some(p) => r.spawn((Cross { filled: true, side: 0.0 }, at(-half, -half, RETICLE, RETICLE), picture_node(p, color), Visibility::Hidden, DrawnByTiles, Decor::new(Decoration::CrossFilled))),
-            None => r.spawn((Cross { filled: true, side: 0.0 }, at(-3.0, -3.0, 6.0, 6.0), BackgroundColor(color), Visibility::Hidden, DrawnByTiles)),
+            Some(p) => r.spawn((Cross { filled: true, side: 0.0 }, at(-half, -half, RETICLE, RETICLE), picture_node(p, color), Visibility::Hidden, PromptPart::Filled, Decor::new(Decoration::CrossFilled))),
+            None => r.spawn((Cross { filled: true, side: 0.0 }, at(-3.0, -3.0, 6.0, 6.0), BackgroundColor(color), Visibility::Hidden, PromptPart::Filled)),
         };
         for piece in look::PIECES {
             look::spawn_piece(r, piece, (Drawn(piece), DrawnByTiles));
         }
-        r.spawn((Texts, Node { position_type: PositionType::Absolute, top: crate::interface::u(prompt_drop(crate::interface::ui_scale())), ..default() }));
+        r.spawn((Texts, PromptPart::Texts, Node { position_type: PositionType::Absolute, top: crate::interface::u(prompt_drop(crate::interface::ui_scale())), ..default() }));
     });
 }
 
@@ -1034,13 +1042,14 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     mut kit: Local<Option<Kit>>,
-    (mut shown, mut mod_second, mut sweep, campfires, p2c, consumed): (
+    (mut shown, mut mod_second, mut sweep, campfires, p2c, consumed, mut mod_prompt): (
         Local<Option<Prompt>>,
         Option<ResMut<crate::codemod_second_action::ShownSecond>>,
         Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>,
         Option<Res<crate::campfire::Campfires>>,
         Option<Res<crate::codemod_p2c::Phase2cBridge>>,
         Option<Res<crate::codemod_p2b::ControlConsumeState>>,
+        ResMut<ShownModPrompt>,
     ),
     mut root: Query<&mut Visibility, With<Root>>,
     (mut crosses, mut bars, mut rings): (
@@ -1050,6 +1059,7 @@ fn draw(
     ),
     (texts, (roots, mut rebuild, mut seen), glance, arm, arm_seat, script, fx): (Query<Entity, With<Texts>>, (Query<Entity, With<Root>>, crate::interface::HudRebuild, Local<u32>), Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::armwrestle::ArmScreen>>, Option<Res<crate::armwrestle_coop::ArmSeat>>, Option<Res<crate::script::ScriptState>>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
 ) {
+    mod_prompt.0 = false;
     // A mod's second action is on the screen only if this pass gets to draw it.
     if let Some(m) = mod_second.as_deref_mut().filter(|m| m.0.is_some()) {
         m.0 = None;
@@ -1313,6 +1323,7 @@ fn draw(
         }
         *shown = want;
     }
+    mod_prompt.0 = show_prompt && replacement.is_some() && !tweaks.as_ref().is_some_and(|t| t.crosshair_hidden);
     if let Some(s) = sweep.as_deref_mut() {
         s.drawn = shown.clone();
     }

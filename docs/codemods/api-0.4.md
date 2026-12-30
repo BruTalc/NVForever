@@ -468,6 +468,9 @@ with no mod at all. A mod can do two things around it.
 
 In 0.4, `nvf.hud_overlay.prompt(spec)` (`ui.overlay`) returns `true` or
 `nil, err`. Call it each tick while the interaction is available.
+Request the prompt during gameplay before the UI pass. Audio callbacks
+and requests after the HUD collects this frame's prompts return
+`wrong-stage`. Renew the request from the next tick if needed.
 
 ```luau
 nvf.hud_overlay.prompt({

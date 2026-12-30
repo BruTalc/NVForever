@@ -2137,7 +2137,7 @@ pub fn parse_control_name(name: &str) -> Option<Control> {
     })
 }
 
-/// Per-frame requests clear in `PreUpdate`. Persistent control blocks last until
+/// Per-frame requests clear after activation. Persistent control blocks last until
 /// explicitly released or their owner retires.
 #[derive(Resource, Debug, Default, Clone)]
 pub struct ControlConsumeState {
@@ -2210,7 +2210,7 @@ impl ControlConsumeState {
         }
     }
 
-    /// Clear all per-frame suppressions (runs automatically every `PreUpdate`).
+    /// Clear all per-frame requests after activation.
     pub fn clear_frame(&mut self) {
         self.wheel = [false; 2];
         self.prompts.clear();
@@ -2346,6 +2346,7 @@ pub struct CodemodPhase2bPlugin;
 impl Plugin for CodemodPhase2bPlugin {
     fn build(&self, app: &mut App) {
         crate::ScriptStep::CodeModHooks.configure(app);
+        schedule_prompts(app);
         app.insert_resource(DynamicInputRegistry::new())
             .init_resource::<HeldFacing>()
             .add_systems(
@@ -3141,6 +3142,8 @@ pub fn collect_spatial_candidates(
 #[derive(Default)]
 struct Phase2bBridgeQueues {
     play_actions: Vec<Phase2bAction>,
+    prompts_closed: bool,
+    prompts: BTreeMap<OwnerScope, (u32, Box<fnv_codemod::phase2b::PromptSpec>)>,
     anim_actions: Vec<Phase2bAction>,
     finished_handles: Vec<(OwnerScope, HandleToken)>,
     pending_events: Vec<EventV02>,
@@ -3466,10 +3469,19 @@ impl Phase2bHost for Phase2bBridge {
         Ok(points)
     }
 
+    fn accepts_prompts(&self) -> bool {
+        !self.queues.lock().unwrap_or_else(PoisonError::into_inner).prompts_closed
+    }
+
     fn apply_action(&self, action: Phase2bAction) {
         let mut q = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
         match action {
             Phase2bAction::Command(cmd) => match cmd {
+                Phase2bCommand::Prompt { owner, load_ordinal, spec } => {
+                    if !q.prompts_closed {
+                        q.prompts.insert(owner, (load_ordinal, spec));
+                    }
+                }
                 Phase2bCommand::PlayAnim { .. }
                 | Phase2bCommand::StopAnim { .. }
                 | Phase2bCommand::AttachPropToBone { .. } => {
@@ -3480,6 +3492,9 @@ impl Phase2bHost for Phase2bBridge {
                 }
             },
             Phase2bAction::Scope(event) => {
+                if let ScopeEvent::OwnerRetired { owner, .. } = &event {
+                    q.prompts.remove(owner);
+                }
                 q.play_actions.push(Phase2bAction::Scope(event.clone()));
                 q.anim_actions.push(Phase2bAction::Scope(event));
             }
@@ -3575,6 +3590,52 @@ fn to_camera_spec(
         fov_offset_deg: patch.fov_offset,
         fov_multiplier: patch.fov_multiplier,
         body_visibility: patch.body_visibility,
+    }
+}
+
+fn schedule_prompts(app: &mut App) {
+    app.add_systems(First, begin_prompt_frame)
+        .add_systems(Update, publish_prompts.after(PlaySet::Scripts).before(PlaySet::Ui));
+}
+
+// Open before input callbacks. An init request before the first frame is already pending.
+fn begin_prompt_frame(bridge: Res<Phase2bBridge>) {
+    bridge.queues.lock().unwrap_or_else(PoisonError::into_inner).prompts_closed = false;
+}
+
+// Phase 4 events can still replace a tick's prompt after the play queue drains.
+// Resolve bindings once the play queue's registrations and releases have run.
+fn publish_prompts(
+    bridge: Res<Phase2bBridge>,
+    input: Res<DynamicInputRegistry>,
+    mut consumed: ResMut<ControlConsumeState>,
+    sim: Option<Res<SimState>>,
+    bindings: Option<Res<Bindings>>,
+    script: Option<Res<crate::script::ScriptState>>,
+) {
+    let pending = {
+        let mut q = bridge.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        q.prompts_closed = true;
+        std::mem::take(&mut q.prompts)
+    };
+    if pending.is_empty() || !crate::codemods::host_active_or_standalone(script) {
+        return;
+    }
+    for (owner, (load_ordinal, spec)) in pending {
+        let resolve = |name: &str| {
+            input
+                .actions
+                .get(&namespaced_action_key(&owner.mod_id, name))
+                .filter(|a| a.owner == owner.mod_id.as_ref() && a.name == name)
+                .map(|a| a.active_bind)
+        };
+        let prompt = crate::reticle::Prompt::from_mod(
+            *spec,
+            sim.as_deref(),
+            bindings.as_deref(),
+            resolve,
+        );
+        consumed.request_prompt(load_ordinal, owner_scope_key(&owner), prompt);
     }
 }
 
@@ -3932,26 +3993,6 @@ fn drive_phase2b_play(
                         ramp.2 = duration;
                     }
                 }
-                Phase2bCommand::Prompt {
-                    owner,
-                    load_ordinal,
-                    spec,
-                } => {
-                    let resolve = |name: &str| {
-                        input
-                            .actions
-                            .get(&namespaced_action_key(&owner.mod_id, name))
-                            .filter(|a| a.owner == owner.mod_id.as_ref() && a.name == name)
-                            .map(|a| a.active_bind)
-                    };
-                    let prompt = crate::reticle::Prompt::from_mod(
-                        *spec,
-                        sim.as_deref(),
-                        bindings.as_deref(),
-                        resolve,
-                    );
-                    consumed.request_prompt(load_ordinal, owner_scope_key(&owner), prompt);
-                }
                 Phase2bCommand::ConsumeControl {
                     owner,
                     control_name,
@@ -3989,7 +4030,8 @@ fn drive_phase2b_play(
                         hooks.unsubscribe(&okey, hook);
                     }
                 }
-                Phase2bCommand::PlayAnim { .. }
+                Phase2bCommand::Prompt { .. }
+                | Phase2bCommand::PlayAnim { .. }
                 | Phase2bCommand::StopAnim { .. }
                 | Phase2bCommand::AttachPropToBone { .. } => {}
             },
@@ -4465,6 +4507,7 @@ mod tests {
 
     #[test]
     fn prompt_order_retirement_and_expiry_follow_the_control_frame() {
+        use bevy::ecs::system::RunSystemOnce;
         use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
         use fnv_codemod::phase2b::PromptSpec;
         let mut app = App::new();
@@ -4476,7 +4519,7 @@ mod tests {
             .init_resource::<TimeScaleLayerState>()
             .init_resource::<Phase2bEventQueue>()
             .insert_resource(Bindings::game_defaults())
-            .add_systems(Update, drive_phase2b_play);
+            .add_systems(Update, (drive_phase2b_play, publish_prompts).chain());
         let owner = |id: &str| {
             OwnerScope::new(
                 SessionEpoch(1),
@@ -4508,6 +4551,8 @@ mod tests {
         app.world_mut()
             .resource_mut::<ControlConsumeState>()
             .set_blocked(&owner_scope_key(&first), Control::MenuMode, true);
+        app.world_mut().run_system_once(begin_prompt_frame).unwrap();
+        submit(&first, 0, "Pending at unload");
         bridge.apply_action(Phase2bAction::Scope(ScopeEvent::OwnerRetired {
             owner: first,
             reason: fnv_codemod::RetireReason::Unload,
@@ -4523,6 +4568,71 @@ mod tests {
         let held = app.world().resource::<ControlConsumeState>();
         assert!(held.is_empty());
         assert!(held.requested_prompt().is_none());
+    }
+
+    #[test]
+    fn prompt_uses_the_last_script_request_and_current_binding_before_ui() {
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+        use fnv_codemod::phase2b::PromptSpec;
+        let owner = OwnerScope::new(SessionEpoch(1), "late", InstanceGeneration(1), TierKind::Gameplay);
+        let mut app = App::new();
+        app.init_resource::<Phase2bBridge>()
+            .init_resource::<Phase2bPlayRuntime>()
+            .init_resource::<DynamicInputRegistry>()
+            .init_resource::<ControlConsumeState>()
+            .init_resource::<CameraLayerState>()
+            .init_resource::<TimeScaleLayerState>()
+            .init_resource::<Phase2bEventQueue>()
+            .insert_resource(Bindings::game_defaults());
+        let bridge = app.world().resource::<Phase2bBridge>().clone();
+        let request = |action: &str| Phase2bAction::Command(Phase2bCommand::Prompt {
+            owner: owner.clone(),
+            load_ordinal: 0,
+            spec: Box::new(PromptSpec {
+                action: action.into(),
+                key: Some("inspect".into()),
+                ..default()
+            }),
+        });
+        bridge.apply_action(request("Tick"));
+        bridge.apply_action(Phase2bAction::Command(Phase2bCommand::RegisterAction {
+            owner: owner.clone(),
+            token: HandleToken::new(1).unwrap(),
+            name: "inspect".into(),
+            default_bind: "KeyG".into(),
+        }));
+        let mut ticks = [None, Some(request("Tick"))].into_iter();
+        let mut late = [None, Some(request("Event"))].into_iter();
+        schedule_prompts(&mut app);
+        app.configure_sets(Update, (PlaySet::Scripts, PlaySet::Ui).chain());
+        app.add_systems(Update, (
+            clear_consumed_controls,
+            move |bridge: Res<Phase2bBridge>| {
+                assert!(bridge.accepts_prompts());
+                if let Some(Some(tick)) = ticks.next() {
+                    bridge.apply_action(tick);
+                }
+            },
+            drive_phase2b_play,
+            move |bridge: Res<Phase2bBridge>| {
+                if let Some(Some(event)) = late.next() {
+                    bridge.apply_action(event);
+                }
+            },
+        ).chain().in_set(PlaySet::Scripts));
+        app.add_systems(Update, (|bridge: Res<Phase2bBridge>| {
+            assert!(!bridge.accepts_prompts());
+        }).in_set(PlaySet::Ui));
+        app.update();
+        let shown = app.world().resource::<ControlConsumeState>().requested_prompt().unwrap();
+        assert_eq!(shown.key, "G)");
+        app.update();
+        let shown = app.world().resource::<ControlConsumeState>().requested_prompt().unwrap();
+        assert_eq!(shown.action, "Event");
+        assert!(!bridge.accepts_prompts());
+        bridge.apply_action(request("After UI"));
+        app.update();
+        assert!(app.world().resource::<ControlConsumeState>().requested_prompt().is_none());
     }
 
     #[test]
