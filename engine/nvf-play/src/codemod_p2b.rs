@@ -3538,6 +3538,23 @@ pub struct Phase2bPlayRuntime {
     actions: BTreeMap<(OwnerScope, HandleToken), String>,
 }
 
+/// A contact may still be in the hook queue or already awaiting guest dispatch.
+pub(crate) fn reset_vehicle_contacts(world: &mut World) {
+    if let Some(vehicles) = world.get_resource::<crate::codemod_p4b::Phase4bBridge>() {
+        vehicles.clear_vehicle_bindings();
+    }
+    if let Some(mut hooks) = world.get_resource_mut::<Phase2bEventQueue>() {
+        hooks.events.retain(|ev| !matches!(ev, Phase2bEvent::VehicleHit(..)));
+    }
+    if let Some(bridge) = world.get_resource::<Phase2bBridge>() {
+        bridge.queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending_events
+            .retain(|ev| !matches!(ev, EventV02::VehicleHit { .. }));
+    }
+}
+
 fn sync_phase2b_inputs_and_events(
     bridge: Res<Phase2bBridge>,
     mut input: ResMut<DynamicInputRegistry>,
@@ -4267,6 +4284,44 @@ mod tests {
         bridge.unbind_vehicle_ref(token);
         queue.vehicle_hit(&bridge, 32, hit);
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn pilot_reload_discards_vehicle_hits_on_both_sides_of_input_sync() {
+        let mut app = App::new();
+        let vehicles = crate::codemod_p4b::Phase4bBridge::new();
+        let token = HandleToken::new(73).unwrap();
+        vehicles.bind_vehicle_ref(token, 31);
+        vehicles.bind_vehicle_body(32, 31);
+        vehicles.update_bound_object_pose(31, [0.0; 3]);
+        let events = Phase2bBridge::default();
+        let mut queue = Phase2bEventQueue::default();
+        queue.subscribe("owner", Phase2bHook::VehicleHit);
+        queue.subscribe("owner", Phase2bHook::Jump);
+        let hit = VehicleContact {
+            point: [0.0; 3], normal: [0.0, 0.0, 1.0], damage: 1.0,
+            weapon: 10, projectile: 11, shooter: 12, hitscan: true,
+        };
+        assert!(queue.vehicle_hit(&vehicles, 32, hit.clone()));
+        queue.push(Phase2bEvent::Jump { actor: FormId(17), feet: [0.0; 3] });
+        app.insert_resource(queue)
+            .insert_resource(events.clone())
+            .insert_resource(DynamicInputRegistry::new())
+            .add_systems(Update, sync_phase2b_inputs_and_events);
+        app.update();
+        assert_eq!(events.queues.lock().unwrap().pending_events.len(), 2);
+        assert!(app.world_mut().resource_mut::<Phase2bEventQueue>().vehicle_hit(&vehicles, 31, hit.clone()));
+
+        app.insert_resource(vehicles.clone());
+        reset_vehicle_contacts(app.world_mut());
+        assert_eq!(vehicles.vehicle_token_for_hit(32), None);
+        assert_eq!(vehicles.bound_object_pose(31), None);
+        vehicles.bind_vehicle_ref(token, 41);
+        app.update();
+        assert!(matches!(events.drain_events().as_slice(), [EventV02::Jump { .. }]));
+        assert!(app.world_mut().resource_mut::<Phase2bEventQueue>().vehicle_hit(&vehicles, 41, hit));
+        app.update();
+        assert!(matches!(events.drain_events().as_slice(), [EventV02::VehicleHit { vehicle: 73, .. }]));
     }
 
     #[test]

@@ -1687,8 +1687,8 @@ struct VatsThrow {
 
 /// A hit waiting for its delivery time (hitscan: distance ÷ speed).
 struct Pending {
-    projectile: FormId,
-    hitscan: bool,
+    // A body slot can be recycled while a hitscan round is in flight.
+    vehicle: Option<VehicleShot>,
     due: f32,
     actor: Option<ActorId>,
     /// The body part hit (step C8).
@@ -1711,6 +1711,32 @@ struct Pending {
     speed_mult: f32,
     /// Its flight is one co-op sends whole ([`launch_worth`], [`SharedImpact::flown`]).
     flown: bool,
+}
+
+#[derive(Clone, Copy)]
+struct VehicleShot {
+    reference: u32,
+    token: fnv_codemod::owned_handles::HandleToken,
+    projectile: FormId,
+    hitscan: bool,
+}
+
+impl Pending {
+    fn report_vehicle_hit(&self, queue: Option<&mut crate::codemod_p2b::Phase2bEventQueue>, damage: f32) {
+        let (Some(vehicle), Some(queue)) = (self.vehicle, queue) else { return };
+        queue.push(crate::codemod_p2b::Phase2bEvent::VehicleHit(
+            vehicle.token.get(),
+            crate::codemod_p2b::VehicleContact {
+                point: self.point,
+                normal: self.normal,
+                damage,
+                weapon: self.by.weapon.0,
+                projectile: vehicle.projectile.0,
+                shooter: self.by.actor.0,
+                hitscan: vehicle.hitscan,
+            },
+        ));
+    }
 }
 
 /// What is drawn of a projectile whose hit was found at once: a bullet flying from the
@@ -9175,6 +9201,7 @@ fn fly(
         let mut world = view(&mut phys, script.as_deref(), Some(&sim));
         let hold = c.tracer_hold;
         let suppress_tracer = kill_cam.as_deref().is_some_and(crate::camera_hooks::KillCamState::no_tracer) && hold.is_none();
+        let watch_vehicles = p2b_hooks.as_deref().is_some_and(|q| q.wants(crate::codemod_p2b::Phase2bHook::VehicleHit));
         for f in &mut c.flying {
             let before = f.p.pos;
             // Where it is drawn: from the muzzle, closing on its path (`Seen`).
@@ -9361,9 +9388,16 @@ fn fly(
                         let d = vec::sub(point, from);
                         let dir = if vec::len(d) > 1e-3 { vec::scale(d, 1.0 / vec::len(d)) } else { [0.0; 3] };
                         let since = c.time - f.p.age;
+                        // A listener can subscribe during the delivery delay. VATS also
+                        // needs the query reference when no mod listens for contacts.
+                        let vehicle = object.filter(|_| stats.relay.is_none()
+                            && (watch_vehicles || delay > 0.0 || f.by.vats_weakpoint.is_some()))
+                            .and_then(|id| c.phase4b.as_ref()?.vehicle_binding_for_hit(id as u32))
+                            .map(|(reference, token)| VehicleShot {
+                                reference, token, projectile: f.proj, hitscan: f.p.hitscan,
+                            });
                         c.pending.push(Pending {
-                            projectile: f.proj,
-                            hitscan: f.p.hitscan,
+                            vehicle,
                             due: c.time + delay,
                             actor,
                             part,
@@ -9417,8 +9451,7 @@ fn fly(
                             let normal = vec::scale(dir, -1.0);
                             let since = c.time - f.p.age;
                             c.pending.push(Pending {
-                                projectile: f.proj,
-                                hitscan: f.p.hitscan,
+                                vehicle: None,
                                 due: c.time,
                                 actor: Some(aid),
                                 part: None,
@@ -9927,6 +9960,14 @@ fn fly(
         d
     };
     for mut p in due {
+        // Never retarget a delayed contact to a new occupant of the same slot.
+        if let Some(shot) = p.vehicle {
+            let current = p.object.and_then(|id| c.phase4b.as_ref()?.vehicle_binding_for_hit(id as u32));
+            if current != Some((shot.reference, shot.token)) {
+                p.vehicle = None;
+                p.by.vats_weakpoint = None;
+            }
+        }
         // What scripts set on the shot (`fnv_extender::nvse_proj`): its base damage and its
         // source, who the hit counts as [observed: proj1, set values held to the hit].
         let struck = match (p.actor, p.object) {
@@ -10039,6 +10080,7 @@ fn fly(
             let hit = p.actor.map(|a| if a == PLAYER { FormId::PLAYER_REF } else { FormId(a as u32) }).or(p.object.map(|o| FormId(o as u32)));
             // (A co-op guest's world is the host's: its hit blocks run there.)
             if let Some(target) = hit.filter(|_| stats.relay.is_none()) {
+                p.report_vehicle_hit(p2b_hooks.as_deref_mut(), 0.0);
                 let info = HitInfo { attacker: Some(shooter), weapon: Some(id), projectile: p.rref, location: -1, ..HitInfo::default() };
                 let ran = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.harmless_hit(target, info)));
                 stats.harmless_scripts += u32::from(ran);
@@ -10103,7 +10145,8 @@ fn fly(
                 // A destructible object takes the hit's damage (no armour) (step C7).
                 let (ap, _) = hit_perks(script.as_deref_mut(), &mut sim, shooter, id, None);
                 let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
-                let mut dealt = resolve_projectile_vats_weakpoint_damage(c.phase4b.as_ref(), &p.by, r, d.dealt);
+                let target = p.vehicle.map_or(r, |hit| FormId(hit.reference));
+                let mut dealt = resolve_projectile_vats_weakpoint_damage(c.phase4b.as_ref(), &p.by, target, d.dealt);
                 if let Some((scaled, _)) = c
                     .phase4c_world
                     .as_ref()
@@ -10113,22 +10156,7 @@ fn fly(
                 }
                 credit_scripted_changes(c, &sim, script.as_deref_mut(), before, Cause::of(&p.by));
                 if stats.relay.is_none() {
-                    if let (Some(q), Some(bridge)) = (p2b_hooks.as_deref_mut(), c.phase4b.as_ref())
-                    {
-                        q.vehicle_hit(
-                            bridge,
-                            r.0,
-                            crate::codemod_p2b::VehicleContact {
-                                point: p.point,
-                                normal: p.normal,
-                                damage: dealt,
-                                weapon: id.0,
-                                projectile: p.projectile.0,
-                                shooter: shooter.0,
-                                hitscan: p.hitscan,
-                            },
-                        );
-                    }
+                    p.report_vehicle_hit(p2b_hooks.as_deref_mut(), dealt);
                 }
                 damage_destructible(c, &mut sim, script.as_deref_mut(), r, dealt, Some(Cause::of(&p.by)));
                 // A loose object is knocked away.

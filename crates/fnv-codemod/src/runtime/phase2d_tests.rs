@@ -527,7 +527,7 @@ fn vehicle_hit_only_reaches_a_subscribed_live_owner_without_combat_write() {
         Guest::Luau,
         r#""vehicles.control", "events", "save""#,
     );
-    fs::write(path.join("main.luau"), r#"
+    let source = r#"
 local vehicle
 function on_init()
     assert(vehicles.define_vehicle({
@@ -548,11 +548,15 @@ function on_event_v02(kind, hit)
     assert(hit.point.y == 2 and hit.normal.z == 1)
     assert(hit.weapon == 10 and hit.projectile == 20 and hit.shooter == 30)
     storage.set("received", hit.kind)
+    if unsubscribe_on_hit then
+        assert(events_v02.unsubscribe("vehicle-hit"))
+    end
     if hit.kind == "projectile" then
         assert(mod_scope.release_handle(vehicle))
     end
 end
-"#).unwrap();
+"#;
+    fs::write(path.join("main.luau"), format!("local unsubscribe_on_hit = false\n{source}")).unwrap();
     let pkg = Package::open(path).unwrap();
     let world = WorldFixture::new();
     let mut game = world.game();
@@ -562,17 +566,27 @@ end
     h.set_phase2b_host(Arc::new(crate::phase2b::RecordingPhase2bHost::default()))
         .unwrap();
     h.load_package_in_game(&pkg, path, None, &mut game).unwrap();
-    let token = rec
+    // A live vehicle belonging to another subscriber must also be rejected.
+    const OTHER: &str = "other-owner";
+    let other = tempfile::tempdir().unwrap();
+    let manifest = fs::read_to_string(path.join("codemod.toml")).unwrap();
+    fs::write(other.path().join("codemod.toml"), manifest.replace(ID, OTHER).replace("P2d_", "Other_")).unwrap();
+    fs::write(other.path().join("main.luau"), format!("local unsubscribe_on_hit = true\n{source}")).unwrap();
+    let other_pkg = Package::open(other.path()).unwrap();
+    h.load_package_in_game(&other_pkg, other.path(), None, &mut game).unwrap();
+    let tokens: Vec<_> = rec
         .snapshot()
         .iter()
-        .find_map(|action| match action {
+        .filter_map(|action| match action {
             Phase2dAction::Command {
                 command: Phase2dCommand::SpawnVehicle { token, .. },
                 ..
             } => Some(token.get()),
             _ => None,
         })
-        .unwrap();
+        .collect();
+    assert_eq!(tokens.len(), 2);
+    let token = tokens[0];
     let hit = |vehicle, hitscan| EventV02::VehicleHit {
         vehicle,
         point: [1.0, 2.0, 3.0],
@@ -583,13 +597,19 @@ end
         shooter: 30,
         hitscan,
     };
-    h.dispatch_event_v02(Some(&mut game), hit(token.wrapping_add(1), true));
+    h.dispatch_event_v02(Some(&mut game), hit(tokens[1].wrapping_add(1), true));
+    assert!(!h.snapshot()[ID].storage.contains_key("received"));
+    h.dispatch_event_v02(Some(&mut game), hit(tokens[1], true));
+    assert_eq!(h.snapshot()[OTHER].storage["received"], b"hitscan");
+    h.dispatch_event_v02(Some(&mut game), hit(tokens[1], false));
+    assert_eq!(h.snapshot()[OTHER].storage["received"], b"hitscan");
     assert!(!h.snapshot()[ID].storage.contains_key("received"));
     h.dispatch_event_v02(Some(&mut game), hit(token, true));
     assert_eq!(h.snapshot()[ID].storage["received"], b"hitscan");
     h.dispatch_event_v02(Some(&mut game), hit(token, false));
     h.dispatch_event_v02(Some(&mut game), hit(token, true));
     assert_eq!(h.snapshot()[ID].storage["received"], b"projectile");
+    assert_eq!(h.snapshot()[OTHER].storage["received"], b"hitscan");
 }
 
 #[test]
