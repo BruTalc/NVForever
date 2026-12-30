@@ -377,40 +377,36 @@ impl CodemodUiMenusState {
         self.panels.values().any(|p| p.spec.modal && p.visible)
     }
 
-    /// The live vehicle shot of a visible modal panel. Only a modal panel may borrow
-    /// the game camera (and hold the player still): with a non-modal one the player plays on.
-    pub fn live_vehicle_preview(&self) -> Option<LiveVehiclePreview> {
-        for ((owner, token), panel) in self.panels.iter().rev() {
-            if !panel.visible || !panel.spec.modal {
-                continue;
-            }
-            for (wid, w) in &panel.widgets {
-                if !panel.is_widget_visible_in_tab(w) {
-                    continue;
-                }
-                let UiWidgetKind::Preview3d(p) = &w.kind else { continue };
-                let Some(framing) = live_vehicle_framing(&p.asset_path) else { continue };
-                let screen_x_ndc = match panel_layout(&panel.spec.title).0 {
-                    PanelLayoutKind::SplitWork => {
-                        live_preview_screen_x_ndc(panel.spec.x, panel.spec.w, MENU_FRACTION)
+    /// Visible live shots in priority order. Only a modal panel may borrow the game camera.
+    pub fn live_vehicle_previews(&self) -> impl Iterator<Item = LiveVehiclePreview> + '_ {
+        self.panels.iter().rev().filter(|(_, panel)| panel.visible && panel.spec.modal)
+            .flat_map(|((owner, token), panel)| {
+                panel.widgets.iter().filter_map(move |(wid, w)| {
+                    if !panel.is_widget_visible_in_tab(w) {
+                        return None;
                     }
-                    _ => 0.0,
-                };
-                return Some(LiveVehiclePreview {
-                    key: format!(
-                        "{}:{}:{}:{}:{:.3}:{:.3}:{:.3}",
-                        owner.mod_id, token, wid, p.asset_path, p.yaw_deg, p.pitch_deg, p.zoom
-                    ),
-                    framing,
-                    yaw_deg: p.yaw_deg,
-                    pitch_deg: p.pitch_deg,
-                    zoom: p.zoom,
-                    auto_spin_deg_per_sec: p.auto_spin_deg_per_sec,
-                    screen_x_ndc,
-                });
-            }
-        }
-        None
+                    let UiWidgetKind::Preview3d(p) = &w.kind else { return None };
+                    let framing = live_vehicle_framing(&p.asset_path)?;
+                    let screen_x_ndc = match panel_layout(&panel.spec.title).0 {
+                        PanelLayoutKind::SplitWork => {
+                            live_preview_screen_x_ndc(panel.spec.x, panel.spec.w, MENU_FRACTION)
+                        }
+                        _ => 0.0,
+                    };
+                    Some(LiveVehiclePreview {
+                        key: format!(
+                            "{}:{}:{}:{}:{:.3}:{:.3}:{:.3}",
+                            owner.mod_id, token, wid, p.asset_path, p.yaw_deg, p.pitch_deg, p.zoom
+                        ),
+                        framing,
+                        yaw_deg: p.yaw_deg,
+                        pitch_deg: p.pitch_deg,
+                        zoom: p.zoom,
+                        auto_spin_deg_per_sec: p.auto_spin_deg_per_sec,
+                        screen_x_ndc,
+                    })
+                })
+            })
     }
 
     fn clear_panel_interaction(&mut self, owner: &OwnerScope, token: HandleToken) {
@@ -528,7 +524,7 @@ pub fn live_preview_screen_x_ndc(panel_x: f32, panel_w: f32, menu_frac: f32) -> 
     let mid = panel_x + panel_w * (menu_frac + (1.0 - menu_frac) * 0.5);
     let ndc = mid * 2.0 - 1.0;
     if ndc.is_finite() {
-        ndc.clamp(-0.6, 0.6)
+        ndc.clamp(-1.0, 1.0)
     } else {
         0.0
     }
@@ -598,6 +594,18 @@ pub fn preview_model_to_stage(stage_origin: Vec3, center: Vec3, scale: f32, p: V
     stage_origin + (p - center) * scale
 }
 
+/// [design] Phase 2D vehicles spawn at unit scale (codemod_vehicles::chassis_transform).
+/// Match the live camera and the baked geometry in docs/codemods/blender-glb-workflow.md.
+pub(crate) const VEHICLE_UNITS_PER_METRE: f32 = 70.0;
+
+fn preview_model_units_per_metre(framing: &PreviewFraming) -> f32 {
+    if framing.vehicle.is_some() {
+        VEHICLE_UNITS_PER_METRE
+    } else {
+        1.0 // Standard glTF metres.
+    }
+}
+
 /// Resolve `focus_node`/`eye_node` (+ offsets) of a framing into stage-space points.
 /// A missing node yields `None` for that point (caller falls back to the bounds centre).
 pub fn resolve_preview_framing(
@@ -607,12 +615,13 @@ pub fn resolve_preview_framing(
     center: Vec3,
     scale: f32,
 ) -> (Option<Vec3>, Option<Vec3>) {
+    let per_m = preview_model_units_per_metre(framing);
     let focus = framing.focus_node.as_ref().and_then(|n| nodes.get(n)).map(|p| {
-        preview_model_to_stage(stage_origin, center, scale, *p + Vec3::from_array(framing.focus_offset))
+        preview_model_to_stage(stage_origin, center, scale, *p + Vec3::from_array(framing.focus_offset) * per_m)
     });
     let eye = if framing.first_person {
         framing.eye_node.as_ref().and_then(|n| nodes.get(n)).map(|p| {
-            preview_model_to_stage(stage_origin, center, scale, *p + Vec3::from_array(framing.eye_offset))
+            preview_model_to_stage(stage_origin, center, scale, *p + Vec3::from_array(framing.eye_offset) * per_m)
         })
     } else {
         None
@@ -634,7 +643,7 @@ pub struct OrbitView {
 /// * First person (`eye_stage` set): camera sits at the eye looking at `focus_stage`
 ///   (or the stage origin when there is no focus); no turntable.
 /// * Focused/close-up: orbit `focus_stage` (or the stage origin when only `distance` is set) at
-///   `framing.distance * scale` normalized units, else the zoom-derived distance.
+///   the requested distance in metres converted to stage units, else the zoom-derived distance.
 pub fn preview_camera_transform_framed(
     stage_origin: Vec3,
     view: OrbitView,
@@ -659,7 +668,7 @@ pub fn preview_camera_transform_framed(
     let yaw = yaw_deg.to_radians();
     let pitch = pitch_deg.clamp(-85.0, 85.0).to_radians();
     let dist = match framing.distance {
-        Some(d) => (d * scale).max(0.02),
+        Some(d) => d.max(0.02) * preview_model_units_per_metre(framing) * scale,
         None => (2.6 / zoom.clamp(0.2, 10.0)).max(0.3),
     };
     let offset = Vec3::new(
@@ -3605,6 +3614,27 @@ mod tests {
         assert_eq!(live_preview_screen_x_ndc(f32::NAN, 1.0, MENU_FRACTION), 0.0);
     }
 
+    #[test]
+    fn right_aligned_split_projects_focus_into_the_free_column() {
+        use crate::codemod_ui_live_camera::{offset_toward_screen_x, screen_offset_yaw};
+
+        let panel = fnv_codemod::phase3f::validate_panel_spec(&UiPanelSpec {
+            title: "layout:split_work|Garage".into(),
+            x: 0.70,
+            w: 0.30,
+            ..sample_panel_spec(true)
+        }).unwrap();
+        let x = live_preview_screen_x_ndc(panel.x, panel.w, MENU_FRACTION);
+        let fov = 38_f32.to_radians();
+        let aspect = 16.0 / 9.0;
+        let cam = Transform::from_xyz(0.0, 0.0, 10.0);
+        let turned = offset_toward_screen_x(cam, Vec3::ZERO, screen_offset_yaw(fov, aspect, x));
+        let local = turned.rotation.inverse() * -turned.translation;
+        let ndc = (local.x / -local.z) / (aspect * (fov * 0.5).tan());
+        // The menu ends at 83.5% and the panel ends at 100%.
+        assert!(((ndc + 1.0) * 0.5 - 0.9175).abs() < 1e-4);
+    }
+
     fn framing_nodes() -> BTreeMap<String, Vec3> {
         let mut m = BTreeMap::new();
         m.insert("trunk".to_owned(), Vec3::new(0.0, 0.5, 2.0));
@@ -3648,6 +3678,41 @@ mod tests {
         assert!(tf.translation.z < focus.z);
         let fwd = tf.forward().as_vec3();
         assert!((fwd - (focus - tf.translation).normalize()).length() < 1e-4);
+    }
+
+    #[test]
+    fn isolated_framing_preserves_metres_for_gltf_and_baked_vehicles() {
+        let view = OrbitView { yaw_deg: 0.0, pitch_deg: 0.0, zoom: 1.0 };
+        for (vehicle, units) in [(None, 1.0_f32), (Some(9), 70.0)] {
+            // The same five-metre radius and node positions in both authoring conventions.
+            let scale = 1.0 / (5.0 * units);
+            let nodes = BTreeMap::from([
+                ("hood".to_owned(), Vec3::X * units),
+                ("seat".to_owned(), Vec3::Z * units),
+            ]);
+            let mut framing = PreviewFraming {
+                vehicle,
+                focus_node: Some("hood".into()),
+                focus_offset: [0.0, 0.5, 0.0],
+                eye_node: Some("seat".into()),
+                eye_offset: [-0.25, 0.0, 0.0],
+                first_person: true,
+                ..Default::default()
+            };
+            let (focus, eye) = resolve_preview_framing(&framing, &nodes, Vec3::ZERO, Vec3::ZERO, scale);
+            let focus = focus.unwrap();
+            assert!(focus.distance(Vec3::new(0.2, 0.1, 0.0)) < 1e-6);
+            assert!(eye.unwrap().distance(Vec3::new(-0.05, 0.0, 0.2)) < 1e-6);
+
+            framing.first_person = false;
+            for metres in [0.05, 3.0] {
+                framing.distance = Some(metres);
+                let tf = preview_camera_transform_framed(
+                    Vec3::ZERO, view, &framing, Some(focus), None, scale,
+                );
+                assert!((tf.translation.distance(focus) - metres / 5.0).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]
@@ -4287,6 +4352,69 @@ mod tests {
     }
 
     #[test]
+    fn releasing_first_vehicle_selects_second_preview_on_same_tab() {
+        use crate::codemod_ui_live_camera::{live_vehicle_camera_system, LiveVehicleCamera};
+        use crate::codemod_vehicles::{drive_vehicles, CodemodVehiclesRenderState};
+        use fnv_codemod::owned_handles::{HandleKind, OwnedResource};
+        use fnv_codemod::phase2d::{DriveKind, Phase2dAction, Phase2dCommand, Phase2dHost, VehicleSpec};
+        use nvf_codemods::codemod_p2d::Phase2dBridge;
+        use nvf_play::PlayerCamera;
+
+        let view = |id: &str, token: HandleToken| UiWidgetSpec {
+            widget_id: id.into(), parent_tab: Some(0), order: 1, grid_span: 1,
+            kind: UiWidgetKind::Preview3d(UiPreview3dSpec {
+                asset_path: format!("assets/a.glb?vehicle={token}&distance=1"),
+                width_px: 256, height_px: 256, yaw_deg: 0.0, pitch_deg: 0.0,
+                zoom: 1.0, auto_spin_deg_per_sec: 0.0,
+                bg_color: sample_panel_spec(true).bg_color,
+            }),
+        };
+        let first = HandleToken::new(9).unwrap();
+        let second = HandleToken::new(10).unwrap();
+        let (mut app, owner, _) = arrows_app("Garage", vec![view("a", first), view("b", second)]);
+        let bridge = Phase2dBridge::new();
+        let command = |command| Phase2dAction::Command { owner: owner.clone(), command };
+        let spawn = |token, x| command(Phase2dCommand::SpawnVehicle {
+            token, vehicle_key: "car".into(), pos: [x, 0.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0],
+        });
+        bridge.apply_actions(&[
+            command(Phase2dCommand::DefineVehicle {
+                spec: VehicleSpec {
+                    vehicle_key: "car".into(), name: "Car".into(), asset: "procedural:box".into(),
+                    drive_kind: DriveKind::Wheeled, mass: 900.0, half_extents: [42.0, 84.0, 14.0],
+                    com_offset: [0.0; 3], wheels: vec![], seats: vec![], trunk_capacity: None, tuning: None,
+                },
+            }),
+            spawn(first, 100.0),
+            spawn(second, 400.0),
+        ]);
+        let camera = app.world_mut().spawn((
+            PlayerCamera, Transform::IDENTITY, Projection::Perspective(PerspectiveProjection::default()),
+        )).id();
+        app.insert_resource(bridge.clone())
+            .init_resource::<CodemodVehiclesRenderState>()
+            .init_resource::<LiveVehicleCamera>()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)))
+            .add_systems(Update, (drive_vehicles, live_vehicle_camera_system).chain());
+        let settled_x = |app: &mut App| {
+            for _ in 0..6 {
+                app.update();
+            }
+            assert!(app.world().resource::<LiveVehicleCamera>().has_shot());
+            app.world().get::<Transform>(camera).unwrap().translation.x
+        };
+        assert!((settled_x(&mut app) - 100.0).abs() < 1e-3);
+
+        let release = ScopeEvent::HandlesReleased {
+            owner,
+            released: vec![(first, OwnedResource::new(HandleKind::Vehicle, 0))],
+        };
+        bridge.apply_actions(&[Phase2dAction::Scope(release.clone())]);
+        app.world().resource::<Phase3fBridge>().apply_actions(&[Phase3fAction::Scope(release)]);
+        assert!((settled_x(&mut app) - 400.0).abs() < 1e-3);
+    }
+
+    #[test]
     fn live_camera_tracks_current_chassis_and_part_before_propagation() {
         use crate::codemod_ui_live_camera::{live_vehicle_camera_system, LiveVehicleCamera};
         use crate::codemod_vehicles::CodemodVehiclesRenderState;
@@ -4371,7 +4499,7 @@ mod tests {
         );
         let key = (owner("garage"), HandleToken::new(3).unwrap());
         state.panels.insert(key.clone(), panel);
-        assert!(state.live_vehicle_preview().is_none());
+        assert!(state.live_vehicle_previews().next().is_none());
 
         // Non-modal panels still display the model, including the split layout.
         let widget = state.panels[&key].widgets["view"].clone();
@@ -4383,14 +4511,14 @@ mod tests {
         }]);
         app.update();
         let menus = app.world().resource::<CodemodUiMenusState>();
-        assert!(menus.live_vehicle_preview().is_none());
+        assert!(menus.live_vehicle_previews().next().is_none());
         assert_eq!(menus.active_preview_count(), 1);
         let world = app.world_mut();
         assert_eq!(world.query::<&PreviewViewportMarker>().iter(world).count(), 1);
         assert_eq!(world.query::<&ImageNode>().iter(world).count(), 1);
 
         state.panels.get_mut(&key).unwrap().spec.modal = true;
-        assert_eq!(state.live_vehicle_preview().map(|p| p.framing.vehicle), Some(Some(7)));
+        assert_eq!(state.live_vehicle_previews().next().map(|p| p.framing.vehicle), Some(Some(7)));
     }
 
     #[test]

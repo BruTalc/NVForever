@@ -192,10 +192,16 @@ and the [Render FX design](../design/code-mods-0.3.md) for the budgets and
 - On a modal panel, add `vehicle=` and the decimal token of your own
   spawned vehicle (`mod_scope.token(handle)` in Luau). Upsert requires
   `input.bind` and `vehicles.control` in addition to `ui.menus`.
-  While playing, a visible shot uses the game camera, hides the player
-  body and holds movement. The base path must still be valid. A non-modal
-  panel ignores the token and loads that path as an isolated model.
-  Hosts predating framing reject queries. Retry with a plain path there.
+  While playing, the first visible shot with a vehicle root and transform
+  uses the game camera, hides the player body and holds movement. Releasing
+  that vehicle lets the next available shot take over. The base path must
+  still be valid. A non-modal panel loads that path as an isolated model
+  without looking up the vehicle. Hosts predating framing reject queries.
+  Retry with a plain path there.
+- [design] For isolated `preview-3d` models, use 1 model unit per metre
+  without `vehicle=` and 70 model units per metre with `vehicle=`. Supply
+  `distance`, `focus_offset` and `eye_offset` in metres in both cases.
+  The host converts these values before scaling the model to fit the preview.
 - Modal panels automatically unlock the cursor and isolate gameplay movement,
   look, and controls until closed; interactions emit `events-v03::ui-menu`.
 

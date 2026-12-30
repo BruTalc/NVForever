@@ -10,13 +10,13 @@ use nvf_codemods::codemod_p2b::{BodyVisibility, CameraLayerSpec, CameraLayerStat
 use bevy::ecs::system::SystemParam;
 
 use crate::codemod_ui_menus::{
-    CodemodUiMenusState, OrbitView, PREVIEW_FOCUS_SWAY_DEG, preview_projection_params,
+    CodemodUiMenusState, OrbitView, PREVIEW_FOCUS_SWAY_DEG, VEHICLE_UNITS_PER_METRE,
+    preview_projection_params,
 };
 use crate::codemod_vehicles::CodemodVehiclesRenderState;
 
 pub const LIVE_CAMERA_EASE_SECS: f32 = 0.4;
 const LIVE_SWAY_RATE: f32 = 0.8;
-const UNITS_PER_M: f32 = 70.0;
 const LAYER_OWNER: &str = "engine:vehicle-preview";
 const LAYER_NAME: &str = "live-camera";
 
@@ -47,7 +47,7 @@ impl VehicleFrame {
     }
 
     pub fn metres_to_local(&self, metres: f32) -> f32 {
-        metres * UNITS_PER_M / self.scale
+        metres * VEHICLE_UNITS_PER_METRE / self.scale
     }
 }
 
@@ -301,9 +301,16 @@ pub fn live_vehicle_camera_system(
     nodes: VehicleNodes,
     mut cams: Query<(&mut Transform, &Projection), With<PlayerCamera>>,
 ) {
-    let shot = menus
-        .as_deref()
-        .and_then(CodemodUiMenusState::live_vehicle_preview);
+    // Releasing a vehicle leaves its widget in place. Keep looking until a root is ready.
+    let shot = menus.as_deref().and_then(|menus| {
+        let vehicles = vehicles2d.as_deref()?;
+        menus.live_vehicle_previews().find_map(|shot| {
+            let token = HandleToken::new(shot.framing.vehicle?)?;
+            let root = vehicles.preview_target(token, None)?;
+            let (tf, _) = nodes.transforms.get(root).ok()?;
+            Some((shot, token, root, *tf))
+        })
+    });
     if shot.is_none() && !cam_state.has_shot() && cam_state.last_out.is_none() {
         if cam_state.layer_set {
             if let Some(l) = layers.as_deref_mut() {
@@ -334,62 +341,55 @@ pub fn live_vehicle_camera_system(
     };
 
     let mut desired: Option<(String, Transform, f32)> = None;
-    if let Some(shot) = shot {
-        let token = shot.framing.vehicle.and_then(HandleToken::new);
-        let vehicles = vehicles2d.as_deref();
-        let root = token.and_then(|t| vehicles?.preview_target(t, None));
-        if let Some((root, frame)) = root.and_then(|r| {
-            nodes.transforms.get(r).ok()
-                .map(|(tf, _)| (r, VehicleFrame::from_global(&GlobalTransform::from(*tf))))
-        }) {
-            let node_local = |name: &Option<String>| -> Option<Vec3> {
-                let name = name.as_deref()?;
-                let entity = vehicles?.preview_target(token?, Some(name))?;
-                nodes.position_in_root(root, entity)
-            };
-            let focus_local = node_local(&shot.framing.focus_node);
-            let eye_local = if shot.framing.first_person {
-                node_local(&shot.framing.eye_node)
-            } else {
-                None
-            };
-            let cached = cam_state.bounds;
-            let bounds = match cached {
-                Some((r, c, rad)) if r == root => (c, rad),
-                // Bounds come from one propagated snapshot, including its root.
-                _ => match nodes.globals.get(root).ok().and_then(|gt| {
-                    local_bounds(VehicleFrame::from_global(gt), root, &nodes.children, &nodes.aabbs)
-                }) {
-                    Some((c, rad)) => {
-                        cam_state.bounds = Some((root, c, rad));
-                        (c, rad)
-                    }
-                    None => (Vec3::ZERO, frame.metres_to_local(2.5)),
-                },
-            };
-            if !shot.framing.first_person && shot.auto_spin_deg_per_sec.abs() > 1e-4 {
-                cam_state.sway_phase =
-                    (cam_state.sway_phase + LIVE_SWAY_RATE * dt) % std::f32::consts::TAU;
-            }
-            let yaw = live_sway_yaw(
-                shot.yaw_deg,
-                &shot.framing,
-                shot.auto_spin_deg_per_sec,
-                cam_state.sway_phase,
-            );
-            let target = live_camera_target(
-                &shot.framing,
-                OrbitView { yaw_deg: yaw, pitch_deg: shot.pitch_deg, zoom: shot.zoom },
-                frame,
-                focus_local,
-                eye_local,
-                bounds,
-            );
-            let turn = screen_offset_yaw(target.fov, aspect, shot.screen_x_ndc);
-            let tf = offset_toward_screen_x(target.transform, target.focus, turn);
-            if tf.translation.is_finite() && tf.rotation.is_finite() && target.focus.is_finite() {
-                desired = Some((shot.key, tf, target.fov));
-            }
+    if let Some((shot, token, root, root_tf)) = shot {
+        let frame = VehicleFrame::from_global(&GlobalTransform::from(root_tf));
+        let node_local = |name: &Option<String>| -> Option<Vec3> {
+            let name = name.as_deref()?;
+            let entity = vehicles2d.as_deref()?.preview_target(token, Some(name))?;
+            nodes.position_in_root(root, entity)
+        };
+        let focus_local = node_local(&shot.framing.focus_node);
+        let eye_local = if shot.framing.first_person {
+            node_local(&shot.framing.eye_node)
+        } else {
+            None
+        };
+        let cached = cam_state.bounds;
+        let bounds = match cached {
+            Some((r, c, rad)) if r == root => (c, rad),
+            // Bounds come from one propagated snapshot, including its root.
+            _ => match nodes.globals.get(root).ok().and_then(|gt| {
+                local_bounds(VehicleFrame::from_global(gt), root, &nodes.children, &nodes.aabbs)
+            }) {
+                Some((c, rad)) => {
+                    cam_state.bounds = Some((root, c, rad));
+                    (c, rad)
+                }
+                None => (Vec3::ZERO, frame.metres_to_local(2.5)),
+            },
+        };
+        if !shot.framing.first_person && shot.auto_spin_deg_per_sec.abs() > 1e-4 {
+            cam_state.sway_phase =
+                (cam_state.sway_phase + LIVE_SWAY_RATE * dt) % std::f32::consts::TAU;
+        }
+        let yaw = live_sway_yaw(
+            shot.yaw_deg,
+            &shot.framing,
+            shot.auto_spin_deg_per_sec,
+            cam_state.sway_phase,
+        );
+        let target = live_camera_target(
+            &shot.framing,
+            OrbitView { yaw_deg: yaw, pitch_deg: shot.pitch_deg, zoom: shot.zoom },
+            frame,
+            focus_local,
+            eye_local,
+            bounds,
+        );
+        let turn = screen_offset_yaw(target.fov, aspect, shot.screen_x_ndc);
+        let tf = offset_toward_screen_x(target.transform, target.focus, turn);
+        if tf.translation.is_finite() && tf.rotation.is_finite() && target.focus.is_finite() {
+            desired = Some((shot.key, tf, target.fov));
         }
     }
     if desired.is_none() {
