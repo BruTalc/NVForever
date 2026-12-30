@@ -2039,19 +2039,20 @@ fn nvf_list_pool() -> Option<&'static bevy_tasks::TaskPool> {
     None
 }
 
-/// NVForever (macOS, local test branch `async-pipelines-metal`): `NVF_ASYNC_PIPELINES=1`
-/// creates pipelines on the compile pool (`nvf_compile_pool`) as on other platforms, instead
-/// of on the render thread. Off by default: in November 2026 (v0.8.1) async creation faulted
-/// the GPU ("BIF0 page fault") and once hung WindowServer; the December pacing faults with
-/// the same signature were traced to GPU preprocessing passes running with only part of their
-/// pipeline chain created, now gated (#5899). This switch re-tests async with that gate.
+/// NVForever (macOS): pipelines are created on the compile pool (`nvf_compile_pool`), as on
+/// other platforms, not on the render thread, where each new one held up a frame. In November
+/// 2026 (v0.8.1) async creation faulted the GPU ("BIF0 page fault"); December's faults with
+/// that signature came from GPU preprocessing passes running with only part of their pipeline
+/// chain created, gated since #5899, and with that gate none was seen again [observed: M5 Pro,
+/// 34 runs to 2026-12-18 and every run since; other Macs not tried]. `NVF_ASYNC_PIPELINES=0`
+/// goes back to the render thread.
 #[cfg(all(target_os = "macos", feature = "multi_threaded"))]
 pub fn nvf_metal_async() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("NVF_ASYNC_PIPELINES").is_ok_and(|v| v.trim() == "1");
-        if on {
-            bevy_log::warn!("pipeline compile: async on macOS (NVF_ASYNC_PIPELINES=1, test switch)");
+        let on = !std::env::var("NVF_ASYNC_PIPELINES").is_ok_and(|v| v.trim() == "0");
+        if !on {
+            bevy_log::info!("pipeline compile: on the render thread (NVF_ASYNC_PIPELINES=0)");
         }
         on
     })
