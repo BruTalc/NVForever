@@ -51,7 +51,9 @@
 //!   barter menu is the player's own screen. Choosing such a line runs it there. A Goodbye
 //!   ends the talk (#8568); after any other the line's own choices follow (a cashier's
 //!   amounts, its payouts), and once a line with none is over the host's choices come back
-//!   ([`Game::party_line_over`], #9070).
+//!   ([`Game::party_line_over`], #9070). This game does not know whether the host's NPC has
+//!   gone into combat since, so the host is asked first, with the refresh of the choices
+//!   ([`Request::Refresh`]): a speaker that died or fights says no such line either (#10630).
 //! - **A superset of the default** ([`Game::party_add_services`]): what a guest is offered
 //!   without Party mode (trade, Caravan, chips: [`Game::guest_lines`]) stays offered next to
 //!   the host's own choices, and a greeting of the host's that opens no conversation (it takes
@@ -232,7 +234,8 @@ pub enum Request {
     Button { index: usize },
     /// Build the choices on screen again ([`Game::party_refresh`]): players began or stopped
     /// listening to this guest's conversation, so the values it stands with changed
-    /// (`crate::coop_listen`, #5218).
+    /// (`crate::coop_listen`, #5218). Also asked before the guest says a line of its own
+    /// (trade, a service): the host refuses when the speaker died or fights.
     Refresh,
     /// Item `item` of terminal `base` picked, `base` the terminal `reference` is or one of its
     /// sub menus (`crate::coop_party_menu`).
@@ -290,6 +293,9 @@ pub struct GuestTalk {
     /// The choices on screen were asked of the host again ([`Request::Refresh`]), and when.
     /// They stay up and can be picked meanwhile; a pick drops the refresh.
     refreshing: Option<f64>,
+    /// A line of this game's own was picked, and the host is asked first whether its speaker
+    /// still talks ([`PartyState::asks_first`]).
+    asked: Option<Choice>,
     /// The line being said is one this game runs itself (trade, Caravan, chips), and the
     /// choices that come back after it.
     local: Option<Vec<Choice>>,
@@ -554,6 +560,10 @@ pub struct PartyState {
     pub refresh_again: bool,
     /// A guest: no refresh goes out before this [`PartyState::clock`] ([`REFRESH_RETRY`]).
     refresh_after: f64,
+    /// A guest: the host answers a [`Request::Refresh`] (set by the engine), so it is asked
+    /// before a line of this game's own is said. Off for an older host: the line is said at
+    /// once, as before.
+    pub asks_first: bool,
     /// A guest: asked to open, with when; waits for the host's answer.
     pub opening: Option<(FormId, f64)>,
     /// A guest: the opening asked for is a script's force greet (`Game::open_dialogue`), with
@@ -1448,10 +1458,14 @@ impl Game<'_> {
     /// Guest `guest` asks for the choices of its conversation again, with the values it told
     /// last ([`Request::Refresh`]): its listeners changed (`crate::coop_listen`). The line on
     /// offer is built again as [`Game::refresh_listen_choices`] does for the host's own talk;
-    /// nothing is said and no script runs. The reach and the host's menus are checked as for
-    /// a pick.
+    /// nothing is said and no script runs. The speaker, the reach and the host's menus are
+    /// checked as for a pick: a guest asks this too before it says a line of its own.
     pub fn party_refresh(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>) -> Reply {
         let Some(talk) = self.party.talks.get(&guest).cloned() else { return Reply::refused(Refusal::NoTalk) };
+        if talk.conv.through.is_none() && self.party_speaker_interrupted(talk.speaker) {
+            self.party_interrupt(guest);
+            return Reply::refused(Refusal::NoTalk);
+        }
         let place = talk.conv.through.unwrap_or(talk.speaker);
         if let Err(why) = self.party_reach(guest, at, place, PICK_REACH) {
             self.party.talks.remove(&guest);
@@ -1461,10 +1475,12 @@ impl Game<'_> {
             return Reply::refused(Refusal::HostBusy);
         }
         let actor = talk.conv.actor;
+        // The opening adds the guest's own lines beside a greeting's choices too: they stay.
+        let services = talk.conv.choices.iter().any(|c| self.guest_lines().contains(&c.info));
         self.party.acting_at = at;
         let (built, conv, items_after) = self.party_swap(guest, items, Some(talk.conv), |g| {
             let built = g.refresh_listen_choices();
-            g.party_add_services(actor, true);
+            g.party_add_services(actor, !services);
             built
         });
         self.party.acting_at = None;
@@ -1755,6 +1771,10 @@ impl Game<'_> {
     /// one on screen. A busy host leaves the list as it is, and the refresh is asked again. An
     /// answer to a refresh dropped for a pick since is late ([`Game::party_reply_late`]).
     pub fn party_refresh_reply(&mut self, reply: Reply) {
+        if let Some(choice) = self.party.guest.as_mut().and_then(|t| t.asked.take()) {
+            self.party_own_line_answered(choice, reply);
+            return;
+        }
         if self.party.guest.as_mut().and_then(|t| t.refreshing.take()).is_none() {
             self.party_reply_late(&reply);
             return;
@@ -1765,6 +1785,33 @@ impl Game<'_> {
             return;
         }
         self.party_reply(reply);
+    }
+
+    /// The host answered whether the speaker of this game's own line `choice` still talks. A
+    /// refusal closes the talk as a refused pick does. A busy host checked the speaker before
+    /// its own menus, and those never held a trade: the line is said, as after any other answer.
+    fn party_own_line_answered(&mut self, choice: Choice, reply: Reply) {
+        if matches!(reply.then, Then::Refused(why) if !matches!(why, Refusal::Busy | Refusal::HostBusy)) {
+            self.party_reply(reply);
+            return;
+        }
+        self.party_reply_late(&reply);
+        let Some(t) = self.party.guest.as_mut() else { return };
+        t.waiting = None;
+        let (held, in_chain) = (t.held.take(), t.home.is_some());
+        let Some(c) = self.dialogue.as_mut() else { return };
+        c.ending = false;
+        c.choices = held.unwrap_or_default();
+        // The host built its list again: shown after the line, unless the list on screen is
+        // one of this game's own lines'.
+        if let Then::Choices { choices, topic_list } = reply.then {
+            if !in_chain && choices.iter().any(|ch| ch.info == choice.info) {
+                c.choices = choices;
+                c.topic_list = topic_list;
+            }
+        }
+        let actor = c.actor;
+        self.party_say_own_line(actor, &choice);
     }
 
     /// Each dialogue or menu reply starts its own stream of trait changes.
@@ -2026,7 +2073,9 @@ impl Game<'_> {
 
     /// The player picks entry `index` in a talk the host runs: a line of this game's own
     /// (trade, Caravan, chips, a doctor's service) is said here even if it ends the talk; its
-    /// choices come back after one that does not. Any other line is asked of the host.
+    /// choices come back after one that does not. The host is asked first whether the speaker
+    /// still talks, where it can be ([`PartyState::asks_first`]). Any other line is asked of
+    /// the host.
     pub(crate) fn party_choose(&mut self, index: usize) -> Result<FormId, String> {
         let c = self.dialogue.as_ref().ok_or("no conversation is running")?;
         if self.party.guest.as_ref().is_some_and(|t| t.waiting.is_some()) {
@@ -2038,9 +2087,8 @@ impl Game<'_> {
         if self.party.clock < self.party.next_ask {
             return Err("picked again too soon: the last request was a moment ago".into());
         }
-        let actor = c.actor;
+        let (actor, direct) = (c.actor, c.through.is_none());
         let choice = c.choices.get(index).cloned().ok_or_else(|| format!("no choice {index} ({} offered)", c.choices.len()))?;
-        let all = c.choices.clone();
         self.emit(EventKind::ChoiceMade { actor, index, topic: choice.topic, info: choice.info });
         // The player's pick goes before a refresh still out: its answer is not taken, and the
         // choices shown next are asked for again.
@@ -2058,25 +2106,21 @@ impl Game<'_> {
         }
         // A Goodbye one too: the host would open a vendor's trade on its own screen (#8568) and
         // run a doctor's service on its own player (#9275).
-        if self.guest_lines().contains(&choice.info) {
-            let topic_list = self.dialogue.as_ref().is_some_and(|c| c.topic_list);
-            // The host's list, kept until the chain of this game's own lines is over.
-            let first = self.party.guest.as_ref().is_some_and(|t| t.home.is_none());
-            let home = first.then(|| self.party_home(actor, all.clone(), topic_list, choice.info));
-            if let Some(t) = self.party.guest.as_mut() {
-                if home.is_some() {
-                    t.home = home;
-                }
-                t.local = Some(all);
-            }
-            self.speak(actor, choice.topic, choice.info);
+        let own = self.guest_lines().contains(&choice.info);
+        // As the host's own check, not for a talk through an activator.
+        if own && !(self.party.asks_first && direct) {
+            self.party_say_own_line(actor, &choice);
             return Ok(choice.info);
         }
         let now = self.party.clock;
         self.party.next_ask = now + MIN_GAP;
         if let Some(t) = self.party.guest.as_mut() {
             t.waiting = Some(now);
-            t.picked = Some((choice.info, choice.goodbye));
+            if own {
+                t.asked = Some(choice.clone());
+            } else {
+                t.picked = Some((choice.info, choice.goodbye));
+            }
         }
         if let Some(c) = self.dialogue.as_mut() {
             let held = std::mem::take(&mut c.choices);
@@ -2085,8 +2129,23 @@ impl Game<'_> {
             }
             c.ending = true;
         }
-        self.party.out.push(Request::Pick { index, info: choice.info });
+        self.party.out.push(if own { Request::Refresh } else { Request::Pick { index, info: choice.info } });
         Ok(choice.info)
+    }
+
+    /// Say `choice`, a line of this game's own on the list on screen, here.
+    fn party_say_own_line(&mut self, actor: FormId, choice: &Choice) {
+        let Some((all, topic_list)) = self.dialogue.as_ref().map(|c| (c.choices.clone(), c.topic_list)) else { return };
+        // The host's list, kept until the chain of this game's own lines is over.
+        let first = self.party.guest.as_ref().is_some_and(|t| t.home.is_none());
+        let home = first.then(|| self.party_home(actor, all.clone(), topic_list, choice.info));
+        if let Some(t) = self.party.guest.as_mut() {
+            if home.is_some() {
+                t.home = home;
+            }
+            t.local = Some(all);
+        }
+        self.speak(actor, choice.topic, choice.info);
     }
 
     /// The host did not answer in [`WAIT`] seconds: the talk is given up and the player told;

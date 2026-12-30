@@ -445,6 +445,101 @@ fn interrupted_guest_delivery_cannot_run_a_new_line() {
     }
 }
 
+/// The guest's pick of the trade as the engine carries it: the host is asked, and answers.
+fn ask_to_trade(host: &mut Game, guest: &mut Game, stand_in: FormId) -> Reply {
+    let at = shown(guest).iter().position(|i| *i == FormId(I_TRADE)).expect("the trade is offered");
+    assert_eq!(guest.choose(at), Ok(FormId(I_TRADE)));
+    assert!(guest.dialogue.as_ref().unwrap().line.is_none(), "nothing is said before the host answers");
+    assert_eq!(std::mem::take(&mut guest.party.out), [Request::Refresh], "the host is asked");
+    let reply = host.party_refresh(1, Some(stand_in), &items(&[]));
+    guest.party_refresh_reply(reply.clone());
+    reply
+}
+
+fn trade_opened(g: &Game) -> bool {
+    g.events.iter().any(|e| matches!(e.kind, EventKind::MenuOpened { menu } if menu == menus::BARTER))
+}
+
+#[test]
+fn a_guests_trade_is_refused_when_the_speaker_died_or_fights() {
+    use fnv_game::awareness::State;
+    // #10630: the guest's own game says the trade line, so the host's check of a pick never ran.
+    let f = fixture_opts(Opts { trade: true, no_repair: true, ..Opts::default() });
+    // Fighting whoever it is: the host's check reads the speaker's state, not its target.
+    for state in [None, Some(State::Combat), Some(State::Alert), Some(State::Lost)] {
+        let (mut host, stand_in) = host_with_guest(&f, 100.0);
+        host.coop_game = true;
+        let mut guest = talking(&f, &mut host, stand_in);
+        guest.party.asks_first = true;
+        match state {
+            Some(s) => host.awareness.actors.entry(clerk()).or_default().state = s,
+            None => host.extra.entry(clerk()).or_default().dead = true,
+        }
+        let reply = ask_to_trade(&mut host, &mut guest, stand_in);
+        assert_eq!(reply.then, Then::Refused(Refusal::NoTalk), "{state:?}");
+        assert!(host.party.talks.is_empty());
+        assert!(guest.dialogue.is_none() && !trade_opened(&guest), "{state:?}: the talk closes and no barter opens");
+        assert_eq!(guest.party.notice, Some(Notice::PickRefused(Refusal::NoTalk)));
+        assert!(guest.party.out.is_empty(), "the host closed it: no Leave goes back");
+    }
+}
+
+#[test]
+fn a_guests_peaceful_trade_opens_once_the_host_answers() {
+    for hello_flags in [0, info_flag::GOODBYE] {
+        let f = fixture_opts(Opts { trade: true, no_repair: true, hello_flags, ..Opts::default() });
+        for busy in [false, true] {
+            let (mut host, stand_in) = host_with_guest(&f, 100.0);
+            host.coop_game = true;
+            let mut guest = talking(&f, &mut host, stand_in);
+            guest.party.asks_first = true;
+            let list = shown(&guest);
+            // A host in a menu of its own never held a trade.
+            host.menu = busy.then_some(menus::BARTER);
+            let reply = ask_to_trade(&mut host, &mut guest, stand_in);
+            assert_eq!(reply.then == Then::Refused(Refusal::HostBusy), busy);
+            assert_eq!(guest.dialogue.as_ref().and_then(|c| c.line.as_ref()).map(|l| l.info), Some(FormId(I_TRADE)));
+            for _ in 0..8 {
+                if guest.dialogue.as_ref().is_some_and(|c| c.line.is_some()) {
+                    guest.skip_response();
+                }
+            }
+            assert!(trade_opened(&guest) && !trade_opened(&host), "the barter opens on the guest's screen alone");
+            assert_eq!(shown(&guest), list, "the choices are back");
+            assert!(host.party.talks.contains_key(&1), "the talk goes on");
+            assert!(guest.party.notice.is_none() && guest.party.out.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_refresh_keeps_the_trade_added_beside_a_greetings_own_choices() {
+    // Said once, the greeting is spent: a default guest's list is the topics, with the trade.
+    let mut f = fixture_opts(Opts { trade: true, no_repair: true, hello_flags: info_flag::SAY_ONCE, ..Opts::default() });
+    f.data.infos.get_mut(&FormId(I_HELLO)).unwrap().choices = vec![FormId(T_CHAT)];
+    let (mut host, stand_in) = host_with_guest(&f, 100.0);
+    let offered = choices(&open(&mut host, stand_in, &[]));
+    assert!(offered.contains(&FormId(I_CHAT)) && offered.contains(&FormId(I_TRADE)), "{offered:?}");
+    assert_eq!(choices(&host.party_refresh(1, Some(stand_in), &items(&[]))), offered);
+}
+
+#[test]
+fn a_trade_through_an_activator_or_with_an_older_host_is_said_at_once() {
+    let f = fixture_opts(Opts { trade: true, no_repair: true, intercom: true, ..Opts::default() });
+    for asks_first in [true, false] {
+        let (mut host, stand_in) = host_with_guest(&f, 100.0);
+        let mut guest = talking(&f, &mut host, stand_in);
+        guest.party.asks_first = asks_first;
+        if asks_first {
+            guest.dialogue.as_mut().unwrap().through = Some(FormId(TACT_REF));
+        }
+        let at = shown(&guest).iter().position(|i| *i == FormId(I_TRADE)).unwrap();
+        guest.choose(at).unwrap();
+        assert!(guest.party.out.is_empty(), "nothing is asked: {:?}", guest.party.out);
+        assert!(guest.dialogue.as_ref().is_some_and(|c| c.line.as_ref().is_some_and(|l| l.info == FormId(I_TRADE))));
+    }
+}
+
 #[test]
 fn combat_restores_only_the_guests_unanswered_say_once_offer() {
     // The greeting itself takes a key and pays. Enough keys remain to do both again.
