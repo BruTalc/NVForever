@@ -238,7 +238,7 @@ impl HostLine {
 }
 
 impl SharedAudio {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     pub(crate) fn set_guest_clock(&mut self, offset: f64) {
         self.offset = Some(offset);
     }

@@ -46,7 +46,8 @@
 //!   broadcast with the new conversation"]; it follows the lines' links until one links
 //!   nowhere, and the station then goes back to its programme or, not broadcasting, falls
 //!   silent [documented]. A call while the station is still saying a conversation's
-//!   line is not taken [design: the NCR Emergency Radio's quest asks every ten seconds].
+//!   line is not taken [design: the NCR Emergency Radio's quest asks every ten seconds],
+//!   nor one on a disabled station ([`Radio::takes_conversation`]).
 //! - **Silence and static**: what plays a station that is saying nothing plays the
 //!   station's own looping sound (TACT `SNAM`; Hanlon's recording has `OBJRadioStaticLP`)
 //!   [hypothesis: GECK wiki SetBroadcastState, off, "the station will play static except
@@ -148,7 +149,7 @@ const JOIN: f64 = 0.25;
 /// being read, a station asking again (`RETRY`) [design: #3311].
 pub const MUSIC_HOLD: f64 = 8.0;
 mod mod_sources;
-pub(crate) use mod_sources::ModSource;
+use mod_sources::ModSource;
 
 /// The keys of the Pip-Boy and its static among the receivers.
 const PIPBOY: u32 = u32::MAX;
@@ -213,8 +214,8 @@ pub struct RadioSound {
 const METER_SAMPLES: u32 = 2048;
 
 impl RadioSound {
-    #[cfg(test)]
-    pub(crate) fn test_tone() -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_tone() -> Self {
         // Mono 8 kHz PCM WAV with two samples, opened through the real radio decoder.
         let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\x01\0\xff\xff";
         Self::new(Arc::from(&wav[..]), 0.0, false).unwrap().0
@@ -520,7 +521,7 @@ pub fn parse_aids(v: &str) -> Result<Vec<(f32, RadioAid)>, String> {
 /// One Zero-ESP Code Mods 0.4 station visible in Pip-Boy `DATA -> Radio`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CodemodPipboyStation {
-    pub handle: fnv_codemod::owned_handles::HandleToken,
+    pub handle: crate::codemod_hooks::HandleId,
     pub key: String,
     pub name: String,
     pub signal_strength: f32,
@@ -564,15 +565,15 @@ pub struct Radio {
     /// Active Zero-ESP Code Mods 0.4 stations in range (or all when `select_unavailable_radios`).
     pub codemod_stations: Vec<CodemodPipboyStation>,
     /// Currently tuned Zero-ESP Code Mods 0.4 station handle, if any.
-    pub tuned_codemod_station: Option<fnv_codemod::owned_handles::HandleToken>,
+    pub tuned_codemod_station: Option<crate::codemod_hooks::HandleId>,
     /// Collision-checked bijective map between full 64-bit Code Mod station handles and
     /// unique Pip-Boy UI station IDs (guaranteed disjoint from all loaded vanilla FormIDs).
-    codemod_synthetic_ids: std::collections::BTreeMap<fnv_codemod::owned_handles::HandleToken, u32>,
-    synthetic_to_codemod: std::collections::BTreeMap<u32, fnv_codemod::owned_handles::HandleToken>,
+    codemod_synthetic_ids: std::collections::BTreeMap<crate::codemod_hooks::HandleId, u32>,
+    synthetic_to_codemod: std::collections::BTreeMap<u32, crate::codemod_hooks::HandleId>,
     next_codemod_synthetic: u32,
     /// Live Bevy audio entity playing the tuned Zero-ESP station `(handle, asset, entity, levels)`.
     codemod_playing: Option<(
-        fnv_codemod::owned_handles::HandleToken,
+        crate::codemod_hooks::HandleId,
         String,
         Entity,
         Arc<[std::sync::atomic::AtomicU32; 3]>,
@@ -582,6 +583,8 @@ pub struct Radio {
     pub received_once: BTreeSet<u32>,
     /// Which transmitters were enabled at the last frame, for the log ([`transmitters_switched`]).
     transmitting: HashMap<u32, bool>,
+    /// Stations asked for a conversation while disabled, logged ([`Radio::takes_conversation`]).
+    asked_disabled: BTreeSet<u32>,
     logged_list: Option<Vec<u32>>,
     /// The Pip-Boy radio as last logged: on, the station, received.
     logged_pipboy: Option<(bool, Option<FormId>, bool)>,
@@ -949,6 +952,25 @@ fn speaker(sim: &SimState, places: &RadioPlaces, host: Option<&BTreeSet<u32>>, b
     all.iter().copied().find(|&r| enabled(sim, places, host, r)).or_else(|| all.first().copied())
 }
 
+impl Radio {
+    /// Whether a script's StartRadioConversation on the station `base` is taken: not while
+    /// every transmitter of it is disabled, so none of its lines' result scripts run
+    /// (#10215) [hypothesis: as a disabled actor starts no conversation (documented: GECK
+    /// wiki StartConversation) and a disabled station cannot be tuned to (documented:
+    /// PipBoyRadio); docs/spec-notes/radio.md §5]. The call is not kept for later. Refusals
+    /// are logged once until the station is enabled, as some quests ask every few seconds.
+    fn takes_conversation(&mut self, sim: &SimState, places: &RadioPlaces, base: u32) -> bool {
+        if places.transmitters_of(base).iter().any(|&r| enabled(sim, places, None, r)) {
+            self.asked_disabled.remove(&base);
+            return true;
+        }
+        if self.asked_disabled.insert(base) {
+            info!("radio: {} is disabled: StartRadioConversation not taken", name(places, base));
+        }
+        false
+    }
+}
+
 /// How far the transmitter `station_ref` reaches, for the log.
 fn reach(places: &RadioPlaces, station_ref: u32) -> String {
     match places.sites.get(&station_ref).and_then(|s| s.broadcast.as_ref()) {
@@ -1122,7 +1144,7 @@ fn play(
         Option<Res<crate::music::MusicSettings>>,
     ),
     (phase4b, travels, mut shared, mates, mut pipeline): (
-        Option<Res<crate::codemod_p4b::Phase4bBridge>>,
+        Option<Res<crate::codemod_hooks::CodemodCombatHooks>>,
         Option<MessageReader<crate::Travel>>,
         Option<ResMut<crate::coop_audio::SharedAudio>>,
         Option<Res<crate::coop_mates::SocialMates>>,
@@ -1138,7 +1160,7 @@ fn play(
     let reset = moved
         || *state.get() == PlayState::Loading
         || radio.source_context.is_some_and(|old| old != context);
-    let bridge = phase4b.as_deref();
+    let bridge = phase4b.as_deref().map(|hooks| hooks.0.as_ref());
     if let Some(bridge) = bridge {
         let changes = bridge.radio_sources();
         if reset {
@@ -1227,7 +1249,9 @@ fn play(
             warn!("radio: StartRadioConversation on {station_ref}, which is not a placed station");
             continue;
         };
-        radio.programmes.entry(base).or_default().pending = Some(topic);
+        if radio.takes_conversation(&sim, &places, base) {
+            radio.programmes.entry(base).or_default().pending = Some(topic);
+        }
     }
 
     // A guest's stations are enabled as the host's world has them.
@@ -1807,7 +1831,7 @@ fn play(
                 &w.path,
                 &data.vfs,
                 "radio",
-                Some(crate::codemod_p4b::MAX_PHASE4B_ASSET_BYTES),
+                Some(crate::codemod_hooks::consts::MAX_PHASE4B_ASSET_BYTES),
             )
         } else {
             radio.fetch(&data.vfs, &w.path)
@@ -2323,7 +2347,7 @@ pub const CODEMOD_RADIO_SYNTH_END: u32 = 0xFE80_0000;
 
 const _: () = {
     assert!(CODEMOD_RADIO_SYNTH_START < CODEMOD_RADIO_SYNTH_END);
-    assert!(CODEMOD_RADIO_SYNTH_START >= fnv_codemod::phase3b::CODEMOD_SCULPT_COLLIDER_FORM_END);
+    assert!(CODEMOD_RADIO_SYNTH_START >= crate::codemod_hooks::consts::CODEMOD_SCULPT_COLLIDER_FORM_END);
     assert!(CODEMOD_RADIO_SYNTH_END <= fnv_game::game::LAMBDA_BASE);
     assert!(CODEMOD_RADIO_SYNTH_END <= FormId::FIRST_DYNAMIC.0);
     assert!(CODEMOD_RADIO_SYNTH_END <= TABLE);
@@ -2342,7 +2366,7 @@ impl Radio {
     /// Returns `None` if every slot in the window is occupied.
     pub fn allocate_codemod_station_id(
         &mut self,
-        handle: fnv_codemod::owned_handles::HandleToken,
+        handle: crate::codemod_hooks::HandleId,
         vanilla_used: impl Fn(u32) -> bool,
     ) -> Option<u32> {
         if let Some(&existing) = self.codemod_synthetic_ids.get(&handle) {
@@ -2372,7 +2396,7 @@ impl Radio {
     /// Return the allocated collision-proof Pip-Boy station ID for a Code Mod station handle.
     pub fn codemod_station_id(
         &self,
-        handle: fnv_codemod::owned_handles::HandleToken,
+        handle: crate::codemod_hooks::HandleId,
     ) -> Option<u32> {
         self.codemod_synthetic_ids.get(&handle).copied()
     }
@@ -2381,7 +2405,7 @@ impl Radio {
     pub fn find_codemod_station_by_id(
         &self,
         id: u32,
-    ) -> Option<fnv_codemod::owned_handles::HandleToken> {
+    ) -> Option<crate::codemod_hooks::HandleId> {
         let handle = *self.synthetic_to_codemod.get(&id)?;
         self.codemod_stations
             .iter()
@@ -2392,7 +2416,7 @@ impl Radio {
     /// Tune the Pip-Boy to a Zero-ESP Code Mods 0.4 radio station (or `None` to untune).
     pub fn tune_codemod_station(
         &mut self,
-        handle: Option<fnv_codemod::owned_handles::HandleToken>,
+        handle: Option<crate::codemod_hooks::HandleId>,
     ) {
         self.tuned_codemod_station = handle;
     }
@@ -2406,7 +2430,7 @@ pub fn sync_codemod_radio_stations(
     settings: Res<crate::sfx::SfxSettings>,
     mut radio: ResMut<Radio>,
     places: Option<Res<RadioPlaces>>,
-    phase4b: Option<Res<crate::codemod_p4b::Phase4bBridge>>,
+    phase4b: Option<Res<crate::codemod_hooks::CodemodCombatHooks>>,
     mut layered_assets: ResMut<Assets<crate::music::LayeredMusic>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
 ) {
@@ -2416,7 +2440,7 @@ pub fn sync_codemod_radio_stations(
     let allow_unavailable = tweaks
         .as_deref()
         .is_some_and(|t| t.game.select_unavailable_radios);
-    let active_list = bridge.active_radio_stations();
+    let active_list = bridge.0.active_radio_stations();
     let live_handles: HashSet<_> = active_list.iter().map(|(h, _, _, _)| *h).collect();
     // Prune retired station handles from the bijective ID maps.
     let r = &mut *radio;
@@ -2465,7 +2489,7 @@ pub fn sync_codemod_radio_stations(
                     && places.as_deref().is_some_and(|p| s.available(p))
             })
         })
-        .and_then(|tok| bridge.active_radio_playback(tok).map(|pb| (tok, pb)));
+        .and_then(|tok| bridge.0.active_radio_playback(tok).map(|pb| (tok, pb)));
 
     let Some((tok, (owner_mod_id, asset, signal))) = desired else {
         if let Some((_, _, entity, _)) = radio.codemod_playing.take() {
@@ -2487,7 +2511,7 @@ pub fn sync_codemod_radio_stations(
         radio.codemod_playing = None;
     }
 
-    match bridge.read_mod_asset(&owner_mod_id, &asset) {
+    match bridge.0.read_package_asset(&owner_mod_id, &asset) {
         Ok(bytes) => {
             let arc: Arc<[u8]> = Arc::from(bytes);
             if let Some((source, levels)) = crate::music::LayeredMusic::single(arc, false) {
@@ -2575,11 +2599,17 @@ pub const RECEIVED_SAVE_HOOK: crate::save::SaveHook = crate::save::SaveHook {
     }),
 };
 
+#[cfg(any(test, feature = "test-support"))]
+#[path = "radio/tests/travel_tests.rs"]
+mod travel_tests;
+
+#[cfg(feature = "test-support")]
+pub use travel_tests::codemod_test_support;
+
 #[cfg(test)]
 mod tests {
     mod itr_track_tests;
     mod transmitter_tests;
-    mod travel_tests;
 
     use super::*;
 
@@ -2818,6 +2848,33 @@ mod tests {
         assert_eq!(pipboy_list(&sim, &places, Some(&set(&[0x120])), &at(near), None), [0x20]);
     }
 
+    /// #10215: a script's conversation on a station that is still disabled is not taken, nor
+    /// kept for when it is enabled; one on an enabled station is, and on a station with
+    /// several transmitters while any of them is enabled.
+    #[test]
+    fn a_disabled_station_takes_no_conversation() {
+        use fnv_world::radio::{station_flags, Station};
+        let (signal, relay) = (0x10, 0x20);
+        let rows = [(signal, 0x110, true), (relay, 0x120, true), (relay, 0x121, false)];
+        let mut sim = SimState::over_placed(rows.map(|(base, r, _)| crate::activate::tests::placed(r, base, 0x100)));
+        let mut places = RadioPlaces::default();
+        for (base, r, off) in rows {
+            sim.world.set_enabled(FormId(r), !off).unwrap();
+            places.transmitters.entry(base).or_default().push(r);
+            places.sites.insert(r, Site { base, initially_disabled: off, broadcast: None });
+            places.forms.stations.insert(base, Station { form_id: base, flags: station_flags::RADIO_STATION, ..Default::default() });
+        }
+        let mut radio = Radio::default();
+        assert!(!radio.takes_conversation(&sim, &places, signal), "still disabled");
+        assert!(!radio.takes_conversation(&sim, &places, signal), "asked again");
+        assert!(radio.takes_conversation(&sim, &places, relay), "one of its transmitters is on");
+
+        sim.world.set_enabled(FormId(0x110), true).unwrap();
+        assert!(radio.takes_conversation(&sim, &places, signal), "enabled by the game");
+        sim.world.set_enabled(FormId(0x110), false).unwrap();
+        assert!(!radio.takes_conversation(&sim, &places, signal), "and off again");
+    }
+
     /// Play Music off silences a station's songs and leaves its talk; on changes
     /// nothing (#8455).
     #[test]
@@ -2949,8 +3006,8 @@ mod tests {
     #[test]
     fn codemod_station_ids_use_non_reference_window_and_never_hit_sim_world() {
         let mut radio = Radio::default();
-        let tok_a = fnv_codemod::owned_handles::HandleToken::new(1).unwrap();
-        let tok_b = fnv_codemod::owned_handles::HandleToken::new(2).unwrap();
+        let tok_a = crate::codemod_hooks::HandleId::new(1).unwrap();
+        let tok_b = crate::codemod_hooks::HandleId::new(2).unwrap();
         let id_a = radio.allocate_codemod_station_id(tok_a, |_| false).unwrap();
         let id_b = radio.allocate_codemod_station_id(tok_b, |_| false).unwrap();
         assert!(is_codemod_radio_synth_id(id_a));
@@ -2993,7 +3050,7 @@ mod tests {
         assert_eq!(received(&sim, &places, None, id_a, &listener), None);
 
         // Exhausting all slots in the window returns None cleanly instead of looping.
-        let tok_full = fnv_codemod::owned_handles::HandleToken::new(999).unwrap();
+        let tok_full = crate::codemod_hooks::HandleId::new(999).unwrap();
         assert_eq!(radio.allocate_codemod_station_id(tok_full, |_| true), None);
     }
 
@@ -3001,7 +3058,7 @@ mod tests {
     fn codemod_station_ids_never_leak_into_save_hooks() {
         let mut w = World::new();
         w.init_resource::<Radio>();
-        let tok = fnv_codemod::owned_handles::HandleToken::new(42).unwrap();
+        let tok = crate::codemod_hooks::HandleId::new(42).unwrap();
         let synth = w
             .resource_mut::<Radio>()
             .allocate_codemod_station_id(tok, |_| false)

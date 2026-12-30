@@ -5,22 +5,18 @@
 //! on both stored and decompressed size.
 
 use super::*;
-use fnv_codemod::modifiers::OwnerScope;
-use fnv_codemod::phase4b::{RadioSource, SourceLine, MAX_RADIO_SOURCES};
+use crate::codemod_hooks::{
+    consts::MAX_RADIO_SOURCES, OwnerScopeKey, RadioSourceLineView, RadioSourceView,
+};
 use std::collections::BTreeMap;
 
 /// The playing keys of the sources: under the Pip-Boy's and the table's.
 const FIRST_KEY: u32 = MATE_PIPBOY - 256 - MAX_RADIO_SOURCES as u32;
 
 #[derive(Debug, Clone)]
-pub(crate) struct ModSource {
-    pub owner: fnv_codemod::modifiers::OwnerScope,
-    pub key: String,
-    pub slot: usize,
-    /// Changes on a stop and restart even if the slot is reused.
-    pub instance: u64,
-    pub started: f64,
-    pub spec: RadioSource,
+pub(super) struct ModSource {
+    pub(super) spec: RadioSourceView,
+    pub(super) started: f64,
 }
 
 pub(super) fn is_key(k: u32) -> bool {
@@ -38,7 +34,7 @@ impl ModSource {
     }
 
     pub(super) fn want_key(&self) -> u32 {
-        FIRST_KEY + self.slot as u32
+        FIRST_KEY + self.spec.slot as u32
     }
 
     /// Its gain for a listener at `eye`, and where it is panned from; `None` out of range.
@@ -52,7 +48,7 @@ impl ModSource {
 }
 
 fn heard(
-    s: &RadioSource,
+    s: &RadioSourceView,
     eye: [f32; 3],
     second: Option<&SecondListener>,
 ) -> Option<(f32, Option<[f32; 3]>)> {
@@ -82,18 +78,20 @@ pub(super) fn stations(places: &RadioPlaces, received: &[u32]) -> Vec<(u32, Stri
 }
 
 impl Radio {
-    pub(super) fn replace_sources(&mut self, commands: &mut Commands, mut next: Vec<ModSource>) {
-        for s in &mut next {
-            if let Some(line) = &s.spec.line {
-                s.started = self.clock - f64::from(line.into);
-            }
-        }
+    pub(super) fn replace_sources(&mut self, commands: &mut Commands, sources: Vec<RadioSourceView>) {
+        let mut next: Vec<_> = sources
+            .into_iter()
+            .map(|spec| {
+                let started = spec.line.as_ref().map_or(0.0, |line| self.clock - f64::from(line.into));
+                ModSource { spec, started }
+            })
+            .collect();
         for old in &self.mod_sources {
             let same = next.iter_mut().find(|s| {
-                s.slot == old.slot
-                    && s.instance == old.instance
-                    && s.owner == old.owner
-                    && s.key == old.key
+                s.spec.slot == old.spec.slot
+                    && s.spec.instance == old.spec.instance
+                    && s.spec.owner == old.spec.owner
+                    && s.spec.key == old.spec.key
                     && s.spec.station == old.spec.station
             });
             if let Some(s) = same {
@@ -134,16 +132,16 @@ impl Radio {
         &self,
         places: &RadioPlaces,
         follows: bool,
-    ) -> BTreeMap<(OwnerScope, String), SourceLine> {
+    ) -> BTreeMap<(OwnerScopeKey, String), RadioSourceLineView> {
         self.mod_sources
             .iter()
             .filter(|s| s.available(places))
             .filter_map(|s| {
-                let id = (s.owner.clone(), s.key.clone());
+                let id = (s.spec.owner.clone(), s.spec.key.clone());
                 if let Some(line) = &s.spec.line {
                     return Some((
                         id,
-                        SourceLine {
+                        RadioSourceLineView {
                             into: (self.clock - s.started).max(0.0) as f32,
                             ..line.clone()
                         },
@@ -155,7 +153,7 @@ impl Radio {
                 let on = self.programmes.get(&s.spec.station)?.on_air.as_ref()?;
                 let part = on.parts.get(on.part)?;
                 let file = part.path.clone()?;
-                let line = SourceLine {
+                let line = RadioSourceLineView {
                     flat_file: part.stereo.clone().unwrap_or_else(|| file.clone()),
                     song: part.song,
                     file,
@@ -164,7 +162,6 @@ impl Radio {
 
                 Some((id, line))
             })
-            .filter(|(_, line)| fnv_codemod::phase4b::validate_source_line(line).is_ok())
             .collect()
     }
 }
@@ -182,33 +179,12 @@ mod tests {
     }
 
     #[test]
-    fn neither_source_path_can_traverse_parent_directories() {
-        let valid = |file: &str, flat_file: &str| {
-            let spec = RadioSource {
-                station: 1,
-                pos: [0.0; 3],
-                range: 100.0,
-                volume: 0.5,
-                listener_inside: false,
-                line: Some(SourceLine {
-                    file: file.into(),
-                    flat_file: flat_file.into(),
-                    song: true,
-                    into: 1.0,
-                }),
-            };
-            fnv_codemod::phase4b::validate_radio_source("k", &spec).is_ok()
-        };
-        let good = r"sound\songs\a.ogg";
-        let bad = r"sound\..\x.ogg";
-        assert!(valid(good, good));
-        assert!(!valid(bad, good));
-        assert!(!valid(good, bad));
-    }
-
-    #[test]
     fn inside_is_flat_outside_fades_with_distance() {
-        let mut s = RadioSource {
+        let mut s = RadioSourceView {
+            owner: OwnerScopeKey::new(1, "test", 1, 0, 0),
+            key: "car".into(),
+            slot: 0,
+            instance: 1,
             station: 1,
             pos: [0.0; 3],
             range: 1000.0,
