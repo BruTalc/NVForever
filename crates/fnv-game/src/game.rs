@@ -5507,7 +5507,7 @@ impl<'a> Game<'a> {
             EventKind::ItemRemoved { from: FormId::PLAYER_REF, .. } => self.coop_rewards.took_from_player(),
             EventKind::StageSet { quest, stage, .. } => self.coop_rewards.quest_moved(quest, Some(stage)),
             // A co-op host's failed quest, for its guests.
-            EventKind::QuestFailed { quest } if self.coop_rewards.on => self.coop_rewards.ended.push((quest, true)),
+            EventKind::QuestFailed { quest, .. } if self.coop_rewards.on => self.coop_rewards.ended.push((quest, true)),
             _ => {}
         }
         // Caps for the player: part of a completed quest's reward for co-op guests.
@@ -5837,7 +5837,8 @@ impl<'a> Game<'a> {
                 s.failed = true;
                 s.completed = true;
                 if first {
-                    self.emit(EventKind::QuestFailed { quest: q });
+                    let silent = self.ui.suppress_quest_messages;
+                    self.emit(EventKind::QuestFailed { quest: q, silent });
                 }
             }
         }
@@ -5938,14 +5939,16 @@ impl<'a> Game<'a> {
             self.other.last_current_objective = index;
         }
         if displayed.is_some() && d0 != d1 {
-            self.emit(EventKind::ObjectiveDisplayed { quest: q, index, on: d1 });
+            let silent = self.ui.suppress_quest_messages;
+            self.emit(EventKind::ObjectiveDisplayed { quest: q, index, on: d1, silent });
         }
         if c0 != c1 {
             // The message shows only for an objective on display of a quest not yet
             // completed [documented: GECK wiki SetObjectiveCompleted notes, "If the quest
             // itself is not complete, AND the objective is currently being displayed";
-            // "If the quest itself is already complete, no message will be displayed"].
-            let silent = !d1 || self.quest(q).completed;
+            // "If the quest itself is already complete, no message will be displayed"],
+            // and not suppressed by JIP's SuppressQuestMessages in this frame.
+            let silent = !d1 || self.quest(q).completed || self.ui.suppress_quest_messages;
             self.emit(EventKind::ObjectiveCompleted { quest: q, index, on: c1, silent });
         }
         if added && self.handled("showoff:onquestadded") {
@@ -8530,6 +8533,7 @@ impl<'a> Game<'a> {
         if self.loading {
             self.side_blocks(menus::LOADING);
             self.run_code_mod_stage(None);
+            self.ui.suppress_quest_messages = false;
             return;
         }
         let dt = self.cfg.frame_seconds;
@@ -8655,6 +8659,8 @@ impl<'a> Game<'a> {
             self.update_image_modifiers(dt);
         }
         self.run_code_mod_stage(Some(dt as f32));
+        // JIP's SuppressQuestMessages lasts only for the remainder of this frame's script pass.
+        self.ui.suppress_quest_messages = false;
     }
 
     /// One frame's per-frame script blocks of the running quests, the references in loaded

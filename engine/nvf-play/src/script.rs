@@ -4126,6 +4126,7 @@ pub(crate) fn run_scripts(
         rt.snapshot_inventory();
         marked = rt.newly_marked();
         loading_menu = std::mem::take(&mut rt.game.ui.loading_menu);
+        rt.game.ui.suppress_quest_messages = false;
     });
     st.walks.extend(walks);
     st.console_out.extend(console_out);
@@ -4339,9 +4340,6 @@ pub(crate) fn run_scripts(
             }
             // ShowOff's ToggleQuestMessages 0: no quest line is shown (`UiRequests::quest_messages_off`).
             ScriptEffect::Quest(n) if rt.game.ui.quest_messages_off => info!("quest message dropped (ToggleQuestMessages 0): {}", crate::quest_messages::describe(&n)),
-            ScriptEffect::Quest(n) if crate::quest_messages::QuestMessages::script_notice_suppressed(&n, rt.game.ui.suppress_quest_messages) => {
-                info!("quest message dropped (SuppressQuestMessages): {}", crate::quest_messages::describe(&n));
-            }
             ScriptEffect::Quest(n) => {
                 info!("quest message: {}", crate::quest_messages::describe(&n));
                 quest_lines.push(n);
@@ -4541,9 +4539,9 @@ fn log_event(data: &GameData, errors: &mut crate::script_error_log::ScriptErrorL
     match &e.kind {
         EventKind::StageSet { quest, stage, entries } => info!("script: {} stage {stage} set (entries {entries:?})", n(*quest)),
         EventKind::StageIgnored { quest, stage, reason } => debug!("script: {} stage {stage} ignored ({reason})", n(*quest)),
-        EventKind::QuestCompleted { quest } => info!("script: quest {} completed", n(*quest)),
+        EventKind::QuestCompleted { quest, .. } => info!("script: quest {} completed", n(*quest)),
         EventKind::QuestStopped { quest } => debug!("script: quest {} stopped", n(*quest)),
-        EventKind::ObjectiveDisplayed { quest, index, on } => info!("script: {} objective {index} displayed {on}", n(*quest)),
+        EventKind::ObjectiveDisplayed { quest, index, on, .. } => info!("script: {} objective {index} displayed {on}", n(*quest)),
         EventKind::ObjectiveCompleted { quest, index, on, .. } => info!("script: {} objective {index} completed {on}", n(*quest)),
         EventKind::MessageShown { message, text, buttons, hidden } => {
             let hidden = if hidden.is_empty() { String::new() } else { format!(" (hidden by their conditions: {hidden:?})") };

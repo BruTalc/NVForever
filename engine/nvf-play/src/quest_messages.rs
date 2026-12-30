@@ -208,11 +208,6 @@ impl Hidden {
 }
 
 impl QuestMessages {
-    /// [hypothesis] Discovery notices share the queue but remain visible.
-    pub(crate) fn script_notice_suppressed(n: &QuestNotice, suppressed: bool) -> bool {
-        suppressed && !matches!(n, QuestNotice::Discovered(_))
-    }
-
     /// Whether this line waits or is on screen now.
     pub fn holds(&self, n: &QuestNotice) -> bool {
         self.showing.as_ref().is_some_and(|(s, _)| s == n) || self.waiting.contains(n)
@@ -597,17 +592,6 @@ mod tests {
         assert!(!over_menus(false, Some(Menu), true, true), "off");
         assert!(!over_menus(true, Some(Menu), false, false), "another menu");
         assert!(!over_menus(true, Some(Dialogue), true, false) && !over_menus(true, Some(Playing), true, false));
-    }
-
-    #[test]
-    fn suppress_quest_messages_only_drops_new_quest_lines() {
-        let dropped = QuestMessages::script_notice_suppressed;
-        assert!(!dropped(&QuestNotice::Added("First".into()), false));
-        assert!(dropped(&QuestNotice::Added("First".into()), true));
-        assert!(dropped(&QuestNotice::Completed("Second".into()), true));
-        assert!(dropped(&QuestNotice::Failed("Third".into()), true));
-        assert!(dropped(&objectives(&[("Fourth", true)]), true));
-        assert!(!dropped(&QuestNotice::Discovered("Place".into()), true));
     }
 
     #[test]
