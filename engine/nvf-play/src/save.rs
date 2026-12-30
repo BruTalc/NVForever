@@ -1661,6 +1661,13 @@ fn keep_solo(world: &mut World) {
     let header = header(world, SaveKind::Auto, &game, &engine);
     info!("save: this game kept as the co-op guest's own: {} at {:?}; its saves come back here", header.location, header.place.feet);
     world.insert_resource(SoloBase(Some(Box::new(Solo { game, engine, header }))));
+    // Watch from the snapshot boundary. A script may refill stock before
+    // the pickup reader runs in the next update.
+    if world.contains_resource::<GuestLoot>() {
+        world.resource_scope(|world, mut loot: Mut<GuestLoot>| {
+            loot.start_waiting(&mut world.resource_mut::<SimState>());
+        });
+    }
     // Its guest saves add only what it finds from here on, never what an earlier save of
     // this run found (#7744).
     if let Some(mut data) = world.get_resource_mut::<crate::pipboy::data::DataState>() {

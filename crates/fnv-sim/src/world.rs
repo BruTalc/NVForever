@@ -679,6 +679,15 @@ impl ChangedCellIndex {
     }
 }
 
+/// Changes after the last refill of a guest's container in this update.
+#[derive(Default)]
+pub struct GuestRefill {
+    /// Detach time for a timed reset. Explicit resets and restocks have none.
+    pub timed_since: Option<f32>,
+    /// Successful menu transfers since the refill, in row order.
+    pub taken: Vec<(FormId, i32)>,
+}
+
 pub struct World<'a> {
     pub forms: &'a FormStore,
     pub placed: &'a RefTable,
@@ -707,9 +716,9 @@ pub struct World<'a> {
     time_global_ids: TimeGlobalIds,
     /// Unloaded cells and the GameDaysPassed at which they were unloaded.
     detached_cells: BTreeMap<FormId, f32>,
-    // Only during a private guest visit. Neither belongs in a world snapshot.
+    // Transient guest state, including the wait for the first lobby setting.
     guest_kept: BTreeMap<FormId, BTreeMap<FormId, Option<f32>>>,
-    guest_refills: Option<BTreeSet<FormId>>,
+    guest_refills: Option<BTreeMap<FormId, GuestRefill>>,
     /// Quest-item flags set at run time (`set_quest_object`); they replace the record's.
     quest_objects: BTreeMap<FormId, bool>,
     /// Default-open flags set at run time (`set_default_open`); they replace the placement's ONAM flag.
@@ -1599,6 +1608,7 @@ impl<'a> World<'a> {
             let s = self.get(id)?;
             s.inventory = with_live(s.inventory.as_ref(), inv);
             s.last_restock = Some(day as f32);
+            self.note_guest_refill(id, None);
         }
         Ok(())
     }
@@ -2839,12 +2849,36 @@ impl<'a> World<'a> {
     }
 
     /// Watch actual refills so a guest can forget just those takes before the next save.
-    pub fn guest_refills(&mut self, private: bool) -> BTreeSet<FormId> {
-        if private {
-            std::mem::take(self.guest_refills.get_or_insert_with(BTreeSet::new))
+    pub fn guest_refills(&mut self, watch: bool) -> BTreeMap<FormId, GuestRefill> {
+        if watch {
+            std::mem::take(self.guest_refills.get_or_insert_with(BTreeMap::new))
         } else {
             self.guest_kept.clear();
             self.guest_refills.take().unwrap_or_default()
+        }
+    }
+
+    fn note_guest_refill(&mut self, id: FormId, timed_since: Option<f32>) {
+        let Some(refills) = &mut self.guest_refills else { return };
+        // Only the first reset can be due solely to the frozen solo absence.
+        refills.entry(id)
+            .and_modify(|r| {
+                r.timed_since = None;
+                r.taken.clear();
+            })
+            .or_insert(GuestRefill { timed_since, taken: Vec::new() });
+        if let Some(cell) = self.placed.get(id).and_then(|p| p.cell) {
+            if let Some(kept) = self.guest_kept.get_mut(&cell) {
+                kept.remove(&id);
+            }
+        }
+    }
+
+    /// A pre-pickup callback can reset stock even between two rows of Take All.
+    /// Only a refilled container needs a separate list from the full theft receipt.
+    pub fn guest_menu_take(&mut self, id: FormId, item: FormId, n: i32) {
+        if let Some(refill) = self.guest_refills.as_mut().and_then(|m| m.get_mut(&id)) {
+            refill.taken.push((item, n));
         }
     }
 
@@ -2883,7 +2917,12 @@ impl<'a> World<'a> {
     /// caller (so `fnv-game` can include session `SetZoneFlag` and `SetCellEncounterZone`
     /// overrides alongside saved `SetZoneRespawns`).
     pub fn attach_cell_with_never_resets(&mut self, cell: FormId, never_resets: bool) -> Result<Vec<FormId>, SimError> {
-        let kept = self.guest_kept.remove(&cell);
+        self.attach_cell_for_entry(cell, never_resets, false)
+    }
+
+    /// A scripted reset wins even if a timed reset is also due on this entry.
+    pub fn attach_cell_for_entry(&mut self, cell: FormId, never_resets: bool, scripted: bool) -> Result<Vec<FormId>, SimError> {
+        let kept = self.guest_kept.remove(&cell).filter(|_| !scripted);
         let Some(since) = self.detached_cells.remove(&cell) else { return Ok(Vec::new()) };
         let now = self.calendar()?.days_passed;
         // GameDaysPassed is an f32 global, so an exact delay can come out a hair short
@@ -2898,7 +2937,7 @@ impl<'a> World<'a> {
             return Ok(Vec::new());
         }
         let hours = f64::from(self.respawn_hours());
-        Ok(self.refill_containers(cell, |id| {
+        Ok(self.refill_containers(cell, (!scripted).then_some(since), |id| {
             match kept.as_ref().and_then(|entries| entries.get(id)) {
                 None => true,
                 Some(None) => false,
@@ -2912,10 +2951,10 @@ impl<'a> World<'a> {
     /// script's ResetInterior). Returns the containers reset.
     pub fn reset_containers(&mut self, cell: FormId) -> Vec<FormId> {
         self.forget_guest_containers(cell);
-        self.refill_containers(cell, |_| true)
+        self.refill_containers(cell, None, |_| true)
     }
 
-    fn refill_containers(&mut self, cell: FormId, refill: impl Fn(&FormId) -> bool) -> Vec<FormId> {
+    fn refill_containers(&mut self, cell: FormId, timed_since: Option<f32>, refill: impl Fn(&FormId) -> bool) -> Vec<FormId> {
         let reset: Vec<FormId> = self
             .placed
             .by_cell
@@ -2925,10 +2964,8 @@ impl<'a> World<'a> {
             .copied()
             .filter(|id| self.refs.get(id).is_some_and(|s| self.container_respawns(s.base)) && refill(id))
             .collect();
-        if let Some(ids) = &mut self.guest_refills {
-            ids.extend(reset.iter().copied());
-        }
         for id in &reset {
+            self.note_guest_refill(*id, timed_since);
             if let Some(t) = self.touched.as_mut() {
                 t.insert(*id);
             }
@@ -3416,10 +3453,10 @@ impl<'a> World<'a> {
         if had {
             s.inventory = with_live(s.inventory.as_ref(), inv);
             // ResetInventory can refill just one placed container without a cell reset.
-            if let Some(ids) = &mut self.guest_refills {
-                if self.placed.get(id).is_some() && self.forms.get(base).is_some_and(|b| matches!(&b.data, BaseData::Container(_))) {
-                    ids.insert(id);
-                }
+            if self.guest_refills.is_some() && self.placed.get(id).is_some()
+                && self.forms.get(base).is_some_and(|b| matches!(&b.data, BaseData::Container(_)))
+            {
+                self.note_guest_refill(id, None);
             }
         }
         Ok(had)

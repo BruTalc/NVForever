@@ -107,6 +107,10 @@ docs/design/coop-social.md), what a guest took stays taken for that guest:
 
 - [design] A loose pickup or container take already requested from the host stays
   out of private history if sharing turns off in the same frame, even on menu close.
+- After keeping the solo game, hold early pickups in memory within the reference
+  and row limits. On a private start, deduct those takes during replay. A shared
+  start or departure discards the pending pickups. Saving before the first setting
+  arrives keeps only previously confirmed history.
 - A private join hides picked-up placed items. A container in the frozen solo snapshot
   gets ceilings only on the forms taken. For a new roll, keep the last remainder too
   (including empty), even if replication materializes the reference before restore.
@@ -119,7 +123,7 @@ docs/design/coop-social.md), what a guest took stays taken for that guest:
 - A respawning container in a resettable cell loses its ceiling on a return after
   `iHoursToRespawnCell` since the take on the host clock. Normal cell resets govern
   actual refill. Taking another item while the cell stays loaded keeps earlier
-  limits. An unchanged receipt does not restart the timer. A refill, including ResetInventory,
+  limits. An unchanged receipt does not restart the timer. A refill, including a merchant restock or ResetInventory,
   clears only that container's history even on the frame sharing starts or the link ends. If the frozen
   solo game already had the cell unloaded, the first entry keeps recent or undated
   restored contents through a timed reset. Other containers and actors reset as

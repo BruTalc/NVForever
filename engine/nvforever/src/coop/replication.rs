@@ -4636,6 +4636,7 @@ mod tests {
         use fnv_sim::clock::{GAME_DAY, GAME_DAYS_PASSED, GAME_HOUR, GAME_MONTH, GAME_YEAR};
         let mut forms = fnv_sim::forms::FormStore::default();
         let item = fnv_sim::forms::BaseData::Item(fnv_sim::forms::Item { kind: fnv_sim::forms::ItemKind::Misc, value: Some(1), money: None, auto_worth: None, weight: Some(0.5), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None });
+        forms.zones.insert(FormId(0x350), default());
         let calendar = [(GAME_YEAR, 2281.0), (GAME_MONTH, 9.0), (GAME_DAY, 18.0), (GAME_HOUR, 12.0), (GAME_DAYS_PASSED, 10.0)];
         for (id, (name, value)) in (0x200u32..).zip(calendar) {
             forms.edids.insert(name.to_ascii_lowercase(), FormId(id));
@@ -4648,6 +4649,7 @@ mod tests {
             forms.sigs.insert(FormId(id), sig);
         }
         let mut refs = fnv_sim::RefTable::default();
+        refs.cell_zones.insert(FormId(WORLD_CELL), FormId(0x350));
         for (id, base, x) in [(PLATE, 0x30, 100.0), (SHELF_BOX, 0x30, 120.0), (CRATE_REF, 0x31, 100.0), (SAFE, 0x32, 80.0)] {
             refs.refs.insert(
                 FormId(id),
@@ -4872,6 +4874,72 @@ mod tests {
     }
 
     #[test]
+    fn guest_expiry_respects_the_session_never_resets_flag() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        for never in [false, true] {
+            let mut app = visit_world(empty_safe(0, serde_json::json!({})), true, false, false, None, true);
+            let mut scripts = nvf_play::script::ScriptState::over_plugins(&[]);
+            scripts.rt.as_mut().unwrap().game.other.zone_changes.entry(FormId(0x350)).or_default().never_resets = Some(never);
+            app.insert_resource(scripts);
+            app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), "0".into())]));
+            app.update();
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x30)), Ok(if never { 0 } else { 3 }));
+        }
+    }
+
+    #[test]
+    fn a_refill_separates_takes_on_opposite_sides_of_it_in_one_frame() {
+        use nvf_play::crime::ItemsTaken;
+        use nvf_play::sim::SimState;
+        let (safe, item, old) = (FormId(SAFE), FormId(0x30), FormId(0x33));
+        for take_again in [false, true] {
+            let mut app = return_to_safe(serde_json::json!({"visits": {}}));
+            let w = app.world_mut();
+            let mut sim = w.resource_mut::<SimState>();
+            assert_eq!(sim.world.remove_item(safe, old, 2), Ok(2));
+            let before = ItemsTaken { container: safe, items: vec![(old, 2)] };
+            assert!(sim.world.reset_inventory(safe).unwrap());
+            let after = take_again.then(|| {
+                use nvf_play::menu::model::{Command, MenuModel};
+                sim.world.get(FormId::PLAYER_REF).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
+                let mut menu = MenuModel::open_container(&mut sim.world, safe).unwrap();
+                let result = menu.apply(&mut sim.world, Command::One);
+                assert_eq!(result.taken, vec![(item, 1)]);
+                ItemsTaken { container: safe, items: result.taken }
+            });
+            w.write_message(before);
+            if let Some(t) = after {
+                w.write_message(t);
+            }
+            app.update();
+            let saved = save_visit(&app);
+            if take_again {
+                assert_eq!(saved["visits"]["peer"]["containers"][safe.to_string()]["least"], serde_json::json!({"0x00000030": 2}));
+            } else {
+                assert!(saved["visits"].get("peer").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn reset_inventory_cancels_only_its_own_first_attachment_guard() {
+        use nvf_play::sim::SimState;
+        let (safe, cell) = (FormId(SAFE), FormId(WORLD_CELL));
+        let mut app = return_to_safe(serde_json::json!({"visits": {}}));
+        take_from_safe(&mut app, FormId(0x30), 1);
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        let other = FormId(NEIGHBOUR);
+        sim.world.keep_guest_container(cell, other);
+        assert!(sim.world.reset_inventory(safe).unwrap());
+        sim.world.add_item(safe, FormId(0x33), 1).unwrap();
+        assert_eq!(sim.world.attach_cell(cell).unwrap(), vec![safe]);
+        assert_eq!(sim.world.item_count(safe, FormId(0x33)), Ok(0));
+        assert_eq!(sim.world.item_count(other, FormId(0x30)), Ok(0));
+    }
+
+    #[test]
     fn a_take_before_first_attachment_survives_and_a_repeat_does_not_redate_it() {
         use nvf_play::sim::SimState;
         let (safe, cell, item) = (FormId(SAFE), FormId(WORLD_CELL), FormId(0x30));
@@ -5068,6 +5136,86 @@ mod tests {
             assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item).unwrap(), 3);
             let dated = serde_json::to_value(app.world().resource::<GuestLoot>()).unwrap();
             assert_eq!(dated["visits"]["peer"]["containers"][safe.to_string()]["day"], 10.0);
+        }
+    }
+
+    #[test]
+    fn receipts_before_the_first_lobby_row_wait_for_a_private_decision() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x33));
+        for shared in [false, true] {
+            let mut app = visit_world(serde_json::json!({"visits": {}}), false, false, false, None, false);
+            let w = app.world_mut();
+            w.resource_mut::<SimState>().world.set_deleted(FormId(PLATE), true).unwrap();
+            w.write_message(nvf_play::RefChanged::picked_up(PLATE, FormId::PLAYER_REF.0));
+            take_from_safe(&mut app, item, 1);
+            app.update();
+            app.update();
+            assert!(save_visit(&app)["visits"].get("peer").is_none());
+            let row = if shared { "1" } else { "0" };
+            app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), row.into())]));
+            app.update();
+            let mut back = private_visit(save_visit(&app), false, false, false, false);
+            let mut sim = back.world_mut().resource_mut::<SimState>();
+            assert_eq!(sim.world.item_count(safe, item), Ok(if shared { 2 } else { 1 }));
+            assert_eq!(sim.world.peek(FormId(PLATE)).is_some_and(|s| s.deleted()), !shared);
+        }
+    }
+
+    #[test]
+    fn a_late_lobby_row_cannot_restore_an_already_taken_remainder() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x33));
+        let mut app = visit_world(empty_safe(0, serde_json::json!({"0x00000033": 2})), false, false, false, None, false);
+        take_from_safe(&mut app, item, 1);
+        app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), "0".into())]));
+        app.update();
+        assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item), Ok(1));
+        assert_eq!(save_visit(&app)["visits"]["peer"]["containers"][safe.to_string()]["least"][item.to_string()], 1);
+    }
+
+    #[test]
+    fn a_delayed_private_cap_accounts_for_a_stable_take_only_once() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x30));
+        for deposit in [false, true] {
+            let mut app = visit_world(empty_safe(2, serde_json::json!({})), true, false, false, None, false);
+            if deposit {
+                app.world_mut().resource_mut::<SimState>().world.add_item(safe, item, 1).unwrap();
+            }
+            take_from_safe(&mut app, item, 1);
+            app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), "0".into())]));
+            app.update();
+            let expected = if deposit { 2 } else { 1 };
+            assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item), Ok(expected));
+            assert_eq!(save_visit(&app)["visits"]["peer"]["containers"][safe.to_string()]["least"][item.to_string()], expected);
+        }
+    }
+
+    #[test]
+    fn an_overdue_solo_cell_does_not_cancel_recent_history_while_waiting() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x30));
+        for action in ["timed", "scripted", "inventory"] {
+            let mut record = empty_safe(0, serde_json::json!({}));
+            record["visits"]["peer"]["containers"][safe.to_string()]["day"] = 10.0.into();
+            let mut app = visit_world(record, true, false, false, None, true);
+            let w = app.world_mut();
+            let mut sim = w.resource_mut::<SimState>();
+            if action == "inventory" {
+                assert!(sim.world.reset_inventory(safe).unwrap());
+            } else {
+                let reset = sim.world.attach_cell_for_entry(FormId(WORLD_CELL), false, action == "scripted").unwrap();
+                assert!(reset.contains(&safe));
+            }
+            app.update();
+            app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), "0".into())]));
+            app.update();
+            assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item), Ok(if action == "timed" { 0 } else { 3 }));
         }
     }
 
