@@ -3511,7 +3511,7 @@ fn take_events(
                 if let Some(sim) = sim.as_deref() {
                     let w = checks::SimWorld { sim, combat: combat.as_deref(), phys: phys.as_deref() };
                     h = clamp_limb(h, checks::limb_cap(&w, hit.weapon, hit.dealt));
-                    // Where it struck counts only near the target as this world has it.
+                    // A blast's centre passed the radius check. Limit direct hits to the body.
                     h.more.hit_pos = checks::hit_point(&w, &hit_view(&h));
                 }
                 info!("co-op: player {} ({by}) hit {} for {:.1}", id + 1, h.target, h.dealt);

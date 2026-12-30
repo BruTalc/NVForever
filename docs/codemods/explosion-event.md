@@ -25,6 +25,8 @@ Guest effect reports and replayed effects never emit it.
   blast before per-target falloff and armour.
 - `explosion` identifies the explosion record. `weapon` and `shooter` are
   separate IDs, zero when unknown.
+- A mod projectile with a positive impact radius reports its impact once.
+  It has no explosion record, weapon or force, so those fields are zero.
 - Use the decimal string `shooter_key` for Luau table keys, including high IDs.
 
 For a decision about one actor, see [pre-damage positions](api-0.3.md#pre-damage-positions).

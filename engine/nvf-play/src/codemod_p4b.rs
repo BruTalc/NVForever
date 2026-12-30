@@ -1522,8 +1522,9 @@ impl Plugin for CodemodPhase4bPlugin {
             .add_systems(
                 Update,
                 clear_picks_on_travel
-                    .in_set(crate::ScriptStep::Run)
-                    .before(crate::script::run_scripts),
+                    .after(crate::PlaySet::Input)
+                    .before(crate::PlaySet::Physics)
+                    .before(crate::ScriptStep::Run),
             )
             .add_systems(
                 Update,
@@ -2351,6 +2352,13 @@ mod tests {
         let o = owner("mod.radio");
         let bridge = Phase4bBridge::new();
         register_test_station(&bridge, o.clone(), token);
+        let early_owner = o.clone();
+        let early = move |bridge: Res<Phase4bBridge>, picks: Res<Picks>| {
+            // Combat can run a mod's pre-damage callback before the script tick.
+            if picks.0.is_empty() {
+                assert!(!bridge.take_tune(&early_owner, token));
+            }
+        };
         let read = move |bridge: Res<Phase4bBridge>, mut picks: ResMut<Picks>| {
             picks.0.push(bridge.take_tune(&o, token));
         };
@@ -2359,7 +2367,12 @@ mod tests {
             .init_resource::<Picks>()
             .add_message::<crate::Travel>()
             .add_plugins(CodemodPhase4bPlugin)
-            .configure_sets(Update, (Run, CodeModHooks, CodeModPhase4b).chain())
+            .configure_sets(
+                Update,
+                (crate::PlaySet::Input, crate::PlaySet::Physics, crate::PlaySet::Activation,
+                    Run, CodeModHooks, CodeModPhase4b).chain(),
+            )
+            .add_systems(Update, early.in_set(crate::PlaySet::Activation))
             .add_systems(Update, read.in_set(CodeModHooks));
 
         bridge.note_radio_pick(token);

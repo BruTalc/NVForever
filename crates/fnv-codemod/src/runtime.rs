@@ -274,6 +274,7 @@ struct Data {
     audio_hook_categories: std::collections::BTreeSet<String>,
     audio_clamp_warned: bool,
     api: ApiVersion,
+    bundled_script_host: bool,
     scope: ownership::TierScope,
     /// `motion-kernels` matrices this instance uploaded.
     kernels: crate::motion_kernels::Matrices,
@@ -359,7 +360,14 @@ impl codemod::Host for Data {
         self.loaded.read().unwrap().get(&id).cloned()
     }
     fn api_version(&mut self) -> String {
-        self.api.as_str().into()
+        // The bundled Luau component selects its bindings by exact version.
+        // 0.4.1 adds game:/ paths, validated by gate_assets using the full
+        // manifest API. Compiled mods still see their exact manifest version.
+        if self.bundled_script_host && self.api == ApiVersion::V041 {
+            ApiVersion::V04.as_str().into()
+        } else {
+            self.api.as_str().into()
+        }
     }
 }
 
@@ -1732,6 +1740,7 @@ impl Host {
             Data {
                 id: id.clone(),
                 api: manifest.api_version()?,
+                bundled_script_host: start.scripts.is_some(),
                 scope: ownership::TierScope::new(
                     Arc::clone(&self.scope),
                     OwnerScope::new(self.session, id.as_str(), start.generation, tier)
@@ -2188,6 +2197,7 @@ impl Host {
             Data {
                 id: scratch_id.clone(),
                 api: ApiVersion::V04,
+                bundled_script_host: true,
                 scope: ownership::TierScope::new(
                     Arc::new(Mutex::new(ScopeState::default())),
                     OwnerScope::new(
@@ -3063,6 +3073,7 @@ impl Host {
                 GuestCall::Function {
                     id,
                     args: &args,
+                    returns: signature.returns,
                     context: &context,
                 },
             )
@@ -3070,14 +3081,7 @@ impl Host {
         let bridge::GuestOutput::Function(value) = returned else {
             unreachable!("function result");
         };
-        let value = bridge::from_wit(value.map_err(GuestError::from)?);
-        if !signature.returns.accepts(&value) {
-            return Err(GuestError::new(
-                types::ErrorCode::WrongType,
-                "code-mod return value does not match its signature",
-            ));
-        }
-        Ok(value)
+        value
     }
 
     fn purge_faulted_boxes(&mut self, game: Option<&mut Game<'_>>) {
@@ -3524,6 +3528,7 @@ impl Host {
                                 let (decisions,) = Bridge::without_game(
                                     func.call_async(&mut tier.store, (batch,)),
                                 )?;
+                                tier.store.data().scope.finish_audio_callback();
                                 for (slot, raw_dec) in
                                     matching_indices.into_iter().zip(decisions)
                                 {
@@ -3542,6 +3547,7 @@ impl Host {
                             Bridge::without_game(
                                 func.call_async(&mut tier.store, (stopped.to_vec(),)),
                             )?;
+                            tier.store.data().scope.finish_audio_callback();
                         }
                     }
                     if dt > 0.0 && dt.is_finite() {

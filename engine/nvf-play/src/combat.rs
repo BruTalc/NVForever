@@ -7051,7 +7051,7 @@ pub(crate) fn apply_hit(
     guard_broken: bool,
     crit: Option<(FormId, bool)>,
 ) -> Option<HitResult> {
-    apply_hit_in_vats(script, sim, target, dealt, info, stats, feedback, hud, messages, effects, guard_broken, crit, false)
+    apply_hit_in_vats(script, sim, target, dealt, info, stats, feedback, hud, messages, effects, guard_broken, crit, false, (None, None))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7069,6 +7069,7 @@ fn apply_hit_in_vats(
     guard_broken: bool,
     crit: Option<(FormId, bool)>,
     in_vats: bool,
+    contact: (Option<&PhysState>, Option<V3>),
 ) -> Option<HitResult> {
     let mut reflected = Vec::new();
     let (r, hit) = hit_actor_inner(
@@ -7084,7 +7085,7 @@ fn apply_hit_in_vats(
         guard_broken,
         crit,
         &[],
-        (None, None),
+        contact,
         in_vats,
         true,
         Some(&mut reflected),
@@ -7490,6 +7491,20 @@ fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, i
     Some(r)
 }
 
+/// A guest can be welcomed before its hit relay starts. Neither that
+/// joining world nor a running guest simulates authoritative explosions.
+fn explosion_listener<'a>(
+    hooks: Option<&'a mut crate::codemod_p2b::Phase2bEventQueue>,
+    stats: &CombatStats,
+    script: Option<&ScriptState>,
+) -> Option<&'a mut crate::codemod_p2b::Phase2bEventQueue> {
+    hooks.filter(|q| {
+        q.wants(crate::codemod_p2b::Phase2bHook::Explosion)
+            && stats.relay.is_none()
+            && !script.and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.coop_guest || rt.game.world_logic_off)
+    })
+}
+
 /// Apply authoritative impact & radial splash damage from Code Mods 0.2
 /// `combat-pipeline.spawn-projectile` hits.
 #[allow(clippy::too_many_arguments)]
@@ -7503,6 +7518,7 @@ fn apply_codemod_projectile_impacts(
     mut feedback: ResMut<HitFeedback>,
     mut hud: Option<ResMut<HudMessage>>,
     mut messages: MessageWriter<ActorHit>,
+    mut p2b_hooks: Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>,
 ) {
     let Some(bridge) = bridge else {
         return;
@@ -7512,6 +7528,25 @@ fn apply_codemod_projectile_impacts(
         return;
     }
     for impact in impacts {
+        if impact.impact_radius > 0.0
+            && impact.impact_radius.is_finite()
+            && impact.damage.is_finite()
+            && vec::finite(impact.game_pos)
+        {
+            if let Some(q) = explosion_listener(p2b_hooks.as_deref_mut(), &stats, script.as_deref()) {
+                q.push(crate::codemod_p2b::Phase2bEvent::Explosion(
+                    crate::codemod_p2b::BlastContact {
+                        point: impact.game_pos,
+                        radius: impact.impact_radius,
+                        damage: impact.damage,
+                        force: 0.0,
+                        weapon: 0,
+                        explosion: 0,
+                        shooter: impact.shooter.unwrap_or(0),
+                    },
+                ));
+            }
+        }
         if impact.damage <= 0.0 || !impact.damage.is_finite() {
             continue;
         }
@@ -7521,7 +7556,7 @@ fn apply_codemod_projectile_impacts(
             let target = FormId(direct);
             if !coop_blocks_hit(script.as_deref(), shooter, target) {
                 let info = HitInfo { attacker: shooter, ..HitInfo::default() };
-                let _ = apply_hit(
+                let _ = apply_hit_in_vats(
                     script.as_deref_mut(),
                     &mut sim,
                     target,
@@ -7534,6 +7569,8 @@ fn apply_codemod_projectile_impacts(
                     &[],
                     false,
                     None,
+                    false,
+                    (Some(&phys), None),
                 );
             }
             hit_targets.push(target);
@@ -7560,7 +7597,7 @@ fn apply_codemod_projectile_impacts(
                     explosion: true,
                     ..HitInfo::default()
                 };
-                let _ = apply_hit(
+                let _ = apply_hit_in_vats(
                     script.as_deref_mut(),
                     &mut sim,
                     target,
@@ -7573,6 +7610,8 @@ fn apply_codemod_projectile_impacts(
                     &[],
                     false,
                     None,
+                    false,
+                    (Some(&phys), Some(impact.game_pos)),
                 );
             }
         }
@@ -7665,7 +7704,7 @@ fn apply_codemod_melee_strikes(
                 continue;
             }
             let info = HitInfo { attacker: Some(FormId::PLAYER_REF), hit_pos: Some(h.point), hit_dir: Some(dir), ..HitInfo::default() };
-            let _ = apply_hit(script.as_deref_mut(), &mut sim, FormId(actor_ref(*actor)), strike.damage, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &[], false, None);
+            let _ = apply_hit_in_vats(script.as_deref_mut(), &mut sim, FormId(actor_ref(*actor)), strike.damage, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &[], false, None, false, (Some(&phys), None));
         }
     }
 }
@@ -8136,7 +8175,7 @@ fn melee(
             // A co-op guest's power attack goes to the host with the blow: the host's NPC's block
             // does not stop it (`remote_hits`).
             stats.relay_power = stats.relay.is_some() && power.is_some();
-            let r = apply_hit_in_vats(script.as_deref_mut(), &mut sim, target, dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &items, guard_broken, crit_effect(c, Some(id)), vats_mark.is_some());
+            let r = apply_hit_in_vats(script.as_deref_mut(), &mut sim, target, dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &items, guard_broken, crit_effect(c, Some(id)), vats_mark.is_some(), (Some(&phys), None));
             stats.relay_power = false;
             armour_lines(script.as_deref_mut(), Some(FormId::PLAYER_REF), target, &d, c.tuning.dt_floor);
             spread_hit_areas(script.as_deref_mut(), &mut sim, &mut stats, target, &items, info.attacker);
@@ -8768,7 +8807,7 @@ fn actor_attacks(
         let items = hit_items(c, script.as_deref_mut(), &mut sim, &mut stats, b.attacker, b.weapon, b.anim);
         note_hit_point(script.as_deref_mut(), b.target, b.point);
         note_armour(script.as_deref_mut(), b.target, &d);
-        let r = apply_hit(script.as_deref_mut(), &mut sim, b.target, d.dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &items, guard_broken, crit_effect(c, b.weapon));
+        let r = apply_hit_in_vats(script.as_deref_mut(), &mut sim, b.target, d.dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &items, guard_broken, crit_effect(c, b.weapon), false, (Some(&phys), None));
         armour_lines(script.as_deref_mut(), Some(b.attacker), b.target, &d, c.tuning.dt_floor);
         // A killing blow (or one on a corpse) may dismember the part it lands on, by the
         // weapon's On Hit, as the player's blows (dismemberment.md §4, §7); the part is the
@@ -9646,23 +9685,20 @@ fn fly(
         let own = cause.is_some_and(|c| c.actor == FormId::PLAYER_REF);
         // A script may set off a body part's own blast.
         let gore = c.forms.body_part_blast(id);
-        if stats.relay.is_none() {
-            if let Some(q) = p2b_hooks
-                .as_deref_mut()
-                .filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Explosion))
-            {
-                q.push(crate::codemod_p2b::Phase2bEvent::Explosion(
-                    crate::codemod_p2b::BlastContact {
-                        point: at,
-                        radius: x.radius,
-                        damage: x.damage,
-                        force: x.force,
-                        weapon: cause.map_or(0, |c| c.weapon.0),
-                        explosion: id.0,
-                        shooter: cause.map(|c| c.actor).or(source).map_or(0, |a| a.0),
-                    },
-                ));
-            }
+        if let Some(q) = explosion_listener(p2b_hooks.as_deref_mut(), &stats, script.as_deref()) {
+            // place_blast uses the blast itself for script queries when there is no caller.
+            let shooter = cause.map(|c| c.actor).or(source.filter(|s| Some(*s) != placed));
+            q.push(crate::codemod_p2b::Phase2bEvent::Explosion(
+                crate::codemod_p2b::BlastContact {
+                    point: at,
+                    radius: x.radius,
+                    damage: x.damage,
+                    force: x.force,
+                    weapon: cause.map_or(0, |c| c.weapon.0),
+                    explosion: id.0,
+                    shooter: shooter.map_or(0, |a| a.0),
+                },
+            ));
         }
         effects.2.write(ExplosionFx {
             explosion: id,
@@ -10251,7 +10287,7 @@ fn fly(
         {
             dealt = scaled;
         }
-        let r = apply_hit_in_vats(script.as_deref_mut(), &mut sim, target, dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &items, false, crit_effect(c, Some(id)), p.by.vats);
+        let r = apply_hit_in_vats(script.as_deref_mut(), &mut sim, target, dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &items, false, crit_effect(c, Some(id)), p.by.vats, (Some(&phys), None));
         armour_lines(script.as_deref_mut(), Some(shooter), target, &d, c.tuning.dt_floor);
         spread_hit_areas(script.as_deref_mut(), &mut sim, &mut stats, target, &items, info.attacker);
         if fatigue > 0.0 && r.as_ref().is_some_and(|r| !r.immune) {

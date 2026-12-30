@@ -138,7 +138,6 @@ impl ScopeAdapter for RecordingScopeAdapter {
 }
 
 enum Undo {
-    RadioPick(HandleToken),
     LayerRestore(ScopeTarget, LayerName, LayerEntry<f64>),
     LayerRemove(ScopeTarget, LayerName),
     HandleRestore(HandleToken, OwnedEntry),
@@ -204,7 +203,8 @@ type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 /// restores the registries and drops the events.
 #[derive(Default)]
 struct Transaction {
-    callback_failed: bool,
+    radio_picks: Vec<HandleToken>,
+    radio_callback_start: usize,
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
@@ -424,7 +424,7 @@ impl ScopeState {
             .as_ref()
             .is_some_and(|host| host.take_tune(owner, token))
         {
-            tx.undo.push(Undo::RadioPick(token));
+            tx.radio_picks.push(token);
             return true;
         }
         false
@@ -1489,8 +1489,10 @@ impl ScopeState {
     }
 
     pub(super) fn callback_failed(&mut self, owner: &OwnerScope) {
-        if let Some(tx) = self.open.get_mut(owner) {
-            tx.callback_failed = true;
+        if let (Some(tx), Some(host)) = (self.open.get_mut(owner), &self.phase4b) {
+            for token in tx.radio_picks.drain(tx.radio_callback_start..) {
+                host.restore_tune(owner, token);
+            }
         }
     }
 
@@ -1510,15 +1512,6 @@ impl ScopeState {
         if let Some(transaction) = self.open.remove(owner) {
             if let Some(weather) = &self.weather {
                 weather.commit(owner, transaction.weather);
-            }
-            if transaction.callback_failed {
-                if let Some(host) = &self.phase4b {
-                    for undo in &transaction.undo {
-                        if let Undo::RadioPick(token) = undo {
-                            host.restore_tune(owner, *token);
-                        }
-                    }
-                }
             }
             for action in transaction.actions {
                 match action {
@@ -1781,13 +1774,13 @@ impl ScopeState {
         let Some(transaction) = self.open.remove(owner) else {
             return;
         };
+        if let Some(host) = &self.phase4b {
+            for token in transaction.radio_picks {
+                host.restore_tune(owner, token);
+            }
+        }
         for undo in transaction.undo.into_iter().rev() {
             match undo {
-                Undo::RadioPick(token) => {
-                    if let Some(host) = &self.phase4b {
-                        host.restore_tune(owner, token);
-                    }
-                }
                 Undo::LayerRestore(target, name, entry) => {
                     self.layers.insert_unchecked(owner, target, name, entry);
                 }
@@ -2668,6 +2661,14 @@ impl TierScope {
         self.state().begin(&self.owner);
     }
 
+    // A warning affects only the current callback. Keep earlier reads in
+    // the transaction in case a trap rolls back the entire audio pass.
+    pub(super) fn finish_audio_callback(&self) {
+        if let Some(tx) = self.state().open.get_mut(&self.owner) {
+            tx.radio_callback_start = tx.radio_picks.len();
+        }
+    }
+
     pub(super) fn commit(&self) {
         self.state().commit(&self.owner);
     }
@@ -3059,6 +3060,20 @@ mod tests {
         state.begin(&owner);
         assert!(!state.take_tune(&owner, station));
         state.commit(&owner);
+
+        // A subsequent warning leaves the first callback's read alone,
+        // but a trap still rolls back the entire pass on a surviving station.
+        let scope = TierScope::new(SharedScope::default(), owner.clone());
+        scope.state().set_phase4b(Arc::new(Station(AtomicBool::new(true))));
+        scope.begin();
+        assert!(scope.state().take_tune(&owner, station));
+        scope.finish_audio_callback();
+        scope.state().callback_failed(&owner);
+        assert!(!scope.state().take_tune(&owner, station));
+        scope.rollback();
+        scope.begin();
+        assert!(scope.state().take_tune(&owner, station));
+        scope.commit();
     }
 
     #[test]

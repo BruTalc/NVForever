@@ -62,6 +62,7 @@ fn luau_take_tune_checks_permission_and_station_ownership() {
     let world = super::gameplay_tests::WorldFixture::new();
     let mut game = world.game();
     let mut host = super::tests::host();
+    host.disable_audio_epoch_limit();
     struct Radio {
         recorder: RecordingPhase4bHost,
         picked: AtomicBool,
@@ -119,7 +120,7 @@ script-permissions = [{permissions}]
     let radio = r#""audio.radio""#;
     load(
         "tuner",
-        r#""audio.radio", "events", "save""#,
+        r#""audio.radio", "events", "save", "script.functions", "audio.control""#,
         r#"
         local r = nvf.radio_audio
         local function station(key)
@@ -135,6 +136,24 @@ script-permissions = [{permissions}]
         pick, err = r.take_tune(h)
         assert(pick == nil and err.code == "not-found")
         local second = station("second")
+        assert(script.register_function("tuner_Read", {}, "int"))
+        function on_call()
+            assert(r.take_tune(second))
+            return "not an integer"
+        end
+        local retry = false
+        function on_sounds_stop(ids)
+            retry = ids[1] == 2
+            if retry then
+                storage.set("before_error", tostring(r.take_tune(second)))
+                error("retry in the tick")
+            end
+            storage.set("stop", tostring(r.take_tune(second)))
+        end
+        function on_audio_tick()
+            if not retry then error("unrelated tick failure") end
+            storage.set("retry", tostring(r.take_tune(second)))
+        end
         events.subscribe("tick")
         local first = true
         function on_event()
@@ -181,6 +200,65 @@ script-permissions = [{permissions}]
             expected.as_bytes()
         );
     }
+
+    let ctx = Ctx {
+        unit: "radio".into(), opcode: 0, on: None, self_ref: None, action_ref: None,
+        quest: None, inst: None, in_condition: false,
+    };
+    radio_host.picked.store(true, Ordering::Relaxed);
+    let err = host.call_function(&mut game, "tuner_Read", &ctx, Vec::new()).unwrap_err();
+    assert_eq!(err.code, ErrorCode::WrongType);
+    assert!(radio_host.picked.load(Ordering::Relaxed));
+
+    // A successful stop callback followed by a failed tick, then the reverse.
+    for (id, key) in [(1, "stop"), (2, "retry")] {
+        radio_host.picked.store(true, Ordering::Relaxed);
+        let _ = host.run_audio_decide(0.016, Vec::new(), vec![id]);
+        assert_eq!(host.snapshot()["tuner"].storage[key], b"true");
+        assert!(!radio_host.picked.load(Ordering::Relaxed));
+    }
+    assert_eq!(host.snapshot()["tuner"].storage["before_error"], b"true");
+}
+
+#[test]
+fn luau_041_can_poll_a_station_with_a_game_track() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("codemod.toml"),
+        r#"id = "patchradio"
+name = "Patch Radio"
+version = "1.0.0"
+api = "0.4.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "Radio selection"
+function-prefix = "Patch_"
+permissions = ["audio.radio"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("main.luau"),
+        r#"
+        function on_init()
+            local r = nvf.radio_audio
+            local h = assert(r.register_radio_station({
+                key = "patch", name = "Patch",
+                tracks = {{id = "one", asset = "game:/sound/songs/t.ogg", title = "One"}}
+            }))
+            assert(r.take_tune(h) == false)
+        end
+    "#,
+    )
+    .unwrap();
+    let package = Package::open(dir.path()).unwrap();
+    let world = super::gameplay_tests::WorldFixture::new();
+    let mut game = world.game();
+    let mut host = super::tests::host();
+    host.set_phase4b_host(Arc::new(RecordingPhase4bHost::default())).unwrap();
+    host.load_package_in_game(&package, dir.path(), None, &mut game).unwrap();
 }
 
 #[test]
