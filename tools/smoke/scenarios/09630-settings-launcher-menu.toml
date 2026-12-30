@@ -9,7 +9,7 @@ env = { NVFOREVER_HOME = "settings-launcher-menu-home" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-messages"]
 run_seconds = 10
 expect = [
-  { re = 'settings: menu for the launcher (written|unchanged): \S.*settings-menu\.json \(8 tabs, \d{3,} rows\)', count = 1, label = "the page written beside the INI: the eight tabs, every row" },
+  { re = 'settings: menu for the launcher (written|unchanged): \S.*settings-menu\.json \(9 tabs, \d{3,} rows\)', count = 1, label = "the page written beside the INI: the nine tabs, every row" },
 ]
 forbid = [
   { re = 'settings: menu for the launcher not written', label = "the file can be written" },
