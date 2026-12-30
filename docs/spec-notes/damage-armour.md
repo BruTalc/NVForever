@@ -22,14 +22,15 @@ alone (§2), so rows with both are marked **DT first** below.
 **The second capture** [observed 2026-12-29, issue #10893]: the player as the target,
 level 1, 50,000 Health, on the same runway (WastelandNV 37000, -117160), DR and DT set by
 script. With nothing worn, DR 0 or 30: a giant radscorpion's blows, and an NCR trooper
-with only a 10mm Pistol or a Laser Rifle. In combat armour, DR 40, total DT 5 or 10: the
-10mm Pistol. Health was read before and after each hit. Fallout: New Vegas 1.4.0.525
-(Steam), no mods, xNVSE 6.4.8, JIP LN NVSE 57.30, and a small plugin of the contributor's
+with only a 10mm Pistol or a Laser Rifle. In combat armour: the 10mm Pistol at DR 40, total
+DT 5 or 10, the radscorpion at DR 40, DT 5 to 40, and a deathclaw at DR 20, DT 10 or 45,
+and DR 70, DT 5 or 10. Health was read before and after each hit. Fallout: New Vegas
+1.4.0.525 (Steam), no mods, xNVSE 6.4.8, JIP LN NVSE 57.30, and a small plugin of the contributor's
 that only logs the frame rate. JIP LN's `[GamePatches]` were all 0 (`GetOptionalPatch
-"bIgnoreDTDRFix"` and `"bProjImpactDmgFix"` read back 0) in every run but two. Those two
-(the blows at DR 30, the 10mm Pistol at DR 40) had no settings file, so JIP LN's defaults
-(both read back 1). The scripts and their printed output are a pull request of their own
-(#10893).
+"bIgnoreDTDRFix"` and `"bProjImpactDmgFix"` read back 0) in every run but three. Those three
+(the radscorpion at DR 30, the 10mm Pistol at DR 40, the deathclaw at DR 20 and 70) had no
+settings file, so JIP LN's defaults (both read back 1). The scripts and their printed output are a pull request of their
+own (#10893).
 
 Names used below, for one projectile:
 
@@ -88,19 +89,32 @@ fits a multiplier applied to the Health damage at the end.
   patches off: the radscorpion's blow of 60 on DT 200, DR 30 took 12, its critical (120)
   24.
 - Above the floor, DR first and then DT [observed 2026-12-29, the second capture; the
-  player as the target; hypothesis: any other target, DR and weapon]. DR is 30 but in the
-  last two rows:
+  player as the target, DR 20, 30, 40 and 70; hypothesis: any other target, DR and weapon].
+  DR is 30 but in the last two rows:
 
   | Hit | Neither | DT alone | DR alone | Both | Both, JIP LN's defaults |
   |---|---|---|---|---|---|
   | Giant radscorpion's blow, DT 20 | 60 | 40 | 42 | 22 | 28 |
-  | its critical, DT 20 | | | | 64 | not run |
+  | its critical, DT 20 | | | | 64 (calculated) | not run |
   | its blow on Hard, DT 20 | 90 | 60 | 63 | 33 | not run |
   | its critical on Hard, DT 20 | 180 | | | 96 | not run |
   | 10mm Pistol, DT 5 | 16.06 | 11.06 | 11.24 | 6.24 | not run |
   | Laser Rifle, DT 5 − 2 | 12.65 | 9.65 | 8.86 | 5.86 | not run |
   | 10mm Pistol, DR 40, DT 5 | 16.06 | 11.06 | | 4.64 | 6.64 |
   | 10mm Pistol, DR 40, DT 10 | 16.06 | 6.06 | | 3.21 (the floor) | 3.64 |
+
+  No critical landed at DR 30 and DT 20 on Normal: its 64 is the one on Hard, 96, without
+  Hard's × 1.5. A deathclaw's blow (125, its critical 250) at other values of DR:
+
+  | Deathclaw's blow | Both | Both, JIP LN's defaults |
+  |---|---|---|
+  | DR 20, DT 10 | 90 | 92 |
+  | DR 20, DT 45 | 55, a critical 155 | 64 |
+  | DR 70, DT 5 | 32.5 | 36 |
+  | DR 70, DT 10 | 27.5, a critical 65 | 34.5 |
+
+  The radscorpion's blow at DR 40 took 31 on DT 5 and 21 on DT 15, both DR first, and 12,
+  the floor, on DT 25 and 40.
 
 - **DT first** in the first capture [observed 2026-11-21, JIP LN's patches not stated]:
   Hunting Rifle on DT 19, DR 30: (39 − 19) × 0.7 = 14. Anti-Materiel Rifle (82.5) on DT 17,

@@ -240,7 +240,8 @@ fn dr_comes_off_before_dt_as_in_the_plain_game() {
     for (dt, dr, v) in [(0.0, 0.0, 60.0), (20.0, 0.0, 40.0), (0.0, 30.0, 42.0), (20.0, 30.0, 22.0)] {
         assert!(near(&hit(&blow, 1, &skilled(), &on(dt, dr), &[], body.clone(), 0.99), v), "DT {dt} DR {dr}");
     }
-    // Its critical (120 before armour), and the floor, which DR does not cut.
+    // Its critical (120 before armour; 64 is the original's 96 on Hard / 1.5, no critical
+    // landed there on Normal), and the floor, which DR does not cut.
     assert!(near(&hit(&blow, 1, &skilled(), &on(20.0, 30.0), &[], body.clone(), 0.0), 64.0));
     let floor = hit(&blow, 1, &skilled(), &on(200.0, 30.0), &[], body.clone(), 0.99);
     assert!(near(&floor, 12.0) && !floor.armour_penetrated, "{floor:?}");

@@ -283,7 +283,7 @@ class Rule(unittest.TestCase):
     def test_dr_comes_off_before_dt_unless_the_rows_say_otherwise(self):
         w = {"figures": {"damage": 60, "crit": 60}}
         for critical, dt, dr, plain, dt_first in [
-            (False, 20, 30, 22, 28), (True, 20, 30, 64, 70),    # the radscorpion's blow, #10893
+            (False, 20, 30, 22, 28), (True, 20, 30, 64, 70),    # the radscorpion's blow, #10893 (64: its 96 on Hard / 1.5)
             (False, 20, 0, 40, 40), (False, 0, 30, 42, 42),     # one of the two alone: no order
             (False, 200, 30, 12, 12), (True, 200, 30, 24, 24),  # DR does not cut the floor
         ]:

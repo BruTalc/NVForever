@@ -389,10 +389,10 @@ pub trait HitSteps {
 /// What DR and then DT leave of `damage`, and the least that a hit deals: DR (percent)
 /// takes its share first, DT comes off the rest, and DR does not cut the floor, which is
 /// `floor_share` of `floor_base` [observed 2026-12-29, the game without JIP LN's patches,
-/// the player at DR 30 or 40 as the target: a radscorpion's blow, 10mm and laser hits,
-/// docs/spec-notes/damage-armour.md §2; hypothesis: every other weapon, target and DR].
-/// Returns (what is left, the floor); the hit deals the greater. Explosions keep a rule of
-/// their own ([`blast_hit`]).
+/// the player at DR 20, 30, 40 or 70 as the target: a radscorpion's and a deathclaw's
+/// blows, 10mm and laser hits, docs/spec-notes/damage-armour.md §2; hypothesis: every other
+/// weapon, target and DR]. Returns (what is left, the floor); the hit deals the greater.
+/// Explosions keep a rule of their own ([`blast_hit`]).
 pub fn dr_then_dt(damage: f32, floor_base: f32, dt: f32, dr: f32, floor_share: f32) -> (f32, f32) {
     (damage * (1.0 - dr / 100.0) - dt, floor_base * floor_share)
 }
