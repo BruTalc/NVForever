@@ -424,6 +424,8 @@ pub struct DataState {
     sel: [usize; 6],
     /// The selected player ID, which survives rows shifting in the Social roster.
     social_peer: Option<(u8, String)>,
+    /// Address of the last displayed selection, including same-name slot changes.
+    social_address: Option<u64>,
     first: [usize; 6],
     /// Direct scrollbar view movement, independent of the selected gameplay row.
     manual_list: Option<(usize, usize)>,
@@ -1203,6 +1205,7 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
     }
     if tab == SOCIAL {
         st.social_peer = lists.players.get(st.sel[SOCIAL]).cloned();
+        st.social_address = st.social_peer.as_ref().and_then(|(id, _)| game.tables.as_deref()?.whisper_keys.get(id).map(|p| p.0));
     }
     if tab == NOTES && lists.challenges.is_none() {
         mark_read(st, &lists, game);
@@ -2310,8 +2313,11 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
             Act::Button(k) if k.is_a() => use_it = true,
             Act::Button(ButtonKind::PlaceMarker) => place_marker(st, tab, game, input.keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
             Act::Button(ButtonKind::Whisper) if tab == SOCIAL => {
-                let selection_survived = st.social_peer.as_ref().is_none_or(|peer| l.players.contains(peer));
-                if let Some(line) = game.line.as_deref_mut().filter(|l| !l.open && selection_survived) {
+                let selection_survived = st.social_peer.as_ref().is_none_or(|peer| {
+                    l.players.contains(peer) && st.social_address == game.tables.as_deref().and_then(|t| t.whisper_keys.get(&peer.0).map(|p| p.0))
+                });
+                let eligible = l.players.get(st.sel[SOCIAL]).is_some_and(|(id, _)| game.tables.as_deref().is_some_and(|t| t.can_whisper(*id)));
+                if let Some(line) = game.line.as_deref_mut().filter(|l| !l.open && selection_survived && eligible) {
                     line.ask_whisper = l.players.get(st.sel[SOCIAL]).cloned();
                 }
             }
@@ -3017,9 +3023,9 @@ fn build(st: &mut DataState, tab: usize, l: &Lists, game: &Game, pointer: Option
         audio,
         challenges: l.challenges.is_some(),
         stations: !l.stations.is_empty(),
-        players: !l.players.is_empty(),
-        chat_key: l.chat_key,
-        chat_mouse: l.chat_mouse,
+        players: l.players.get(st.sel[SOCIAL]).is_some_and(|(id, _)| game.tables.as_deref().is_some_and(|t| t.can_whisper(*id))),
+        chat_key: l.chat_key.filter(|&k| k != KeyCode::KeyX),
+        chat_mouse: l.chat_mouse.filter(|&m| m != MouseButton::Left),
         typing: l.line.is_some(),
     };
     let buttons = tab_buttons(tab, &facts);

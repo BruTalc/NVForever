@@ -14,6 +14,7 @@ pub(super) const PARTY_GUEST_MENU: u32 = 8122;
 pub(super) const ITEM_USE: u32 = 7758;
 pub(super) const SCENE_CLONES: u32 = 9437;
 pub(super) const SNEAK: u32 = 8176;
+pub(super) const WHISPER: u32 = 6648;
 pub(super) const CHAT: u32 = 8124;
 /// A relayed Party-mode box carries its text's numbers (#8621): sent only to a guest that
 /// has it; one without gets the box as before and shows the text as written.
@@ -77,6 +78,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         PARTY_GUEST_MENU => Some("Party Guest Menu"),
         SCENE_CLONES => Some("Temporary Scene Clones"),
         CHAT => Some("Co-op Chat"),
+        WHISPER => Some("Whisper Addresses"),
         8167 => Some("Party Host Busy"),
         RADIO_SYNC => Some("Radio Sync"),
         PARTY_BOX_VARS => Some("Party Box Numbers"),
@@ -235,6 +237,17 @@ impl Offer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_chat_link_keeps_public_chat_without_whisper_addresses() {
+        let current = Offer::default();
+        let mut old = current.clone();
+        old.without(6648);
+        assert!(current.select(&current).unwrap().has(6648));
+        for agreed in [old.select(&current).unwrap(), current.select(&old).unwrap()] {
+            assert!(agreed.has(CHAT) && !agreed.has(6648));
+        }
+    }
 
     #[test]
     fn scene_clones_require_matching_optional_offers() {

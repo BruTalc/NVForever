@@ -864,7 +864,7 @@ impl Plugin for CoopPlugin {
                         // (`checks::unlock`), so nothing comes of them. `share_npcs`,
                         // `share_doors` and the replication readers likewise.
                         take_events,
-                        (social::pump, voice::pump, matches::near, matches::mirror_extra).chain(),
+                        (social::pump.before(nvf_play::coop_chat::ChatUpdate), voice::pump, matches::near, matches::mirror_extra).chain(),
                         share_doors,
                         social_mates,
                         areas::coop_areas,
@@ -3009,30 +3009,52 @@ fn forget_station(id: u8, host: bool, audio: &mut nvf_play::coop_audio::SharedAu
     inbox.retain(|(from, item)| !Action::decode(item).is_some_and(|a| a.game == AUDIO && (if host { *from } else { a.from }) == id));
 }
 
-fn forget_chat(id: u8, host: bool, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
+fn forget_chat(id: u8, host: bool, name: Option<&str>, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
     use nvf_play::{coop_chat::{Kind, Part, NO_ONE}, coop_tables::game};
     tables.chat_resets.insert(id);
+    if host {
+        tables.whisper_keys.remove(&id);
+        tables.whisper_sync = true;
+    }
     // A guest addresses a whisper by table. The host also queues separate copies
     // for each listener, with both participants named inside the part.
     let old = |from, table, kind, blob: &[u8]| {
-        kind == game::CHAT && Part::decode(blob).is_some_and(|part| {
-            part.kind != Kind::Public && (from == id || table == u32::from(id) || part.sender == id || part.other == id)
+        kind == game::CHAT && Part::decode(social::request_body(blob).1).is_some_and(|part| {
+            part.kind != Kind::Public && (from == id || table == u32::from(id) || (!host || from == NO_ONE) && part.sender == id || part.other == id)
         })
     };
-    tables.actions_out.retain(|(table, kind, blob)| !old(NO_ONE, *table, *kind, blob));
+    tables.actions_out.retain(|(table, kind, blob)| {
+        !(host && *kind == game::CHAT && *table == u32::from(id) || old(NO_ONE, *table, *kind, blob))
+    });
     tables.actions_in.retain(|(from, table, kind, blob)| !old(*from, *table, *kind, blob));
     inbox.retain(|(from, item)| {
         let Some(a) = nvf_coop::action::Action::decode(item) else { return true };
-        // The link has already forgotten the leaver's agreement by the time the pump runs.
-        // Admit only public parts queued before departure under the previous agreement.
-        if host && *from == id && a.game == game::CHAT && a.table == game::EVERYONE && tables.chat_peers.contains(&id)
+        // Session checked CHAT_FEATURE when the item arrived, before slot reuse.
+        if host && *from == id && a.game == game::CHAT && a.table == game::EVERYONE
             && Part::decode(&a.blob).is_some_and(|p| p.kind == Kind::Public)
         {
             tables.actions_in.push((id, a.table, a.game, a.blob));
             return false;
         }
+        if host && *from == id && a.game == game::CHAT {
+            return false; // Never recheck a departed sender under the next player's agreement.
+        }
         !old(if host { *from } else { a.from }, a.table, a.game, &a.blob)
     });
+    if host {
+        let mut parts = Vec::new();
+        tables.actions_in.retain_mut(|(from, _, kind, blob)| {
+            if *from == id && *kind == game::CHAT && Part::decode(blob).is_some_and(|p| p.kind == Kind::Public) {
+                parts.push(std::mem::take(blob));
+                return false;
+            }
+            true
+        });
+        // Even an empty boundary ends the previous assembler and budget. Another
+        // occupant can join, speak and leave in this same batch.
+        let name = name.map_or_else(|| tables.name(id), |s| label(id, s));
+        tables.chat_departures.push(nvf_play::coop_chat::Departure { id, name, parts });
+    }
 }
 
 fn forget_throw(id: u8, host: bool, social: &mut nvf_play::coop_social::Social, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
@@ -3089,13 +3111,14 @@ fn take_events(
     let is_host = link.is_host();
     let mut notes = Vec::new();
     let mut refusal: Option<nvf_coop::join_error::JoinError> = None;
-    for e in link.events() {
+    let (events, chat_roster) = link.events_with_chat();
+    for e in events {
         if let Event::Left(id) | Event::Restarted { id } = &e {
-            if let Some(t) = tables.as_deref_mut() {
-                forget_chat(*id, is_host, t, &mut coop.actions_in);
-            }
             if let (Some(a), Some(t)) = (audio.as_deref_mut(), tables.as_deref_mut()) {
                 forget_station(*id, is_host, a, t, &mut coop.actions_in);
+            }
+            if let Some(t) = tables.as_deref_mut() {
+                forget_chat(*id, is_host, coop.peers.get(id).map(|p| p.name.as_str()), t, &mut coop.actions_in);
             }
         }
         if let Event::Left(id) | Event::Restarted { id } = &e {
@@ -3637,6 +3660,18 @@ fn take_events(
             // progress views again from the start.
             e @ (Event::Reliable { .. } | Event::RelReset { .. } | Event::Actors { .. }) => {
                 if let Event::RelReset { id } = &e {
+                    if let Some(t) = tables.as_deref_mut() {
+                        if is_host {
+                            t.whisper_sync = true;
+                        } else {
+                            t.chat_resets.extend(t.whisper_keys.keys().copied());
+                            t.whisper_keys.clear();
+                            t.chat_stream_reset = true;
+                            // The prior stream's roster must not repopulate new addresses.
+                            coop.actions_in.retain(|(_, item)| !item.starts_with(&[nvf_coop::action::ACTION, nvf_coop::action::CHAT]));
+                            t.actions_in.retain(|a| a.2 != nvf_play::coop_tables::game::CHAT);
+                        }
+                    }
                     coop.progress.views.again();
                     coop.codemod.rel_resets.push(*id);
                     // A guest's game started again in its slot: its place waits (places.rs).
@@ -3647,6 +3682,19 @@ fn take_events(
                 coop.repl.inbox.push(e)
             }
         }
+    }
+    if let Some(mut tables) = tables.filter(|t| is_host && t.whisper_keys != chat_roster) {
+        let t = &mut *tables;
+        // A bounded event queue can lose a departure. Retire any old occupant
+        // still present in the game before installing the link's new addresses.
+        let stale: Vec<_> = t.whisper_keys.iter()
+            .filter_map(|(&id, old)| (chat_roster.get(&id) != Some(old)).then_some(id))
+            .collect();
+        for id in stale {
+            forget_chat(id, true, None, t, &mut coop.actions_in);
+        }
+        t.whisper_keys = chat_roster;
+        t.whisper_sync = true;
     }
     note_bad(coop);
     for n in notes {
@@ -8008,10 +8056,27 @@ mod tests {
         tables.actions_in.push((1, game::EVERYONE, game::CHAT, public.clone()));
         let action = nvf_coop::action::Action { game: game::CHAT, from: NO_ONE, table: game::EVERYONE, blob: split("bye", Kind::Public, NO_ONE, NO_ONE, 2).remove(0) };
         let mut inbox = vec![(1, action.encode().unwrap())];
-        forget_chat(1, true, &mut tables, &mut inbox);
+        forget_chat(1, true, Some("Ann"), &mut tables, &mut inbox);
         assert!(inbox.is_empty());
-        assert_eq!(tables.actions_in, [(1, game::EVERYONE, game::CHAT, public.clone()), (1, game::EVERYONE, game::CHAT, action.blob)]);
+        assert!(tables.actions_in.is_empty());
+        assert_eq!(tables.chat_departures.len(), 1);
+        assert_eq!(tables.chat_departures[0].id, 1);
+        assert_eq!(tables.chat_departures[0].name, "Ann");
+        assert_eq!(tables.chat_departures[0].parts, [public.clone(), action.blob]);
         assert_eq!(tables.actions_out, [(2, game::CHAT, public)]);
+    }
+
+    #[test]
+    fn a_guests_untrusted_sender_byte_cannot_cancel_an_unrelated_whisper() {
+        use nvf_play::{coop_chat::{split, Kind}, coop_tables::{game, Tables}};
+        let mut tables = Tables::default();
+        let blob = split("still here", Kind::Whisper, 2, 3, 1).remove(0);
+        let action = nvf_coop::action::Action { game: game::CHAT, from: 3, table: 2, blob };
+        let mut inbox = vec![(1, action.encode().unwrap())];
+        forget_chat(3, true, None, &mut tables, &mut inbox);
+        assert_eq!(inbox.len(), 1);
+        forget_chat(2, true, None, &mut tables, &mut inbox);
+        assert!(inbox.is_empty());
     }
 
     #[test]
@@ -8026,10 +8091,11 @@ mod tests {
         tables.actions_in.push((1, 2, game::CHAT, whisper.clone()));
         let action = nvf_coop::action::Action { game: game::CHAT, from: 1, table: 2, blob: whisper };
         let mut inbox = vec![(1, action.encode().unwrap())];
-        forget_chat(2, true, &mut tables, &mut inbox);
+        forget_chat(2, true, None, &mut tables, &mut inbox);
         assert!(inbox.is_empty() && tables.actions_in.is_empty());
         assert_eq!(tables.actions_out, [(2, game::PARTY, vec![])]);
         assert!(tables.chat_resets.contains(&2));
+        assert_eq!(tables.chat_departures.len(), 1, "even without a public tail, retire the old run");
     }
 
     #[test]

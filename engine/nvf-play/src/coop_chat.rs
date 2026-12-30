@@ -659,6 +659,10 @@ impl ChatLine {
 #[derive(Resource, Default)]
 pub struct HostSide(pub HostChat);
 
+/// Process the host's event batch and its chat roster before addressing this frame's lines.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ChatUpdate;
+
 pub struct CoopChatPlugin;
 
 impl Plugin for CoopChatPlugin {
@@ -669,7 +673,7 @@ impl Plugin for CoopChatPlugin {
             .init_resource::<crate::coop_tables::Tables>()
             // Before anything reads this frame's keys: what the line takes is not the game's.
             .add_systems(PreUpdate, type_line.after(bevy::input::InputSystems).before(crate::pause::CaptureText).before(crate::pad::menu_keys))
-            .add_systems(Update, (chat_aid, net, draw_line).chain().in_set(crate::PlaySet::Ui));
+            .add_systems(Update, (chat_aid, net.in_set(ChatUpdate), draw_line).chain().in_set(crate::PlaySet::Ui));
     }
 }
 
@@ -719,14 +723,18 @@ fn type_line(
         || crate::pipboy::box_holds_keys(script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game), tiles.as_deref());
     let loading = state.as_deref().is_some_and(|s| *s.get() == crate::PlayState::Loading);
     let social_tab = !loading && pip.as_deref().is_some_and(|p| social_tab_live(p, paused.as_deref().is_some_and(|p| p.0), covered));
-    let same_recipient = |id: u8, label: &str| tables.as_deref().is_some_and(|t| t.names.contains_key(&id) && t.name(id) == label);
+    let same_recipient = |id: u8, label: &str| tables.as_deref().is_some_and(|t| t.can_whisper(id) && t.name(id) == label);
     // Only taken when set: an idle frame must not mark the line changed.
     let asked = line.ask_open && std::mem::take(&mut line.ask_open);
     let whisper = if line.ask_whisper.is_some() { line.ask_whisper.take() } else { None };
     let whisper = whisper.filter(|(id, label)| same_recipient(*id, label));
     if !line.open {
         let free = playing && active.as_deref().is_none_or(|a| a.0.is_none());
-        let pressed = crate::bindings::binding_just_pressed(bindings.as_deref(), crate::bindings::Control::Chat, |k| keys.just_pressed(k), |m| mouse.just_pressed(m));
+        // On Social, X and left click belong to the page's buttons. Let the
+        // selected button request the right line before consuming the input.
+        let pressed = crate::bindings::binding_just_pressed(bindings.as_deref(), crate::bindings::Control::Chat,
+            |k| (!social_tab || k != KeyCode::KeyX) && keys.just_pressed(k),
+            |m| (!social_tab || m != MouseButton::Left) && mouse.just_pressed(m));
         if in_session && !capture.as_deref().is_some_and(|c| c.0) && !social_busy(social.as_deref())
             && ((free && pressed) || (social_tab && (pressed || asked || whisper.is_some()))) {
             line.open = true;
@@ -875,15 +883,44 @@ fn log_sender(id: u8, tables: &crate::coop_tables::Tables, roster: &HashMap<u8, 
     tables.names.get(&id).or_else(|| roster.get(&id)).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| tables.name(id))
 }
 
+/// Host-only public parts admitted before a slot was vacated.
+#[derive(Debug)]
+pub struct Departure {
+    pub id: u8,
+    pub name: String,
+    pub parts: Vec<Vec<u8>>,
+}
+
+// Public chat and roster changes travel independently. Carry the author with
+// each public delivery, stripping the envelope for older links in the pump.
+fn named_public(address: u64, name: &str, blob: &[u8]) -> Vec<u8> {
+    let mut w = crate::coop_tables::W(vec![253]);
+    w.0.extend_from_slice(&address.to_le_bytes());
+    w.str(&nvf_coop::guard::clean_name(name));
+    w.0.extend_from_slice(blob);
+    w.0
+}
+
+pub fn public_body(blob: &[u8]) -> (Option<(u64, &str)>, &[u8]) {
+    let Some(rest) = blob.strip_prefix(&[253]) else { return (None, blob) };
+    let Some((address, rest)) = rest.split_first_chunk::<8>() else { return (None, blob) };
+    let mut r = crate::coop_tables::R(rest);
+    let Some(name) = r.bytes().and_then(|b| std::str::from_utf8(b).ok()) else { return (None, blob) };
+    if r.0.first() != Some(&(Kind::Public as u8)) || nvf_coop::guard::clean_name(name) != name {
+        return (None, blob);
+    }
+    (Some((u64::from_le_bytes(*address), name)), r.0)
+}
+
 /// What this player saw goes into the day's chat log under the NVForever home ([`log_path`]);
 /// a log that cannot be written is said once in the game's log and the game goes on.
-fn log_seen(m: &Message, tables: &crate::coop_tables::Tables, roster: &HashMap<u8, String>, failed: &mut bool) {
+fn log_seen(m: &Message, names: &(String, String), failed: &mut bool) {
     if cfg!(test) {
         return; // App tests must never append to the player's real log.
     }
     let Some(home) = fnv_install::EngineHome::default_root() else { return };
     let (time, date) = local_now();
-    let line = log_line(&time, &log_sender(m.from, tables, roster), m.kind, &tables.name(m.other), &m.text);
+    let line = log_line(&time, &names.0, m.kind, &names.1, &m.text);
     match append_log(&home, &date, &line) {
         Ok(()) => *failed = false,
         Err(e) if !*failed => {
@@ -896,10 +933,24 @@ fn log_seen(m: &Message, tables: &crate::coop_tables::Tables, roster: &HashMap<u
 
 type ChatLocation<'w> = (Option<Res<'w, crate::Location>>, Option<Res<'w, crate::player::Player>>, Option<Res<'w, State<crate::PlayState>>>);
 
+fn see(chat: &mut Chat, blob: &[u8], now: f64, tables: &crate::coop_tables::Tables, roster: &HashMap<u8, String>, failed: &mut bool) {
+    let (author, body) = public_body(blob);
+    if let Some(m) = chat.receive_named(body, now, |id| author.map_or_else(|| log_sender(id, tables, roster), |(_, name)| name.to_owned())) {
+        let names = chat.history_names.last().expect("just received");
+        let retired = author.is_some_and(|(key, _)| tables.whisper_keys.get(&m.from).map(|p| p.0) != Some(key));
+        if m.kind == Kind::Public && (retired || !tables.names.contains_key(&m.from) || tables.name(m.from) != names.0) {
+            chat.bubbles.remove(&m.from);
+        }
+        info!("co-op chat: a message from player {} ({} characters)", m.from as u32 + 1, m.text.chars().count());
+        log_seen(&m, names, failed);
+    }
+}
+
 fn forget_sender(id: u8, host: &mut HostChat, chat: &mut Chat) {
     host.assembler.partial.remove(&id);
     host.spam.budget.remove(&id);
-    chat.inbound.partial.remove(&id);
+    // A guest's public parts all come from one ordered host stream. A separate
+    // departure packet can overtake the tail. A new part zero replaces the old one.
     chat.bubbles.remove(&id);
 }
 
@@ -943,6 +994,32 @@ fn net(
         return;
     }
     let Some(mut tables) = tables else { return };
+    let now = real.elapsed_secs_f64();
+    let limit = lobby.as_deref().map_or(LIMIT_DEFAULT as u32, |l| l.number("chat-limit")) as usize;
+    if tables.chat_stream_reset {
+        tables.chat_stream_reset = false;
+        chat.inbound = Assembler::default();
+    }
+    if !tables.chat_departures.is_empty() {
+        let mut room = room_of(&tables, None);
+        // Only the remaining players get the goodbye, never the replacement.
+        room.players.retain(|id| !tables.chat_resets.contains(id));
+        for old in std::mem::take(&mut tables.chat_departures) {
+            for part in old.parts {
+                for d in host.0.take_queued(old.id, &part, now, limit, &room, true) {
+                    for b in d.blobs {
+                        let blob = named_public(0, &old.name, &b);
+                        if Some(d.to) == tables.me {
+                            see(&mut chat, &blob, now, &tables, &roster, &mut log_failed);
+                        } else {
+                            tables.send(d.to.into(), crate::coop_tables::game::CHAT, blob);
+                        }
+                    }
+                }
+            }
+            forget_sender(old.id, &mut host.0, &mut chat);
+        }
+    }
     let mut reset = std::collections::BTreeSet::new();
     let changed = *roster != tables.names;
     if !tables.chat_resets.is_empty() || changed {
@@ -965,8 +1042,6 @@ fn net(
             line.sent.retain(|(_, to, _)| *to != Some(id));
         }
     }
-    let now = real.elapsed_secs_f64();
-    let limit = lobby.as_deref().map_or(LIMIT_DEFAULT as u32, |l| l.number("chat-limit")) as usize;
     if line.limit != limit {
         info!("co-op chat: the host's limit is {limit} characters");
         line.limit = limit;
@@ -988,8 +1063,11 @@ fn net(
     let mut deliveries = Vec::new();
     if !line.sent.is_empty() {
         for (text, to, label) in std::mem::take(&mut line.sent) {
+            if to.is_some_and(|id| !tables.can_whisper(id)) {
+                continue;
+            }
             if let Some((id, expected)) = to.zip(label) {
-                if !tables.names.contains_key(&id) || tables.name(id) != expected {
+                if tables.name(id) != expected {
                     continue;
                 }
             }
@@ -1008,21 +1086,23 @@ fn net(
     for (from, _, blob) in incoming {
         if tables.host {
             deliveries.extend(host.0.take_queued(from, &blob, now, limit, &room, reset.contains(&from)));
-        } else if let Some(m) = chat.receive_named(&blob, now, |id| log_sender(id, &tables, &roster)) {
-            info!("co-op chat: a message from player {} ({} characters)", m.from as u32 + 1, m.text.chars().count());
-            log_seen(&m, &tables, &roster, &mut log_failed);
+        } else {
+            see(&mut chat, &blob, now, &tables, &roster, &mut log_failed);
         }
     }
     for d in deliveries {
         if Some(d.to) == me {
             for b in &d.blobs {
-                if let Some(m) = chat.receive_named(b, now, |id| log_sender(id, &tables, &roster)) {
-                    info!("co-op chat: a message from player {} ({} characters)", m.from as u32 + 1, m.text.chars().count());
-                    log_seen(&m, &tables, &roster, &mut log_failed);
-                }
+                see(&mut chat, b, now, &tables, &roster, &mut log_failed);
             }
         } else {
             for b in d.blobs {
+                let b = if d.kind == Kind::Public {
+                    let key = tables.whisper_keys.get(&d.from).map_or(0, |p| p.0);
+                    named_public(key, &log_sender(d.from, &tables, &roster), &b)
+                } else {
+                    b
+                };
                 tables.send(d.to as u32, crate::coop_tables::game::CHAT, b);
             }
         }
@@ -1044,11 +1124,28 @@ fn net(
 /// A message as the chat's lists show it, the players named by `name`: "Ann: text", a
 /// whisper "Ann (whisper to Bo): text", one overheard "Ann (overheard, to Bo): text".
 pub fn shown_text(m: &Message, name: &dyn Fn(u8) -> String) -> String {
-    match m.kind {
-        Kind::Public => format!("{}: {}", name(m.from), m.text),
-        Kind::Whisper => fnv_util::words::trf("{from} (whisper to {to}): {text}", &[("from", &name(m.from)), ("to", &name(m.other)), ("text", &m.text)]),
-        Kind::Overheard => fnv_util::words::trf("{from} (overheard, to {to}): {text}", &[("from", &name(m.from)), ("to", &name(m.other)), ("text", &m.text)]),
+    let template = match m.kind {
+        Kind::Public => return format!("{}: {}", name(m.from), m.text),
+        Kind::Whisper => fnv_util::words::tr("{from} (whisper to {to}): {text}"),
+        Kind::Overheard => fnv_util::words::tr("{from} (overheard, to {to}): {text}"),
+    };
+    // Only the translated template has placeholders. Inserted names are literal.
+    let mut out = String::new();
+    for piece in template.split_inclusive('}') {
+        if let Some(head) = piece.strip_suffix("{from}") {
+            out.push_str(head);
+            out.push_str(&name(m.from));
+        } else if let Some(head) = piece.strip_suffix("{to}") {
+            out.push_str(head);
+            out.push_str(&name(m.other));
+        } else if let Some(head) = piece.strip_suffix("{text}") {
+            out.push_str(head);
+            out.push_str(&m.text);
+        } else {
+            out.push_str(piece);
+        }
     }
+    out
 }
 
 /// The chat line's root on the screen.
@@ -1392,6 +1489,9 @@ mod tests {
         app.init_resource::<Time<Real>>().init_resource::<Chat>().init_resource::<ChatLine>().init_resource::<HostSide>();
         let names = [(0u8, "Host".to_string()), (1, "Ann".to_string()), (2, "Bo".to_string())].into_iter().collect();
         app.insert_resource(Tables { on: true, me: Some(me), host, names, chat: true, chat_peers: vec![0, 1, 2], ..Default::default() });
+        app.world_mut().resource_mut::<Tables>().whisper_keys = [
+            (0, (10, "Host".into())), (1, (11, "Ann".into())), (2, (12, "Bo".into())),
+        ].into();
         app.add_systems(Update, net);
         app
     }
@@ -1407,7 +1507,7 @@ mod tests {
         assert_eq!(to, [1, 2], "each guest by its id, the sender included; the host's own copy is not sent");
         for (_, g, b) in &out {
             assert_eq!(*g, game::CHAT);
-            assert_eq!(Part::decode(b).unwrap().sender, 1, "the sender as the host stamped it");
+            assert_eq!(Part::decode(public_body(b).1).unwrap().sender, 1, "the sender as the host stamped it");
         }
         let chat = app.world().resource::<Chat>();
         assert_eq!(chat.history().len(), 1);
@@ -1430,7 +1530,7 @@ mod tests {
         let out = &app.world().resource::<Tables>().actions_out;
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].0, 2);
-        assert_eq!(Part::decode(&out[0].2).unwrap().text, b"bye");
+        assert_eq!(Part::decode(public_body(&out[0].2).1).unwrap().text, b"bye");
         assert_eq!(app.world().resource::<Chat>().history()[0].text, "bye");
     }
 
@@ -1454,11 +1554,11 @@ mod tests {
         let tables = app.world().resource::<Tables>();
         assert_eq!(tables.actions_out.len(), 1);
         assert_eq!(tables.actions_out[0].0, 2);
-        assert_eq!(Part::decode(&tables.actions_out[0].2).unwrap().text, b"start end");
+        assert_eq!(Part::decode(public_body(&tables.actions_out[0].2).1).unwrap().text, b"start end");
         let chat = app.world().resource::<Chat>();
         assert_eq!(chat.history().len(), 1);
         assert_eq!(chat.history()[0].text, "start end");
-        assert_eq!(log_sender(chat.history()[0].from, tables, &roster), roster[&1]);
+        assert_eq!(chat.recent_lines(1), [format!("{}: start end", roster[&1])]);
         let host = &app.world().resource::<HostSide>().0;
         assert!(host.assembler.is_empty() && host.spam.budget.is_empty());
         assert!(chat.bubble(1, 0.0).is_none());
@@ -1473,7 +1573,7 @@ mod tests {
         app.update();
         let out = std::mem::take(&mut app.world_mut().resource_mut::<Tables>().actions_out);
         assert_eq!(out.iter().map(|(t, _, _)| *t).collect::<Vec<_>>(), [1]);
-        assert!(out.iter().all(|(_, _, b)| Part::decode(b).unwrap().sender == 0));
+        assert!(out.iter().all(|(_, _, b)| Part::decode(public_body(b).1).unwrap().sender == 0));
         assert_eq!(app.world().resource::<Chat>().history()[0].text, "hi all");
     }
 
@@ -1751,6 +1851,105 @@ mod tests {
         assert_eq!(line.text.chars().count(), 10);
     }
 
+    #[test]
+    fn social_whisper_input_cannot_open_a_rebound_public_line() {
+        use crate::bindings::{Binding, Bindings, Control};
+        let mut app = line_app(true, true);
+        app.insert_resource(State::new(crate::PlayState::Menu)).insert_resource(social_pip());
+        app.world_mut().resource_mut::<Tables>().names.insert(2, "Bo".into());
+        app.world_mut().resource_mut::<Tables>().whisper_keys.insert(2, (12, "Bo".into()));
+        app.world_mut().resource_mut::<Bindings>().set(Control::Chat, Binding { key: Some(KeyCode::KeyX), mouse: Some(MouseButton::Left) });
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyX);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.update();
+        assert!(!app.world().resource::<ChatLine>().open);
+        assert!(app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::KeyX));
+        assert!(app.world().resource::<ButtonInput<MouseButton>>().just_pressed(MouseButton::Left));
+        app.world_mut().resource_mut::<ChatLine>().ask_whisper = Some((2, "Bo".into()));
+        app.update();
+        assert_eq!(app.world().resource::<ChatLine>().to, Some(2));
+    }
+
+    #[test]
+    fn a_whisper_to_a_player_without_chat_cannot_open_or_queue() {
+        let mut app = line_app(true, true);
+        app.insert_resource(State::new(crate::PlayState::Menu)).insert_resource(social_pip());
+        app.world_mut().resource_mut::<Tables>().names.insert(2, "Bo".into());
+        app.world_mut().resource_mut::<ChatLine>().ask_whisper = Some((2, "Bo".into()));
+        app.update();
+        assert!(!app.world().resource::<ChatLine>().open);
+
+        let mut guest = net_app(false, 1);
+        guest.world_mut().resource_mut::<Tables>().whisper_keys.remove(&2);
+        guest.world_mut().resource_mut::<ChatLine>().sent.push(("lost".into(), Some(2), Some("Bo".into())));
+        guest.update();
+        assert!(guest.world().resource::<Tables>().actions_out.is_empty());
+    }
+
+    #[test]
+    fn the_old_public_tail_is_delivered_before_reusing_the_slot() {
+        let mut app = net_app(true, 0);
+        let parts = split(&format!("old{}bye", " ".repeat(PART_BYTES)), Kind::Public, NO_ONE, NO_ONE, 7);
+        app.world_mut().resource_mut::<Tables>().actions_in.push((1, game::EVERYONE, game::CHAT, parts[0].clone()));
+        app.update();
+        {
+            let mut t = app.world_mut().resource_mut::<Tables>();
+            t.chat_resets.insert(1);
+            t.names.insert(1, "Cy".into());
+            t.chat_departures.push(Departure { id: 1, name: "Ann".into(), parts: vec![parts[1].clone()] });
+            t.actions_in.push((1, game::EVERYONE, game::CHAT, split("hi", Kind::Public, NO_ONE, NO_ONE, 7).remove(0)));
+        }
+        app.update();
+        assert_eq!(app.world().resource::<Chat>().recent_lines(2), ["Ann: old bye", "Cy: hi"]);
+        let out = &app.world().resource::<Tables>().actions_out;
+        assert_eq!(out[0].0, 2);
+        assert_eq!(public_body(&out[0].2).0, Some((0, "Ann")));
+        assert_eq!(out.len(), 3);
+    }
+
+    #[test]
+    fn a_guests_departure_notice_can_overtake_the_tail_of_a_public_line() {
+        let mut app = net_app(false, 2);
+        let parts = split(&"x".repeat(PART_BYTES + 1), Kind::Public, NO_ONE, 1, 7);
+        app.world_mut().resource_mut::<Tables>().actions_in.push((0, 2, game::CHAT, named_public(11, "Ann", &parts[0])));
+        app.update();
+        app.world_mut().resource_mut::<Tables>().names.remove(&1);
+        app.update();
+        app.world_mut().resource_mut::<Tables>().names.insert(1, "Ann".into());
+        app.world_mut().resource_mut::<Tables>().whisper_keys.insert(1, (13, "Ann".into()));
+        app.world_mut().resource_mut::<Tables>().actions_in.push((0, 2, game::CHAT, named_public(11, "Ann", &parts[1])));
+        app.update();
+        let c = app.world().resource::<Chat>();
+        assert_eq!(c.recent_lines(1), [format!("Ann: {}", "x".repeat(PART_BYTES + 1))]);
+        assert!(c.bubble(1, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_second_departure_cannot_complete_the_first_players_message() {
+        let mut app = net_app(true, 0);
+        let parts = split(&"x".repeat(PART_BYTES + 1), Kind::Public, NO_ONE, NO_ONE, 7);
+        app.world_mut().resource_mut::<Tables>().actions_in.push((1, game::EVERYONE, game::CHAT, parts[0].clone()));
+        app.update();
+        {
+            let mut t = app.world_mut().resource_mut::<Tables>();
+            t.chat_resets.insert(1);
+            t.chat_departures.push(Departure { id: 1, name: "Ann".into(), parts: vec![] });
+            t.chat_departures.push(Departure { id: 1, name: "Cy".into(), parts: vec![parts[1].clone()] });
+        }
+        app.update();
+        assert!(app.world().resource::<Chat>().history().is_empty());
+        assert!(app.world().resource::<Tables>().actions_out.is_empty());
+    }
+
+    #[test]
+    fn names_and_text_are_never_interpreted_as_translation_placeholders() {
+        let name = |id: u8| -> String { if id == 1 { "{to}".into() } else { "{text}".into() } };
+        let mut msg = Message { from: 1, kind: Kind::Whisper, other: 2, text: "literal {from}".into() };
+        assert_eq!(shown_text(&msg, &name), "{to} (whisper to {text}): literal {from}");
+        msg.kind = Kind::Overheard;
+        assert_eq!(shown_text(&msg, &name), "{to} (overheard, to {text}): literal {from}");
+    }
+
     // ---- whispers overheard, and the log -------------------------------------------------
 
     #[test]
@@ -1811,6 +2010,7 @@ mod tests {
         let mut app = line_app(true, true);
         app.insert_resource(State::new(crate::PlayState::Menu)).insert_resource(social_pip());
         app.world_mut().resource_mut::<Tables>().names = [(1, "Ann".to_string()), (2, "Bo".to_string())].into();
+        app.world_mut().resource_mut::<Tables>().whisper_keys.insert(2, (12, "Bo".into()));
         app.world_mut().resource_mut::<ChatLine>().ask_whisper = Some((2, "Bo".into()));
         app.update();
         assert_eq!(app.world().resource::<ChatLine>().to, Some(2), "the draft is for Bo");

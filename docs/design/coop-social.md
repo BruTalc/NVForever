@@ -138,6 +138,17 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 - [design] **Whisper** (X) on the Social tab addresses the selected player. The host sends
   the whisper to both participants. Other chat peers overhear it once if the host places them
   within 210 units (about 3 m) of either participant in the same cell or worldspace.
+- [design] Optional feature 6648 adds addresses for whispers over chat actions. The host
+  reliably sends a roster (tag 255, one-byte count, then a slot byte, nonzero random
+  little-endian u64 address and byte-length-prefixed wire name per chat player).
+  Rotate the address on slot reuse or a new game run and resend on stream reset.
+  A guest prefixes every whisper part with 254 and the selected address. The host
+  checks both slot and address. Public deliveries to updated guests carry 253, the
+  author's address (zero for a retired sender), and the same name format before
+  the part. A delayed goodbye keeps its author. Links with 8124 alone retain public
+  chat and host deliveries in their original format. Guest requests for whispers
+  require both features. On Social, X and left click belong to the page even when
+  rebound to Chat. The public Chat button remains clickable.
 - [design] Each game logs every message its player receives, including whispers and overheard
   lines, under `logs/chat-YYYY-MM-DD.txt` in its own home, by local date. Controls and line
   separators cannot start another entry. Append each line with its newline, without a file
