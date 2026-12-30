@@ -14,7 +14,6 @@ use fnv_game::{
     game::InstKey,
 };
 use fnv_script::vm::{ArgValue, Value};
-use fnv_sim::forms::ItemKind;
 use fnv_sim::{world::SimError, FormId};
 use std::{
     collections::BTreeSet,
@@ -320,7 +319,6 @@ impl forms::Host for Data {
         .map_err(trap)
     }
     async fn keywords_or_flags(&mut self, f: u32) -> HostResult<Vec<String>> {
-        let include_kind = self.api >= crate::ApiVersion::V03;
         self.inspect(move |g| {
             let id = FormId(f);
             let mut flags = BTreeSet::new();
@@ -332,13 +330,6 @@ impl forms::Host for Data {
             }
             if g.world.effective_power_armor(id) {
                 flags.insert("Power Armor".into());
-            }
-            if include_kind {
-                match g.world.resolve_item(id).map(|item| item.kind) {
-                    Some(ItemKind::Weapon) => flags.insert("Weapon".into()),
-                    Some(ItemKind::Armor) => flags.insert("Armor".into()),
-                    _ => false,
-                };
             }
             Ok(flags.into_iter().collect())
         })

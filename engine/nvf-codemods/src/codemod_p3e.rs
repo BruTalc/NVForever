@@ -238,6 +238,13 @@ fn actor_bone_samples_expire_and_stay_with_the_requesting_generation() {
     bridge.sample_actor_bones(|_, _| Some(pose));
     assert_eq!(bridge.actor_bone(&owner, 20, "Head".into()), Some(pose));
     assert_eq!(bridge.actor_bone(&next, 20, "Head".into()), None);
+
+    bridge.sample_actor_bones(|_, _| panic!("request was not renewed"));
+    assert_eq!(bridge.actor_bone(&owner, 20, "Head".into()), None);
+
+    bridge.apply_actions(std::slice::from_ref(&request));
+    bridge.sample_actor_bones(|_, _| Some(pose));
+    assert_eq!(bridge.actor_bone(&owner, 20, "Head".into()), Some(pose));
     bridge.apply_actions(&[request]);
     bridge.sample_actor_bones(|_, _| None);
     assert_eq!(bridge.actor_bone(&owner, 20, "Head".into()), None);

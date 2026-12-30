@@ -489,6 +489,56 @@ end
 }
 
 #[test]
+fn wrong_script_return_type_discards_the_bone_request_before_commit() {
+    let tmp = tempdir().unwrap();
+    let pkg = write_p5_package(
+        tmp.path(),
+        "bone-return",
+        "0.3",
+        r#""anim.rig", "script.functions""#,
+        GuestKind::Luau,
+        Some(
+            r#"
+local first = true
+function on_init()
+    script.register_function("P5_Sample", {}, "int")
+end
+function on_call()
+    local pose, err = anim_ik.actor_bone(20, "Hand")
+    assert(pose == nil and err == nil)
+    if first then
+        first = false
+        return "wrong type"
+    end
+    return 1
+end
+"#,
+        ),
+    );
+    let (mut host, rec, fixture) = run_pkg(tmp.path(), pkg);
+    let mut game = fixture.game();
+    let ctx = Ctx {
+        unit: "bone-return".into(),
+        opcode: 0,
+        on: None,
+        self_ref: None,
+        action_ref: None,
+        quest: None,
+        inst: None,
+        in_condition: false,
+    };
+    let err = host.call_function(&mut game, "P5_Sample", &ctx, vec![]).unwrap_err();
+    assert_eq!(err.code, ErrorCode::WrongType);
+    assert_eq!(rec.bone_reads.lock().unwrap().len(), 1);
+    assert!(rec.commands().is_empty());
+    assert_eq!(
+        host.call_function(&mut game, "P5_Sample", &ctx, vec![]).unwrap(),
+        XVal::Num(1.0)
+    );
+    assert_eq!(rec.commands(), [Phase3eCommand::SampleBone { actor: 20, name: "Hand".into() }]);
+}
+
+#[test]
 fn audio_warning_discards_only_the_failing_callbacks_bone_requests() {
     for fail_stop in [true, false] {
         let tmp = tempdir().unwrap();

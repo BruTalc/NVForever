@@ -4278,10 +4278,13 @@ mod tests {
         for (friendly_fire, reset) in [(false, Event::RelReset { id: 0 }), (true, Event::HostRestarting)] {
             let items = repl::pack_effects(&[Effect::Rules { friendly_fire }], ITEM);
             for item in &items {
-                world.resource_mut::<Coop>().codemod.observe_guest_rule(&Event::Reliable { id: 0, item: item.clone() });
+                let event = Event::Reliable { id: 0, item: item.clone() };
+                world.resource_mut::<Coop>().codemod.observe_guest_rule(&event, false);
+                assert_eq!(policy(&mut world), FriendlyFirePolicy::WaitingForHost);
+                world.resource_mut::<Coop>().codemod.observe_guest_rule(&event, true);
             }
             assert_eq!(policy(&mut world), FriendlyFirePolicy::Known(friendly_fire));
-            world.resource_mut::<Coop>().codemod.observe_guest_rule(&reset);
+            world.resource_mut::<Coop>().codemod.observe_guest_rule(&reset, true);
             // The old packet can still reach native replication after the restart notice.
             hear(&mut world, false, items);
             assert_eq!(world.resource::<Coop>().friendly_fire, friendly_fire);

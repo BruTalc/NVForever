@@ -2298,7 +2298,7 @@ pub fn install(lua: &Lua) -> Result<()> {
         })?,
     )?;
 
-    if crate::api_version_tuple() >= (0, 4, 0) {
+    if crate::is_v04() {
         use nvforever_codemod::v04::coop_players;
         coop.set(
             "friendly_fire",

@@ -1079,6 +1079,60 @@ pub(super) fn hello_vm_round_trip(bytes: &[u8], manifest: &Manifest) {
     );
 }
 
+fn item_facts_fixture(quest_item: bool) -> WorldFixture {
+    let mut fixture = WorldFixture::apparel();
+    let mut weapon = fixture.forms.bases[&FormId(ITEM)].clone();
+    weapon.id = FormId(0x120);
+    weapon.sig = *b"WEAP";
+    let BaseData::Item(item) = &mut weapon.data else {
+        unreachable!()
+    };
+    item.kind = ItemKind::Weapon;
+    item.quest_item = quest_item;
+    fixture.forms.sigs.insert(weapon.id, weapon.sig);
+    fixture.data.sigs.insert(weapon.id, weapon.sig);
+    fixture.forms.bases.insert(weapon.id, weapon);
+    fixture
+}
+
+#[test]
+fn legacy_wasm_flags_exclude_item_kinds_on_a_v03_manifest() {
+    // Import just the original function. Trap if either unflagged item's list is nonempty.
+    let wasm = wat::parse_str(r#"
+        (component
+          (import "nvforever:api/forms@0.1.0" (instance $forms
+            (export "keywords-or-flags" (func (param "f" u32) (result (list string))))))
+          (core module $mem
+            (memory (export "mem") 1)
+            (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 128))
+          (core instance $abi (instantiate $mem))
+          (alias core export $abi "mem" (core memory $memory))
+          (alias core export $abi "realloc" (core func $realloc))
+          (core func $lower (canon lower (func $forms "keywords-or-flags")
+            (memory $memory) (realloc $realloc)))
+          (core module $guest
+            (import "abi" "mem" (memory 1))
+            (import "abi" "flags" (func $flags (param i32 i32)))
+            (func $unflagged (param i32)
+              local.get 0 i32.const 32 call $flags
+              i32.const 36 i32.load if unreachable end)
+            (func (export "init") (result i32)
+              i32.const 0x120 call $unflagged
+              i32.const 0x110 call $unflagged
+              i32.const 0)
+            (func (export "shutdown")))
+          (core instance $host (export "mem" (memory $memory)) (export "flags" (func $lower)))
+          (core instance $inst (instantiate $guest (with "abi" (instance $host))))
+          (func (export "init") (result (result (error string)))
+            (canon lift (core func $inst "init") (memory $memory)))
+          (func (export "on-shutdown") (canon lift (core func $inst "shutdown"))))
+    "#).unwrap();
+    let manifest = MANIFEST.replace(r#"api = "0.1""#, r#"api = "0.3""#);
+    let manifest = Manifest::parse(&format!("{manifest}\npermissions = [\"game.read\"]")).unwrap();
+    let world = item_facts_fixture(false);
+    host().load_in_game(&manifest, &wasm, &mut world.game()).unwrap();
+}
+
 /// A Luau mod reads what an item is called, what one of it weighs and whether a quest needs it.
 #[test]
 fn a_luau_mod_asks_what_an_item_is() {
@@ -1086,16 +1140,17 @@ fn a_luau_mod_asks_what_an_item_is() {
         let dir = tempfile::tempdir().unwrap();
         let mod_dir = dir.path().join("CodeMods").join("item-facts");
         std::fs::create_dir_all(&mod_dir).unwrap();
-        let flags = if quest_item { "Quest Item,Weapon" } else { "" };
+        let flags = if quest_item { "Quest Item,Weapon" } else { "Weapon" };
         std::fs::write(
             mod_dir.join("mod.luau"),
             format!(
                 r#"
 function on_init()
     assert(forms.name({ITEM}) == "Synthetic item")
-    assert(table.find(forms.keywords_or_flags(0x110), "Armor"))
+    assert(table.concat(forms.keywords_or_flags(0x110), ",") == "Armor")
     assert(forms.weight({ITEM}) == 2)
-    assert(table.concat(forms.keywords_or_flags({ITEM}), ",") == "{flags}")
+    assert(#forms.keywords_or_flags({ITEM}) == 0)
+    assert(table.concat(forms.keywords_or_flags(0x120), ",") == "{flags}")
     assert(forms.name(0x7FF) == nil and forms.weight(0x7FF) == nil)
     assert(#forms.keywords_or_flags(0x7FF) == 0)
 end
@@ -1121,15 +1176,7 @@ function-prefix = "Item_"
         )
         .unwrap();
         let pkg = Package::open(&mod_dir).unwrap();
-        let mut fixture_game = WorldFixture::apparel();
-        let item = fixture_game.forms.bases.get_mut(&FormId(ITEM)).unwrap();
-        let BaseData::Item(item) = &mut item.data else {
-            panic!("the fixture's item")
-        };
-        item.quest_item = quest_item;
-        if quest_item {
-            item.kind = ItemKind::Weapon;
-        }
+        let fixture_game = item_facts_fixture(quest_item);
         let mut game = fixture_game.game();
         Host::new(None, 7, Duration::ZERO)
             .unwrap()

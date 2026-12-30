@@ -482,7 +482,18 @@ fn install_game(lua: &Lua, env: &Table) -> Result<()> {
         )?;
         forms_tbl.set(
             "keywords_or_flags",
-            lua.create_function(|_, id: u32| Ok(nvforever_codemod::forms::keywords_or_flags(id)))?,
+            lua.create_function(|_, id: u32| {
+                use nvforever_codemod::forms;
+                // Only the Luau helper includes item kinds. Keep the 0.1 import unchanged.
+                let mut flags = forms::keywords_or_flags(id);
+                match forms::form_type(id).as_deref() {
+                    Ok("WEAP") => flags.push("Weapon".into()),
+                    Ok("ARMO") => flags.push("Armor".into()),
+                    _ => return Ok(flags),
+                }
+                flags.sort_unstable();
+                Ok(flags)
+            })?,
         )?;
     }
     forms_tbl.set(
