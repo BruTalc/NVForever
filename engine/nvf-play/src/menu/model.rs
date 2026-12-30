@@ -74,7 +74,7 @@ use super::barter::{self, Prices};
 use fnv_sim::forms::{BaseData, FormStore, Item, ItemKind};
 use fnv_sim::refs::PlacedRef;
 use fnv_sim::world::{Encumbrance, SimError};
-use fnv_codemod::phase2c::ContainerRules;
+use crate::codemod_hooks::ContainerRulesView;
 use fnv_game::xnvse_sell_event::Sale;
 use fnv_sim::{FormId, Pick, RefTable, World};
 use std::collections::{BTreeMap, HashMap};
@@ -1125,8 +1125,8 @@ pub struct MenuModel {
     /// Once the menu has seen rules, keep checking this base even after a clear.
     pub(super) ruled_container_base: Option<FormId>,
     /// Refreshed before each transfer, including a quantity confirmation.
-    pub container_rules: Option<Arc<ContainerRules>>,
-    pub refusal: Option<String>,
+    pub(super) container_rules: Option<Arc<ContainerRulesView>>,
+    pub(super) refusal: Option<String>,
     /// Items went between the two lists since the menu opened (set by `crate::menu`):
     /// closing a container menu on a living actor then has him review his equipment
     /// (`fnv_game::functions::review_after_trade`, #6092).

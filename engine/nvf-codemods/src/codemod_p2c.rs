@@ -18,6 +18,7 @@ use fnv_codemod::ScopeEvent;
 use fnv_save::{RuntimeFormBinding, RuntimeFormsSection};
 use fnv_sim::forms::{BaseData, BaseForm, Entry, Item, ItemKind, LeveledEntry};
 use fnv_sim::FormId;
+use nvf_play::codemod_hooks::{ContainerItemRuleView, ContainerRulesView, ContainerView};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -219,7 +220,7 @@ struct Phase2cState {
     /// Active runtime form definitions.
     runtime_forms: BTreeMap<u32, RuntimeFormRecord>,
     /// Live reference to its defining base and current menu restrictions.
-    container_rules: BTreeMap<u32, (u32, Arc<ContainerRules>)>,
+    container_rules: BTreeMap<u32, (u32, Arc<ContainerRulesView>)>,
     rules_world: Option<u32>,
     rules_presence: Option<u64>,
     /// Active spawned world refs.
@@ -289,6 +290,25 @@ struct Phase2cState {
 }
 
 const WORLD_REF_ALIAS_BASE: u32 = 0xFF80_0000;
+
+// Convert once at commit. Open menus share the snapshot until a rule is replaced.
+fn container_rules_view(rules: &ContainerRules) -> ContainerRulesView {
+    ContainerRulesView {
+        only: rules.only.as_ref().map(|rows| {
+            rows.iter()
+                .map(|row| ContainerItemRuleView {
+                    item: row.item,
+                    most: row.most,
+                    text: row.text.clone(),
+                })
+                .collect()
+        }),
+        text: rules.text.clone(),
+        quest_text: rules.quest_text.clone(),
+        max_weight: rules.max_weight,
+        weight_text: rules.weight_text.clone(),
+    }
+}
 
 impl Phase2cState {
     fn prune_deleted_containers(&mut self, world: &fnv_sim::World<'_>) {
@@ -1043,17 +1063,18 @@ impl Phase2cBridge {
         (sets, clears)
     }
 
-    pub(crate) fn has_container_definition(&self, base: u32) -> bool {
+    pub(crate) fn container_view(&self, container: u32, base: u32) -> Option<ContainerView> {
+        if !fnv_codemod::phase2c::is_runtime_form_id(base) {
+            return None;
+        }
         let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        st.runtime_forms
-            .get(&base)
-            .is_some_and(|form| form.spec.kind() == RuntimeFormKind::WorldContainer)
-    }
-
-    pub(crate) fn container_rules(&self, container: u32, base: u32) -> Option<Arc<ContainerRules>> {
-        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let (expected, rules) = st.container_rules.get(&container)?;
-        (*expected == base).then(|| Arc::clone(rules))
+        if st.runtime_forms.get(&base)?.spec.kind() != RuntimeFormKind::WorldContainer {
+            return None;
+        }
+        let rules = st.container_rules.get(&container)
+            .filter(|(expected, _)| *expected == base)
+            .map(|(_, rules)| Arc::clone(rules));
+        Some(ContainerView { rules })
     }
 
     /// Translate a bridge-allocated ref ID (`0xFF80_0000..`) to its live `World::place` ref ID.
@@ -1436,7 +1457,7 @@ impl Phase2cHost for Phase2cBridge {
                         }
                         if let Some(rules) = rules {
                             st.container_rules
-                                .insert(*container, (*base, Arc::new(rules.clone())));
+                                .insert(*container, (*base, Arc::new(container_rules_view(rules))));
                         } else {
                             st.container_rules.remove(container);
                         }
@@ -1782,7 +1803,7 @@ pub fn compute_pcm_envelope(samples: &[f32], sample_rate: u32, channels: u16) ->
 pub(crate) fn sync_phase2c_world(
     mut commands: Commands,
     time: Res<Time>,
-    location: Option<Res<crate::Location>>,
+    location: Option<Res<nvf_play::Location>>,
     bridge: Res<Phase2cBridge>,
     mut sim: ResMut<nvf_play::sim::SimState>,
     mut script: ResMut<nvf_play::script::ScriptState>,
@@ -2759,7 +2780,7 @@ mod tests {
 
     impl Phase2cBridge {
         // Mirror the mapping published by sync_phase2c_world after placement.
-        pub(crate) fn link_spawn_for_test(&self, alias: u32, live: u32) {
+        fn link_spawn_for_test(&self, alias: u32, live: u32) {
             let mut st = self.state.lock().unwrap();
             st.spawned_refs.get_mut(&alias).unwrap().world_ref_id = Some(live);
             st.bridge_to_world.insert(alias, live);
@@ -2909,11 +2930,11 @@ mod tests {
     #[test]
     fn deleting_a_container_releases_its_rule_slot() {
         let id = FormId(0x123);
-        let mut sim = crate::sim::SimState::over_placed([crate::sim::placed_ref(id.0)]);
+        let mut sim = nvf_play::sim::SimState::over_placed([nvf_play::sim::placed_ref(id.0)]);
         let mut state = Phase2cState::default();
         state
             .container_rules
-            .insert(id.0, (1, Arc::new(ContainerRules::default())));
+            .insert(id.0, (1, Arc::new(ContainerRulesView::default())));
         state.prune_deleted_containers(&sim.world);
         assert_eq!(state.container_rules.len(), 1);
         sim.world.set_deleted(id, true).unwrap();
@@ -2949,16 +2970,205 @@ mod tests {
         base
     }
 
+    mod container_menus {
+        use super::*;
+        use fnv_codemod::owned_handles::{HandleKind, OwnedResource};
+        use nvf_play::codemod_hooks::CodemodDialogueHooks;
+        use nvf_play::menu::model::{Command, MenuModel, Side};
+
+        const AMMO: u32 = 0x176;
+
+        // A cloned box and a stack large enough to open the quantity prompt.
+        fn runtime_box() -> (fnv_sim::World<'static>, Phase2cBridge, u32, OwnerScope, HandleToken) {
+            use bevy::ecs::system::RunSystemOnce;
+            use nvf_play::script::ScriptState;
+            use nvf_play::script_draw::tests::{play_over, record, sub, top};
+            use nvf_play::sim::SimState;
+
+            const BOX: u32 = 0x120;
+            let ammo = record(b"AMMO", 0, AMMO, &[
+                sub(b"EDID", b"TestBullets\0".to_vec()),
+                sub(b"FULL", b"Ammo\0".to_vec()),
+                sub(b"DATA", [1f32.to_le_bytes().as_slice(), &[0; 4], &2i32.to_le_bytes(), &[10]].concat()),
+                sub(b"DAT2", [1u32.to_le_bytes(), 0u32.to_le_bytes(), 0.1f32.to_le_bytes()].concat()),
+            ]);
+            let player = record(b"NPC_", 0, FormId::PLAYER_BASE.0, &[
+                sub(b"EDID", b"Player\0".to_vec()),
+                sub(b"CNTO", [AMMO.to_le_bytes(), 10i32.to_le_bytes()].concat()),
+            ]);
+            let container = record(b"CONT", 0, BOX, &[
+                sub(b"EDID", b"TestBox\0".to_vec()),
+                sub(b"DATA", vec![0; 5]),
+            ]);
+            let play = play_over(&[top(b"AMMO", &ammo), top(b"CONT", &container), top(b"NPC_", &player)]);
+            let bridge = Phase2cBridge::default();
+            let owner = test_owner("rack", 1);
+            let token = HandleToken::new(1).unwrap();
+            let base = define_rack(&bridge, &owner, token, Some(BOX));
+            let mut world = World::new();
+            world.init_resource::<Time>();
+            world.insert_resource(bridge.clone());
+            world.insert_resource(ScriptState::over_plugins(play.lo.plugins));
+            world.insert_resource(SimState::new_with_mod_roots(play.lo, play.schema, play.index, &[]));
+            world.run_system_once(sync_phase2c_world).unwrap();
+            let sim = world.remove_resource::<SimState>().unwrap();
+            (sim.world, bridge, base, owner, token)
+        }
+
+        fn select_ammo(m: &mut MenuModel) {
+            m.focus = Side::Player;
+            m.selected[Side::Player as usize] = m.list(Side::Player).rows.iter()
+                .position(|r| r.name == "Ammo").unwrap();
+        }
+
+        #[test]
+        fn replacement_rules_reach_an_open_quantity_prompt() {
+            use fnv_codemod::phase2c::ContainerItemRule;
+
+            let (mut w, bridge, base, owner, _) = runtime_box();
+            let hooks = CodemodDialogueHooks(Arc::new(bridge.clone()));
+            let c = w.place(FormId(base), None, [0.0; 3], [0.0; 3], 1).unwrap();
+            let mut m = MenuModel::open_container(&mut w, c).unwrap();
+            assert!(m.test_refresh_container_rules(&w, None));
+            let limit = |most| {
+                let rules = ContainerRules {
+                    only: Some(vec![ContainerItemRule {
+                        item: AMMO,
+                        most: Some(most),
+                        text: Some("Full.".into()),
+                    }]),
+                    ..Default::default()
+                };
+                bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SetContainerRules {
+                    owner: owner.clone(),
+                    container: c.0,
+                    base,
+                    rules: Some(rules),
+                })]);
+            };
+            limit(4);
+            assert!(m.test_refresh_container_rules(&w, Some(&hooks)));
+            select_ammo(&mut m);
+            m.apply(&mut w, Command::One);
+            assert_eq!(m.quantity.map(|q| q.amount), Some(4));
+            limit(2);
+            assert!(m.test_refresh_container_rules(&w, Some(&hooks)));
+            let result = m.apply(&mut w, Command::AmountOk);
+            assert!(result.refused && !result.changed);
+            assert_eq!(m.status.as_deref(), Some("Full."));
+            assert_eq!(w.item_count(c, FormId(AMMO)).unwrap(), 0);
+        }
+
+        #[test]
+        fn pending_deposit_allows_a_clear_but_requires_a_live_definition() {
+            let (mut w, bridge, base, owner, token) = runtime_box();
+            let hooks = CodemodDialogueHooks(Arc::new(bridge.clone()));
+            let c = w.place(FormId(base), None, [0.0; 3], [0.0; 3], 1).unwrap();
+            let mut m = MenuModel::open_container(&mut w, c).unwrap();
+            let set = |rules| {
+                bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SetContainerRules {
+                    owner: owner.clone(),
+                    container: c.0,
+                    base,
+                    rules,
+                })]);
+            };
+            let refresh = |m: &mut MenuModel, w: &fnv_sim::World<'_>| {
+                m.test_refresh_container_rules(w, Some(&hooks))
+            };
+            set(Some(ContainerRules::default()));
+            assert!(refresh(&mut m, &w) && m.test_has_container_rules());
+            select_ammo(&mut m);
+            m.apply(&mut w, Command::One);
+            assert!(m.quantity.is_some());
+            set(None);
+            assert!(refresh(&mut m, &w) && !m.test_has_container_rules());
+            let mut cleared = m.clone();
+            assert!(!cleared.test_refresh_container_rules(&w, None));
+            set(Some(ContainerRules::default()));
+            assert!(refresh(&mut m, &w) && m.test_has_container_rules());
+            bridge.apply_actions(&[Phase2cAction::Scope(ScopeEvent::HandlesReleased {
+                owner,
+                released: vec![(token, OwnedResource::new(HandleKind::RuntimeForm, u64::from(base)))],
+            })]);
+            assert!(!w.peek(c).unwrap().deleted());
+            assert!(bridge.container_view(c.0, base).is_none());
+            assert!(bridge.ruled_containers().is_empty());
+            assert!(!refresh(&mut m, &w));
+            assert!(cleared.quantity.is_some());
+            assert!(!refresh(&mut cleared, &w));
+        }
+
+        #[test]
+        fn retired_spawn_cannot_receive_a_pending_transfer() {
+            let (mut w, bridge, base, owner, _) = runtime_box();
+            let hooks = CodemodDialogueHooks(Arc::new(bridge.clone()));
+            let c = w.place(FormId(base), None, [0.0; 3], [0.0; 3], 1).unwrap();
+            w.mark_transient_reference(c).unwrap();
+            // An unruled transient (e.g. an encounter) need not have a spawn alias.
+            let mut unruled = MenuModel::open_container(&mut w, c).unwrap();
+            assert!(unruled.test_refresh_container_rules(&w, Some(&hooks)));
+            let alias = bridge.allocate_world_ref(base).unwrap();
+            let token = HandleToken::new(2).unwrap();
+            bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SpawnWorldRef {
+                owner: owner.clone(),
+                token,
+                ref_id: alias,
+                spec: SpawnRefSpec {
+                    base,
+                    cell: None,
+                    position: [0.0; 3],
+                    rotation: [0.0; 3],
+                    scale: 1.0,
+                },
+            })]);
+            bridge.link_spawn_for_test(alias, c.0);
+            let set = |rules| {
+                bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SetContainerRules {
+                    owner: owner.clone(),
+                    container: c.0,
+                    base,
+                    rules,
+                })]);
+            };
+            let refresh = |m: &mut MenuModel, w: &fnv_sim::World<'_>| {
+                m.test_refresh_container_rules(w, Some(&hooks))
+            };
+            let mut m = MenuModel::open_container(&mut w, c).unwrap();
+            set(Some(ContainerRules::default()));
+            assert!(refresh(&mut m, &w) && m.test_has_container_rules());
+            let mut ruled = m.clone();
+            select_ammo(&mut ruled);
+            ruled.apply(&mut w, Command::One);
+            assert!(ruled.quantity.is_some());
+            set(None);
+            assert!(refresh(&mut m, &w) && !m.test_has_container_rules());
+            select_ammo(&mut m);
+            m.apply(&mut w, Command::One);
+            assert!(m.quantity.is_some());
+            bridge.apply_actions(&[Phase2cAction::Scope(ScopeEvent::HandlesReleased {
+                owner,
+                released: vec![(token, OwnedResource::new(HandleKind::WorldReference, u64::from(alias)))],
+            })]);
+            assert!(bridge.container_view(c.0, base).is_some());
+            assert!(w.peek(c).unwrap().enabled());
+            assert!(!refresh(&mut m, &w));
+            w.set_enabled(c, false).unwrap();
+            assert!(!refresh(&mut ruled, &w));
+            assert!(ruled.test_has_container_rules());
+        }
+    }
+
     fn world_with_first_rule(dir: &std::path::Path) -> (World, Phase2cBridge, OwnerScope) {
         use bevy::ecs::system::RunSystemOnce;
         let bridge = Phase2cBridge::default();
         let owner = test_owner("racks", 1);
         let base = define_rack(&bridge, &owner, HandleToken::new(1).unwrap(), None);
         let mut world = build_actor_play_world(dir, &bridge);
-        world.insert_resource(crate::Location { world: 1, interior: None });
+        world.insert_resource(nvf_play::Location { world: 1, interior: None });
         world.run_system_once(sync_phase2c_world).unwrap();
         let container = world
-            .resource_mut::<crate::sim::SimState>()
+            .resource_mut::<nvf_play::sim::SimState>()
             .world
             .place(FormId(base), None, [0.0; 3], [0.0; 3], 1)
             .unwrap();
@@ -2968,7 +3178,7 @@ mod tests {
             base,
             rules: Some(ContainerRules::default()),
         })]);
-        assert!(bridge.container_rules(container.0, base).is_some());
+        assert!(bridge.container_view(container.0, base).unwrap().rules.is_some());
         (world, bridge, owner)
     }
 
@@ -2977,7 +3187,7 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         let dir = tempfile::tempdir().unwrap();
         let (mut world, bridge, _) = world_with_first_rule(dir.path());
-        world.resource_mut::<crate::Location>().world = 2;
+        world.resource_mut::<nvf_play::Location>().world = 2;
         world.run_system_once(sync_phase2c_world).unwrap();
         assert!(bridge.ruled_containers().is_empty());
     }
@@ -2996,7 +3206,7 @@ mod tests {
             Some(SYNC_NPC_BASE),
         );
         world.run_system_once(sync_phase2c_world).unwrap();
-        let sim = world.resource::<crate::sim::SimState>();
+        let sim = world.resource::<nvf_play::sim::SimState>();
         assert_eq!(sim.forms.sig(FormId(base)), Some(*b"NPC_"));
         assert!(bridge.ruled_containers().is_empty());
     }
@@ -3022,7 +3232,8 @@ mod tests {
                 rules,
             })]);
             bridge
-                .container_rules(PLACED, base)
+                .container_view(PLACED, base)
+                .and_then(|view| view.rules)
                 .and_then(|r| r.text.clone())
         };
         assert!(bridge.container_token(&other, base).is_none());
@@ -3037,8 +3248,8 @@ mod tests {
         );
         assert_eq!(set(&owner, Some("Full.")).as_deref(), Some("Full."));
         assert_eq!(set(&other, None).as_deref(), Some("Full."));
-        assert!(bridge.container_rules(PLACED + 1, base).is_none());
-        assert!(bridge.container_rules(PLACED, base + 1).is_none());
+        assert!(bridge.container_view(PLACED + 1, base).unwrap().rules.is_none());
+        assert!(bridge.container_view(PLACED, base + 1).is_none());
         assert_eq!(set(&owner, None), None);
         set(&owner, Some("Full."));
         bridge.reset_for_new_session(2);

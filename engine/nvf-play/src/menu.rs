@@ -71,6 +71,7 @@ pub(crate) mod look;
 pub mod model;
 mod test_aid;
 
+use crate::codemod_hooks::CodemodDialogueHooks;
 use crate::sim::RefNames as _;
 use fnv_extender::traits::*;
 use crate::sim::SimState;
@@ -486,7 +487,7 @@ pub fn open_menus(
     mut sim: ResMut<SimState>,
     (script, codemods): (
         Option<ResMut<crate::script::ScriptState>>,
-        Option<Res<crate::codemod_p2c::Phase2cBridge>>,
+        Option<Res<CodemodDialogueHooks>>,
     ),
     (locks, crossing, idle_hold): crate::seamless::fade::LockSources,
     stats: Option<ResMut<crate::control::LockStats>>,
@@ -808,28 +809,43 @@ fn refresh_container_rules(
     m: &mut MenuModel,
     world: &fnv_sim::World<'_>,
     c: FormId,
-    bridge: Option<&crate::codemod_p2c::Phase2cBridge>,
+    hooks: Option<&CodemodDialogueHooks>,
 ) -> bool {
+    let Some(hooks) = hooks else {
+        return m.ruled_container_base.is_none();
+    };
     let target = world.peek(c);
+    let view = target.and_then(|r| hooks.0.container_view(c.0, r.base.0));
     if let Some(base) = m.ruled_container_base {
-        let Some(bridge) = bridge else { return false };
         if target.is_none_or(|r| r.deleted() || r.base != base)
-            || !bridge.has_container_definition(base.0)
-            || (world.is_transient_reference(c) && bridge.resolve_bridge_ref(c.0) == c.0)
+            || view.is_none()
+            || (world.is_transient_reference(c) && hooks.0.resolve_bridge_ref(c.0) == c.0)
         {
             return false;
         }
     }
-    m.container_rules = target.and_then(|r| {
-        if !fnv_codemod::phase2c::is_runtime_form_id(r.base.0) {
-            return None;
-        }
-        bridge?.container_rules(c.0, r.base.0)
-    });
+    m.container_rules = view.and_then(|v| v.rules);
     if m.container_rules.is_some() {
         m.ruled_container_base = target.map(|r| r.base);
     }
     true
+}
+
+#[cfg(feature = "test-support")]
+impl MenuModel {
+    /// Exercise the same refresh as the menu systems with a downstream bridge.
+    pub fn test_refresh_container_rules(
+        &mut self,
+        world: &fnv_sim::World<'_>,
+        hooks: Option<&CodemodDialogueHooks>,
+    ) -> bool {
+        let Mode::Container(c) = self.mode else { panic!("expected a container menu") };
+        refresh_container_rules(self, world, c, hooks)
+    }
+
+    pub fn test_has_container_rules(&self) -> bool {
+        self.container_rules.is_some()
+    }
 }
 
 /// Whether `cmd`, about to be applied to `m`, moves items between the lists (or uses or
@@ -1707,7 +1723,7 @@ type InputGame<'w> = (
     Option<Res<'w, crate::lobby::LobbyState>>,
     Option<Res<'w, crate::tweaks::TweakSettings>>,
     Option<Res<'w, crate::control::PlayerControl>>,
-    Option<Res<'w, crate::codemod_p2c::Phase2cBridge>>,
+    Option<Res<'w, CodemodDialogueHooks>>,
 );
 
 /// [`apply_input`]: the menus' commands, applied. The Pip-Boy's Ammo tab writes
