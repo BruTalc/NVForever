@@ -297,8 +297,14 @@ Off, everything above and the guest's limits are as they were.
    The Sink and the Toaster read GetButtonPressed only in MenuMode 1001 and direct
    item calls there to the player [observed: `fnvtool script decompile`, OldWorldBlues.esm
    SCPT `0x0100F05D`, `0x0100F077`]. The inventory swap therefore gives the guest the trade.
-   [design] Skip a MenuMode block that calls ResetHealth, CastImmediateOnSelf or
-   DisablePlayerControls, and skip load doors. They can affect the host's body or location.
+   [design] Skip the guest MenuMode step for load doors and scripts whose message
+   or uncoded MenuMode blocks directly reset health,
+   cast on self, switch controls or write the player's position, angles, actor values
+   or life state. At dispatch, suppress the same operations on the host even when
+   the receiver was a variable. This does not roll back other script effects.
+   MenuMode queries see the guest's message menu during the block. Queued host
+   answers stay local. Host code mods receive no player item events for the
+   temporary inventory. The guest emits its own events as it applies the deltas.
    **A talk or a box the use opens later** (#9950, `fnv_game::coop_party_use`): some scripts
    only set a flag in OnActivate, and their GameMode block then activates the object, which is
    its talk, or shows a box. A line of the talk may set the flag of a box too
@@ -321,6 +327,9 @@ Off, everything above and the guest's limits are as they were.
    come from the request. Host announcements use 10 with a nonzero counter.
    Only the matching screen is released. A retry that offers the same box
    again owns the new number. Late item changes still apply once.
+   A guest waiting for a newer use declines an older talk even if its header
+   arrived before that use. Switching Party mode off closes Party conversations
+   and cancels pending opens. Late replies still deliver committed item changes.
    The guest checks that the speaker is a placed actor or a talking activator it knows and that
    it is in no talk or menu; else it answers `Leave` with that sequence, and the host lets that
    talk go. A successful replacement invalidates the old sequence. A box waits until the
@@ -342,10 +351,12 @@ Off, everything above and the guest's limits are as they were.
    character. Answers still in the game's queue keep their item changes, with
    no replay of requests or greetings. An answer already lost in transport
    cannot be recovered this way.
-   If the host uses the same object meanwhile, the block runs
+   A busy speaker or blocking host menu prevents a new talking device use.
+   A blocking menu also causes the host to offer its held device box again.
+   If the host runs the same object's OnActivate block meanwhile, its GameMode runs
    in the host's frames again until the guest is done. A guest without the feature still
    gets the button change but no unasked screens [design]. DOWN also cancels
-   that guest's talking device on the host. A button still in flight when the
+   that guest's talking device or MenuMode trade on the host. A button still in flight when the
    guest is revived cannot complete the old trade.
    Limits: what the swap does not carry (notes, health, actor values) is read from the host's
    player; a talk a script begins some frames later than the use is still the host's; when the host

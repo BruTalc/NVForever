@@ -340,10 +340,10 @@ impl Game<'_> {
             }
         }
         let off = |g: &Self, guest: u8| !g.party.on || !here(guest);
-        // [design] Even an older guest can trade with a talking device.
+        // [design] Even an older guest can trade in MenuMode.
         // Invalidate its old button on DOWN, before a revival can hide it.
         let gone = |g: &Self, guest: u8, object: FormId| {
-            (!up(guest) && g.party_use_object(object)) || (g.party_shows(guest, object) && g.party_out_of_reach(guest, object))
+            (!up(guest) && g.party_device_action(object)) || (g.party_shows(guest, object) && g.party_out_of_reach(guest, object))
         };
         let boxes: Vec<u8> = self
             .party

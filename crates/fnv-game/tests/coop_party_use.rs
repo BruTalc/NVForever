@@ -324,6 +324,30 @@ fn a_scripted_talk_checks_the_guests_cell_and_echoes_at_the_activator() {
 }
 
 #[test]
+fn an_announced_speaker_or_a_host_menu_stops_the_greeting_before_its_result() {
+    let f = fixture_with(&SOURCE.replace("\nActivate\n", "\nStartConversation player TestMenu\n"));
+    for menu in [false, true] {
+        let mut g = host(&f, true);
+        if menu {
+            g.menu = Some(menus::MESSAGE);
+        } else {
+            // A different player is still hearing the last line. The host's talk has ended.
+            g.coop_talking.insert(FormId(NPC_REF));
+            g.coop_talking_others.insert(FormId(NPC_REF));
+        }
+        assert_eq!(g.party_activate(1, None, &items(&[]), FormId(SINK)), MenuReply::refused(Refusal::Busy));
+        assert!(g.quests.get(&FormId(QUEST)).is_none_or(|q| q.stage() < ASKED));
+        assert!(!g.said.contains(&(FormId(NPC_REF), FormId(I_MENU))));
+        assert!(g.party.shows.is_empty() && g.party.menu.boxes.is_empty());
+        g.menu = None;
+        g.coop_talking.clear();
+        g.coop_talking_others.clear();
+        g.party_activate(1, None, &items(&[]), FormId(SINK));
+        assert!(g.party.menu.boxes.contains_key(&1));
+    }
+}
+
+#[test]
 fn a_second_use_cannot_run_a_busy_speakers_line() {
     let f = fixture_with(&SOURCE.replace("\nActivate\n", "\nStartConversation player TestMenu\n"));
     let mut g = host(&f, true);
@@ -497,6 +521,18 @@ fn an_abandoned_use_cannot_change_the_next_occupants_karma() {
     }
 }
 
+#[test]
+fn a_vetoed_host_activation_does_not_take_over_a_guests_device() {
+    let f = fixture();
+    let (mut g, r) = in_the_talk(&f);
+    g.run_query("Begin Function {}\nSetEventHandlerAlt \"ShowOff:OnPreActivate\" (Begin Function {ref actor, int allowed}\nSetFunctionValue 0\nEnd)\nEnd", Default::default()).unwrap();
+    let used = g.activate(FormId::PLAYER_REF, FormId(SINK), ActMode::Hand).unwrap();
+    assert_eq!(used["result"], "prevented");
+    assert_eq!(pick(&mut g, &r, &items(&[]), I_MENU).then, Then::Ended);
+    assert!(g.party.menu.boxes.contains_key(&1));
+    assert!(!opens_here(&mut g));
+}
+
 /// The host uses the sink while the guest has its box: the host's talk opens, and the guest's
 /// pick still trades the guest's items. The next use of a guest holds the object again.
 #[test]
@@ -527,6 +563,32 @@ fn the_hosts_use_during_a_guests_box_is_not_lost() {
 }
 
 #[test]
+fn a_menu_query_sees_the_guests_message_box_during_the_trade_only() {
+    let source = SOURCE.replace("set iButton to GetButtonPressed",
+        "if MenuMode 1001 && MenuMode 1 == 0\nset iButton to GetButtonPressed\nendif");
+    let source = format!("{source}begin MenuMode 1\nplayer.SetPos X 456\nset iButton to 42\nend\n");
+    let f = fixture_with(&source);
+    for covered in [false, true] {
+        let mut g = at_the_box(&f);
+        if covered {
+            // A legacy trade can run while a host box covers the inventory.
+            g.party.shows_to.clear();
+            g.cfg.modal_message_boxes = true;
+            g.open_menu(menus::INVENTORY);
+            g.show_box_buttons(FormId(MSG), 2);
+            assert_eq!(g.pipboy_under_message(), Some(menus::INVENTORY));
+        }
+        let before = (g.menu, g.menu_under, g.boxes.clone());
+        let mut paid = g.party_button(1, None, &items(&[(SCRAP, 2)]), 1);
+        paid.items.sort();
+        assert_eq!(paid.items, vec![(FormId(SCRAP), -2), (FormId(PAY), 2)]);
+        assert_eq!(var(&g, "iButton"), 1.0);
+        assert_eq!(g.player_moved_by, None);
+        assert_eq!((g.menu, g.menu_under, g.boxes.clone()), before);
+    }
+}
+
+#[test]
 fn a_button_during_loading_offers_the_box_again_and_trades_once() {
     let f = fixture();
     let mut g = at_the_box(&f);
@@ -538,11 +600,45 @@ fn a_button_during_loading_offers_the_box_again_and_trades_once() {
     g.party.menu.boxes.insert(2, panel_box());
     assert_eq!(g.party_button_busy(2), MenuReply::refused(Refusal::Busy));
     g.loading = false;
+    g.menu = Some(menus::MESSAGE);
+    assert_eq!(g.party_button(1, None, &mine, 1), retry);
+    g.menu = None;
     let mut paid = g.party_button(1, None, &mine, 1);
     paid.items.sort();
     assert_eq!(paid.items, vec![(FormId(SCRAP), -3), (FormId(PAY), 3)]);
     assert_eq!(g.party_button(1, None, &mine, 1), MenuReply::refused(Refusal::NoTalk));
     assert_eq!(g.party.menu.boxes.get(&2), Some(&panel_box()));
+}
+
+#[test]
+fn a_trade_cannot_move_or_damage_the_host_on_the_guests_behalf() {
+    for command in [
+        "player.MoveTo TestVoiceREF",
+        "player.DamageActorValue Health 1",
+        "set iCount to player.SetPos X 123",
+        "EnablePlayerControls",
+    ] {
+        let source = SOURCE.replace("set iCount to", &format!("{command}\nset iCount to"));
+        let f = fixture_with(&source);
+        let mut g = at_the_box(&f);
+        let result = g.party_button(1, None, &items(&[(SCRAP, 2)]), 1);
+        assert_eq!(result, MenuReply { then: MenuThen::Done, items: vec![] }, "{command}");
+        assert_eq!(var(&g, "iButton"), 0.0);
+        assert_eq!(g.player_moved_by, None);
+    }
+}
+
+#[test]
+fn a_button_can_move_an_object_but_not_the_host_through_a_variable() {
+    let source = SOURCE.replace("short iCount", "short iCount\nref rTarget")
+        .replace("set iCount to", "set rTarget to player\nrTarget.SetPos X 123\nTestVoiceREF.SetPos X 234\nset iCount to");
+    let f = fixture_with(&source);
+    let mut g = at_the_box(&f);
+    let before = g.world.get(FormId::PLAYER_REF).unwrap().pos;
+    g.party_button(1, None, &items(&[]), 1);
+    assert_eq!(g.world.get(FormId(NPC_REF)).unwrap().pos[0], 234.0);
+    assert_eq!(g.world.get(FormId::PLAYER_REF).unwrap().pos, before);
+    assert_eq!(g.player_moved_by, None);
 }
 
 /// A loading screen, or a box of another object, in the way of what the talk set.
@@ -600,9 +696,13 @@ fn an_object_that_does_not_talk_stays_as_it_was() {
     g.tick();
     assert_eq!(flag(&g), 0.0, "and is not held while its box is up");
     g.party.spots.get_mut(&1).unwrap().1[0] += 5000.0;
-    g.party_use_tick(|_| true, |_| false);
+    g.party_use_tick(|_| true, |_| true);
     g.party_nothing_open(1);
     assert!(g.party.menu.boxes.contains_key(&1) && g.party.shows.is_empty(), "its box waits for the guest's button");
+    // Unlike distance, DOWN cancels even a non-talking MenuMode trade.
+    g.party_use_tick(|_| true, |_| false);
+    assert!(!g.party.menu.boxes.contains_key(&1));
+    assert_eq!(g.party.shows, vec![no_box()]);
 }
 
 #[test]

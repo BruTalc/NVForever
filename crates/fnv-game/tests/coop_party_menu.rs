@@ -418,6 +418,24 @@ fn a_guests_own_station_run_waits_for_the_box_however_long_it_stays_up() {
     assert_eq!(g.recipe_requests.len(), 1, "the button was read when the guest pressed it");
 }
 
+#[test]
+fn down_invalidates_a_non_talking_trade_before_revival() {
+    let f = fixture();
+    let mine = BTreeMap::from([(FormId(SCRAP), 3)]);
+    for agreed in [false, true] {
+        let mut g = host(&f, 0.0);
+        g.party.on = true;
+        if agreed {
+            g.party.shows_to.insert(1);
+        }
+        assert!(matches!(g.party_activate(1, None, &mine, FormId(R_STILL)).then, MenuThen::Shown { .. }));
+        g.party_use_tick(|_| true, |_| false);
+        g.party_use_tick(|_| true, |_| true);
+        assert_eq!(g.party_button(1, None, &mine, 2), MenuReply::refused(Refusal::NoTalk));
+        assert_eq!(var(&g, R_STILL, "iRead"), 0.0);
+    }
+}
+
 /// #9950: a script that reads its box's button in MenuMode 1001 alone got no button from a
 /// guest, so nothing was taken or given. What it counts, takes and gives is the guest's.
 #[test]

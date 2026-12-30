@@ -1085,7 +1085,10 @@ fn open_shown(g: &mut fnv_game::Game, tables: &mut Tables, held: &mut Held) {
     if g.party.out.contains(&Request::Leave) {
         return; // The guest broke off the preceding line and is already telling the host.
     }
-    if held.pending.is_none() && g.party_talk_shown(actor, through) {
+    // On this stream a use is answered before the talk it starts. A use
+    // still outstanding here supersedes this announcement.
+    let awaiting_menu = held.menu_pending.is_some() || g.party.menu.waiting.is_some();
+    if held.pending.is_none() && !awaiting_menu && g.party_talk_shown(actor, through) {
         info!("party mode: the host opens a talk with {} for this player", g.data.name(actor));
         g.party_reply(reply);
     } else {
@@ -1124,6 +1127,11 @@ fn guest_talks(
     if g.party.remote != on {
         info!("party mode: {} for this game", if on { "on" } else { "off" });
         g.party.remote = on;
+        if !on {
+            // The host has dropped its conversations as well as its boxes.
+            g.party_stream_closed();
+            (held.pending, held.refresh) = (None, None);
+        }
     }
     if !on {
         g.party_menu_clear();
@@ -1210,6 +1218,9 @@ fn guest_talks(
                 if on && held.menu_pending == Some(seq) {
                     held.menu_pending = None;
                     held.restored = false;
+                    if reply.items.iter().any(|&(_, n)| n < 0) && reply.items.iter().any(|&(_, n)| n > 0) {
+                        info!("party mode: received an exchange for menu request {seq}");
+                    }
                     g.party_menu_reply(reply);
                 } else if on && held.box_shown == Some(seq) {
                     held.box_shown = None;
@@ -2395,6 +2406,74 @@ mod tests {
             assert_eq!(carried(&mut host, PAY), 0);
         }
     }
+
+    #[test]
+    fn a_second_use_supersedes_a_delayed_talk_but_keeps_its_items() {
+        let (mut host, mut guest) = agreed();
+        play(&mut host, |g| g.world.get(DEVICE).unwrap().cell = Some(SHOP));
+        let ask = |guest: &mut App| {
+            play(guest, |g| {
+                g.party.menu.waiting = Some(g.party.clock);
+                g.party.out.push(Request::Activate { reference: DEVICE });
+            });
+            guest.update();
+        };
+        ask(&mut guest);
+        // Deliver the first use's Done, then hold the two parts of its talk apart.
+        let first = std::mem::take(&mut guest.world_mut().resource_mut::<Tables>().actions_out);
+        let Some(Msg::Activate { seq, .. }) = Msg::decode(&first.last().unwrap().2) else { panic!("no activation") };
+        let done = MenuReply { then: MenuThen::Done, items: vec![] };
+        host.world_mut().resource_mut::<Tables>().send(1, game::PARTY, Msg::MenuReply { seq, reply: done }.encode());
+        show_talk(&mut host);
+        let (_, _, bytes) = host.world_mut().resource_mut::<Tables>().actions_out.pop().unwrap();
+        let Some(Msg::Reply { seq, mut reply }) = Msg::decode(&bytes) else { panic!("no talk") };
+        deliver_messages(&mut host, 0, &mut guest);
+        ask(&mut guest);
+        reply.items.push((PAY, 2));
+        host.world_mut().resource_mut::<Tables>().send(1, game::PARTY, Msg::Reply { seq, reply }.encode());
+        deliver_messages(&mut host, 0, &mut guest);
+        assert!(play(&mut guest, |g| g.dialogue.is_none() && g.party.menu.waiting.is_some()));
+        assert_eq!(carried(&mut guest, PAY), 2);
+        let sent = deliver_messages(&mut guest, 1, &mut host);
+        assert_eq!(sent.last(), Some(&Msg::Leave { seq }));
+        assert!(!talk_open(&mut host));
+        assert!(play(&mut host, |g| g.party.menu.boxes.contains_key(&1)));
+        deliver_messages(&mut host, 0, &mut guest);
+        assert!(play(&mut guest, |g| g.dialogue.is_none() && g.message_box.is_some()));
+        assert_eq!(carried(&mut guest, PAY), 3, "two from the delayed talk and one from the new use");
+    }
+
+    #[test]
+    fn party_off_closes_a_shown_talk_and_cancels_an_unanswered_open() {
+        for shown in [false, true] {
+            let (mut host, mut guest) = agreed();
+            if shown {
+                show_talk(&mut host);
+                deliver_messages(&mut host, 0, &mut guest);
+                assert!(play(&mut guest, |g| g.dialogue.is_some()));
+            } else {
+                play(&mut guest, |g| g.start_dialogue(CLERK, None)).unwrap();
+                guest.update();
+                deliver_messages(&mut guest, 1, &mut host);
+            }
+            assert!(talk_open(&mut host));
+            if !shown {
+                let (_, _, bytes) = host.world_mut().resource_mut::<Tables>().actions_out.pop().unwrap();
+                let Some(Msg::Reply { seq, mut reply }) = Msg::decode(&bytes) else { panic!("no open reply") };
+                reply.items.push((PAY, 2));
+                host.world_mut().resource_mut::<Tables>().send(1, game::PARTY, Msg::Reply { seq, reply }.encode());
+            }
+            for app in [&mut host, &mut guest] {
+                assert!(app.world_mut().resource_mut::<LobbySettings>().set_own(KEY, "0"));
+                app.update();
+            }
+            deliver_messages(&mut host, 0, &mut guest);
+            assert!(!talk_open(&mut host));
+            assert_eq!(carried(&mut guest, PAY), if shown { 0 } else { 2 });
+            assert!(play(&mut guest, |g| g.dialogue.is_none() && g.party.guest.is_none() && g.party.opening.is_none()));
+        }
+    }
+
     #[test]
     fn switching_off_between_show_and_reply_releases_the_announced_talk() {
         let (mut host, mut guest) = agreed();

@@ -60,10 +60,23 @@ use std::collections::{BTreeMap, BTreeSet};
 /// `GetButtonPressed`'s opcode (`crate::functions`): an object whose script calls it reads
 /// the player's button.
 pub(crate) const GET_BUTTON_PRESSED: u16 = 0x101F;
-/// Calls that act on the body of the player of the game that runs them: ResetHealth,
-/// CastImmediateOnSelf and DisablePlayerControls (`crate::functions`). A guest's run on the
-/// host carries its items and character, not its body ([`Game::party_button_in_menu`]).
-const ON_THE_BODY: [u16; 3] = [0x1150, 0x11D9, 0x1061];
+
+/// ResetHealth, CastImmediateOnSelf and both player control switches.
+const ON_THE_BODY: [u16; 4] = [0x1150, 0x11D9, 0x1061, 0x1060];
+/// Direct player calls that the temporary inventory cannot redirect
+/// during movement, actor value changes and life state changes.
+const PLAYER_WRITES: [u16; 11] = [
+    0x109E, 0x124F, 0x1007, 0x1009, // MoveTo, MoveToMarkerWithFade, SetPos, SetAngle
+    0x100F, 0x1010, 0x110E, 0x1181, 0x1182, // Set, Mod, Force, Damage and RestoreActorValue
+    0x108B, 0x108C, // KillActor, ResurrectActor
+];
+
+/// A dynamic receiver or an extended expression may only resolve at dispatch.
+pub(crate) fn affects_host_body(ctx: &crate::functions::Ctx) -> bool {
+    ON_THE_BODY.contains(&ctx.opcode)
+        || (PLAYER_WRITES.contains(&ctx.opcode) && ctx.subject() == Ok(FormId::PLAYER_REF))
+}
+
 /// SetStage, StartQuest, StopQuest, SetObjectiveDisplayed, SetObjectiveCompleted,
 /// CompleteQuest, CompleteAllObjectives, ResetQuest (`crate::functions`): what changes the
 /// quest they name.
@@ -141,6 +154,9 @@ pub struct HostBox {
 /// Party mode's state for objects, in one game.
 #[derive(Debug, Default)]
 pub struct MenuState {
+    /// The host is running a guest's message MenuMode block. Its menu queries
+    /// see the guest's box without opening or closing a real host menu.
+    pub(crate) reading_button: bool,
     /// The host: each guest's box waiting for its button.
     pub boxes: BTreeMap<u8, HostBox>,
     /// The host: a guest's use of this object is to be given up once the game does not load
@@ -292,9 +308,29 @@ impl Game<'_> {
             return false;
         }
         let Some(unit) = self.ref_script(target).and_then(|s| self.data.script(s)) else { return false };
-        let mut calls = BTreeMap::new();
-        crate::intro::event_calls(&unit.program, event::MENU_MODE, &mut calls);
-        calls.contains_key(&GET_BUTTON_PRESSED) && !ON_THE_BODY.iter().any(|o| calls.contains_key(o))
+        let (mut reads_button, mut unsafe_call) = (false, false);
+        for block in unit.program.blocks.iter().filter(|b| b.event == event::MENU_MODE) {
+            // A write in a different menu cannot run on this button. As in
+            // block_accepts, an uncoded block also runs for a message.
+            let code = match block.params.as_ref().and_then(|p| p.first()) {
+                Some(Arg::Int(n)) => f64::from(*n) as u16,
+                Some(Arg::Float(n)) => *n as u16,
+                Some(Arg::Enum(n)) => *n,
+                _ => menus::MESSAGE, // Include dynamic parameters conservatively.
+            };
+            if !menus::answers(code, menus::MESSAGE) {
+                continue;
+            }
+            fnv_script::ir::walk_body(&block.body, &mut |s| {
+                crate::intro::visit_calls(s, &mut |call| {
+                    reads_button |= call.opcode == GET_BUTTON_PRESSED;
+                    let on = call.on.and_then(|r| unit.unit.slot(r));
+                    unsafe_call |= ON_THE_BODY.contains(&call.opcode)
+                        || (PLAYER_WRITES.contains(&call.opcode) && on == Some(RefSlot::Form(FormId::PLAYER_REF.0)));
+                });
+            });
+        }
+        reads_button && !unsafe_call
     }
 
     /// This game's player used `target` and the host runs it: the request goes out. A request
@@ -457,7 +493,8 @@ impl Game<'_> {
         let shows = self.party_shows(guest, reference);
         // A direct StartConversation can run the greeting's result before party_show_talk
         // sees the conversation. Check the object's speaker before running its script.
-        if shows && self.party_speakers(guest).contains(&self.talker(reference).0) {
+        if shows && (self.party_held() || self.in_another_players_talk(reference)
+            || self.party_speakers(guest).contains(&self.talker(reference).0)) {
             return MenuReply::refused(Refusal::Busy);
         }
         self.party_box_dropped(guest);
@@ -559,7 +596,7 @@ impl Game<'_> {
             self.party_menu_forget(guest);
             return MenuReply::refused(Refusal::Busy);
         }
-        if self.loading {
+        if self.loading || (self.party_held() && self.party_shows(guest, hb.reference)) {
             return self.party_button_busy(guest);
         }
         let Ok(button) = i32::try_from(index) else { return MenuReply::refused(Refusal::NotAvailable) };
@@ -575,7 +612,9 @@ impl Game<'_> {
         let (ran, left, changed) = self.party_box_swap(guest, if shows { at } else { None }, items, Some(pressed), |g| {
             let from = g.events.len();
             if in_menu {
+                let outer = std::mem::replace(&mut g.party.menu.reading_button, true);
                 g.ref_blocks(hb.reference, event::MENU_MODE, Some(Value::Num(f64::from(menus::MESSAGE))), None);
+                g.party.menu.reading_button = outer;
             }
             // Between the host's activation and its tick, only the trade is the guest's.
             let host_turn = shows && in_menu && g.party.menu.host_uses.contains(&hb.reference);
