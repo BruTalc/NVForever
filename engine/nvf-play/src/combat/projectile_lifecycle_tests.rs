@@ -388,7 +388,7 @@ fn explosions_placed_every_frame_go_with_their_blasts() {
 
 #[test]
 fn placed_blast_reports_the_caller_only_in_the_authoritative_world() {
-    use crate::codemod_p2b::{Phase2bEvent, Phase2bEventQueue, Phase2bHook};
+    use crate::codemod_hooks::{Phase2bEvent, Phase2bEventQueue, Phase2bHook};
 
     let mut a = lifecycle_app(0, 1, 5000.0);
     let mut queue = Phase2bEventQueue::default();
