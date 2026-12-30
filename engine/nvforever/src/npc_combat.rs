@@ -332,6 +332,28 @@ fn comes_back(now: Option<bool>, beyond: f32, leaves: bool) -> Option<bool> {
     }
 }
 
+/// Whether a melee fighter decides now: not while a creature's ended clip still plays out
+/// (`settles`), but for the hold it owes (`holds`, [`creature_holds`]), which runs from the
+/// clip's end [observed: combat-rules.md §10.2.1].
+fn decides_now(settles: bool, holds: bool) -> bool {
+    !settles || holds
+}
+
+/// Whether a creature on its way back (`back`, [`comes_back`]) walks: a short way, and any
+/// way while its swing still plays (`swings`) [observed: the radscorpion walked until its
+/// swing's end, then ran; design for the others; combat-rules.md §10.2.1].
+fn walks_back(back: Option<bool>, swings: bool) -> bool {
+    back.is_some_and(|runs| !runs || swings)
+}
+
+/// Whether a creature may begin an ordinary blow short of its reach, on the run
+/// ([`lunge_band`]): as it runs up to its target, not on its way back to one its own blow
+/// pushed away [observed: each of nine bodies' left and right attacks have one
+/// farthest distance, however fast it came; combat-rules.md §10.2.1].
+fn blows_on_the_run(back: Option<bool>) -> bool {
+    back.is_none()
+}
+
 /// Whether a blow decided now goes on its last swing's combo: the clip's `a:` window is
 /// open and a person's run is shorter than [`MAX_COMBO_BLOWS`]. A person's such blow is
 /// never a power attack (#6083: a power attack cut in at the key began a new run without a
@@ -3111,7 +3133,7 @@ pub(crate) fn fight(
             let creature = matches!(arm, Arm::Creature(..));
             let plants = creature && fighter.back.is_some() && fighter.swing.is_some_and(|s| s.plants());
             g.awareness.engage.insert(me, if plants { (f32::INFINITY, f32::INFINITY) } else { want });
-            if creature && fighter.back == Some(false) {
+            if creature && walks_back(fighter.back, fighter.swing.is_some()) {
                 g.awareness.walking_back.insert(me);
             } else {
                 g.awareness.walking_back.remove(&me);
@@ -4454,7 +4476,7 @@ pub(crate) fn fight(
                             .filter(|p| lunges(style, lame) && lunge_reaches(retreat, p.1, strike_at - contact));
                         let band_normal = lunge_band(closing, hit_normal);
                         let band_forward = forward.map_or(0.0, |p| lunge_band(closing, p.1));
-                        let band = band_normal.max(band_forward);
+                        let band = if blows_on_the_run(fighter.back) { band_normal.max(band_forward) } else { band_forward };
                         // Rolled again only once the target is beyond the widest band (a
                         // frame without a physics step reads as standing still), or it
                         // has been short of its target for a while since (a target that
@@ -4463,12 +4485,12 @@ pub(crate) fn fight(
                             fighter.lunge_rolled = false;
                         }
                         fighter.run_up.see(away > strike_at + RUN_ATTACK_MAX, in_reach, clock);
-                        let in_band = !near && fighter.back != Some(false) && band > 0.0 && away <= strike_at + band;
+                        let in_band = !near && !walks_back(fighter.back, fighter.swing.is_some()) && band > 0.0 && away <= strike_at + band;
                         if in_band && !fighter.lunge_rolled && ready && !fleeing && fighter.strike_in <= 0.0 && (feet[2] - tfeet[2]).abs() < 128.0 {
                             fighter.lunge_rolled = true;
                             fighter.lunge_at = clock;
                             let lunge = forward.filter(|_| away <= strike_at + band_forward).into_iter().collect::<Vec<_>>();
-                            let ordinary_ok = away <= strike_at + band_normal;
+                            let ordinary_ok = blows_on_the_run(fighter.back) && away <= strike_at + band_normal;
                             // No attack-chance roll on the run: a creature running in
                             // means to strike (owner: creatures were not aggressive
                             // enough); only a lunge rolls, by the power attack chance.
@@ -4490,9 +4512,10 @@ pub(crate) fn fight(
                             }
                         }
                     }
-                    // (A creature's swing plays out first, once its clip has ended.)
+                    // (A creature's swing plays out first, once its clip has ended; a hold after
+                    // it runs from the clip's end.)
                     let settles = fighter.swing.is_some_and(|s| s.settles());
-                    let decide = ready && !settles && (near || early.is_some()) && (feet[2] - tfeet[2]).abs() < 128.0 && fighter.strike_in <= 0.0;
+                    let decide = ready && decides_now(settles, recovering) && (near || early.is_some()) && (feet[2] - tfeet[2]).abs() < 128.0 && fighter.strike_in <= 0.0;
                     // Near its target and nothing decided for a while: what keeps it (#9837).
                     // Not one that flees, hides or waits for its next blow.
                     let (stall_before, strike_at) = (fighter.no_blow_for, f.own_strike.get(&id).copied().unwrap_or(want.1));
@@ -5706,6 +5729,10 @@ mod tests {
         assert!(!creature_holds(true, Some(&gecko_swing(1.0, true)), false), "that pushed its target away");
         let keyless = NpcSwing { clip: Some(crate::attack_anims::SwingClip { chain: None, ..key.clip.unwrap() }), ..key };
         assert!(creature_holds(true, Some(&keyless), true));
+        // Its clip over but its swing not, it owes the hold and takes it at once; a blow waits.
+        let ended = gecko_swing(1.05, true);
+        assert!(ended.settles() && decides_now(ended.settles(), creature_holds(true, Some(&ended), true)));
+        assert!(!decides_now(ended.settles(), creature_holds(false, Some(&ended), true)));
         // Nothing struck since its last hold.
         assert!(!creature_holds(false, None, true) && !creature_holds(false, Some(&key), false));
     }
@@ -5762,6 +5789,11 @@ mod tests {
         assert_eq!(comes_back(Some(true), 30.0, false), Some(true), "it runs until it is there");
         assert_eq!(comes_back(Some(true), -1.0, false), Some(false), "within reach");
         assert_eq!(comes_back(Some(false), 50.0, true), None);
+        // While its swing plays it walks however far it has to go.
+        assert!(walks_back(Some(false), false) && walks_back(Some(true), true));
+        assert!(!walks_back(Some(true), false) && !walks_back(None, true), "then it runs; one that runs up is not coming back");
+        // No bite on the run at a target its own blow pushed away.
+        assert!(blows_on_the_run(None) && !blows_on_the_run(Some(true)) && !blows_on_the_run(Some(false)));
     }
 
     /// #9836: a fire gecko stood at its flame's own distance, where its own attack was

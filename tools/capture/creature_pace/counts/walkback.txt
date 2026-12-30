@@ -1,0 +1,18 @@
+== creaturepace-original-swap-creaturepace.log
+Gecko                             14 gaps,   50 units/s until the swing's end,   49 after it
+Gecko, deathclaw style            23 gaps,   50 units/s until the swing's end,   50 after it
+Gecko, spore carrier style        18 gaps,   50 units/s until the swing's end,   50 after it
+Green Gecko                        6 gaps,   45 units/s until the swing's end,   83 after it
+Green Gecko, gecko style           3 gaps,   79 units/s until the swing's end,   82 after it
+Deathclaw                          5 gaps,  161 units/s until the swing's end,  301 after it
+Deathclaw, spore carrier style     5 gaps,  119 units/s until the swing's end,  199 after it
+Deathclaw, mole rat style         10 gaps,   82 units/s until the swing's end,   79 after it
+Giant Radscorpion                  7 gaps,  114 units/s until the swing's end,  412 after it
+Giant Radscorpion, damage 1        7 gaps,  109 units/s until the swing's end,  411 after it
+Gecko, damage 1                   19 gaps,   49 units/s until the swing's end,   50 after it
+== creaturepace-original-rest-creaturepace.log
+Mole Rat                          11 gaps,    3 units/s until the swing's end,   42 after it
+Mole Rat, spore carrier style     12 gaps,    6 units/s until the swing's end,   42 after it
+Giant Rat                         16 gaps,   11 units/s until the swing's end,   62 after it
+Night Stalker                     16 gaps,  244 units/s until the swing's end,  432 after it
+Fire Gecko                         4 gaps,   70 units/s until the swing's end,   68 after it

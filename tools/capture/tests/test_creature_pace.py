@@ -20,7 +20,10 @@ def load(name, alone=True):
 
 fights = load("fights", alone=False)
 powers = load("powers", alone=False)
-hits, make_scripts, rule = load("hits"), load("make_scripts"), load("rule")
+hits, make_scripts = load("hits"), load("make_scripts")
+rule = load("rule", alone=False)
+replay = load("replay", alone=False)
+walkback = load("walkback")
 
 
 class Scripts(unittest.TestCase):
@@ -57,6 +60,27 @@ class Hits(unittest.TestCase):
             p.write_text("\n".join(log))
             n, hit, gap, _, damage = hits.line(hits.rows(p)["Gecko"])
         self.assertEqual((n, hit, gap, damage), (2, 1, 2.0, 450.0))
+
+
+class Replay(unittest.TestCase):
+    def test_a_blow_waits_for_the_way_back(self):
+        log = ["CASE|1.0|0|Mole Rat, spore carrier style|0|2|0|100|0|0|1", "BLOW|2.0|0|0|110.0|0|0|100.0|30|1", "CLIP|2.0|0|2"]
+        log += [f"POS|2.0|0|0|0|{170 - 20 * t}|0|{100 + t}" for t in range(5)]
+        log += ["BLOW|5.0|0|0|110.0|0|0|103.0|30|9", "CLIP|5.0|0|2", "BLOW|6.0|0|0|150.0|0|0|104.0|30|9", "CLIP|6.0|0|2"]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.log"
+            p.write_text("\n".join(log))
+            ((_, real, model, far, beyond),) = replay.replay(p, n=20)
+        self.assertEqual(real[0], 3.0)
+        self.assertEqual(model[:20], [3.0] * 20)   # 110 units at 3 s, an attack chance of 100
+        self.assertEqual((max(far), len(far), beyond), (150.0, 3, 1))
+
+
+class WalkBack(unittest.TestCase):
+    def test_speed_between_two_moments(self):
+        way = [(t / 10, 5.0 * t, 0.0, 100.0) for t in range(11)]
+        self.assertAlmostEqual(walkback.speed(way, .2, .8), 50.0)
+        self.assertIsNone(walkback.speed(way, .2, .21))
 
 
 class Powers(unittest.TestCase):

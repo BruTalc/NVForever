@@ -1,0 +1,22 @@
+== creaturepace-original-swap-creaturepace.log
+Gecko                             27 gaps, mean  2.36 +- 0.04 s, the rule  2.35 s (-0.01); farthest left or right attack 84 units, beyond 0 of 16
+Gecko, deathclaw style            24 gaps, mean  2.78 +- 0.15 s, the rule  2.45 s (-0.33); farthest left or right attack 84 units, beyond 0 of 25
+Gecko, spore carrier style        26 gaps, mean  2.49 +- 0.08 s, the rule  2.38 s (-0.12); farthest left or right attack 84 units, beyond 0 of 18
+Green Gecko                       55 gaps, mean  1.23 +- 0.11 s, the rule  0.92 s (-0.31); farthest left or right attack 287 units, beyond 0 of 56
+Green Gecko, gecko style          20 gaps, mean  1.63 +- 0.17 s, the rule  1.52 s (-0.11); farthest left or right attack 286 units, beyond 0 of 10
+Deathclaw                         39 gaps, mean  1.69 +- 0.05 s, the rule  1.57 s (-0.12); farthest left or right attack 304 units, beyond 0 of 16
+Deathclaw, spore carrier style    48 gaps, mean  1.40 +- 0.05 s, the rule  1.40 s (-0.00); farthest left or right attack 302 units, beyond 0 of 29
+Deathclaw, mole rat style         26 gaps, mean  2.53 +- 0.24 s, the rule  2.41 s (-0.12); farthest left or right attack 303 units, beyond 0 of 18
+Giant Radscorpion                 27 gaps, mean  2.49 +- 0.11 s, the rule  2.36 s (-0.14); farthest left or right attack 206 units, beyond 0 of 10
+Giant Radscorpion, damage 1       26 gaps, mean  2.55 +- 0.12 s, the rule  2.42 s (-0.13); farthest left or right attack 211 units, beyond 0 of 9
+Gecko, damage 1                   27 gaps, mean  2.47 +- 0.05 s, the rule  2.39 s (-0.08); farthest left or right attack 84 units, beyond 0 of 20
+root mean square error 0.16 s
+== creaturepace-original-rest-creaturepace.log
+Mole Rat                          17 gaps, mean  3.64 +- 0.17 s, the rule  3.71 s (+0.07); farthest left or right attack 112 units, beyond 0 of 13
+Mole Rat, spore carrier style     20 gaps, mean  3.25 +- 0.09 s, the rule  3.22 s (-0.03); farthest left or right attack 112 units, beyond 0 of 12
+Giant Rat                         23 gaps, mean  2.69 +- 0.19 s, the rule  2.53 s (-0.16); farthest left or right attack 90 units, beyond 0 of 17
+Cazador                           30 gaps, mean  1.68 +- 0.05 s, the rule  1.67 s (-0.02); farthest left or right attack 182 units, beyond 0 of 16
+Cazador, spore carrier style      38 gaps, mean  1.71 +- 0.03 s, the rule  1.74 s (+0.03); farthest left or right attack 182 units, beyond 0 of 15
+Night Stalker                     24 gaps, mean  2.24 +- 0.10 s, the rule  2.27 s (+0.03); farthest left or right attack 134 units, beyond 0 of 25
+Fire Gecko                        41 gaps, mean  1.63 +- 0.11 s, the rule  1.48 s (-0.16); farthest left or right attack 241 units, beyond 0 of 19
+root mean square error 0.09 s

@@ -1320,7 +1320,11 @@ spot every frame in some cases ("held in reach").
   all 47 of its left and right attacks: 0.99 s apart. The mole rat went from 3.64 s to 1.47 s.
 - **The way back.** The creature stands through the first half of its attack, then goes after the
   player: the gecko, the mole rat and the giant rat at their walk (50, 42 and 61 units/s).
-  Fire and green geckos, deathclaws, radscorpions and night stalkers mostly ran, cazadors did either. One split, 85 units beyond
+  Fire and green geckos, deathclaws, radscorpions and night stalkers mostly ran, cazadors did either. The radscorpion
+  moved at 109 to 114 units/s until its attack was over and at 411 after it (14 gaps, `walkback.py`,
+  [counts/walkback.txt](../../tools/capture/creature_pace/counts/walkback.txt)); the mole rat and the giant rat all but
+  stood until then (3 to 11 units/s, 39 gaps). The deathclaw and the night stalker were faster after it too, but some of them ran
+  before. One split, 85 units beyond
   the distance it strikes from, is right in 83 % of 424 gaps [hypothesis: chosen after the
   measurement; the gecko, the rats and the mole rat lie on one side of it, and the cazador fits it badly].
 - **The Hold Timer runs from the key.** A blow that did not come at the key came a Hold Timer
@@ -1331,6 +1335,11 @@ spot every frame in some cases ("held in reach").
   styles come out much too slow (below). A mole rat with an attack chance of 0
   (VCSUnaggressive) stood in combat 110 units from the player and struck no blow in 20 s.
 
+- **No bite on the way.** A body's left and right attacks have one farthest distance, the same within 5 units in each of its
+  cases, however fast it came: gecko 84, green gecko 286 and 287, deathclaw 302 to 304, radscorpion 206 and 211, cazador 182,
+  mole rat 112 (`replay.py`). For the gecko, green and fire gecko, giant rat and night stalker that is within 11 units of the reach
+  NVForever works out from the records; for the other four it is 22 to 53 units longer, cause unknown. So it bites once in
+  reach; only the forward power attack began beyond it (§10.2.2).
 - **Back in reach, it decides at once.** After a blow that pushed the player out of reach, the next one began
   either in the moment the player was back in reach or about one Hold Timer of the style later: the mole rat (0.5 to 2 s)
   5 of 11 at once and the rest after 0.64 to 1.69 s, the giant rat 8 of 16, the gecko (0.1 to 0.35 s) 20 of 34 and all but
@@ -1346,6 +1355,9 @@ Over the 18 cases held in reach with blows (`rule.py`,
 [counts/rule.txt](../../tools/capture/creature_pace/counts/rule.txt)) the mean gap is off by 0.19 s
 (root mean square) with the chance of the [GECK wiki](https://geckwiki.com), 0.11 s without its
 hand-to-hand bonus and skill modifier, and 0.26 s when the chance is rolled again after every hold.
+Replayed on the 18 free cases, with the player where the log has them and each body's reach read from the same logs (`replay.py`,
+[counts/replay.txt](../../tools/capture/creature_pace/counts/replay.txt)), the mean gap is off by 0.14 s (root mean
+square), at most 0.33 s (the gecko with the deathclaw's style; the green gecko 0.31 s, too fast).
 The rule keeps the documented chance [design]: at a chance of 40 to 60 the share of blows at the key fits it better, at 90
 the plain one.
 

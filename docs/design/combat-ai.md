@@ -1852,9 +1852,10 @@ and keep §15.1). What was measured is in [combat-rules.md](../spec-notes/combat
    (`creature_attacks`).
 4. **No blow begins** between its clip's end and 0.2 s after it (`CREATURE_SETTLE`).
 5. **It stands until the key** (or the clip's end), then comes back to a target its blow pushed away: at its
-   walk up to 85 units beyond its strike distance, at its run from farther (`NpcSwing::plants`, `comes_back`,
+   walk while its swing plays [observed: radscorpion; design for the others: the rats and the cazador stand] and up to 85 units beyond its strike distance, else at its run (`NpcSwing::plants`, `comes_back`, `walks_back`,
    `Awareness::walking_back`) [hypothesis]. A target that walks off by itself is chased as before (§14.4, #6101): what
-   counts is its movement less that of the blow's push on it (`own_retreat`) [design].
+   counts is its movement less that of the blow's push on it (`own_retreat`) [design]. On the way back it begins no
+   ordinary blow short of its reach (`blows_on_the_run`); running up to a target it still does (§18.3) [design: owner].
 6. **Its power attacks**: the forward one only as a lunge from beyond its reach (§18.3, `powers_in_reach`, `lunges`), the
    others by its style's shares among the clips it has; an ordinary blow when it has none of them
    ([combat-rules.md](../spec-notes/combat-rules.md) §10.2.2). The deathclaw's, ghoul's and spore carrier's left, right and

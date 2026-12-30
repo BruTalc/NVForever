@@ -13,6 +13,8 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `arrive.py` | after a push out of reach: which attacks began as the player was back in reach, which a hold later |
 | `powers.py` | the share of power attacks within reach beside the rule, and from where the others began |
 | `hits.py` | how many attacks hit, and the damage per minute of game clock |
+| `replay.py` | the rule replayed on a free case's log, the original's or a build's, and how far off its left and right attacks began (the reach is read from the original's own logs) |
+| `walkback.py` | how fast it moves on its way back, while its swing plays and after |
 | `rule.py` | the rule beside the measured gaps, and two other readings of it |
 | `counts/free.txt` | `fights.py` on jobs `swap` and `rest`, 2026-12-29 |
 | `counts/free-before-the-fix.txt` | `fights.py` on NVForever 5fff421f6, jobs `swap` (without its last case) and `rest`, 2026-12-29 and 2026-12-30 |
@@ -21,6 +23,8 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `counts/arrive.txt` | `arrive.py` on `swap` and `rest` |
 | `counts/powers.txt` | `powers.py` on `swap`, `rest`, `pin` and `chance` |
 | `counts/hits.txt`, `counts/hits-before-the-fix.txt` | `hits.py` on `swap`, `rest` and `pin`, the original and NVForever 5fff421f6 |
+| `counts/replay.txt` | `replay.py` on `swap` and `rest` |
+| `counts/walkback.txt` | `walkback.py` on `swap` and `rest` |
 | `counts/walk-or-run.txt` | `threshold.py` on `swap` and `rest` |
 | `counts/rule.txt` | `rule.py --again` on `pin` and `chance` |
 
