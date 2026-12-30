@@ -212,9 +212,8 @@ struct Out {
 /// The style's state while it is on.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Rt {
-    /// Last projected view down the sights. The 3D scope samples a disc in a square image.
+    /// Last projected view down the sights.
     pub(super) view: Option<EntryFrustum>,
-    pub(super) lens: bool,
     /// The actor and part lit now.
     pub lit: Option<(u32, Option<u8>)>,
     /// AP one round or blow takes ([`round_cost`]).
@@ -233,23 +232,9 @@ pub(super) struct Rt {
     pub blow: Option<(u32, [f32; 3], f32, bool)>,
 }
 
-impl VatsMode {
-    /// The Real Time preview belongs to the mounted lens, including its part mask.
-    pub fn real_time_lens(&self) -> bool {
-        self.rt.as_ref().is_some_and(|rt| rt.lens)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_test_real_time_lens() -> Self {
-        Self { style: VatsStyle::RealTime, rt: Some(Rt { lens: true, ..default() }), ..default() }
-    }
-}
-
 impl Rt {
     pub(super) fn in_view(&self, point: [f32; 3]) -> bool {
-        self.view.as_ref().is_none_or(|view| {
-            view.contains(point).is_some_and(|(_, radius)| !self.lens || radius <= 1.0)
-        })
+        self.view.as_ref().is_none_or(|view| view.contains(point).is_some())
     }
 
     /// Record any attack for the holster tweak and charge AP only for an aimed attack.
@@ -425,13 +410,6 @@ pub fn held_back(on: bool, were: bool, b_down: bool) -> bool {
 }
 
 #[derive(SystemParam)]
-pub(super) struct Sights<'w, 's> {
-    cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<PlayerCamera>>,
-    lenses: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::aim_zoom::LensCamera>>,
-    scope: Option<Res<'w, crate::aim_zoom::Scope>>,
-}
-
-#[derive(SystemParam)]
 pub(super) struct FrameState<'w> {
     time: Res<'w, Time>,
     state: Res<'w, State<PlayState>>,
@@ -444,7 +422,7 @@ pub(super) struct FrameState<'w> {
 type RuntimeIn<'w> = (ResMut<'w, SimState>, Option<ResMut<'w, ScriptState>>, ResMut<'w, PhysState>);
 
 pub(super) fn frame(
-    (state, sights): (FrameState, Sights),
+    (state, cameras): (FrameState, Query<(&Camera, &GlobalTransform), With<PlayerCamera>>),
     mut vats: ResMut<VatsMode>,
     (combat, parts): (Option<Res<Combat>>, Res<ActorParts>),
     (mut sim, mut script, mut phys): RuntimeIn,
@@ -511,7 +489,7 @@ pub(super) fn frame(
         );
         // A shot on the entry frame uses this frame's preview too. Passive drain
         // still starts on the following frame.
-        return aim(v, &combat, &parts, script.as_deref_mut(), &mut sim, &mut phys, &player, &control, &sights);
+        return aim(v, &combat, &parts, script.as_deref_mut(), &mut sim, &mut phys, &player, &control, &cameras);
     }
     // What left since the last frame takes its AP, and the stay drains more [design: the
     // fork owner 2026-12-11, "drains per shot, plus a slow drain the whole time you're
@@ -582,7 +560,7 @@ pub(super) fn frame(
         // A drink in hand keeps the weapon as it is (the classic styles' exit too).
         return leave(v, why, same_weapon_out && !drinking, &mut sounds);
     }
-    aim(v, &combat, &parts, script.as_deref_mut(), &mut sim, &mut phys, &player, &control, &sights);
+    aim(v, &combat, &parts, script.as_deref_mut(), &mut sim, &mut phys, &player, &control, &cameras);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -595,23 +573,16 @@ fn aim(
     phys: &mut PhysState,
     player: &Player,
     control: &PlayerControl,
-    sights: &Sights,
+    cameras: &Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
 ) {
-    // Sample here so the first preview also uses the projected view, including lens sway.
+    // Sample here so the first preview also uses the projected view.
     let Some(rt) = v.rt.as_mut() else { return };
     let melee = rt.melee;
-    rt.lens = control.aiming && sights.scope.as_ref().is_some_and(|s| s.on && s.lens_3d);
-    let camera = if rt.lens {
-        sights.lenses.single().ok()
-    } else if control.aiming {
-        sights.cameras.single().ok()
-    } else {
-        None
-    };
+    let camera = if control.aiming { cameras.single().ok() } else { None };
     rt.view = camera.and_then(|(c, t)| EntryFrustum::from_camera(c, t));
     // Share the preview's points and sight checks, then show just the lit choice.
     preview(v, combat, parts, None, None, script, sim, phys, player, control, None);
-    let (from, dir) = preview_ray(v, control, player);
+    let (from, dir) = Crosshair::ray(control.crosshair.as_ref(), player.eye(), player.look_dir());
     let eye = player.eye();
     let part = lit_part(from, dir, &v.preview.parts);
     let lit = v.preview.target.and_then(ClassicTarget::actor).zip(part);
@@ -762,13 +733,6 @@ mod tests {
         assert_eq!(pick(&v), None, "the entire capsule is above the top edge");
         v.rt.as_mut().unwrap().view = Some(view(40.0, 16.0 / 9.0));
         assert_eq!(pick(&v), Some((id, None)), "zooming out brings it back");
-        let rt = v.rt.as_mut().unwrap();
-        rt.view = Some(view(20.0, 1.0));
-        let corner = [3000.0, 350.0, 430.0];
-        assert!(rt.in_view(corner));
-        rt.lens = true;
-        assert!(!rt.in_view(corner), "the square image is clipped to the lens disc");
-        assert!(rt.in_view([3000.0, 350.0, 80.0]));
     }
 
     #[test]
@@ -820,10 +784,8 @@ mod tests {
             lit_part(eye, [0.0, 1.0, 0.0], &v.preview.parts).map(|i| v.preview.parts[i].spot.point)
         };
         assert_eq!(pick(&mut v, &mut phys, &player), Some([18.0, 300.0, 80.0]));
-        // A narrow lens contains the contact on the ray, but not the centre.
-        let rt = v.rt.as_mut().unwrap();
-        rt.lens = true;
-        rt.view = Some(EntryFrustum {
+        // A narrow sight view contains the contact on the ray, but not the centre.
+        v.rt.as_mut().unwrap().view = Some(EntryFrustum {
             clip_from_view: PerspectiveProjection { fov: 0.06, aspect_ratio: 1.0, ..default() }.get_clip_from_view(),
             transform: GlobalTransform::from_translation(space::to_bevy(eye)),
             aspect: 1.0,
@@ -937,63 +899,6 @@ mod tests {
         let v = app.world().resource::<VatsMode>();
         assert!(v.real_time_active() && !v.holds_input() && !v.playing_back() && v.queue.is_empty());
         app.world().resource::<crate::combat::CombatStats>().shots
-    }
-
-    #[test]
-    fn the_label_projects_the_swayed_image_onto_the_mounted_disc() {
-        use bevy::camera::{CameraProjection, RenderTargetInfo};
-        let mut camera = Camera::default();
-        camera.computed.clip_from_view = PerspectiveProjection { aspect_ratio: 2.0, ..default() }.get_clip_from_view();
-        camera.computed.target_info = Some(RenderTargetInfo { physical_size: UVec2::new(1600, 800), scale_factor: 1.0 });
-        let eye = GlobalTransform::IDENTITY;
-        let sway = Transform::from_rotation(Quat::from_rotation_y(0.1));
-        let zoom = Projection::Perspective(PerspectiveProjection { fov: 2.0 * 0.1_f32.atan(), aspect_ratio: 1.0, ..default() });
-        let mount = Transform::from_xyz(1.0, -0.5, -10.0).with_rotation(Quat::from_rotation_z(0.2));
-        // Half a radius right and a quarter up in the zoomed view.
-        let head = sway.transform_point(Vec3::new(5.0, 2.5, -100.0));
-        let expected = camera.world_to_viewport(&eye, mount.transform_point(Vec3::new(1.0, 0.5, 0.0))).unwrap();
-        let rim = camera.world_to_viewport(&eye, mount.transform_point(Vec3::Y * 2.0)).unwrap();
-        let ordinary = camera.world_to_viewport(&eye, head).unwrap();
-        let mut world = World::new();
-        let player = world.spawn((PlayerCamera, camera, Transform::IDENTITY, eye)).id();
-        // No propagation yet. The previous global transforms don't include this turn.
-        world.spawn((crate::aim_zoom::LensCamera, zoom, sway, ChildOf(player)));
-        world.spawn((crate::aim_zoom::LensDisc { radius: 2.0 }, mount, ChildOf(player)));
-        let mut state = bevy::ecs::system::SystemState::<PreviewCameras>::new(&mut world);
-        let cameras = state.get(&world).unwrap();
-        assert!(cameras.position(true, space::to_game(head)).unwrap().distance(expected) < 0.01);
-        let above = sway.transform_point(Vec3::new(0.0, 20.0, -100.0));
-        assert!(cameras.position(true, space::to_game(above)).unwrap().distance(rim) < 0.01);
-        assert!(cameras.position(false, space::to_game(head)).unwrap().distance(ordinary) < 0.01);
-    }
-
-    #[test]
-    fn the_entry_shot_uses_the_lens_ray() {
-        use bevy::camera::{CameraProjection, RenderTargetInfo};
-        use crate::aim_zoom::{LensCamera, Scope};
-
-        let (mut app, pad) = shooting_app(false, false);
-        // The player looks north. Only the lens points east at this actor.
-        {
-            let mut phys = app.world_mut().resource_mut::<PhysState>();
-            phys.world.set_actor_volume(0x501, fnv_phys::HitVolume { feet: [300.0, 0.0, 0.0], radius: 25.0, height: 180.0, dead: false });
-            phys.world.update_queries();
-        }
-        let mut camera = Camera::default();
-        camera.computed.clip_from_view = PerspectiveProjection::default().get_clip_from_view();
-        camera.computed.target_info = Some(RenderTargetInfo { physical_size: UVec2::splat(512), scale_factor: 1.0 });
-        let eye = app.world().resource::<Player>().eye();
-        let lens = Transform::from_translation(space::to_bevy(eye)).looking_to(space::to_bevy([1.0, 0.0, 0.0]), Vec3::Y);
-        app.world_mut().spawn((LensCamera, camera, lens, GlobalTransform::from(lens)));
-        app.insert_resource(Scope { on: true, lens_3d: true, ..Default::default() });
-        for key in [Control::Block, Control::Vats, Control::Use] {
-            press(&mut app, pad, key, true);
-        }
-        app.update();
-        assert_eq!(shots(&app), 1);
-        let rt = app.world().resource::<VatsMode>().rt.as_ref().unwrap();
-        assert_eq!(rt.lit, Some((0x501, None)));
-        assert_eq!(rt.out.len(), 1);
     }
 
     #[test]
