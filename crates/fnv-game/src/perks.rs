@@ -32,6 +32,13 @@ use crate::game::Game;
 use fnv_sim::FormId;
 use std::collections::BTreeMap;
 
+/// The guest and weapon whose entry conditions are running, never saved.
+#[derive(Clone, Copy)]
+pub(crate) struct GuestPerkHit {
+    pub actor: FormId,
+    pub weapon: FormId,
+}
+
 /// "Adjust Limb Damage" [documented: GECK wiki Entry Point, the name; observed: the
 /// two perks of FalloutNV.esm with code 6 are the trait Small Frame, "your limbs are
 /// more easily crippled", Multiply 1.25, and the challenge perk Tough Guy, "breaking
@@ -626,12 +633,12 @@ impl Game<'_> {
                         // Owner conditions such as IsWeaponInList read equipment, but the
                         // stand-in has no inventory. The accepted weapon may have switched
                         // since this hit. Scope it to the condition, not event handlers.
-                        let previous = self.coop_perk_weapon;
+                        let previous = self.coop_perk_hit;
                         if guest_hit {
-                            self.coop_perk_weapon = tabs.first().copied().flatten().map(|w| (actor, w));
+                            self.coop_perk_hit = tabs.first().copied().flatten().map(|weapon| GuestPerkHit { actor, weapon });
                         }
                         let passed = self.conditions_pass(&list, subject, target, &label);
-                        self.coop_perk_weapon = previous;
+                        self.coop_perk_hit = previous;
                         if !passed {
                             continue 'entry;
                         }

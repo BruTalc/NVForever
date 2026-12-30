@@ -23,6 +23,7 @@ const HEAL_FX: FormId = FormId(0xb55);
 pub(super) const VEST: FormId = FormId(0xb60);
 pub(super) const HELMET: FormId = FormId(0xb61);
 pub(super) const KNOCK: FormId = FormId(0xb70);
+pub(super) const GUN_KNOCK: FormId = FormId(0xb72);
 const CLUBS: FormId = FormId(0xb71);
 
 /// Melee Weapons, the actor value a weapon that takes a poison is skilled in.
@@ -94,6 +95,17 @@ pub(super) fn plugin() -> fnv_esm::Plugin {
         sub(b"PRKC", vec![0]), condition(399, CLUBS.0, 1.0), condition(108, 0, 2.0),
         sub(b"EPFT", vec![1]), sub(b"EPFD", 1f32.to_le_bytes().to_vec()), sub(b"PRKF", vec![]),
     ]);
+    // GetEquipped on a mixed list and HasPerk on the owner (schemas/script/functions.json).
+    let gun_or_vest = FormId(0xb73);
+    let gear = record(b"FLST", gun_or_vest, &[
+        sub(b"EDID", z("RemoteHitGear")), sub(b"LNAM", GUN.0.to_le_bytes().to_vec()), sub(b"LNAM", VEST.0.to_le_bytes().to_vec()),
+    ]);
+    let gun_knock = record(b"PERK", GUN_KNOCK, &[
+        sub(b"EDID", z("RemoteHitGunKnock")), sub(b"DATA", vec![0, 1, 1, 1, 0]),
+        sub(b"PRKE", vec![2, 0, 0]), sub(b"DATA", vec![fnv_game::perks::KNOCKDOWN_CHANCE, fnv_game::perks::SET_VALUE, 1]),
+        sub(b"PRKC", vec![0]), condition(182, gun_or_vest.0, 1.0), condition(449, KNOCK.0, 1.0),
+        sub(b"EPFT", vec![1]), sub(b"EPFD", 1f32.to_le_bytes().to_vec()), sub(b"PRKF", vec![]),
+    ]);
     // Flags: 1 Hostile, 4 Detrimental; the heal is neither.
     let mgefs = [mgef(POISON_FX, "RemoteHitPoisonFx", 1 | 4), mgef(BURN_FX, "RemoteHitBurnFx", 1 | 4), mgef(HEAL_FX, "RemoteHitHealFx", 0)].concat();
     let mut ench = vec![sub(b"EDID", z("RemoteHitBurning")), sub(b"ENIT", [u32s(&[2, 0, 0]), vec![0; 4]].concat())];
@@ -127,8 +139,8 @@ pub(super) fn plugin() -> fnv_esm::Plugin {
             group(*b"ENCH", 0, &record(b"ENCH", BURNING, &ench)),
             group(*b"ALCH", 0, &alchs),
             group(*b"WEAP", 0, &weapons),
-            group(*b"FLST", 0, &clubs),
-            group(*b"PERK", 0, &knock),
+            group(*b"FLST", 0, &[clubs, gear].concat()),
+            group(*b"PERK", 0, &[knock, gun_knock].concat()),
             group(*b"ARMO", 0, &armor),
             group(*b"CELL", 0, &cells),
         ]

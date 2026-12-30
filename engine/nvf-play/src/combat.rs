@@ -3250,9 +3250,10 @@ fn scribe_counter(script: Option<&mut ScriptState>, sim: &mut SimState) -> Optio
 }
 
 /// Knock `target` down away along `dir`, as a blast's knockdown does; logged with `why`.
-fn knock_down(script: Option<&mut ScriptState>, by: FormId, target: FormId, dir: V3, why: &str) -> bool {
+fn knock_down(script: Option<&mut ScriptState>, sim: &mut SimState, by: FormId, target: FormId, dir: V3, why: &str) -> bool {
     let shove = [dir[0] * BLAST_KNOCKDOWN_SPEED, dir[1] * BLAST_KNOCKDOWN_SPEED, BLAST_KNOCKDOWN_SPEED * fnv_game::unconscious::PUSH_LIFT];
-    let down = script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| rt.game.knock_down(target, Some(by), shove));
+    // Only the live world knows the base and flags of an actor created during play.
+    let down = script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, sim, |rt| rt.game.knock_down(target, Some(by), shove)));
     if down {
         info!("combat: {why} knocks {target} down");
     } else {
@@ -3264,17 +3265,17 @@ fn knock_down(script: Option<&mut ScriptState>, by: FormId, target: FormId, dir:
 /// The Knockdown Chance perks of `attacker`'s hit with `weapon` on `target` (Super Slam
 /// 0.15 / 0.30, And Stay Back 0.1, Elijah's Last Words 0.25; perk-entry-points.md §11):
 /// from 0, rolled once a hit.
-fn perk_knockdown(c: &mut Combat, mut script: Option<&mut ScriptState>, sim: &mut SimState, attacker: FormId, weapon: FormId, target: FormId, dir: V3) {
+fn perk_knockdown(c: &mut Combat, mut script: Option<&mut ScriptState>, sim: &mut SimState, attacker: FormId, weapon: FormId, target: FormId, dir: V3) -> bool {
     let (chance, by) = owner_weapon_perk(script.as_deref_mut(), sim, attacker, fnv_game::perks::KNOCKDOWN_CHANCE, weapon, 0.0);
     if chance <= 0.0 || by.is_empty() {
-        return;
+        return false;
     }
     let roll = c.rng.next_f32();
     if roll >= chance {
         info!("combat: Knockdown Chance {chance:.2} ({}): rolled {roll:.2}, {target} stays up", by.join(", "));
-        return;
+        return false;
     }
-    knock_down(script, attacker, target, dir, &format!("Knockdown Chance {chance:.2} ({}, rolled {roll:.2})", by.join(", ")));
+    knock_down(script, sim, attacker, target, dir, &format!("Knockdown Chance {chance:.2} ({}, rolled {roll:.2})", by.join(", ")))
 }
 
 /// Meltdown (Has Meltdown, perk-entry-points.md §9): a foe the player (or a teammate with
@@ -6582,12 +6583,19 @@ fn remote_hits(
         }
         // The guest's local hit returned before the roll. The host alone knows
         // whether the NPC survived, and rolls once per direct hit (including pellets).
-        if from_guest && more.blast.is_none() && hit.target != FormId::PLAYER_REF && r.as_ref().is_some_and(|r| !r.died && !r.immune && !r.corpse) {
-            if let (Some(c), Some(w)) = (combat.as_deref_mut(), hit.weapon) {
-                if c.forms.weapons.contains_key(&w) && script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(by)) {
-                    perk_knockdown(c, script.as_deref_mut(), &mut sim, by, w, hit.target, push);
-                }
-            }
+        if !from_guest || more.blast.is_some() || hit.target == FormId::PLAYER_REF || r.as_ref().is_none_or(|r| r.died || r.immune || r.corpse) {
+            continue;
+        }
+        let (Some(c), Some(w), Some(s)) = (combat.as_deref_mut(), hit.weapon, script.as_deref_mut()) else { continue };
+        // An OnHit handler can kill the target without the damage itself killing it.
+        if !c.forms.weapons.contains_key(&w) || s.rt.as_ref().is_none_or(|rt| !rt.game.is_coop_actor(by) || rt.game.is_dead(hit.target)) {
+            continue;
+        }
+        if !perk_knockdown(c, Some(&mut *s), &mut sim, by, w, hit.target, push) {
+            continue;
+        }
+        if let Some(rt) = s.rt.as_mut() {
+            rt.game.coop_kills.hits_out.push(fnv_game::coop_kills::HitCredit::knockdown(by, hit.target, w));
         }
     }
 }
@@ -7805,7 +7813,7 @@ fn melee(
                 // (Super Slam, Elijah's Last Words) may knock the target down.
                 let away = player.look_dir();
                 if special.is_some_and(|m| m.knock_back) {
-                    knock_down(script.as_deref_mut(), FormId::PLAYER_REF, target, away, "Legion Assault");
+                    knock_down(script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, target, away, "Legion Assault");
                 } else {
                     perk_knockdown(c, script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, id, target, away);
                 }

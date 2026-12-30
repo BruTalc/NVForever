@@ -248,7 +248,7 @@ pub fn hit(w: &dyn HostWorld, g: &Guest, h: &HitView) -> Verdict {
     if h.dealt > most {
         return Err(why::HIT_DEALT);
     }
-    // With an unresolved weapon the damage still lands. remote_hits drops the ammo.
+    // (A weapon this world cannot resolve gives a hit no effects either way.)
     if h.ammo != 0 && weapon.is_some() && !w.fires(h.weapon, h.ammo) {
         return Err(why::HIT_AMMO);
     }

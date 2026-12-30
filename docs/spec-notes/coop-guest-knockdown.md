@@ -7,5 +7,12 @@ only, so use rank one. Without a list or a known weapon there is no roll.
 During condition evaluation use the accepted hit weapon, even after a switch.
 The stand-in's inventory and other entry points stay unchanged.
 
+[design] A successful fall counts for the attacking guest's knockdown
+challenges. Send a separate reliable HitCredit for that player, target and
+weapon with part 0, zero damage and neither flag set. Ordinary credits use
+parts 1 through 6 or u32::MAX for no part. This keeps their layout and values
+intact. Older guests treat the extra credit as an empty hit and older hosts
+never send it. A further shove while lying earns no second fall.
+
 [design] Use the existing hit and perk messages. An otherwise valid hit with
 an unresolved weapon keeps its damage and loses its ammunition effects.
