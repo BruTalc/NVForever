@@ -6001,9 +6001,10 @@ fn not_in_hosts_world(drawn: &[(u32, [f32; 3])], heard: &HashSet<u32>, host: [f3
 fn conversation_line(g: &fnv_game::Game) -> Option<fnv_game::game::Speech> {
     let c = g.dialogue.as_ref()?;
     let line = c.line.as_ref()?;
-    // The host already sends the dying speaker's cry in world speech.
-    // Older guests would alternate it with this line every frame (#10854).
-    if g.is_dead(c.actor) && g.speech.iter().any(|s| !s.remote && s.speaker == c.actor) {
+    // The host already sends the dying speaker's cry in world speech. Older guests
+    // would alternate it with this line every frame, and start the line over after
+    // the cry (#10854).
+    if c.through.is_none() && g.is_dead(c.actor) {
         return None;
     }
     g.data.infos.get(&line.info)?;
@@ -9019,10 +9020,10 @@ mod tests {
         assert_eq!(heard.len(), 1);
         assert_eq!((heard[0].info, heard[0].target), (death, Some(FormId::PLAYER_REF)));
 
-        g.speech[0].remote = true;
-        assert_eq!(conversation_line(g).unwrap().info, greeting, "remote speech is not forwarded");
         g.speech.clear();
-        assert_eq!(conversation_line(g).unwrap().info, greeting);
+        assert!(conversation_line(g).is_none(), "the dead speaker does not start its line over");
+        g.dialogue.as_mut().unwrap().through = Some(FormId(0x203));
+        assert_eq!(conversation_line(g).unwrap().info, greeting, "a line through an activator goes on");
     }
 
     /// The host's lines reach a guest as the host says them: its player is the host's

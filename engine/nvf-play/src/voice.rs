@@ -572,10 +572,11 @@ fn said_now(g: &Game, sim: &SimState) -> Vec<Said> {
             Said { speaker: s.speaker, place: s.place(), through, intercom: through, via: s.through, speaks_as: s.speaks_as, info: s.info, response: speech_response(g, sim, s), remaining: s.remaining, conversation: false, two_d: s.two_d }
         }).collect();
     if let Some((c, line)) = g.dialogue.as_ref().and_then(|c| Some((c, c.line.as_ref()?))) {
-        // On the host a guest can kill the speaker mid-line. Keep the
-        // conversation for its end script, but give the cry the voice slot.
-        let host = g.coop_game && !g.coop_guest;
-        if first_remote.contains_key(&c.actor) || (host && g.is_dead(c.actor) && out.iter().any(|s| s.speaker == c.actor)) {
+        // Another player can kill the speaker mid-line. Keep the conversation for
+        // its end script, but give the cry the voice slot and do not start the
+        // dead speaker's line over after it (#10854).
+        let killed = g.coop_game && c.through.is_none() && g.is_dead(c.actor);
+        if killed || first_remote.contains_key(&c.actor) {
             return out;
         }
         let order = g.data.infos.get(&line.info).map(|d| d.response_order()).unwrap_or_default();
@@ -1344,7 +1345,9 @@ mod tests {
         assert_eq!(now.len(), 1);
         assert_eq!(now[0].info, death);
         g.speech.clear();
-        assert_eq!(said_now(g, &sim)[0].info, greeting);
+        assert!(said_now(g, &sim).is_empty(), "the dead speaker does not start its line over");
+        g.dialogue.as_mut().unwrap().through = Some(FormId(0x203));
+        assert_eq!(said_now(g, &sim)[0].info, greeting, "a line through an activator goes on");
     }
 
     #[test]
