@@ -50,6 +50,9 @@ pub(super) const KEY_UNLOCK: u32 = 10433;
 /// Revision 2 sends the owner's key as well as its level and locked flag.
 /// Without agreement, each door carries its effective lock and absence means unlock.
 pub(super) const OWN_LOCKS: u32 = 10695;
+/// Which players are cloaked (#10905, [`crate::cloak`]), both ways. A peer without it is told
+/// of none and tells none: its player is measured and drawn as not cloaked, as before.
+pub(super) const CLOAK: u32 = 10905;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -102,6 +105,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         BLAST_TURN => Some("Placed Explosion Turn"),
         KEY_UNLOCK => Some("Key Unlocks"),
         OWN_LOCKS => Some("Reference Lock Ownership"),
+        CLOAK => Some("Player Cloaks"),
         LISTEN => Some("Listen to Conversation"),
         _ => None,
     }
