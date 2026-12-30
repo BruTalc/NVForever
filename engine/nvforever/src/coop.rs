@@ -954,7 +954,7 @@ impl Plugin for CoopPlugin {
             .add_systems(Update, scene::slide_spot.in_set(nvf_play::PlaySet::Physics).before(nvf_play::control::place_camera).run_if(coop_runs))
             .add_systems(Update, scene::end_own_held_idle.run_if(coop_runs))
             // `tell_ended` always: the main menu's run after a lobby ended has no lobby.
-            .add_systems(Update, (leave::guest_leaves.after(loot::tick).before(crate::handoff::leave::<crate::coop::HoldLeave>).run_if(coop_runs), leave::tell_ended))
+            .add_systems(Update, (leave::guest_leaves.after(take_events).before(crate::handoff::leave::<crate::coop::HoldLeave>).run_if(coop_runs), leave::tell_ended))
             // Skipped before a lobby, their readers may see the last frame's main menu or quit
             // request on the frame one opens: the game is leaving then anyway.
             .add_systems(Last, (leave::host_ends, leave::guest_exit_hold).run_if(coop_runs))
@@ -4993,7 +4993,10 @@ fn follow_npcs(
             });
             // It is alive over there: the word that it is disabled is out of date.
             coop.host_disabled.current.remove(&r);
-            if release_hide(&mut coop.hidden, &mut coop.unheard, id) {
+            // A hit names only the number. Still ask for the attacker if its
+            // identity is missing, without revealing a different actor here.
+            let identified = !coop.hidden.contains(&id) || coop.repl.identifies_actor(&sim.world, id);
+            if identified && release_hide(&mut coop.hidden, &mut coop.unheard, id) {
                 let _ = sim.world.set_enabled(id, true);
                 for child in with_enable_children(&sim.world, vec![id]) {
                     changed.write(nvf_play::RefChanged::new(child.0));
