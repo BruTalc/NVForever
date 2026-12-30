@@ -106,12 +106,14 @@ A guest's save is its own game, so what it took in the host's world would be the
 next visit. With the host's **Shared loot** off (each player loots their own copy,
 docs/design/coop-social.md), what a guest took stays taken for that guest:
 
-- [design] A loose pickup or container take already requested from the host stays
-  out of private history if sharing turns off in the same frame, even on menu close.
-- After keeping the solo game, hold early pickups in memory within the reference
-  and row limits. On a private start, deduct those takes during replay. A shared
-  start or departure discards the pending pickups. Saving before the first setting
-  arrives keeps only previously confirmed history.
+- [design] Once the guest hears sharing is off, new pickups are private, including
+  Take All on menu close. Earlier shared requests settle separately with the host.
+- After keeping the solo game, wait for the first setting and any private replay
+  before allowing loose pickups or menu takes from sources tracked for this host.
+  The player can retry after the wait. Hold receipts from other sources in memory
+  within the reference and row limits. On a private start, deduct those takes during
+  replay. A shared start or departure discards the pending pickups. Saving before
+  the first setting arrives keeps only previously confirmed history.
 - A private join hides picked-up placed items. A container in the frozen solo snapshot
   gets ceilings only on the forms taken. For a new roll, keep the last remainder too
   (including empty), even if replication materializes the reference before restore.

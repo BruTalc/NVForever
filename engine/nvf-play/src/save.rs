@@ -1724,7 +1724,7 @@ fn keep_solo(world: &mut World) {
     // the pickup reader runs in the next update.
     if world.contains_resource::<GuestLoot>() {
         world.resource_scope(|world, mut loot: Mut<GuestLoot>| {
-            loot.start_waiting(&mut world.resource_mut::<SimState>());
+            loot.start_waiting(world);
         });
     }
     // Its guest saves add only what it finds from here on, never what an earlier save of

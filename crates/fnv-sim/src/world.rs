@@ -720,6 +720,7 @@ pub struct World<'a> {
     // Transient guest state, including the wait for the first lobby setting.
     guest_kept: BTreeMap<FormId, BTreeMap<FormId, Option<f32>>>,
     guest_refills: Option<BTreeMap<FormId, GuestRefill>>,
+    guest_loot_pending: BTreeSet<FormId>,
     /// Quest-item flags set at run time (`set_quest_object`); they replace the record's.
     quest_objects: BTreeMap<FormId, bool>,
     /// Default-open flags set at run time (`set_default_open`); they replace the placement's ONAM flag.
@@ -889,6 +890,7 @@ impl<'a> World<'a> {
             detached_cells: BTreeMap::new(),
             guest_kept: BTreeMap::new(),
             guest_refills: None,
+            guest_loot_pending: BTreeSet::new(),
             quest_objects: BTreeMap::new(),
             default_open: BTreeMap::new(),
             leveled_added: BTreeMap::new(),
@@ -2874,12 +2876,23 @@ impl<'a> World<'a> {
         self.detached_cells.get(&cell).copied()
     }
 
+    /// [design] Until the host's first loot setting, a returning guest must
+    /// not take the frozen solo stock before its saved remainder is applied.
+    pub fn defer_guest_loot(&mut self, sources: impl IntoIterator<Item = FormId>) {
+        self.guest_loot_pending = sources.into_iter().collect();
+    }
+
+    pub fn guest_loot_pending(&self, source: FormId) -> bool {
+        self.guest_loot_pending.contains(&source)
+    }
+
     /// Watch actual refills so a guest can forget just those takes before the next save.
     pub fn guest_refills(&mut self, watch: bool) -> BTreeMap<FormId, GuestRefill> {
         if watch {
             std::mem::take(self.guest_refills.get_or_insert_with(BTreeMap::new))
         } else {
             self.guest_kept.clear();
+            self.guest_loot_pending.clear();
             self.guest_refills.take().unwrap_or_default()
         }
     }
@@ -3659,6 +3672,9 @@ impl<'a> World<'a> {
         // another; a never-taken cap disabled with `Disable` still gave a cap and stayed
         // disabled; GetDisabled and GetParentCell do not change after a pick-up]
         if let Some(base) = base.as_ref().filter(|b| matches!(&b.data, BaseData::Item(_))) {
+            if actor == FormId::PLAYER_REF && self.guest_loot_pending(target) {
+                return Ok(done(Outcome::Disabled, None));
+            }
             // Non-playable weapons and ammo [documented: GECK wiki "Unplayable Items";
             // scripted activation is not covered there and still gives it, hypothesis]
             // and books flagged "Can't be Taken" (skill-books.md §4) [hypothesis: by

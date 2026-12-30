@@ -110,20 +110,94 @@ fn told(world: &mut World) -> Vec<String> {
     world.resource_mut::<crate::corner_messages::CornerMessages>().take_announced().into_iter().map(|(t, _, _)| t).collect()
 }
 
-fn visit(world: &mut World, host: &str) -> Schedule {
+fn begin_visit(world: &mut World, host: &str) -> Schedule {
     use crate::coop_progress::{CoopProgress, Role};
     use crate::lobby_settings::LobbySettings;
-    join(world);
     world.insert_resource(CoopProgress { role: Role::Guest, loot_peer: Some(host.into()), ..default() });
+    join(world);
     let mut lobby = LobbySettings::default();
-    lobby.set_host(Some(vec![("shared-loot".into(), "0".into())]));
+    lobby.set_host(Some(Vec::new()));
     world.insert_resource(lobby);
     world.init_resource::<Messages<RefChanged>>();
     world.init_resource::<Messages<ItemsTaken>>();
     let mut frame = Schedule::default();
     frame.add_systems(remember_guest_loot);
+    frame
+}
+
+fn visit(world: &mut World, host: &str) -> Schedule {
+    let mut frame = begin_visit(world, host);
+    world.resource_mut::<crate::lobby_settings::LobbySettings>().set_host(Some(vec![("shared-loot".into(), "0".into())]));
     frame.run(world);
     frame
+}
+
+#[test]
+fn delayed_loot_setting_protects_the_saved_character_and_remainder() {
+    use crate::lobby_settings::LobbySettings;
+    use crate::menu::{model::{Command, MenuModel, Side}, ActiveMenu};
+
+    for left in [0, 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = run(dir.path(), None);
+        on_game(&mut first, |g| g.world.add_item(BOX, ROUNDS, 3).unwrap());
+        let mut frame = visit(&mut first, "peer");
+        let took = 3 - left;
+        on_game(&mut first, |g| {
+            g.world.activate(ME, LOOSE).unwrap();
+            assert_eq!(g.world.transfer(BOX, ME, ROUNDS, took), Ok(took));
+        });
+        first.write_message(RefChanged::picked_up(LOOSE.0, ME.0));
+        first.write_message(ItemsTaken { container: BOX, items: vec![(ROUNDS, took)] });
+        frame.run(&mut first);
+        let path = save(&mut first, "first");
+        drop(first);
+
+        let mut world = run(dir.path(), Some(&path));
+        let mut frame = begin_visit(&mut world, "peer");
+        // Already guarded between keep_solo and the very first history read.
+        let mut menu = on_game(&mut world, |g| {
+            assert_eq!(g.world.item_count(BOX, ROUNDS), Ok(3));
+            g.world.activate(ME, LOOSE).unwrap();
+            assert!(!g.world.get(LOOSE).unwrap().deleted());
+            assert_eq!(g.world.item_count(ME, JUNK), Ok(1));
+            MenuModel::open_container(&mut g.world, BOX).unwrap()
+        });
+        frame.run(&mut world);
+        // Quick Loot's stack and single commands and the full menu's Take All.
+        for cmd in [Command::Stack, Command::OneSingle, Command::One, Command::TakeAll] {
+            let mut sim = world.resource_mut::<SimState>();
+            let result = crate::menu::apply_in_play(&mut menu, &mut sim, None, cmd);
+            assert!(!result.changed && result.taken.is_empty() && !result.close);
+            assert_eq!(sim.world.item_count(ME, ROUNDS), Ok(took));
+            assert_eq!(sim.world.item_count(BOX, ROUNDS), Ok(3));
+        }
+        world.insert_resource(ActiveMenu(Some(menu)));
+        world.resource_mut::<LobbySettings>().set_host(Some(vec![("shared-loot".into(), "0".into())]));
+        frame.run(&mut world);
+        let mut menu = world.remove_resource::<ActiveMenu>().unwrap().0.unwrap();
+        assert_eq!(menu.list(Side::Container).rows.iter().map(|r| r.count).sum::<i32>(), left);
+        let result = on_game(&mut world, |g| {
+            assert!(g.world.get(LOOSE).unwrap().deleted());
+            assert_eq!(g.world.item_count(BOX, ROUNDS), Ok(left));
+            menu.apply(&mut g.world, Command::TakeAll)
+        });
+        assert_eq!(result.taken.iter().map(|&(_, n)| n).sum::<i32>(), left);
+        if left > 0 {
+            world.write_message(ItemsTaken { container: BOX, items: result.taken });
+        }
+        frame.run(&mut world);
+        let path = save(&mut world, "second");
+        drop(world);
+        let mut back = run(dir.path(), Some(&path));
+        visit(&mut back, "peer");
+        on_game(&mut back, |g| {
+            assert_eq!(g.world.item_count(ME, ROUNDS), Ok(3));
+            assert_eq!(g.world.item_count(ME, JUNK), Ok(1));
+            assert_eq!(g.world.item_count(BOX, ROUNDS), Ok(0));
+            assert!(g.world.get(LOOSE).unwrap().deleted());
+        });
+    }
 }
 
 #[test]

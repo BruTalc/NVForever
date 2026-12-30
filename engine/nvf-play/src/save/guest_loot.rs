@@ -212,6 +212,7 @@ struct EarlyTake {
 // Only between keeping SoloBase and the first definitive lobby setting.
 #[derive(Default)]
 struct Waiting {
+    deferred_for: Option<String>,
     // True if the pickup was protected by a visit-only quest flag.
     loose: BTreeMap<FormId, bool>,
     items: BTreeMap<FormId, EarlyTake>,
@@ -220,6 +221,14 @@ struct Waiting {
 }
 
 impl Waiting {
+    fn defer(&mut self, sim: &mut SimState, host: &str, takes: Option<&Takes>) {
+        if self.deferred_for.as_deref() != Some(host) {
+            let sources = takes.into_iter().flat_map(|v| v.loose.iter().chain(v.containers.keys())).copied();
+            sim.world.defer_guest_loot(sources);
+            self.deferred_for = Some(host.to_owned());
+        }
+    }
+
     fn room(&self) -> bool {
         self.loose.len() + self.items.len() < REFS
     }
@@ -268,10 +277,18 @@ pub struct GuestLoot {
     waiting: Option<Waiting>,
 }
 
+fn visit_key(progress: &CoopProgress) -> &str {
+    progress.host_key.as_deref().or(progress.loot_peer.as_deref()).unwrap_or("direct")
+}
+
 impl GuestLoot {
-    pub(super) fn start_waiting(&mut self, sim: &mut SimState) {
+    pub(super) fn start_waiting(&mut self, world: &mut World) {
+        let host = world.get_resource::<CoopProgress>().map(visit_key).unwrap_or("direct").to_owned();
+        let mut sim = world.resource_mut::<SimState>();
         sim.world.guest_refills(true);
-        self.waiting = Some(Waiting::default());
+        let mut waiting = Waiting::default();
+        waiting.defer(&mut sim, &host, self.visits.get(&host));
+        self.waiting = Some(waiting);
     }
 
     fn forget_refills(&mut self, ids: &Refills) {
@@ -447,7 +464,7 @@ pub fn remember_guest_loot(
     progress: Res<CoopProgress>,
     solo: Option<Res<SoloBase>>,
     (lobby, script): (Option<Res<LobbySettings>>, Option<Res<crate::script::ScriptState>>),
-    sim: Option<ResMut<SimState>>,
+    (sim, mut active): (Option<ResMut<SimState>>, Option<ResMut<crate::menu::ActiveMenu>>),
     mut loot: ResMut<GuestLoot>,
     mut changes: ParamSet<(MessageReader<RefChanged>, MessageWriter<RefChanged>)>,
     mut taken: MessageReader<ItemsTaken>,
@@ -455,7 +472,7 @@ pub fn remember_guest_loot(
     let submitted = std::mem::take(&mut loot.submitted);
     let closing = std::mem::take(&mut loot.closing);
     let mode = lobby.as_deref().and_then(LobbySettings::host).and_then(|rows| rows.get("shared-loot")).map(String::as_str);
-    let host = progress.host_key.as_deref().or(progress.loot_peer.as_deref()).unwrap_or("direct");
+    let host = visit_key(&progress);
     let base = solo.as_deref().and_then(|s| s.0.as_deref()).filter(|_| progress.role == Role::Guest && sim.is_some());
     let first = loot.private.is_none();
     let mut sim = sim;
@@ -526,10 +543,20 @@ pub fn remember_guest_loot(
             }
         }
         if private.is_none() {
+            pending.defer(sim, host, visits.get(host));
             return;
         }
         let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
         loot.restore(host, base, sim, day, game, &mut changes.p1());
+        // A menu opened while waiting may still list the frozen solo stock.
+        if let Some(menu) = active.as_deref_mut().and_then(|a| a.0.as_mut()) {
+            if matches!(menu.mode, crate::menu::model::Mode::Container(id) if sim.world.guest_loot_pending(id)) {
+                if let Err(e) = menu.refresh(&mut sim.world) {
+                    warn!("guest loot: cannot list restored contents: {e}");
+                }
+            }
+        }
+        sim.world.defer_guest_loot([]);
     }
     if loot.last_private_host.as_deref() != Some(host) {
         loot.last_private_host = Some(host.to_owned());

@@ -28,5 +28,7 @@ NVForever's own design: the original has one player [design]. Companion to
    `engine.extra.guest_loot` map of visits by host in its own save. Each visit lists loose
    references and, per container, the host day, ceilings on taken forms and the remainder
    of a fresh roll if needed. A null ceiling protects gear flagged only during the visit.
-   Apply this once after keeping the solo game and hearing that sharing is off. An absent
-   record clears the previous character's history. See `docs/design/coop-save.md` §5.
+   Apply this once after keeping the solo game and hearing that sharing is off. Until
+   the first setting and any replay, defer pickups from this host's tracked sources.
+   Once sharing turns off, new takes are private and earlier requests settle separately.
+   An absent record clears the previous character's history. See `docs/design/coop-save.md` §5.
