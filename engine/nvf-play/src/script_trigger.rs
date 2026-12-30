@@ -122,7 +122,7 @@ use fnv_phys::CharacterParams;
 use fnv_script::vm::Value;
 use fnv_sim::FormId;
 use fnv_world::transform::ref_rotation;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 pub struct Triggers {
@@ -175,6 +175,14 @@ pub struct Triggers {
     lying: Lying,
     /// The placed volumes whose blocks name objects ([`Named`]).
     named: Named,
+    /// A co-op guest's: the (trap, object) pairs of the objects that came into a trap's
+    /// volume here since [`Triggers::take_crossed`]. The guest's game runs none of them; it
+    /// tells the host of its own (#10904).
+    crossed: BTreeSet<(FormId, FormId)>,
+    /// When each (trap, object) pair last counted as in, for [`IN_LATELY`]: a co-op host
+    /// told that a guest's item came into a trap does not let it in a second time when it
+    /// saw that itself (#10904).
+    in_at: BTreeMap<(FormId, FormId), std::time::Instant>,
     /// Number of `XPRM` decodes performed for `projectile_zones` (test aid).
     #[cfg(test)]
     projectile_zone_decodes: u64,
@@ -253,10 +261,21 @@ impl Triggers {
             } else {
                 bevy::log::info!("script: triggers run again: no longer a co-op guest");
             }
+            self.crossed.clear();
             self.inside.clear();
             self.away.clear();
         }
         guest
+    }
+
+    /// Whether `object` counted as in the volume of `trap` in the last moment ([`IN_LATELY`]).
+    pub fn in_lately(&self, trap: FormId, object: FormId) -> bool {
+        self.in_at.get(&(trap, object)).is_some_and(|at| at.elapsed() < IN_LATELY)
+    }
+
+    /// A co-op guest's: what [`Triggers::crossed`] holds, taken.
+    pub fn take_crossed(&mut self) -> BTreeSet<(FormId, FormId)> {
+        std::mem::take(&mut self.crossed)
     }
 
     /// Every trigger volume built so far, at the pose it was built at (the collision
@@ -620,17 +639,18 @@ fn solid(s: &TriggerShape) -> (fnv_collide::Shape, fnv_collide::Iso) {
     (shape, fnv_collide::Iso { translation: s.pos, rotation: s.rot })
 }
 
+/// How long an object that was in a trap's volume counts as seen there ([`Triggers::in_lately`])
+/// [design: longer than a message between two players takes].
+const IN_LATELY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The loose objects on the traps' plates ([`objects_on_traps`]).
 fn on_plates(t: &mut Triggers, game: &fnv_game::Game, phys: &mut PhysState) -> Vec<(FormId, FormId)> {
-    let traps: Vec<(FormId, TriggerShape)> = if t.guest {
-        Vec::new()
-    } else {
-        t.shapes
-            .iter()
-            .filter(|(r, _)| t.from_model.contains(r) && !t.gas.contains_key(r) && game.present(**r) && trigger_cell_loaded(game, **r))
-            .flat_map(|(r, (_, _, v))| v.iter().map(move |s| (*r, *s)))
-            .collect()
-    };
+    let traps: Vec<(FormId, TriggerShape)> = t
+        .shapes
+        .iter()
+        .filter(|(r, _)| t.from_model.contains(r) && !t.gas.contains_key(r) && game.present(**r) && trigger_cell_loaded(game, **r))
+        .flat_map(|(r, (_, _, v))| v.iter().map(move |s| (*r, *s)))
+        .collect();
     let mut zones: Vec<(u32, fnv_collide::Shape, fnv_collide::Iso)> = traps
         .into_iter()
         .map(|(trap, s)| {
@@ -647,6 +667,12 @@ fn on_plates(t: &mut Triggers, game: &fnv_game::Game, phys: &mut PhysState) -> V
         t.lying = Lying::default();
         return Vec::new();
     }
+    let crossed: BTreeSet<(FormId, FormId)> = events.crossed.iter().map(|&(t, o)| (FormId(t), FormId(o))).filter(|(t, _)| traps.contains(t)).collect();
+    if t.guest {
+        t.lying = Lying::default();
+        t.crossed.extend(crossed);
+        return Vec::new();
+    }
     let filter = fnv_phys::world::Filter { no_actors: true, only_dynamic: true, ..Default::default() };
     let q = phys.world.queries();
     let found: Vec<(u32, fnv_phys::world::Owner)> =
@@ -659,8 +685,13 @@ fn on_plates(t: &mut Triggers, game: &fnv_game::Game, phys: &mut PhysState) -> V
             }
         }
     }
-    let crossed: BTreeSet<(FormId, FormId)> = events.crossed.iter().map(|&(t, o)| (FormId(t), FormId(o))).filter(|(t, _)| traps.contains(t)).collect();
-    t.lying.entering(&traps, &t.inside, on, crossed, |o| events.arrived.contains(&o.0))
+    let entering = t.lying.entering(&traps, &t.inside, on, crossed, |o| events.arrived.contains(&o.0));
+    t.in_at.retain(|_, at| at.elapsed() < IN_LATELY);
+    if !entering.is_empty() {
+        let now = std::time::Instant::now();
+        t.in_at.extend(entering.iter().map(|p| (*p, now)));
+    }
+    entering
 }
 
 /// The objects lying on a trap that did not come onto it while the player was there: they
