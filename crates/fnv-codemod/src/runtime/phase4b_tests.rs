@@ -221,6 +221,64 @@ script-permissions = [{permissions}]
 }
 
 #[test]
+fn luau_keeps_the_manifest_version_and_receives_v04_events_on_patch_releases() {
+    for api in ["0.4", "0.4.1"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("codemod.toml"),
+            format!(
+                r#"id = "patch-events"
+name = "Patch events"
+version = "1.0.0"
+api = "{api}"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "Version compatibility"
+function-prefix = "PatchEvents_"
+permissions = ["events", "save"]
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("main.luau"),
+            r#"
+            function on_init()
+                nvf.events_v04.subscribe("cutscene_finished")
+            end
+            function on_event_v04(event)
+                storage.set(event.kind, event.state)
+            end
+            "#,
+        )
+        .unwrap();
+        let package = Package::open(dir.path()).unwrap();
+        let world = super::gameplay_tests::WorldFixture::new();
+        let mut game = world.game();
+        let mut host = super::tests::host();
+        host.load_package_in_game(&package, dir.path(), None, &mut game)
+            .unwrap();
+        let data = host.mods[0].gameplay.as_mut().unwrap().store.data_mut();
+        assert_eq!(codemod::Host::api_version(data), api);
+        host.dispatch_event_v04(
+            EventV04::CutsceneFinished {
+                owner_mod_id: package.manifest.id.clone(),
+                cutscene: HandleToken::new(1).unwrap(),
+                key: "intro".into(),
+                state: CutsceneState::Completed,
+            },
+            Some(&mut game),
+        );
+        assert_eq!(
+            host.snapshot()["patch-events"].storage["cutscene_finished"],
+            b"completed"
+        );
+    }
+}
+
+#[test]
 fn luau_041_can_poll_a_station_with_a_game_track() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(

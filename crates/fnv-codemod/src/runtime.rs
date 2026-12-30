@@ -274,7 +274,7 @@ struct Data {
     audio_hook_categories: std::collections::BTreeSet<String>,
     audio_clamp_warned: bool,
     api: ApiVersion,
-    bundled_script_host: bool,
+    has_explosion_callback: bool,
     scope: ownership::TierScope,
     /// `motion-kernels` matrices this instance uploaded.
     kernels: crate::motion_kernels::Matrices,
@@ -360,14 +360,7 @@ impl codemod::Host for Data {
         self.loaded.read().unwrap().get(&id).cloned()
     }
     fn api_version(&mut self) -> String {
-        // The bundled Luau component selects its bindings by exact version.
-        // 0.4.1 adds game:/ paths, validated by gate_assets using the full
-        // manifest API. Compiled mods still see their exact manifest version.
-        if self.bundled_script_host && self.api == ApiVersion::V041 {
-            ApiVersion::V04.as_str().into()
-        } else {
-            self.api.as_str().into()
-        }
+        self.api.as_str().into()
     }
 }
 
@@ -1740,7 +1733,7 @@ impl Host {
             Data {
                 id: id.clone(),
                 api: manifest.api_version()?,
-                bundled_script_host: start.scripts.is_some(),
+                has_explosion_callback: false,
                 scope: ownership::TierScope::new(
                     Arc::clone(&self.scope),
                     OwnerScope::new(self.session, id.as_str(), start.generation, tier)
@@ -1802,10 +1795,19 @@ impl Host {
             .get_func(&mut store, "on-event")
             .map(|f| f.typed(&store))
             .transpose()?;
-        let on_explosion = instance
-            .get_func(&mut store, "on-explosion")
-            .map(|f| f.typed(&store))
-            .transpose()?;
+        // Older guests may already use this name for an unrelated function.
+        // Require a matching signature only when subscribing to explosions.
+        let on_explosion = if !side
+            && store.data().api >= ApiVersion::V02
+            && manifest.permissions.contains("events")
+        {
+            instance
+                .get_func(&mut store, "on-explosion")
+                .and_then(|f| f.typed(&store).ok())
+        } else {
+            None
+        };
+        store.data_mut().has_explosion_callback = on_explosion.is_some();
         let on_event_v02 = instance
             .get_func(&mut store, "on-event-v02")
             .map(|f| f.typed(&store))
@@ -2197,7 +2199,7 @@ impl Host {
             Data {
                 id: scratch_id.clone(),
                 api: ApiVersion::V04,
-                bundled_script_host: true,
+                has_explosion_callback: false,
                 scope: ownership::TierScope::new(
                     Arc::new(Mutex::new(ScopeState::default())),
                     OwnerScope::new(

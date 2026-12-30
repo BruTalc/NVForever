@@ -292,7 +292,8 @@ impl Phase4bBridge {
         }
     }
 
-    pub(crate) fn clear_radio_picks(&self) {
+    /// Discard unconsumed local selections without changing playback.
+    pub fn clear_radio_picks(&self) {
         for station in self.state.lock().unwrap().stations.values_mut() {
             station.tune_pending = false;
         }

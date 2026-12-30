@@ -2407,6 +2407,11 @@ impl Data {
         enabled: bool,
     ) -> Result<(), types::Error> {
         self.v02_stage("events-v02", "events", enabled)?;
+        if enabled && kind == phase2b::EventKindV02::Explosion && !self.has_explosion_callback {
+            return Err(invalid_arg(
+                "explosion subscription requires a compatible on-explosion export".into(),
+            ));
+        }
         let owner = self.scope.owner.clone();
         let command = if enabled {
             self.extensions.events_v02_mask |= kind.bit();
