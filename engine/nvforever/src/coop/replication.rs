@@ -858,15 +858,32 @@ fn world_values(world: &fnv_sim::World, r: FormId, shared_items: bool, locks: Lo
         LockRule::Own => world.own_lock(r),
     };
     if let Some(l) = lock {
-        out.push(Value::Lock { has: true, locked: l.locked, level: l.level });
+        out.push(match locks {
+            LockRule::Legacy => Value::Lock { has: true, locked: l.locked, level: l.level },
+            LockRule::Own => {
+                let key = l.key.and_then(|k| shared_lock_key(world, k)).map_or(0, |k| k.0);
+                Value::OwnLock { has: true, locked: l.locked, level: l.level, key }
+            }
+        });
     } else if placed.is_some_and(|p| p.lock.is_some())
         || (locks == LockRule::Own && matches!(data, Some(fnv_sim::forms::BaseData::Door(_) | fnv_sim::forms::BaseData::Container(_))))
     {
         // A forced correction can also clear a lock only the guest's save added.
-        out.push(Value::Lock { has: false, locked: false, level: 0 });
+        out.push(match locks {
+            LockRule::Legacy => Value::Lock { has: false, locked: false, level: 0 },
+            LockRule::Own => NO_OWN_LOCK,
+        });
     }
     Some(out)
 }
+
+// Clone allocation skips loaded records even inside the alias ranges. Check
+// the plugin table directly, since a local runtime overlay is not shared.
+fn shared_lock_key(world: &fnv_sim::World, key: FormId) -> Option<FormId> {
+    (key.0 != 0 && (!is_clone_alias(key) || world.forms.sigs.contains_key(&key))).then_some(key)
+}
+
+const NO_OWN_LOCK: Value = Value::OwnLock { has: false, locked: false, level: 0, key: 0 };
 
 /// Whether `v` is what the plugins give `r` (both games have it without being told).
 fn is_authored(world: &fnv_sim::World, r: FormId, v: &Value, locks: LockRule) -> bool {
@@ -876,9 +893,9 @@ fn is_authored(world: &fnv_sim::World, r: FormId, v: &Value, locks: LockRule) ->
         Value::Place { cell, pos, rot, scale } => *cell == p.cell.map_or(0, |c| c.0) && *pos == p.pos && *rot == p.rot && *scale == 0.0,
         Value::Open(o) => *o == p.open_by_default,
         Value::Lock { has, locked, .. } if locks == LockRule::Legacy => *has == p.lock.is_some() && (*locked || !*has),
-        Value::Lock { has, locked, level } => match p.lock {
+        Value::OwnLock { has, locked, level, key } => match p.lock {
             // A leveled lock can start at a different level in each save.
-            Some(l) => *has && *locked && !l.leveled && *level == l.level,
+            Some(l) => *has && *locked && !l.leveled && *level == l.level && *key == l.key.map_or(0, |k| k.0),
             None => !*has,
         },
         _ => false,
@@ -1033,14 +1050,24 @@ fn area_changed(last: Option<(Place, [f32; 3])>, place: Place, feet: [f32; 3]) -
     })
 }
 
+/// Fixing a container's level on cell entry can change its lock without
+/// creating a RefState. Include those locks on both sweeps and digests.
+fn sweep_refs(world: &fnv_sim::World, locks: LockRule, include: impl Fn(FormId) -> bool) -> Vec<FormId> {
+    let mut refs: Vec<_> = world.changed().map(|(k, _)| k).filter(|&k| include(k)).collect();
+    if locks == LockRule::Own {
+        refs.extend(world.unmaterialized_leveled_locks().filter(|&k| include(k)));
+    }
+    refs
+}
+
 /// A digest can reveal a guest-only lock on any reference. Only a repair needs
 /// to say that such a lock is absent, even on a host that never touched the ref.
 /// A newly visible actor also gets a forced update, without this extra value.
 fn world_changes(world: &fnv_sim::World, shadow: &mut Shadow, area: &[FormId], forced: &BTreeSet<u32>, repairs: &BTreeSet<u32>, shared_items: bool, locks: LockRule) -> Vec<Change> {
     let values = |rf: FormId| {
         let mut vals = world_values(world, rf, shared_items, locks)?;
-        if locks == LockRule::Own && repairs.contains(&rf.0) && !vals.iter().any(|v| matches!(v, Value::Lock { .. })) {
-            vals.push(Value::Lock { has: false, locked: false, level: 0 });
+        if locks == LockRule::Own && repairs.contains(&rf.0) && !vals.iter().any(|v| matches!(v, Value::OwnLock { .. })) {
+            vals.push(NO_OWN_LOCK);
         }
         Some(vals)
     };
@@ -1063,8 +1090,7 @@ fn guest_changes(shadow: &mut Shadow, area: &[FormId], forced: &BTreeSet<u32>, v
     let mut consider = |rf: FormId, force: bool| {
         let Some(vals) = values(rf) else { return };
         for v in vals {
-            let new = shadow.of(rf.0).all(|s| s.comp() != v.comp());
-            if !force && new && authored(rf, &v) {
+            if !force && !shadow.has(rf.0, v.comp()) && authored(rf, &v) {
                 continue;
             }
             if shadow.take(rf.0, &v) || force {
@@ -1094,7 +1120,7 @@ fn digest_of_ref(rf: FormId, values: &[Value], locks: LockRule) -> u32 {
         }
         // An explicit absence lets a correction remove a guest-only lock. Keep
         // the same digest as a peer that omits the component for a lockless ref.
-        return repl::digest_of(values.iter().filter(|v| !matches!(v, Value::Lock { has: false, .. })));
+        return repl::digest_of(values.iter().filter(|v| !matches!(v, Value::OwnLock { has: false, .. })));
     }
     let kept: Vec<Value> = values
         .iter()
@@ -1212,6 +1238,7 @@ pub(super) fn replicate(
     let Some(link) = coop.link.as_ref() else {
         if let Some(s) = sim.as_deref_mut() {
             s.world.set_tracking(false);
+            s.world.clear_guest_lock_levels();
         }
         if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             rt.game.coop_effects = None;
@@ -1834,7 +1861,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             }
         }
         let area: Vec<FormId> = if sweep {
-            let refs: Vec<FormId> = sim.world.changed().map(|(k, _)| k).filter(|&k| k != FormId::PLAYER_REF && in_guest_area(&sim.world, &children, k, place, feet, locks)).collect();
+            let refs = sweep_refs(&sim.world, locks, |k| k != FormId::PLAYER_REF && in_guest_area(&sim.world, &children, k, place, feet, locks));
             r.interest.insert(id, refs.len());
             refs
         } else {
@@ -2152,6 +2179,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             }
             Event::RelReset { .. } => {
                 info!("replication: the host's stream starts again");
+                sim.world.clear_guest_lock_levels();
                 r.hit_companions_in = None;
                 // A host that loaded a save numbers what it creates from there again.
                 r.untold = sim.world.created().map(|(k, _)| k.0).take_while(|k| *k < GUEST_CREATED).collect();
@@ -2533,7 +2561,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
         // Not this game's own created references, nor its actors hidden as not in the
         // host's world here (`not_in_hosts_world`).
         let hidden = &coop.hidden;
-        let refs: Vec<FormId> = sim.world.changed().map(|(k, _)| k).filter(|&k| k != FormId::PLAYER_REF && k.0 < GUEST_CREATED && !hidden.contains(&k)).collect();
+        let refs = sweep_refs(&sim.world, locks, |k| k != FormId::PLAYER_REF && k.0 < GUEST_CREATED && !hidden.contains(&k));
         let mut d = Digest { refs: Vec::new() };
         // With the enable parents of what is here, wherever they stand: a parent this
         // game alone enabled (its own player's Wild Wasteland enabler) is the host's again
@@ -2729,6 +2757,15 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
     if local_clone_ref(w, c.reference) && !(takes_retired_number(w, c) && w.retire_deleted(rf)) {
         return false;
     }
+    // A full digest repair sends these before the lock. Leave an untouched
+    // leveled chest's inventory unrolled when its flags and position already agree.
+    if locks == LockRule::Own && matches!(c.value, Value::Enabled { .. } | Value::Place { .. })
+        && w.peek(rf).is_none()
+        && w.placed.get(rf).is_some_and(|p| p.lock.is_some_and(|l| l.leveled) && w.forms.sig(p.base) == Some(*b"CONT"))
+        && is_authored(w, rf, &c.value, locks)
+    {
+        return false;
+    }
     match &c.value {
         Value::Enabled { enabled, deleted } => {
             let item = w.peek(rf).map(|s| s.base).or_else(|| w.placed.get(rf).map(|p| p.base)).and_then(|b| w.forms.item(b)).is_some();
@@ -2763,14 +2800,16 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
             st.open = *o;
             changed
         }
-        Value::Lock { has, locked, level } => match locks {
-            LockRule::Own => w.sync_own_lock(rf, has.then_some((*locked, *level))).unwrap_or(false),
-            LockRule::Legacy => {
-                let was = w.lock_of(rf).map(|l| (l.locked, l.level));
-                let _ = if *has && *locked { w.lock(rf, Some(*level)) } else { w.unlock(rf) };
-                w.lock_of(rf).map(|l| (l.locked, l.level)) != was
-            }
-        },
+        Value::OwnLock { has, locked, level, key } if locks == LockRule::Own => {
+            let key = shared_lock_key(w, FormId(*key));
+            w.sync_own_lock(rf, has.then_some(fnv_sim::world::LockState { locked: *locked, level: *level, key })).unwrap_or(false)
+        }
+        Value::Lock { has, locked, level } if locks == LockRule::Legacy => {
+            let was = w.lock_of(rf).map(|l| (l.locked, l.level));
+            let _ = if *has && *locked { w.lock(rf, Some(*level)) } else { w.unlock(rf) };
+            w.lock_of(rf).map(|l| (l.locked, l.level)) != was
+        }
+        Value::Lock { .. } | Value::OwnLock { .. } => false,
         Value::Exists { base, cell, pos, rot } => {
             if w.peek(rf).is_some() || is_clone_alias(FormId(*base)) {
                 return false;
@@ -3976,7 +4015,7 @@ fn comp_name(c: u8) -> &'static str {
         comp::ENABLED => "enabled",
         comp::PLACE => "place",
         comp::OPEN => "open",
-        comp::LOCK => "lock",
+        comp::LOCK | comp::OWN_LOCK => "lock",
         comp::LIFE => "life",
         comp::LOOK => "look",
         comp::EXISTS => "exists",
@@ -4583,6 +4622,7 @@ mod tests {
     const FAR_DOOR: FormId = FormId(0x811);
     const CHEST: FormId = FormId(0x812);
     const ACTIVATOR: FormId = FormId(0x813);
+    const LEVELED_CHEST: FormId = FormId(0x814);
 
     fn lock_worlds() -> (nvf_play::sim::SimState, nvf_play::sim::SimState) {
         use fnv_sim::forms::{BaseData, BaseForm, Container, Door};
@@ -4596,6 +4636,7 @@ mod tests {
             forms.sigs.insert(id, sig);
             forms.bases.insert(id, BaseForm { id, sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data });
         }
+        forms.sigs.insert(FormId(0xFE00_1234), *b"KEYM");
         let mut table = fnv_sim::RefTable::default();
         for (id, other, world, grid, persistent) in [(NEAR_DOOR, FAR_DOOR, 1, 10, 11), (FAR_DOOR, NEAR_DOOR, 2, 20, 21)] {
             table.cell_world.insert(FormId(grid), FormId(world));
@@ -4614,6 +4655,10 @@ mod tests {
         chest.base = FormId(0x31);
         chest.lock = Some(Lock { level: 25, key: None, leveled: false });
         table.refs.insert(CHEST, chest);
+        let mut leveled = placed_in(LEVELED_CHEST.0, 10, false, None);
+        leveled.base = FormId(0x31);
+        leveled.lock = Some(Lock { level: 25, key: None, leveled: true });
+        table.refs.insert(LEVELED_CHEST, leveled);
         let mut activator = placed_in(ACTIVATOR.0, 10, false, None);
         activator.base = FormId(0x32);
         table.refs.insert(ACTIVATOR, activator);
@@ -4630,6 +4675,121 @@ mod tests {
     }
 
     #[test]
+    fn a_key_change_alone_reaches_the_borrowing_door_and_survives_a_repair() {
+        let (mut host, mut guest) = lock_worlds();
+        let mut shadow = Shadow::default();
+        let mut bevy = World::new();
+        let mut slow = HashMap::new();
+        let digest = |w: &fnv_sim::World| digest_of_ref(FAR_DOOR, &world_values(w, FAR_DOOR, false, LockRule::Own).unwrap(), LockRule::Own);
+        host.world.set_tracking(true);
+        for key in [FormId(0x41), FormId(0xFE00_1234), FormId(0x40)] {
+            host.world.set_open_key(NEAR_DOOR, key).unwrap();
+            assert_ne!(digest(&host.world), digest(&guest.world));
+            let touched = host.world.take_touched();
+            let sent = lock_changes(&host.world, &mut shadow, touched.into_iter(), LockRule::Own);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].reference, FAR_DOOR.0);
+            if key != FormId(0x40) {
+                let sweep = host.world.changed().map(|(r, _)| r);
+                assert_eq!(lock_changes(&host.world, &mut Shadow::default(), sweep, LockRule::Own), sent);
+            }
+            let packet = repl::pack_changes(&sent, ITEM).remove(0);
+            let heard = repl::unpack_changes(&packet).unwrap();
+            assert!(!super::apply(&mut guest, &mut slow, &heard[0], None, &mut bevy.commands(), false, LockRule::Legacy));
+            let serial = guest.world.lock_serial();
+            assert!(super::apply(&mut guest, &mut slow, &heard[0], None, &mut bevy.commands(), false, LockRule::Own));
+            assert!(!super::apply(&mut guest, &mut slow, &heard[0], None, &mut bevy.commands(), false, LockRule::Own));
+            assert_eq!(guest.world.lock_serial(), serial + 1);
+            assert_eq!(guest.world.lock_of(NEAR_DOOR).unwrap().key, Some(key));
+            assert!(guest.world.own_lock(NEAR_DOOR).is_none());
+            assert_eq!(digest(&host.world), digest(&guest.world));
+        }
+        guest.world.set_open_key(FAR_DOOR, FormId(0x42)).unwrap();
+        let stale = [(FAR_DOOR.0, digest(&guest.world))];
+        let repairs = out_of_step(&stale, &HashMap::new(), 0.0, LockRule::Own, |r| world_values(&host.world, r, false, LockRule::Own));
+        let forced = repairs.into_iter().map(|(r, _)| r).collect();
+        for c in world_changes(&host.world, &mut shadow, &[], &forced, &forced, false, LockRule::Own) {
+            super::apply(&mut guest, &mut slow, &c, None, &mut bevy.commands(), false, LockRule::Own);
+        }
+        assert_eq!(guest.world.lock_of(NEAR_DOOR), host.world.lock_of(NEAR_DOOR));
+    }
+
+    #[test]
+    fn a_local_clone_key_never_becomes_a_remote_form_id() {
+        let (mut host, mut guest) = lock_worlds();
+        let alias = FormId(0xFE00_1235);
+        host.world.set_open_key(NEAR_DOOR, alias).unwrap();
+        let sent = lock_changes(&host.world, &mut Shadow::default(), std::iter::once(FAR_DOOR), LockRule::Own);
+        assert_eq!(sent, [Change { reference: FAR_DOOR.0, value: Value::OwnLock { has: true, locked: true, level: 255, key: 0 } }]);
+        let mut bevy = World::new();
+        assert!(apply_heard(&mut guest, &mut Repl::default(), &sent[0], None, &mut bevy.commands(), LockRule::Own));
+        assert_eq!(guest.world.lock_of(NEAR_DOOR).unwrap().key, None);
+        assert_eq!(world_values(&host.world, FAR_DOOR, false, LockRule::Own), world_values(&guest.world, FAR_DOOR, false, LockRule::Own));
+    }
+
+    #[test]
+    fn a_leveled_lock_without_reference_state_is_swept_and_digested_once() {
+        let (mut host, mut guest) = lock_worlds();
+        let chest = LEVELED_CHEST;
+        host.world.fix_level(chest, 21).unwrap();
+        guest.world.fix_level(chest, 1).unwrap();
+        assert!(host.world.peek(chest).is_none() && guest.world.peek(chest).is_none());
+        assert_eq!(host.world.own_lock(chest).unwrap().level, 75);
+        assert_eq!(guest.world.own_lock(chest).unwrap().level, 25);
+        let near = |r| r == chest;
+        assert!(sweep_refs(&host.world, LockRule::Legacy, near).is_empty());
+        assert_eq!(sweep_refs(&guest.world, LockRule::Own, near), [chest]);
+        let refs = sweep_refs(&host.world, LockRule::Own, near);
+        let sent = lock_changes(&host.world, &mut Shadow::default(), refs.into_iter(), LockRule::Own);
+        assert_eq!(sent.len(), 1);
+        let mut bevy = World::new();
+        assert!(super::apply(&mut guest, &mut HashMap::new(), &sent[0], None, &mut bevy.commands(), false, LockRule::Own));
+        assert_eq!(guest.world.own_lock(chest), host.world.own_lock(chest));
+        assert!(guest.world.peek(chest).is_none());
+        assert_eq!(guest.world.fixed_level(chest).unwrap().level, 1);
+        assert_eq!(sweep_refs(&guest.world, LockRule::Own, near), [chest]);
+        let restored = fnv_sim::World::restore(guest.forms, guest.refs, &guest.world.snapshot()).unwrap();
+        assert_eq!(restored.own_lock(chest).unwrap().level, 25);
+        guest.world.get(chest).unwrap();
+        assert_eq!(guest.world.own_lock(chest), host.world.own_lock(chest));
+        assert_eq!(sweep_refs(&guest.world, LockRule::Own, near), [chest]);
+        assert!(sweep_refs(&host.world, LockRule::Own, |_| false).is_empty());
+
+        // The update can also beat cell entry. It stays visible to digests
+        // before and after the guest fixes the container's own loot level.
+        let (_, mut late) = lock_worlds();
+        assert!(apply_heard(&mut late, &mut Repl::default(), &sent[0], None, &mut bevy.commands(), LockRule::Own));
+        assert_eq!(sweep_refs(&late.world, LockRule::Own, near), [chest]);
+        late.world.fix_level(chest, 1).unwrap();
+        assert_eq!(late.world.own_lock(chest), host.world.own_lock(chest));
+        assert_eq!(sweep_refs(&late.world, LockRule::Own, near), [chest]);
+    }
+
+    #[test]
+    fn a_guest_only_fixed_level_prompts_a_repair_without_rolling_loot() {
+        let (host, mut guest) = lock_worlds();
+        let chest = LEVELED_CHEST;
+        guest.world.fix_level(chest, 21).unwrap();
+        let differences = |w: &fnv_sim::World| {
+            let refs = sweep_refs(w, LockRule::Own, |r| in_guest_area(w, &HashMap::new(), r, Place::Exterior(1), [0.0; 3], LockRule::Own));
+            let digest: Vec<_> = refs.into_iter().map(|r| (r.0, digest_of_ref(r, &world_values(w, r, false, LockRule::Own).unwrap(), LockRule::Own))).collect();
+            out_of_step(&digest, &HashMap::new(), 0.0, LockRule::Own, |r| world_values(&host.world, r, false, LockRule::Own))
+        };
+        let forced: BTreeSet<_> = differences(&guest.world).into_iter().map(|(r, _)| r).collect();
+        assert_eq!(forced, BTreeSet::from([chest.0]));
+        let mut bevy = World::new();
+        let mut repl = Repl::default();
+        for c in world_changes(&host.world, &mut Shadow::default(), &[], &forced, &forced, false, LockRule::Own) {
+            apply_heard(&mut guest, &mut repl, &c, None, &mut bevy.commands(), LockRule::Own);
+        }
+        assert!(guest.world.peek(chest).is_none());
+        assert_eq!(guest.world.own_lock(chest).unwrap().level, 25);
+        assert!(differences(&guest.world).is_empty());
+        guest.world.clear_guest_lock_levels();
+        assert_eq!(guest.world.own_lock(chest).unwrap().level, 75);
+    }
+
+    #[test]
     fn repairing_a_near_door_for_an_old_guest_keeps_the_far_door_locked() {
         let (host, mut guest) = lock_worlds();
         let forced = BTreeSet::from([NEAR_DOOR.0]);
@@ -4640,14 +4800,14 @@ mod tests {
             super::apply(&mut guest, &mut slow, c, None, &mut bevy.commands(), false, LockRule::Legacy);
         }
         assert_eq!(guest.world.lock_status(FAR_DOOR).unwrap(), 1);
-        let mut locks = sent.iter().filter(|c| matches!(c.value, Value::Lock { .. }));
+        let mut locks = sent.iter().filter(|c| matches!(c.value, Value::Lock { .. } | Value::OwnLock { .. }));
         assert_eq!(locks.next(), Some(&Change { reference: NEAR_DOOR.0, value: Value::Lock { has: true, locked: true, level: 255 } }));
         assert_eq!(locks.next(), None);
         // If neither end has a lock, the old host omitted the component altogether.
         let (mut empty, _) = lock_worlds();
         empty.world.sync_own_lock(FAR_DOOR, None).unwrap();
         let sent = world_changes(&empty.world, &mut Shadow::default(), &[], &forced, &forced, false, LockRule::Legacy);
-        assert!(sent.iter().all(|c| !matches!(c.value, Value::Lock { .. })));
+        assert!(sent.iter().all(|c| !matches!(c.value, Value::Lock { .. } | Value::OwnLock { .. })));
     }
 
     #[test]
@@ -4660,11 +4820,11 @@ mod tests {
         let sweep = || w.changed().map(|(id, _)| id);
         let (mut old, mut new) = (Shadow::default(), Shadow::default());
         let unlocked = Value::Lock { has: true, locked: false, level: 255 };
-        assert_eq!(lock_changes(w, &mut old, sweep(), LockRule::Legacy), [Change { reference: NEAR_DOOR.0, value: unlocked.clone() }]);
+        assert_eq!(lock_changes(w, &mut old, sweep(), LockRule::Legacy), [Change { reference: NEAR_DOOR.0, value: unlocked }]);
         let sent = lock_changes(w, &mut new, sweep(), LockRule::Own);
         assert_eq!(sent.len(), 2);
-        assert!(sent.contains(&Change { reference: FAR_DOOR.0, value: unlocked }));
-        assert!(sent.contains(&Change { reference: CHEST.0, value: Value::Lock { has: true, locked: true, level: 75 } }));
+        assert!(sent.contains(&Change { reference: FAR_DOOR.0, value: Value::OwnLock { has: true, locked: false, level: 255, key: 0x40 } }));
+        assert!(sent.contains(&Change { reference: CHEST.0, value: Value::OwnLock { has: true, locked: true, level: 75, key: 0 } }));
         assert!(lock_changes(w, &mut old, sweep(), LockRule::Legacy).is_empty());
         assert!(lock_changes(w, &mut new, sweep(), LockRule::Own).is_empty());
     }
@@ -4709,10 +4869,10 @@ mod tests {
         let mut shadow = Shadow::default();
         let none = BTreeSet::new();
         let normal = |shadow: &mut Shadow| world_changes(&host.world, shadow, &area, &none, &none, false, LockRule::Own);
-        assert!(normal(&mut shadow).iter().all(|c| !matches!(c.value, Value::Lock { .. })));
+        assert!(normal(&mut shadow).iter().all(|c| !matches!(c.value, Value::Lock { .. } | Value::OwnLock { .. })));
         assert!(normal(&mut shadow).is_empty());
         let entry = world_changes(&host.world, &mut shadow, &area, &BTreeSet::from([made.0]), &none, false, LockRule::Own);
-        assert!(entry.iter().all(|c| !matches!(c.value, Value::Lock { .. })));
+        assert!(entry.iter().all(|c| !matches!(c.value, Value::Lock { .. } | Value::OwnLock { .. })));
         let values = |rf| world_values(&host.world, rf, false, LockRule::Own);
         let differences = |world: &fnv_sim::World| {
             let refs = area.map(|rf| (rf.0, digest_of_ref(rf, &world_values(world, rf, false, LockRule::Own).unwrap(), LockRule::Own)));
@@ -4723,7 +4883,7 @@ mod tests {
         let repairs: BTreeSet<_> = differences(&guest.world).into_iter().map(|(id, _)| id).collect();
         assert_eq!(repairs, BTreeSet::from([ACTIVATOR.0, made.0]));
         let old = world_changes(&host.world, &mut Shadow::default(), &[], &repairs, &repairs, false, LockRule::Legacy);
-        assert!(old.iter().all(|c| !matches!(c.value, Value::Lock { .. })));
+        assert!(old.iter().all(|c| !matches!(c.value, Value::Lock { .. } | Value::OwnLock { .. })));
         let sent = world_changes(&host.world, &mut shadow, &[made], &repairs, &repairs, false, LockRule::Own);
         let mut bevy = World::new();
         for c in &sent {
@@ -4748,7 +4908,7 @@ mod tests {
         assert!(!in_area(w, FAR_DOOR, Place::Exterior(1), [0.0; 3]));
         let mut shadow = Shadow::default();
         let sent = lock_changes(w, &mut shadow, touched.into_iter(), LockRule::Own);
-        assert_eq!(sent, vec![Change { reference: FAR_DOOR.0, value: Value::Lock { has: true, locked: false, level: 255 } }]);
+        assert_eq!(sent, vec![Change { reference: FAR_DOOR.0, value: Value::OwnLock { has: true, locked: false, level: 255, key: 0x40 } }]);
         let sweep = || w.changed().map(|(id, _)| id);
         assert!(lock_changes(w, &mut shadow, sweep(), LockRule::Own).is_empty());
         assert_eq!(lock_changes(w, &mut Shadow::default(), sweep(), LockRule::Own), sent, "another guest arriving on a sweep");

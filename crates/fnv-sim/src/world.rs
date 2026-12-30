@@ -789,6 +789,9 @@ pub struct World<'a> {
     transient_refs: BTreeSet<FormId>,
     // Display-only imports cannot become local inventory or script placements.
     guest_scene_bases: BTreeSet<FormId>,
+    /// Host lock levels for untouched placements. Keep these out of the guest's
+    /// item levels so replication alone never rolls the inventory.
+    guest_lock_levels: BTreeMap<FormId, u8>,
     /// Counts lock changes ([`World::lock`], [`World::unlock`]) so the AI can bring its
     /// nav graph's door locks in line when one changed ([`World::lock_serial`]). Not
     /// saved: every world made (a new or a restored one) starts from a number no other
@@ -901,6 +904,7 @@ impl<'a> World<'a> {
             deleted_created: BTreeMap::new(),
             transient_refs: BTreeSet::new(),
             guest_scene_bases: BTreeSet::new(),
+            guest_lock_levels: BTreeMap::new(),
             lock_serial: serial,
             presence_serial: serial,
             presence_epoch: serial,
@@ -1182,7 +1186,10 @@ impl<'a> World<'a> {
     fn own_lock_of(&self, id: FormId) -> Option<LockState> {
         match self.peek(id) {
             Some(s) => s.lock,
-            None => self.placed.get(id).and_then(|p| p.lock).map(|l| LockState { level: l.level_at(self.lock_read_level(id)), key: l.key, locked: true }),
+            None => self.placed.get(id).and_then(|p| p.lock).map(|l| {
+                let level = self.guest_lock_levels.get(&id).copied().unwrap_or_else(|| l.level_at(self.lock_read_level(id)));
+                LockState { level, key: l.key, locked: true }
+            }),
         }
     }
 
@@ -1200,7 +1207,10 @@ impl<'a> World<'a> {
             if self.deleted_created.contains_key(&id) {
                 return Err(SimError::Deleted(id));
             }
-            let s = self.initial(id)?;
+            let mut s = self.initial(id)?;
+            if let (Some(level), Some(lock)) = (self.guest_lock_levels.remove(&id), s.lock.as_mut()) {
+                lock.level = level;
+            }
             // Until it has a state, a placed reference's presence is read from its
             // placement (`is_enabled`: enabled unless Initially Disabled; not deleted). A
             // state that starts with those values changes nothing a reader of presence
@@ -2996,14 +3006,38 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Lock levels that can differ between games even without a RefState. A host
+    /// update can arrive before the guest loads the cell and fixes its item level.
+    pub fn unmaterialized_leveled_locks(&self) -> impl Iterator<Item = FormId> + '_ {
+        let (states, placed, levels) = (&self.refs, &self.placed.refs, &self.ref_levels);
+        let fixed = levels.keys().copied().filter(move |id| {
+            !states.contains_key(id) && placed.get(id).and_then(|p| p.lock).is_some_and(|l| l.leveled)
+        });
+        fixed.chain(self.guest_lock_levels.keys().copied().filter(move |id| !levels.contains_key(id)))
+    }
+
+    /// Forget the previous host's levels when its stream ends or restarts.
+    pub fn clear_guest_lock_levels(&mut self) {
+        if !self.guest_lock_levels.is_empty() {
+            self.guest_lock_levels.clear();
+            self.lock_serial += 1;
+        }
+    }
+
     /// Apply the co-op host's own lock state to this reference. An absent lock lets a
     /// load door read its partner again. Calling `unlock` here could change that partner.
-    pub fn sync_own_lock(&mut self, id: FormId, lock: Option<(bool, u8)>) -> Result<bool, SimError> {
-        let was = self.own_lock(id);
-        if was.map(|l| (l.locked, l.level)) == lock {
+    pub fn sync_own_lock(&mut self, id: FormId, lock: Option<LockState>) -> Result<bool, SimError> {
+        if self.own_lock(id) == lock {
             return Ok(false);
         }
-        self.get(id)?.lock = lock.map(|(locked, level)| LockState { locked, level, key: was.and_then(|l| l.key) });
+        // A level alone must not roll the guest's loot or advance the simulation RNG.
+        if let Some(l) = lock.filter(|l| {
+            l.locked && self.peek(id).is_none() && self.placed.get(id).and_then(|p| p.lock).is_some_and(|p| p.leveled && p.key == l.key)
+        }) {
+            self.guest_lock_levels.insert(id, l.level);
+        } else {
+            self.get(id)?.lock = lock;
+        }
         self.lock_serial += 1;
         Ok(true)
     }
