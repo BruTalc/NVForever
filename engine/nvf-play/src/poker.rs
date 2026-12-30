@@ -201,6 +201,8 @@ pub struct Coop {
     pub hand: u32,
     pub played: usize,
     pub seat: Option<usize>,
+    /// Host order, so an identity reset need not replay choices or count a new deal.
+    pub owners: [Option<u8>; shared::SEATS],
     /// A choice asked for and not yet told (menu seconds).
     pub asked: Option<f32>,
 }
@@ -516,7 +518,7 @@ fn open(
         net.arrive(id, asked.casino, buy_in);
         s.next_hand = None;
         s.status = Some(fnv_util::words::tr("Waiting for the next hand...").to_string());
-        s.coop = Some(Coop { id, me: tables.as_deref().and_then(|t| t.me).unwrap_or(0), hand: 0, played: 0, seat: None, asked: None });
+        s.coop = Some(Coop { id, me: tables.as_deref().and_then(|t| t.me).unwrap_or(0), hand: 0, played: 0, seat: None, owners: [None; shared::SEATS], asked: None });
         info!("poker: at the shared table {id:08X}: the host deals");
     }
     screen.0 = Some(s);
@@ -780,6 +782,17 @@ fn follow(
     let (Some(v), Some(names)) = (net.view.as_ref(), tables.as_deref()) else { return };
     let Some(start) = v.start.as_ref() else { return };
     let now = time.elapsed_secs();
+    let owners = start.seats.map(|s| s.0);
+    if c.hand == start.hand && c.owners != owners {
+        let rotation = c.seat.unwrap_or(0);
+        for (i, seat) in s.table.seats.iter_mut().enumerate() {
+            let host_seat = (i + rotation) % shared::SEATS;
+            if c.owners[host_seat].is_some() && owners[host_seat].is_none() {
+                seat.name = format!("Seat {i}");
+            }
+        }
+    }
+    c.owners = owners;
     // A returning player can still be named in the old deal. The waiting list wins.
     if v.waiting.contains(&c.me) {
         if c.seat.is_some() || c.hand != start.hand || c.played != v.log.len() {
@@ -795,8 +808,8 @@ fn follow(
             }
             s.street_at = [now - 10.0; 3];
             (c.hand, c.played, c.seat, c.asked) = (start.hand, v.log.len(), None, None);
-            s.coop = Some(c);
         }
+        s.coop = Some(c);
         return;
     }
     let mut live = true;
@@ -924,8 +937,7 @@ fn step(time: AidTime, mut screen: ResMut<PokerScreen>, mut next: ResMut<NextSta
         // A departing blind can still win by default. An all-in seat never gets a turn.
         let live = s.table.street != Street::Over && s.player().in_hand();
         if let Some(c) = s.coop.as_ref().filter(|c| {
-            (c.seat.is_some() && net.view.is_some() && live)
-                || (net.awaiting_deal && (c.seat.is_none() || s.table.street == Street::Over && !s.player().out))
+            net.awaiting_deal || (c.seat.is_some() && net.view.is_some() && live)
         }) {
             if progress.is_none_or(|(hand, played, _)| (hand, played) != (c.hand, c.played)) {
                 *progress = Some((c.hand, c.played, now));
@@ -1199,7 +1211,7 @@ mod tests {
             let seats = (0..=OPPONENTS).map(|i| Seat::new(&format!("Seat {i}"), BUY_IN, Style { tightness: 0.5, aggression: 0.5, bluff: 0.0 })).collect();
             let mut s = new_session(Table::new(seats, SMALL_BLIND, BIG_BLIND, 1), Casino::Tops, BUY_IN, 0.0);
             s.next_hand = None;
-            s.coop = Some(Coop { id: SHARED, me, hand: 0, played: 0, seat: None, asked: None });
+            s.coop = Some(Coop { id: SHARED, me, hand: 0, played: 0, seat: None, owners: [None; shared::SEATS], asked: None });
             let mut app = App::new();
             app.init_resource::<Time>()
                 .init_resource::<Time<Real>>()
@@ -1224,12 +1236,21 @@ mod tests {
             let mut tables = self.app.world_mut().resource_mut::<Tables>();
             let sent = std::mem::take(&mut tables.actions_out);
             let Some(far) = self.far.as_mut() else { return };
+            let mut departures = Vec::new();
             for (table, _, blob) in sent {
-                far.handle(self.t, 1, table, &Intent::decode(&blob).expect("an ask reads"));
+                let intent = Intent::decode(&blob).expect("an ask reads");
+                far.handle(self.t, 1, table, &intent);
+                if let Intent::Leave(request) = intent {
+                    departures.push((table, request));
+                }
             }
             far.tick(self.t);
             for (table, view) in far.tells() {
                 let blob = shared::Tell::State(view).encode().expect("a table fits");
+                tables.actions_in.push((0, table, crate::coop_tables::game::POKER, blob));
+            }
+            for (table, request) in departures {
+                let blob = shared::Tell::Left { player: 1, request }.encode().unwrap();
                 tables.actions_in.push((0, table, crate::coop_tables::game::POKER, blob));
             }
         }
@@ -1321,6 +1342,43 @@ mod tests {
         assert_eq!(r.s().coop.as_ref().unwrap().seat, Some(4));
         assert_eq!((r.s().hands, r.s().player().hole.len()), (1, 2));
         assert!(!r.s().watching());
+    }
+
+    #[test]
+    fn removing_an_owner_refreshes_the_waiting_screen_without_another_choice() {
+        let (mut r, mut v) = watching_flop(false);
+        r.app.world_mut().resource_mut::<Tables>().names.insert(2, "Guest Two".into());
+        let start = v.start.as_mut().unwrap();
+        start.hand += 1;
+        start.seats[0].0 = Some(2);
+        r.app.world_mut().resource_mut::<PokerNet>().view = Some(v.clone());
+        r.app.update();
+        assert_eq!(r.s().table.seats[0].name, "Guest Two");
+        v.start.as_mut().unwrap().seats[0].0 = None;
+        r.app.world_mut().resource_mut::<PokerNet>().view = Some(v);
+        r.app.update();
+        assert_eq!(r.s().table.seats[0].name, "Seat 0");
+        assert_eq!((r.s().table.pot(), r.s().hands), (100, 0));
+        assert!(r.s().table.seats.iter().all(|seat| seat.hole.is_empty()));
+    }
+
+    #[test]
+    fn a_retired_owner_is_renamed_in_the_seated_players_rotation() {
+        let (mut r, mut v) = watching_flop(false);
+        v.waiting.clear();
+        v.log.clear();
+        let start = v.start.as_mut().unwrap();
+        start.hand += 1;
+        start.seats[4] = (Some(1), BUY_IN);
+        r.app.world_mut().resource_mut::<PokerNet>().view = Some(v.clone());
+        r.app.update();
+        assert_eq!(r.s().table.seats[1].name, "Host");
+        v.start.as_mut().unwrap().seats[0].0 = None;
+        r.app.world_mut().resource_mut::<PokerNet>().view = Some(v);
+        r.app.update();
+        assert_eq!(r.s().table.seats[1].name, "Seat 1");
+        assert_eq!(r.s().player().name, "You");
+        assert_eq!(r.s().hands, 1);
     }
 
     #[test]
@@ -1429,6 +1487,57 @@ mod tests {
             r.frame();
             assert_eq!((r.s().hands, r.s().table.hand, r.s().stack_on_leaving()), (1, 1, BUY_IN));
         }
+    }
+
+    #[test]
+    fn a_fold_and_the_old_result_do_not_acknowledge_exit_before_the_next_blind() {
+        let mut r = Rig::new(false);
+        let dealer = r.far.as_mut().unwrap();
+        for p in [2, 1, 3, 4, 5] {
+            dealer.handle(-1.0, p, SHARED, &Intent::Arrive { casino: 0, buy_in: BUY_IN });
+        }
+        dealer.tick(0.0);
+        dealer.handle(0.0, 1, SHARED, &Intent::Act(Move::Fold));
+        r.frame();
+        r.frame();
+        assert!(r.s().player().folded);
+        for p in [2, 5, 4] {
+            r.far.as_mut().unwrap().handle(r.t, p, SHARED, &Intent::Act(Move::Fold));
+        }
+        r.frame();
+        let result = std::mem::take(&mut r.app.world_mut().resource_mut::<Tables>().actions_in);
+        while r.t < 0.5 + NEXT_HAND_SECONDS {
+            r.frame();
+        }
+        let mut delayed = std::mem::take(&mut r.app.world_mut().resource_mut::<Tables>().actions_in);
+        assert_eq!(r.far.as_ref().unwrap().table(SHARED).unwrap().seats[3].bet, BIG_BLIND);
+        r.app.world_mut().write_message(PokerInput::Exit);
+        for _ in 0..4 {
+            r.frame();
+            delayed.append(&mut r.app.world_mut().resource_mut::<Tables>().actions_in);
+        }
+        assert!(!matches!(r.app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing)));
+        r.app.world_mut().resource_mut::<Tables>().actions_in = result;
+        for _ in 0..4 {
+            r.frame();
+            delayed.append(&mut r.app.world_mut().resource_mut::<Tables>().actions_in);
+        }
+        assert_eq!(r.s().table.street, Street::Over);
+        assert!(!matches!(r.app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing)));
+        r.app.world_mut().resource_mut::<Tables>().actions_in = delayed;
+        r.frame();
+        assert!(!r.app.world().resource::<PokerNet>().awaiting_deal);
+        assert_eq!(r.s().stack_on_leaving(), BUY_IN - BIG_BLIND);
+        // Seat 4 calls. The others fold, then the host stands for the departing blind.
+        for (p, action) in [(2, Move::Call), (5, Move::Fold), (4, Move::Fold), (3, Move::Fold)] {
+            r.far.as_mut().unwrap().handle(r.t, p, SHARED, &Intent::Act(action));
+        }
+        for _ in 0..7 {
+            r.frame();
+        }
+        assert!(r.s().player().folded);
+        assert!(matches!(r.app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing)));
+        assert_eq!(r.cash_out(), 400 - BIG_BLIND);
     }
 
     #[test]

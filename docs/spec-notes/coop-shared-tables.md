@@ -169,14 +169,20 @@ the world (its casino when the script gives none).
 - [design] Use the bets the host locked when it threw the ball. An edit that
   crosses the spin in transit cannot change that payout. Wait for a seat before
   sending bets and limit a shared slip to the 24 spots the host can receive.
-- [design] When several spins arrive together, play each round with a stake
-  once, in order. Repeated views of that round add no new bet.
-- **Asks (guest to host).** Little-endian, a tag byte first: 1 walk up (casino, least bet,
-  most bet), 2 bets (up to 24 pairs of bet-point index and stake: the player's whole set,
+- [design] Play queued stakes once in order. Repeated views add no bet.
+  Keep the first 16 pending spins. Ignore excess results and their repeats
+  if a peer outruns that backlog. Check removable chips at debit time.
+  If the stake is short, watch the shared spin for free without a payout.
+- [design] Each visit gets a wrapping 16-bit number. Only a seat or refusal
+  for this player's current visit can advance the menu. A new visit starts
+  with an empty slip even if the old seat is still there.
+- **Asks (guest to host).** Little-endian, a tag byte first: 1 walk up (visit, casino,
+  least bet, most bet), 2 bets (up to 24 pairs of bet-point index and stake: the player's whole set,
   shown to the others), 3 spin, 4 get up.
 - **Tells (host to every game).** State (tag 16): casino, limits, the round (counts up at
   the start and at the end of a spin), betting or spinning, the pocket and sequence, and each
-  seat: id, in the spin, its bets. Refused (tag 17): no such casino, no place.
+  seat's player byte, visit, flags (in the spin and finished) and bets.
+  Refused (tag 17) carries the player byte, visit and reason (unknown casino or full).
 - **Host checks.** The guard drops a blob that does not parse, limits not 1 to 1 000 000 with
   least no more than most, a bet point there is not, a point twice, a stake of 0 or over
   1 000 000, more than 24 bets, a total over 10^9, any state of the host's own words, an ask
@@ -238,15 +244,17 @@ table (or the casino's).
   from the log. The log is bounded (110 choices, raises called past that) and with the whole
   table the biggest tell is under the 1024-byte limit (a test holds that).
 - **Asks.** 1 walk up (casino, buy-in), 2 choose (fold, check or call, raise to, all in),
-  3 get up. The guard drops numbers out of bounds, a casino there is not, any state of the
-  host's own words, a choice at a table the guest has not walked up to, and asks faster than a
-  burst of 12 and 6 a second.
+  3 get up (wrapping u16 request number). The guard drops invalid numbers, unknown
+  casinos, host messages, choices at a table the guest has not approached and asks
+  faster than a burst of 12 and 6 a second.
 - **Getting up.** Exit cancels choices still in the menu queue and asks to leave before
   the host's next deal. The host can exclude a guest once the request arrives.
   [design] A seat still in the pot waits for a fold or the result before fading.
-  A guest who has asked to leave can still be on the waiting list locally
-  while the host has posted a blind. Wait for the host's next view without
-  that waiting entry, with the same timeout [design].
+  A guest can still see a waiting place or a folded hand while the host has
+  already posted its next blind. The host sends a departure acknowledgement
+  (tag 18, player byte and the same little-endian u16 request number)
+  after that update's states on the ordered stream. Wait for the matching
+  reply before fading, with the same timeout [design].
   If sharing ends or the log stops advancing for a turn plus the deal interval,
   close with the last known stack. A blind already posted counts.
   Close settles the stack then known locally. Until sharing ends, the menu remembers
@@ -255,6 +263,7 @@ table (or the casino's).
   for play reported after close or lost on disconnect [design].
 - [design] Keep that last deal for each of the 16 most recently visited tables.
   A change of guest numbers in the same deal does not make the hand new.
+  Retiring an owner also updates the seat label for watchers and players.
 - **What a game can read.** The cards of the hand are in the log, so a modified game could read
   the others' hole cards [design: accepted, as the blackjack table's hole card].
 
@@ -264,4 +273,8 @@ run had one shared roulette spin (§9) and one slot machine used in turn (§10).
 over a network, more than two players at a table, and the row turned off during a hand (a unit
 test covers that for the host's game and for a guest's).
 
-The shared roulette, slots and poker tables are the required negotiated feature 5213 revision 1 (`engine/nvf-coop/features/casino-tables.wire`, issue #5213, actions 2, 3 and 6): a build without it is refused at join, as with main's table games (7767, blackjack and matches; actions 1, 15, 16, 20-23), whose action bytes it does not share.
+[design] Shared roulette, slots and poker require feature 5213 revision 2
+(`engine/nvf-coop/features/casino-tables.wire`, actions 2, 3 and 6). Revision 1
+lacked roulette visit numbers and the poker departure acknowledgement.
+A peer missing this feature or offering revision 1 is refused at join.
+Blackjack and matches use the separate feature 7767 (actions 1, 15, 16, 20–23).

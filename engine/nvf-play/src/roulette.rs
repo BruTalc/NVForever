@@ -812,12 +812,19 @@ fn tell_bets(s: &mut Session, net: &mut RouletteNet) {
 fn begin_spin(s: &mut Session, sim: &mut SimState, now: f32, pocket: u8, clip: u8, stats: &mut RouletteStats) -> bool {
     let staked = s.table.total();
     if staked > 0 {
+        // remove_item takes up to the requested count. Check the same
+        // removable units before debiting, while we hold the world exclusively.
+        let available = sim.world.peek(FormId::PLAYER_REF).and_then(|p| p.inventory.as_ref()).map_or(0, |inv| inv.free_count(s.chip));
+        if (available.max(0) as u32) < staked {
+            s.chips = carried(sim, s.chip);
+            return false;
+        }
         if let Err(e) = sim.world.remove_item(FormId::PLAYER_REF, s.chip, staked as i32) {
             warn!("roulette: the stake of {staked} chips not taken: {e:?}");
             return false;
         }
+        s.chips = carried(sim, s.chip);
     }
-    s.chips = s.chips.saturating_sub(staked);
     s.status = None;
     s.phase = Phase::Spinning { since: now, clip, pocket };
     stats.spins += 1;
@@ -888,8 +895,7 @@ fn follow(mut net: ResMut<RouletteNet>, mut screen: ResMut<RouletteScreen>, mut 
     }
     match v.phase {
         shared::Phase::Spinning if s.phase == Phase::Betting => {
-            // A newly opened menu has sent no bets yet. A delayed spin can
-            // still name this number from the previous visit.
+            // A newly opened menu has sent no bets yet.
             let seat = v.seats.iter().find(|x| c.seen.is_some() && x.player == me && x.in_spin);
             c.seen = Some(v.round);
             c.asked = None;
@@ -913,6 +919,9 @@ fn follow(mut net: ResMut<RouletteNet>, mut screen: ResMut<RouletteScreen>, mut 
             let now = time.elapsed_secs();
             info!("roulette: the host throws the ball ({others} other players in): it will stop in {}", rules::pocket_name(pocket));
             if !begin_spin(s, &mut sim, now, pocket, clip, &mut stats) {
+                if let Some(c) = s.coop.as_mut() {
+                    c.watching = true;
+                }
                 s.table.bets.clear();
                 begin_spin(s, &mut sim, now, pocket, clip, &mut stats);
             }
@@ -1214,7 +1223,7 @@ mod tests {
         // The first view to reach the menu is a live spin. Its local five never got in.
         r.app.world_mut().resource_mut::<RouletteScreen>().0.as_mut().unwrap().coop.as_mut().unwrap().seen = None;
         r.host.handle(0.0, ME, WHEEL, &Intent::Leave, &known, None);
-        let arrive = Intent::Arrive { casino: 7, min: 1, max: 100 };
+        let arrive = Intent::Arrive { visit: 1, casino: 7, min: 1, max: 100 };
         r.host.handle(0.0, 0, WHEEL, &arrive, &known, None);
         r.host.handle(0.0, 0, WHEEL, &Intent::Bets(vec![(0, 10)]), &known, None);
         r.host.handle(0.0, 0, WHEEL, &Intent::Spin, &known, Some(17));
@@ -1235,6 +1244,45 @@ mod tests {
         r.link();
         let view = r.host.view(WHEEL).unwrap();
         assert_eq!(view.seats.iter().find(|s| s.player == ME).unwrap().bets, wire_bets(r.s()));
+    }
+
+    #[test]
+    fn a_locked_slip_cannot_win_on_a_partial_inventory_debit() {
+        let mut r = Rig::new();
+        let mut sim = crate::sim::test_world::sim(vec![crate::sim::test_world::item_base(43)], Vec::new());
+        sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
+        r.app.insert_resource(sim).add_systems(Update, step.after(apply));
+        let bets = wire_bets(r.s());
+        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(bets), &|_| true, None);
+        r.host.handle(0.0, ME, WHEEL, &Intent::Spin, &|_| true, Some(rules::DOUBLE_ZERO));
+        r.app.world_mut().resource_mut::<SimState>().world.remove_item(FormId::PLAYER_REF, FormId(43), 97).unwrap();
+        r.tell();
+        r.frame(0.1);
+        assert_eq!((r.s().table.total(), r.s().chips), (0, 3));
+        assert!(r.s().coop.as_ref().unwrap().watching);
+        assert!(matches!(r.s().phase, Phase::Spinning { .. }));
+        r.frame(SPIN_SECONDS + 0.1);
+        assert_eq!(carried(r.app.world().resource::<SimState>(), FormId(43)), 3);
+        assert!(matches!(r.s().phase, Phase::Paid { .. }));
+        assert_eq!(r.app.world().resource::<RouletteStats>().won, 0);
+    }
+
+    #[test]
+    fn a_short_solo_stake_stays_editable_until_covered() {
+        let mut r = Rig::new();
+        let mut sim = crate::sim::test_world::sim(vec![crate::sim::test_world::item_base(43)], Vec::new());
+        sim.world.add_item(FormId::PLAYER_REF, FormId(43), 3).unwrap();
+        r.app.insert_resource(sim);
+        r.app.world_mut().resource_mut::<RouletteScreen>().0.as_mut().unwrap().coop = None;
+        r.app.world_mut().write_message(RouletteInput::Spin);
+        r.frame(0.1);
+        assert_eq!((r.s().phase, r.s().table.total(), r.s().chips), (Phase::Betting, 5, 3));
+        assert_eq!(carried(r.app.world().resource::<SimState>(), FormId(43)), 3);
+        r.app.world_mut().resource_mut::<SimState>().world.add_item(FormId::PLAYER_REF, FormId(43), 4).unwrap();
+        r.app.world_mut().write_message(RouletteInput::Spin);
+        r.frame(0.1);
+        assert!(matches!(r.s().phase, Phase::Spinning { .. }));
+        assert_eq!(r.s().chips, 2);
     }
 
     #[test]
@@ -1313,7 +1361,7 @@ mod tests {
     fn a_finish_bet_the_host_holds_waits_for_the_others() {
         let mut r = Rig::new();
         // Another player has a bet down and has not finished.
-        r.host.handle(r.t, 0, WHEEL, &Intent::Arrive { casino: 7, min: 1, max: 100 }, &|id| id == 7, None);
+        r.host.handle(r.t, 0, WHEEL, &Intent::Arrive { visit: 1, casino: 7, min: 1, max: 100 }, &|id| id == 7, None);
         r.host.handle(r.t, 0, WHEEL, &Intent::Bets(vec![(0, 10)]), &|id| id == 7, None);
         let mine = wire_bets(r.s());
         r.host.handle(r.t, ME, WHEEL, &Intent::Bets(mine), &|id| id == 7, None);

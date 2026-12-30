@@ -3045,7 +3045,7 @@ fn forget_slots(id: u8, tables: Option<&mut nvf_play::coop_tables::Tables>, inbo
                         }
                         poker::Tell::State(v).encode()
                     }
-                    Some(poker::Tell::Refused { player, .. }) => return player != id,
+                    Some(poker::Tell::Refused { player, .. } | poker::Tell::Left { player, .. }) => return player != id,
                     None => return false,
                 },
                 _ => return true,
@@ -8033,7 +8033,7 @@ mod tests {
         let mut wheel = roulette::RouletteNet::default();
         let mut pot = poker::PokerNet::default();
         let sit = bj::Intent::Arrive { casino: 7, min: 5, max: 100, chips: 200 };
-        let watch = roulette::Intent::Arrive { casino: 7, min: 1, max: 100 };
+        let watch = roulette::Intent::Arrive { visit: 1, casino: 7, min: 1, max: 100 };
         let buy = poker::Intent::Arrive { casino: 0, buy_in: 150 };
         for id in [0, 1, 2] {
             tables.names.insert(id, String::new());
@@ -8048,8 +8048,13 @@ mod tests {
         pot.host.tick(1.0);
         tables.send(44, game::POKER, poker::Tell::State(pot.host.view(44).unwrap()).encode().unwrap());
         tables.actions_in.push((1, 44, game::POKER, poker::Intent::Act(poker::Move::AllIn).encode()));
+        for player in [1, 2] {
+            tables.send(44, game::POKER, poker::Tell::Left { player, request: 9 }.encode().unwrap());
+        }
         forget_slots(1, Some(&mut tables), &mut Vec::new());
         assert!(tables.actions_in.is_empty());
+        assert_eq!(tables.actions_out.len(), 2);
+        assert_eq!(poker::Tell::decode(&tables.actions_out[1].2), Some(poker::Tell::Left { player: 2, request: 9 }));
         let Some(poker::Tell::State(old)) = poker::Tell::decode(&tables.actions_out[0].2) else { panic!() };
         assert!(old.start.unwrap().seats.iter().all(|s| s.0 != Some(1)));
         tables.actions_in.extend([(1, 42, game::BLACKJACK, sit.encode()), (1, 43, game::ROULETTE, watch.encode()), (1, 44, game::POKER, buy.encode())]);
