@@ -291,6 +291,20 @@ fn the_last_choice_can_lead_straight_to_another_talk_for_the_same_guest() {
     let next = talk(&mut g);
     assert!(matches!(next.then, Then::Choices { .. }));
     assert!(g.party.talks.contains_key(&1) && !opens_here(&mut g));
+    for info in [I_MENU, I_HELLO] {
+        g.party_echo_tick();
+        let heard = g.speech.iter().map(|s| (s.speaker, s.through, s.info)).collect::<Vec<_>>();
+        assert_eq!(heard, vec![(FormId(NPC_REF), Some(FormId(SINK)), FormId(info))]);
+        g.party_echo_tick();
+        assert_eq!(g.speech[0].info, FormId(info));
+        for _ in 0..2000 {
+            if g.speech.is_empty() {
+                break;
+            }
+            g.tick();
+        }
+        assert!(g.speech.is_empty());
+    }
     g.party.spots.insert(2, g.party.spots[&1]);
     assert_eq!(g.party_open(2, None, &items(&[]), FormId(SINK)).then, Then::Refused(Refusal::Busy));
     assert!(matches!(pick(&mut g, &next, &items(&[]), I_CHAT).then, Then::Choices { .. }));
@@ -345,6 +359,39 @@ fn an_announced_speaker_or_a_host_menu_stops_the_greeting_before_its_result() {
         g.party_activate(1, None, &items(&[]), FormId(SINK));
         assert!(g.party.menu.boxes.contains_key(&1));
     }
+}
+
+#[test]
+fn a_button_can_trade_but_cannot_run_the_hosts_busy_greeting() {
+    let source = SOURCE.replace("set iTalk to 1", "ShowMessage TestSinkMsg iMenu")
+        .replace("if iButton == 1", "if iButton == 1\nStartConversation player TestMenu");
+    let f = fixture_with(&source);
+    let mut g = host(&f, true);
+    let mine = items(&[(SCRAP, 2)]);
+    assert!(matches!(g.party_activate(1, None, &mine, FormId(SINK)).then, MenuThen::Shown { .. }));
+    g.start_script_dialogue(FormId(SINK), None).unwrap();
+    let mut paid = g.party_button(1, None, &mine, 1);
+    paid.items.sort();
+    assert_eq!(paid.items, vec![(FormId(SCRAP), -2), (FormId(PAY), 2)]);
+    assert!(g.quests.get(&FormId(QUEST)).is_none_or(|q| q.stage() < ASKED));
+    assert!(!g.said.contains(&(FormId(NPC_REF), FormId(I_MENU))));
+    assert_eq!(g.dialogue.as_ref().map(|c| c.actor), Some(FormId(NPC_REF)));
+    assert!(g.party.shows.is_empty());
+}
+
+#[test]
+fn a_button_that_starts_a_talk_leaves_game_mode_until_the_end() {
+    let source = SOURCE.replace("set iTalk to 1", "ShowMessage TestSinkMsg iMenu")
+        .replace("set iButton to GetButtonPressed", "set iButton to GetButtonPressed\nStartConversation player TestChat")
+        .replace("begin GameMode", "begin GameMode\nset iCount to iCount + 1");
+    let f = fixture_with(&source);
+    let mut g = host(&f, true);
+    assert!(matches!(g.party_activate(1, None, &items(&[]), FormId(SINK)).then, MenuThen::Shown { .. }));
+    assert_eq!(g.party_button(1, None, &items(&[]), 0).then, MenuThen::Done);
+    assert!(matches!(talk(&mut g).then, Then::Choices { .. }));
+    assert_eq!(var(&g, "iCount"), 0.0);
+    assert!(g.party_left(1, None, &items(&[])));
+    assert_eq!(var(&g, "iCount"), 1.0);
 }
 
 #[test]
@@ -519,6 +566,20 @@ fn an_abandoned_use_cannot_change_the_next_occupants_karma() {
         assert!(g.party.changed.is_empty());
         assert_eq!(g.party.traits[&1], next);
     }
+}
+
+#[test]
+fn a_vetoed_guest_activation_leaves_the_hosts_pending_frame_alone() {
+    let f = fixture();
+    let mut g = host(&f, true);
+    g.activate(FormId::PLAYER_REF, FormId(SINK), ActMode::Hand).unwrap();
+    assert_eq!(var(&g, "iTalk"), 1.0);
+    g.run_query("Begin Function {}\nSetEventHandlerAlt \"ShowOff:OnPreActivate\" (Begin Function {ref actor, int allowed}\nSetFunctionValue 0\nEnd)\nEnd", Default::default()).unwrap();
+    assert_eq!(g.party_activate(1, None, &items(&[]), FormId(SINK)), MenuReply { then: MenuThen::Done, items: vec![] });
+    assert_eq!(var(&g, "iTalk"), 1.0);
+    assert!(g.party.shows.is_empty() && !g.party_use_open());
+    g.tick();
+    assert_eq!(g.script_talks, vec![FormId(SINK)]);
 }
 
 #[test]

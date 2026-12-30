@@ -151,12 +151,22 @@ pub struct HostBox {
     pub vars: Vec<f64>,
 }
 
+/// A talking device runs with the host's conversation put aside. Its
+/// script may start a talk with a different speaker from the device's.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DeviceTurn {
+    at: Option<FormId>,
+    host: Option<FormId>,
+    previous: Option<FormId>,
+}
+
 /// Party mode's state for objects, in one game.
 #[derive(Debug, Default)]
 pub struct MenuState {
     /// The host is running a guest's message MenuMode block. Its menu queries
     /// see the guest's box without opening or closing a real host menu.
     pub(crate) reading_button: bool,
+    device: Option<DeviceTurn>,
     /// The host: each guest's box waiting for its button.
     pub boxes: BTreeMap<u8, HostBox>,
     /// The host: a guest's use of this object is to be given up once the game does not load
@@ -432,18 +442,32 @@ impl Game<'_> {
 
     // ---- the host ------------------------------------------------------------------
 
+    pub(crate) fn party_device_turn(&self, at: Option<FormId>, previous: Option<FormId>) -> DeviceTurn {
+        DeviceTurn { at, host: self.dialogue.as_ref().map(|c| self.talker(c.actor).0), previous }
+    }
+
+    /// Check the resolved speaker before a scripted greeting can run its results.
+    pub(crate) fn party_device_busy(&self, speaker: FormId) -> bool {
+        let Some(turn) = self.party.menu.device else { return false };
+        turn.host == Some(speaker)
+            || self.party.talks.iter().any(|(&id, t)| Some(id) != self.party.acting && t.speaker == speaker)
+            || (turn.previous != Some(speaker) && self.coop_talking.iter().any(|&r| self.talker(r).0 == speaker))
+    }
+
     /// Run `f` for guest `guest` with its items and character in the player's place
     /// (`Game::party_swap`), the host's own message box put aside and no box shown on the
     /// host's screen. Returns `f`'s result, the box the script left waiting for the player (one
     /// shown in `f`: a choice, or a box with only OK), and the change to the guest's items.
-    pub(crate) fn party_box_swap<R>(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, mine: Option<MessageBox>, f: impl FnOnce(&mut Self) -> R) -> (R, Option<LeftBox>, Vec<(FormId, i32)>) {
+    pub(crate) fn party_box_swap<R>(&mut self, guest: u8, device: Option<DeviceTurn>, items: &BTreeMap<FormId, i32>, mine: Option<MessageBox>, f: impl FnOnce(&mut Self) -> R) -> (R, Option<LeftBox>, Vec<(FormId, i32)>) {
         let host_box = std::mem::replace(&mut self.message_box, mine);
         let host_vars = std::mem::take(&mut self.message_box_vars);
         let modal = std::mem::replace(&mut self.cfg.modal_message_boxes, false);
         let mark = self.events.len();
         // A talk started inside the script asks about the guest's place just as an Open does.
-        let was = std::mem::replace(&mut self.party.acting_at, at);
+        let was = std::mem::replace(&mut self.party.acting_at, device.and_then(|d| d.at));
+        let outer = std::mem::replace(&mut self.party.menu.device, device);
         let (r, _, changed) = self.party_swap(guest, items, None, f);
+        self.party.menu.device = outer;
         self.party.acting_at = was;
         self.cfg.modal_message_boxes = modal;
         let left = std::mem::replace(&mut self.message_box, host_box).filter(|b| b.owner.is_some() && b.waiting());
@@ -503,11 +527,14 @@ impl Game<'_> {
             self.party_talk_dropped(guest);
         }
         let mut started = None;
-        let (r, left, changed) = self.party_box_swap(guest, if shows { at } else { None }, items, None, |g| {
+        let (r, left, changed) = self.party_box_swap(guest, shows.then(|| self.party_device_turn(at, None)), items, None, |g| {
             let from = g.events.len();
             let r = g.activate(FormId::PLAYER_REF, reference, ActMode::Hand);
             if shows {
-                g.party_use_frame(reference);
+                // A veto or a skipped block leaves any pending frame to its owner.
+                if r.as_ref().is_ok_and(|v| v["result"] == "script" && v["ran"].as_bool() == Some(true)) {
+                    g.party_use_frame(reference);
+                }
                 started = g.party_talk_started(from);
             }
             r
@@ -609,7 +636,7 @@ impl Game<'_> {
         let in_menu = self.party_button_in_menu(hb.reference);
         let shows = self.party_shows(guest, hb.reference);
         let mut started = None;
-        let (ran, left, changed) = self.party_box_swap(guest, if shows { at } else { None }, items, Some(pressed), |g| {
+        let (ran, left, changed) = self.party_box_swap(guest, shows.then(|| self.party_device_turn(at, None)), items, Some(pressed), |g| {
             let from = g.events.len();
             if in_menu {
                 let outer = std::mem::replace(&mut g.party.menu.reading_button, true);
@@ -618,7 +645,9 @@ impl Game<'_> {
             }
             // Between the host's activation and its tick, only the trade is the guest's.
             let host_turn = shows && in_menu && g.party.menu.host_uses.contains(&hb.reference);
-            let ran = !host_turn && !g.message_box.as_ref().is_some_and(MessageBox::waiting) && g.ref_blocks(hb.reference, event::GAME_MODE, None, None);
+            let ran = !host_turn && (!shows || g.dialogue.is_none())
+                && !g.message_box.as_ref().is_some_and(MessageBox::waiting)
+                && g.ref_blocks(hb.reference, event::GAME_MODE, None, None);
             if shows {
                 started = g.party_talk_started(from);
             }

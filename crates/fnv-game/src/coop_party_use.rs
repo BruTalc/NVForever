@@ -188,7 +188,7 @@ impl Game<'_> {
             return;
         }
         let now = after(items, changed);
-        let (started, left, delta) = self.party_box_swap(guest, at, &now, None, |g| {
+        let (started, left, delta) = self.party_box_swap(guest, Some(self.party_device_turn(at, Some(speaker))), &now, None, |g| {
             let from = g.events.len();
             g.party_use_frame(reference);
             g.party_talk_started(from)
@@ -196,7 +196,14 @@ impl Game<'_> {
         let then = self.party_box_then(guest, reference, left);
         let place = self.party.shows.len();
         if let Some(started) = started {
+            // Starting a talk normally cuts the old echo. This one follows
+            // the final choice in the same turn, before its lines could play.
+            let ending = self.party.echo.remove(&guest);
             self.party_show_talk(guest, at, &now, &delta, started, Some(speaker));
+            if let Some(mut echo) = ending {
+                echo.next = self.party.echo.remove(&guest).map(Box::new);
+                self.party.echo.insert(guest, echo);
+            }
         }
         if !matches!(then, MenuThen::Done) || !delta.is_empty() {
             // The frame's items precede anything the next greeting takes.
@@ -290,7 +297,7 @@ impl Game<'_> {
         let current = self.party.traits.insert(guest, traits);
         let mark = self.party.changed.len();
         tracing::info!("party mode: what guest {guest}'s use of {} had left to do is given up", self.data.name(reference));
-        self.party_box_swap(guest, None, &BTreeMap::new(), None, |g| {
+        self.party_box_swap(guest, Some(self.party_device_turn(None, None)), &BTreeMap::new(), None, |g| {
             let from = g.events.len();
             g.party_use_frame(reference);
             g.party_talk_started(from);

@@ -597,6 +597,8 @@ pub struct Echo {
     pub queue: VecDeque<(FormId, FormId)>,
     /// The line being said now.
     pub saying: Option<FormId>,
+    /// A device can start one more talk before the ending has even played.
+    pub(crate) next: Option<Box<Echo>>,
 }
 
 impl GuestTalk {
@@ -1559,6 +1561,7 @@ impl Game<'_> {
         // The line being said ends as it would; the rest is not said.
         if let Some(e) = self.party.echo.get_mut(&guest) {
             e.queue.clear();
+            e.next = None;
         }
         let Some(talk) = self.party.talks.remove(&guest) else { return false };
         // Its Dialogue package is done with the conversation, as when any player leaves one
@@ -1572,7 +1575,7 @@ impl Game<'_> {
     pub(crate) fn party_echo(&mut self, guest: u8, speaker: FormId, through: Option<FormId>, target: Option<FormId>, lines: &[(FormId, FormId)]) {
         self.party_echo_stop(guest);
         if !lines.is_empty() {
-            self.party.echo.insert(guest, Echo { speaker, through, target, queue: lines.iter().copied().collect(), saying: None });
+            self.party.echo.insert(guest, Echo { speaker, through, target, queue: lines.iter().copied().collect(), saying: None, next: None });
         }
     }
 
@@ -1590,12 +1593,17 @@ impl Game<'_> {
     pub fn party_echo_tick(&mut self) {
         let guests: Vec<u8> = self.party.echo.keys().copied().collect();
         for guest in guests {
-            let Some(e) = self.party.echo.get(&guest) else { continue };
-            let speaker = e.speaker;
-            if self.speech.iter().any(|s| s.speaker == speaker) {
+            let Some(e) = self.party.echo.get_mut(&guest) else { continue };
+            if self.speech.iter().any(|s| s.speaker == e.speaker) {
                 continue;
             }
-            let Some(e) = self.party.echo.get_mut(&guest) else { continue };
+            if let Some(next) = e.next.take_if(|_| e.queue.is_empty()) {
+                *e = *next;
+                if self.speech.iter().any(|s| s.speaker == e.speaker) {
+                    continue;
+                }
+            }
+            let speaker = e.speaker;
             let Some((topic, info)) = e.queue.pop_front() else {
                 self.party.echo.remove(&guest);
                 continue;

@@ -219,6 +219,8 @@ pub struct Tables {
     pub party_use_peers: Vec<u8>,
     /// The host: the guests that are down.
     pub party_down: Vec<u8>,
+    /// DOWN seen since the last Party cleanup, even if the latest pose is upright.
+    pub party_downed: Vec<u8>,
     /// The host: the guests that joined or whose game started again since `crate::coop_party`
     /// last took them: nothing opened for them before is on their screen.
     pub party_restarted: Vec<u8>,
