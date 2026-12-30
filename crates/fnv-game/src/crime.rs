@@ -1185,7 +1185,7 @@ impl Game<'_> {
             .collect();
         // The victim's allies and friends that ignore crime say MurderNoCrime (#974).
         for w in self.crime_ignorers_of(killer) {
-            if w != victim && matches!(self.reaction_to(w, victim), ALLY | FRIEND) {
+            if w != victim && matches!(self.own_reaction(w, victim), ALLY | FRIEND) {
                 self.say_no_crime_to(w, Kind::Murder, killer);
             }
         }
@@ -1193,7 +1193,7 @@ impl Game<'_> {
         // A witness who cares, turned now or a crime enemy already.
         let mut cared = false;
         for &w in &seen_by {
-            if matches!(self.reaction_to(w, victim), ALLY | FRIEND) {
+            if matches!(self.own_reaction(w, victim), ALLY | FRIEND) {
                 cared = true;
                 if self.turn_on_player_for(w, Kind::Murder, killer) {
                     hostile.push(w);
