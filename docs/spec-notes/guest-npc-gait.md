@@ -26,19 +26,30 @@ guest can still be drawing up to 0.6 s behind. Dropping the older poses then
 advances the body only when a packet arrives. A one-frame step starts a gait
 at zero weight and the next still frame can reverse it before it shows.
 
-[design] Keep the sample before the draw time, up to 18 poses (0.6 s at
+[design] Keep the sample before the draw time, up to 19 poses (0.65 s at
 the usual spacing of 0.0375 s plus two ends). Estimate the rate from
-the newest eight. End a batch at receipt so a stop cannot be dated in
-the future. For a walker already in motion, spread a batch over the time
+the newest eight. End a batch at receipt so a stop cannot be dated far
+in the future. For a walker already in motion, spread a batch over the time
 since the last receipt, unless that was a gap longer than `NPC_GAP`.
-Drawing closes the batch even if the clock stops. Only retime poses in
-the current batch. If two poses arrive just 20 ms
-after the last one, give them 10 ms each. Moving the earlier poses back
-to make room would change the step the guest is already drawing. Use
+Drawing closes the batch even if the clock stops. Use
 37.5 ms spacing when there is no earlier pose. If the first pose after
 a pause is a same-space placement of more than 64 units, keep it more
 than `NPC_GAP` past the previous receipt. A smaller move keeps the
 usual batch spacing.
+
+[design] One pose can come late and the next a frame later. Stamped at
+receipt, they made the NPC cover a whole 50 ms step in that frame. If
+the guest has not reached the poses before the new ones, move the poses
+after the step being drawn back towards it, 37.5 ms apart. That step
+itself stays as it is. If the room is still too short, stamp the newest
+pose after its receipt, by at most one host round (50 ms), and share what
+there is evenly. Poses on time come 50 ms apart, so this extra delay goes
+away again and a stop shows at most 50 ms later.
+
+[hypothesis: calculation, not a game run] A steady walk or run at 20 Hz,
+each pose up to 10, 30 or 60 ms late, drawn at 60 and 144 fps: the
+fastest frame is 1.33 times the real speed. Stamped at receipt it was up
+to 6 times.
 
 [design] A short interval can fit two late poses on the drawing clock.
 For prediction beyond the last pose use at least one host round (50 ms

@@ -1051,10 +1051,13 @@ const NPC_FIGHT_EASE: f32 = 0.25;
 /// rounds, so a spaced state is still blended to].
 const NPC_SPACING: f32 = 0.75;
 /// Estimate the send rate over the newest eight states, even when the drawing
-/// still needs older ones. Bound a burst by a full delay at the preferred spacing
-/// plus the states either side of the draw time [design, guest-npc-gait.md].
+/// still needs older ones. Bound a burst by a full delay and [`NPC_AHEAD`] at the
+/// preferred spacing plus the states either side of the draw time [design, guest-npc-gait.md].
 const NPC_RATE_SAMPLES: usize = 8;
-const NPC_HISTORY: usize = (NPC_DELAY_MAX * nvf_coop::repl::FIGHT_HZ / NPC_SPACING) as usize + 2;
+const NPC_HISTORY: usize = ((NPC_DELAY_MAX + NPC_AHEAD) * nvf_coop::repl::FIGHT_HZ / NPC_SPACING) as usize + 2;
+/// The furthest past its receipt (seconds) a state is stamped to give it room: one round
+/// of the host's top pose rate [design, guest-npc-gait.md].
+const NPC_AHEAD: f32 = 1.0 / nvf_coop::repl::FIGHT_HZ;
 /// The host goes on sending an NPC it stopped drawing this long (seconds), from where its
 /// AI has it, longer than a guest's [`NPC_FORGET`] would keep it ([`share_npcs`]).
 const NPC_LINGER: f32 = 5.0;
@@ -1096,8 +1099,10 @@ const GUEST_CREATED: u32 = 0xFF80_0000;
 #[derive(Default)]
 struct NpcTrack {
     samples: VecDeque<(f32, NpcState)>,
-    /// Poses heard together at the newest stamp (bounded by the history).
+    /// Poses heard together at `heard_at` (bounded by the history).
     batch_len: usize,
+    /// When the newest state came (its stamp can be up to [`NPC_AHEAD`] later).
+    heard_at: f32,
     /// How far behind its newest state it is drawn (seconds; 0 until first drawn):
     /// [`eased_delay`].
     delay: f32,
@@ -1173,13 +1178,14 @@ impl NpcTrack {
     /// was put 48-56 units on in one frame again and again [observed: buckallobill, in game, FNV 1.4.0.525].
     fn heard(&mut self, now: f32, n: NpcState) {
         self.first_heard.get_or_insert(now);
-        // [design] Space a late batch back from receipt. A future stamp would
-        // delay the stop, hide a real gap and extend the track's lifetime.
-        let together = self.samples.back().is_some_and(|(at, _)| *at == now);
+        // [design] Space a late batch back from receipt. A stamp far in the future
+        // would delay the stop, hide a real gap and extend the track's lifetime.
+        let together = self.batch_len > 0 && self.heard_at == now;
+        self.heard_at = now;
         self.batch_len = if together { (self.batch_len + 1).min(NPC_HISTORY) } else { 1 };
         if self.batch_len > 1 {
-            // Fit only this batch into the wait. Moving older stamps changes
-            // the step already being drawn. Use the whole wait for a walker
+            // Fit only this batch into the wait; `spread_undrawn` makes room
+            // among the older stamps. Use the whole wait for a walker
             // carried on past the previous receipt so it does not go back.
             let spacing = NPC_SPACING / nvf_coop::repl::FIGHT_HZ;
             let mut earliest = f32::NEG_INFINITY;
@@ -1187,7 +1193,7 @@ impl NpcTrack {
                 Some(i) if self.batch_len < NPC_HISTORY => {
                     let (at, was) = &self.samples[i];
                     let first = &self.samples[i + 1].1;
-                    let wait = now - at;
+                    let wait = (now - at).max(0.0);
                     let room = wait / self.batch_len as f32;
                     if wait > NPC_GAP && was.space == first.space
                         && Vec3::from_array(was.feet).distance(Vec3::from_array(first.feet)) > NPC_JUMP
@@ -1214,6 +1220,32 @@ impl NpcTrack {
         // knows which part of the history this frame will cross.
         while self.samples.len() > NPC_HISTORY {
             self.samples.pop_front();
+        }
+        self.spread_undrawn(now);
+    }
+
+    /// [design] Give a state that came soon after the last one room too: one late and the
+    /// next a frame later were drawn as a whole step in that frame. The step being drawn
+    /// stays as it is. The states after it move back towards it to be [`NPC_SPACING`]
+    /// apart, and the newest goes at most [`NPC_AHEAD`] past `now` for what is missing.
+    /// States on time come further apart than that, so the drawing catches up again.
+    fn spread_undrawn(&mut self, now: f32) {
+        let drawn = now - self.delay;
+        let Some(first) = self.samples.iter().position(|(at, _)| *at > drawn) else { return };
+        // All before this batch is drawn: it has the wait to itself.
+        if first + self.batch_len >= self.samples.len() {
+            return;
+        }
+        let end = self.samples.len() - 1;
+        let from = self.samples[first].0;
+        let steps = (end - first) as f32;
+        let spacing = NPC_SPACING / nvf_coop::repl::FIGHT_HZ;
+        let newest = (from + steps * spacing).min(now + NPC_AHEAD).max(now);
+        let step = ((newest - from) / steps).min(spacing);
+        self.samples[end].0 = newest;
+        for i in (first + 1..end).rev() {
+            let latest = self.samples[i + 1].0 - step;
+            self.samples[i].0 = self.samples[i].0.min(latest).max(from + (i - first) as f32 * step);
         }
     }
 
@@ -9132,17 +9164,17 @@ mod tests {
             track.heard(now, state(7));
             let after = track.draw_pose(now, dt, top).unwrap().0[0];
             assert!((after - before - run * dt).abs() < 1e-4, "{fps} fps: {before} to {after}");
-            for (i, sample) in track.samples.iter().enumerate().take(6) {
-                assert_eq!(sample.0, i as f32 * 0.05);
+            // Pose 4 ends the step being drawn. The later ones share the room.
+            for (i, sample) in track.samples.iter().enumerate() {
+                let at = if i <= 4 { i as f32 * 0.05 } else { 0.2 + (i - 4) as f32 * 0.0375 };
+                assert!((sample.0 - at).abs() < 1e-6, "pose {i} at {}", sample.0);
             }
-            assert!((track.samples[6].0 - 0.26).abs() < 1e-6);
-            assert_eq!(track.samples[7].0, now);
-            // The next packet is late. The two 10 ms stamps still
+            // The next packet is late. The 37.5 ms stamps still
             // represent 25.8 units per host round.
-            let (feet, _, moving) = track.draw_pose(0.41, dt, top).unwrap();
+            let (feet, _, moving) = track.draw_pose(0.45, dt, top).unwrap();
             assert!(moving);
-            assert!((feet[0] - (state(7).feet[0] + run * 0.04)).abs() < 1e-4);
-            assert!(track.carried_on(0.31, run * 0.9).is_none());
+            assert!((feet[0] - (state(7).feet[0] + run * 0.0375)).abs() < 1e-3);
+            assert!(track.carried_on(0.35, run * 0.9).is_none());
         }
     }
 
@@ -9164,6 +9196,8 @@ mod tests {
         track.heard(0.23, state(88.0));
         assert!(track.carried_on(0.25, 1500.0).is_none());
         // Nearly coincident stamps still give no prediction.
+        let mut track = NpcTrack::default();
+        track.heard(0.23, state(88.0));
         track.heard(0.2305, state(89.0));
         assert!(track.carried_on(0.25, 400.0).is_none());
     }
@@ -9179,6 +9213,74 @@ mod tests {
         track.heard(1.0, state);
         assert_eq!(track.samples[0].0, first);
         assert_eq!(track.samples[1].0, 1.0);
+        assert!((track.samples[2].0 - 1.0375).abs() < 1e-6, "a new batch, given room");
+        // The room past receipt does not add up.
+        for _ in 0..5 {
+            track.draw_pose(1.0, 0.0, 400.0).unwrap();
+            track.heard(1.0, state);
+            assert!(track.samples.back().unwrap().0 <= 1.0 + NPC_AHEAD);
+        }
+        assert!(track.samples.iter().zip(track.samples.iter().skip(1)).all(|(a, b)| a.0 < b.0));
+    }
+
+    /// Poses sent at 20 Hz, each late by up to `late` seconds (fixed pseudo-random), so
+    /// some come in neighbouring frames. Returns the fastest and the slowest frame against
+    /// the real speed, and the mean time drawn behind the host early and late in the run.
+    fn drawn_with_late_poses(fps: u32, late: f32, speed: f32, flags: u8) -> (f32, f32, f32, f32) {
+        let mut random = 0x9E37_79B9_u32;
+        let mut came = 0.0f32;
+        // A pose never overtakes the one before it.
+        let mut sent: VecDeque<(f32, f32)> = (0..1200)
+            .map(|i| {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                let at = i as f32 * 0.05;
+                came = came.max(at + late * (random >> 8) as f32 / (1 << 24) as f32);
+                (came, at)
+            })
+            .collect();
+        let mut track = NpcTrack::default();
+        let dt = 1.0 / fps as f32;
+        let (mut fastest, mut slowest) = (0.0f32, f32::MAX);
+        let mut behind = [(0.0, 0); 2];
+        let mut last = 0.0;
+        for frame in 6..58 * fps {
+            let now = frame as f32 * dt;
+            while let Some((_, at)) = sent.pop_front_if(|(came, _)| *came <= now) {
+                track.heard(now, ede_state([at * speed, 0.0, 0.0], flags));
+            }
+            let Some((feet, ..)) = track.draw_pose(now, dt, speed * NPC_RUN_ROOM) else { continue };
+            if now > 2.0 {
+                let pace = (feet[0] - last) / (speed * dt);
+                (fastest, slowest) = (fastest.max(pace), slowest.min(pace));
+                let half = &mut behind[usize::from(now > 30.0)];
+                *half = (half.0 + now - feet[0] / speed, half.1 + 1);
+            }
+            last = feet[0];
+        }
+        let [early, end] = behind.map(|(sum, n)| sum / n as f32);
+        (fastest, slowest, early, end)
+    }
+
+    /// One pose late and the next a frame later: neither is drawn as a whole 50 ms step
+    /// in one frame, and the room given does not add up to a growing delay.
+    #[test]
+    fn guest_npc_poses_in_neighbouring_frames_never_lurch() {
+        for fps in [60, 144] {
+            for late in [0.01, 0.03, 0.06] {
+                for speed in [60.0, 516.0] {
+                    for (flags, delay) in [(npc_flag::MOVING, NPC_DELAY), (npc_flag::MOVING | npc_flag::AIMING, NPC_FIGHT_DELAY)] {
+                        let (fastest, slowest, early, end) = drawn_with_late_poses(fps, late, speed, flags);
+                        let run = format!("{fps} fps, up to {late} s late, {speed} units/s, delay {delay}");
+                        assert!(fastest < 1.4, "{run}: a frame at {fastest:.2} times its speed");
+                        assert!(slowest > 0.05, "{run}: a frame at {slowest:.2} times its speed");
+                        assert!(end < delay + late + 0.01, "{run}: {end:.3} s behind");
+                        assert!((end - early).abs() < 0.005, "{run}: {early:.3} s behind, then {end:.3}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
