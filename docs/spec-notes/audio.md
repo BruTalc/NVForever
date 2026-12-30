@@ -847,13 +847,18 @@ Counts are of FalloutNV.esm alone [observed] unless they say otherwise.
    is given changes: the player's Music volume, SetMusicState's pause and the layers
    stay as they were. A world receiver (a placed radio, a jukebox, an actor made a
    radio) does not turn the music down. Script music (item 7) and the death and level-up
-   music keep their level [hypothesis: a player's report says the music should stop while
-   the radio is on, and a second player remembers the radio as the only music of the
-   original, in fights too (#10983); battle music, the Esc menu, how fast the music goes, whether
-   it resumes or starts again, and static or out of range are observer check 266; design:
-   the 0.5 s fade out (that player remembers the original's as much faster than the 3 s
-   ours took before) and the 3 s back in, the 8 s hold, resumed rather than started
-   again].
+   music keep their level.
+   - Under the radio the original plays neither the place's music nor a battle set's loop,
+     intro and outro, and the Esc menu does not bring them back [observed: p320,
+     Goodsprings, two rounds with the radio on against two with it off; #10983].
+   - With the radio off the original starts the place's track again from its beginning,
+     about 3 s later [observed: p320, seen once: the track was at 4 s, where it would have
+     been at about 34 s]. Ours fades it back in where it has got to: not yet as the
+     original.
+   - A dungeon set's battle stem, incidental sounds, script, death and level-up music, and
+     static or out of range [hypothesis: observer check 266].
+   - The 0.5 s fade out (not measured; a player remembers the original's as much faster
+     than the 3 s ours took before), the 3 s back in and the 8 s hold [design].
 
 Seen [observed 2026-10-11, `nvforever --play`, the owner's load order]:
 - Standing next to Violet (`--cell Goodsprings --pos=-46800,65000,4600 --hour 12`):
@@ -883,10 +888,10 @@ Seen [observed 2026-10-11, `nvforever --play`, the owner's load order]:
   a group, and whether the original plays the intro before the loop or over it.
 - What a dungeon set's "suspense" answers to, and how a controller with both dungeon
   sets and a battle list chooses.
-- What the Pip-Boy radio does to the music (§13.2 item 9): whether battle music is silent
-  under it as ours is, whether the place's music fades or stops, whether it comes back
-  when the radio is turned off or while the Esc menu is open, and what static at the edge
-  of a station's radius or a station out of reception does (observer check 266).
+- What the Pip-Boy radio does to the music (§13.2 item 9): how fast the music goes as the
+  radio comes on, what turning the radio off in the middle of a fight does, and what
+  static at the edge of a station's radius, a station out of reception or the Radio volume
+  at 0 does (observer check 266).
 
 ### 13.5 Fallout 3 music (owner, list 5 item 69)
 

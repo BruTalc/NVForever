@@ -54,9 +54,11 @@
 //!   when the radio stops they fade back in where they have got to, over
 //!   [`RADIO_FADE_IN`]. Only what the mixer hears
 //!   changes: the player's volume, SetMusicState's pause and the layers are left as they
-//!   are. Intro, outro and incidental sounds do not start meanwhile. Death and level-up
-//!   music and the music scripts ask for keep their level [hypothesis: observer check 266;
-//!   #3311, #10983].
+//!   are. Intro, outro and incidental sounds do not start meanwhile [observed: p320, the
+//!   place's music, a battle set's loop, intro and outro; #3311, #10983]. The original
+//!   starts the place's track again from its beginning when the radio stops [observed:
+//!   p320, seen once]: not yet as here. Death and level-up music and the music scripts ask
+//!   for keep their level [hypothesis: observer check 266].
 //! - **Co-op** (`crate::coop_audio`): a marker's set is the one the session's seed picks
 //!   for it, and the place's music starts at the shared clock's point in its files, so
 //!   the players in one place hear the same music at the same point [design]. Battle,
@@ -420,8 +422,9 @@ fn radio_duck_step(duck: f32, radio: bool, dt: f32) -> f32 {
 /// (`place`: a location or dungeon set, its battle stem too, or the cell's or
 /// worldspace's music type) and a battle set's loop (`battle`) are turned down to `duck`
 /// (1 with the radio off, 0 under it, eased by [`radio_duck_step`]), so the radio is the
-/// only music heard, in a fight too. Music a script asked for (neither) keeps its level
-/// [hypothesis: observer check 266; #3311, #10983].
+/// only music heard, in a fight too [observed: p320; for a dungeon set's battle stem
+/// hypothesis: observer check 266]. Music a script asked for (neither) keeps its level
+/// [hypothesis: observer check 266].
 fn radio_share(place: bool, battle: bool, duck: f32) -> f32 {
     if place || battle {
         duck.clamp(0.0, 1.0)
