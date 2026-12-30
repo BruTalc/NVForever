@@ -95,6 +95,13 @@ pub fn ranked(mut near: Vec<Near>, widest: f32) -> Vec<Near> {
     near
 }
 
+/// The ray can just graze an exposed end of a part whose centre is hidden.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Contact {
+    pub part: Option<u8>,
+    pub point: [f32; 3],
+}
+
 /// The actor real time lights and, with the crosshair on it, the part it is on: the one
 /// under the crosshair, else the first of [`ranked`] whose middle or highest part is in sight. A
 /// companion is lit only under the crosshair, another player never ([`preview_actor`]).
@@ -110,7 +117,7 @@ pub(super) fn target(
     reach: f32,
     filter: &Filter,
     sight_fov: f32,
-) -> Option<(u32, Option<Option<u8>>)> {
+) -> Option<(u32, Option<Contact>)> {
     let rt = v.rt.as_ref()?;
     if let Some((Owner::Actor { form_id, part, .. }, point)) = phys.ray(from, dir, reach, filter.clone()).map(|h| (h.owner, h.point)) {
         if !crate::combat::is_dead(script.as_deref(), form_id) {
@@ -119,7 +126,8 @@ pub(super) fn target(
             }
             preview_actor(true, Some(ClassicTarget::Actor(form_id)), script.as_deref())?;
             barred(v, script.as_deref_mut(), sim, form_id).ok()?;
-            return Some((form_id, Some((part != fnv_phys::actors::WHOLE).then_some(part))));
+            let part = (part != fnv_phys::actors::WHOLE).then_some(part);
+            return Some((form_id, Some(Contact { part, point })));
         }
     }
     let held = rt.lit.map(|(actor, _)| actor);
@@ -223,6 +231,18 @@ pub(super) struct Rt {
     /// The melee blow on the lit part within reach (`VatsMode::melee_mark`): its actor,
     /// point, reach and whether the roll lets it land.
     pub blow: Option<(u32, [f32; 3], f32, bool)>,
+}
+
+impl VatsMode {
+    /// The Real Time preview belongs to the mounted lens, including its part mask.
+    pub fn real_time_lens(&self) -> bool {
+        self.rt.as_ref().is_some_and(|rt| rt.lens)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_real_time_lens() -> Self {
+        Self { style: VatsStyle::RealTime, rt: Some(Rt { lens: true, ..default() }), ..default() }
+    }
 }
 
 impl Rt {
@@ -331,9 +351,9 @@ fn nearest(from: [f32; 3], dir: [f32; 3], parts: &[PreviewPart]) -> Option<usize
     best.map(|b| b.1)
 }
 
-/// A direct hit wins. Otherwise use only the points visible from the firing eye.
+/// A direct hit wins only with a valid aim point, just like an off-ray choice.
 fn lit_part(from: [f32; 3], dir: [f32; 3], parts: &[PreviewPart]) -> Option<usize> {
-    parts.iter().position(|p| p.under).or_else(|| nearest(from, dir, parts))
+    parts.iter().position(|p| p.under && p.shown).or_else(|| nearest(from, dir, parts))
 }
 
 fn label_point(phys: &PhysState, actor: u32) -> Option<[f32; 3]> {
@@ -782,6 +802,45 @@ mod tests {
     }
 
     #[test]
+    fn a_direct_hit_uses_the_exposed_contact_only_when_the_eye_can_reach_it() {
+        use bevy::camera::CameraProjection;
+        let mut sim = crate::sim::test_world::sim(Vec::new(), Vec::new());
+        let mut phys = PhysState::default();
+        phys.world.set_actor_volume(7, fnv_phys::HitVolume { feet: [18.0, 300.0, 0.0], radius: 25.0, height: 160.0, dead: false });
+        let mut player = Player { heading: 0.0, pitch: 0.0, eye_height: 80.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None };
+        let eye = player.eye();
+        let control = PlayerControl { crosshair: Some(Crosshair::placed(eye, 0.0, 0.0, eye)), ..Default::default() };
+        let combat = Combat::from_forms(fnv_combat::CombatForms::default());
+        let gun = InHand { id: FormId(1), reach: REACH, style: AttackStyle::Single, melee_reach: 0.0, sight_fov: 0.0, skill: 50.0, hit: HitTuning::default(), special: None };
+        let mut v = VatsMode { rt: Some(Rt::default()), style: VatsStyle::RealTime, weapon: Some(gun), ..Default::default() };
+        let mut pick = |v: &mut VatsMode, phys: &mut PhysState, player: &Player| {
+            phys.world.update_queries();
+            preview(v, &combat, &ActorParts::default(), None, None, None, &mut sim, phys, player, &control, None);
+            assert_eq!(v.preview.target, Some(ClassicTarget::Actor(7)));
+            lit_part(eye, [0.0, 1.0, 0.0], &v.preview.parts).map(|i| v.preview.parts[i].spot.point)
+        };
+        assert_eq!(pick(&mut v, &mut phys, &player), Some([18.0, 300.0, 80.0]));
+        // A narrow lens contains the contact on the ray, but not the centre.
+        let rt = v.rt.as_mut().unwrap();
+        rt.lens = true;
+        rt.view = Some(EntryFrustum {
+            clip_from_view: PerspectiveProjection { fov: 0.06, aspect_ratio: 1.0, ..default() }.get_clip_from_view(),
+            transform: GlobalTransform::from_translation(space::to_bevy(eye)),
+            aspect: 1.0,
+        });
+        let contact = pick(&mut v, &mut phys, &player).unwrap();
+        assert!(contact[0].abs() < 0.01 && (275.0..300.0).contains(&contact[1]));
+        // The same preview, now with a post between the eye and the centre.
+        v.rt = Some(Rt::default());
+        assert!(phys.world.add_static_box(0x900, [9.0, 150.0, 80.0], [3.0, 5.0, 30.0]));
+        assert_eq!(pick(&mut v, &mut phys, &player), Some(contact));
+        // The shoulder camera still sees the edge. Both firing lines are blocked.
+        player.feet[0] = -40.0;
+        assert!(phys.world.add_static_box(0x901, [-16.0, 150.0, 80.0], [8.0, 5.0, 30.0]));
+        assert_eq!(pick(&mut v, &mut phys, &player), None);
+    }
+
+    #[test]
     fn an_enemy_wide_of_the_crosshair_is_lit_and_stays_lit() {
         let near = |actor, angle, enemy, held| Near { actor, angle, far: 400.0, enemy, held };
         let first = |list: &[Near], widest| ranked(list.to_vec(), widest).first().map(|n| n.actor);
@@ -881,6 +940,34 @@ mod tests {
     }
 
     #[test]
+    fn the_label_projects_the_swayed_image_onto_the_mounted_disc() {
+        use bevy::camera::{CameraProjection, RenderTargetInfo};
+        let mut camera = Camera::default();
+        camera.computed.clip_from_view = PerspectiveProjection { aspect_ratio: 2.0, ..default() }.get_clip_from_view();
+        camera.computed.target_info = Some(RenderTargetInfo { physical_size: UVec2::new(1600, 800), scale_factor: 1.0 });
+        let eye = GlobalTransform::IDENTITY;
+        let sway = Transform::from_rotation(Quat::from_rotation_y(0.1));
+        let zoom = Projection::Perspective(PerspectiveProjection { fov: 2.0 * 0.1_f32.atan(), aspect_ratio: 1.0, ..default() });
+        let mount = Transform::from_xyz(1.0, -0.5, -10.0).with_rotation(Quat::from_rotation_z(0.2));
+        // Half a radius right and a quarter up in the zoomed view.
+        let head = sway.transform_point(Vec3::new(5.0, 2.5, -100.0));
+        let expected = camera.world_to_viewport(&eye, mount.transform_point(Vec3::new(1.0, 0.5, 0.0))).unwrap();
+        let rim = camera.world_to_viewport(&eye, mount.transform_point(Vec3::Y * 2.0)).unwrap();
+        let ordinary = camera.world_to_viewport(&eye, head).unwrap();
+        let mut world = World::new();
+        let player = world.spawn((PlayerCamera, camera, Transform::IDENTITY, eye)).id();
+        // No propagation yet. The previous global transforms don't include this turn.
+        world.spawn((crate::aim_zoom::LensCamera, zoom, sway, ChildOf(player)));
+        world.spawn((crate::aim_zoom::LensDisc { radius: 2.0 }, mount, ChildOf(player)));
+        let mut state = bevy::ecs::system::SystemState::<PreviewCameras>::new(&mut world);
+        let cameras = state.get(&world).unwrap();
+        assert!(cameras.position(true, space::to_game(head)).unwrap().distance(expected) < 0.01);
+        let above = sway.transform_point(Vec3::new(0.0, 20.0, -100.0));
+        assert!(cameras.position(true, space::to_game(above)).unwrap().distance(rim) < 0.01);
+        assert!(cameras.position(false, space::to_game(head)).unwrap().distance(ordinary) < 0.01);
+    }
+
+    #[test]
     fn the_entry_shot_uses_the_lens_ray() {
         use bevy::camera::{CameraProjection, RenderTargetInfo};
         use crate::aim_zoom::{LensCamera, Scope};
@@ -947,6 +1034,30 @@ mod tests {
         }
         assert_eq!(shots(&app), 3);
         assert_eq!(app.world().resource::<VatsMode>().stats.shots, 3);
+    }
+
+    #[test]
+    fn a_jam_interrupts_an_unassisted_burst_at_the_first_round() {
+        for jam in [false, true] {
+            let (mut app, pad) = shooting_app(true, false);
+            // The automatic can fire at 0, 125 and 250 ms in this one update.
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+            if jam {
+                let mut combat = app.world_mut().resource_mut::<Combat>();
+                combat.tuning.jam_condition = 2.0;
+                combat.tuning.jam_curve = 1.0;
+                combat.tuning.jam_chance_max = 3.0;
+            }
+            press(&mut app, pad, Control::Vats, true);
+            press(&mut app, pad, Control::Use, true);
+            app.update();
+            let fired = if jam { 1 } else { 3 };
+            assert_eq!(shots(&app), fired);
+            assert_eq!(app.world().resource::<crate::combat::CombatStats>().jams, u32::from(jam));
+            let combat = app.world().resource::<Combat>();
+            assert_eq!(combat.player_magazine(app.world().resource::<SimState>()), Some((12 - fired, 0, 1)));
+            assert!(app.world().resource::<VatsMode>().rt.as_ref().unwrap().out.is_empty());
+        }
     }
 
     #[test]
@@ -1111,7 +1222,7 @@ mod tests {
         parts[0].spot.point[0] = -100.0;
         assert_eq!(lit_part(eye, dir, &parts), None, "only hidden points ahead");
         parts[2].under = true;
-        assert_eq!(lit_part(eye, dir, &parts), Some(2), "the ray struck the capsule");
+        assert_eq!(lit_part(eye, dir, &parts), None, "the camera hit alone cannot make a hidden point valid");
         assert_eq!(nearest(eye, dir, &[]), None);
     }
 

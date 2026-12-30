@@ -1471,7 +1471,9 @@ marking targets [design: the fork owner 2026-12-10]. `nvf_play::vats_mode::realt
   line. The actor already lit stays eligible out to `HOLD_CONE` (35°). Measure to the nearer
   of the middle and highest part, allowing 20 units for body width on either side. Add 1°
   per 400 units of range, subtract 12° for an enemy and 8° for the actor already lit, then
-  try the lowest score first. Off the ray a part must be visible from the firing eye.
+  try the lowest score first. Every aim point must be in view and clear from the
+  firing eye. For a direct hit, prefer the part centre, then the ray contact if
+  the centre is hidden or outside the lens [design].
   Skip covered or ineligible candidates, checking eligibility even while reusing a
   preview. A direct hit on an ineligible living actor stops the search. A companion
   is lit only under the crosshair. Down the sights, use the last projected view,
@@ -1480,14 +1482,18 @@ marking targets [design: the fork owner 2026-12-10]. `nvf_play::vats_mode::realt
   some more forgiveness"].
   It is lit with the classic style's highlight (nvforever `vats_highlight`) and its name and
   chance (§17) are drawn over the target's head, in the HUD's colour, as the one label
-  [design: the fork owner 2026-12-29]. Other co-op players are never lit.
+  [design: the fork owner 2026-12-29]. In a 3D scope the highlight is drawn into
+  the lens image. The HUD projects the label through the same image onto the mounted
+  disc, anchoring it at the rim if the head is outside [design]. Other co-op players
+  are never lit.
 - A ready gun fires on the press, including on entry and with no part lit [design, owner
   2026-12-29]. Its clip's Hit delay counts towards recovery so the interval stays the
   same. A pull that cannot fire now is dropped. Real Time clears any buffered pull
   on entry and bypasses both the Semi-Auto Shot Queue and the grace period while a
   round-by-round reload closes. A pull can still stop the reload. Automatics keep
   their spin-up and fire at their own rate while held. Real Time only aims rounds
-  fired this frame. A replacement weapon cannot inherit the previous weapon's aim.
+  fired this frame. A jam or break stops the firing cycle at the last shot processed,
+  even with no part lit [design]. A replacement weapon cannot inherit the previous weapon's aim.
   Rounds fired in one update use the same roll (§17.4). A hit goes straight at the part with
   no spread but crippled arms', a miss wide of it. The wide point is §9.1's `miss_point`,
   drawn again (`MISS_DRAWS`) and then two and three times as far while its line from the eye

@@ -4103,20 +4103,22 @@ fn preview(
     // An explicit target comes from Classic selection or a validated body touch.
     // The touch consumer resolves the actual part after this preview is built;
     // without either owner, Mark and Fire follows the ordinary crosshair.
-    let (target, under) = match chosen {
-        Some((target, _)) => (Some(target), None),
+    let (target, under, contact) = match chosen {
+        Some((target, _)) => (Some(target), None, None),
         None => {
             let filter = shot_filter(phys);
             let found = if let Some(rt) = &v.rt {
                 let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
                 let sight = if control.aiming && rt.view.is_none() { combat.sight_fov_with(game).map_or(0.0, |(_, f)| f) } else { 0.0 };
-                realtime::target(v, phys, script.as_deref_mut(), sim, player.eye(), from, dir, reach, &filter, sight)
+                realtime::target(v, phys, script.as_deref_mut(), sim, player.eye(), from, dir, reach, &filter, sight).map(|(actor, hit)| {
+                    (actor, hit.map(|h| h.part), hit.map(|h| h.point))
+                })
             } else {
-                preview_target(phys, script.as_deref(), from, dir, reach, &filter)
+                preview_target(phys, script.as_deref(), from, dir, reach, &filter).map(|(actor, part)| (actor, part, None))
             };
             match found {
-                Some((actor, part)) => (Some(ClassicTarget::Actor(actor)), part),
-                None => (None, None),
+                Some((actor, part, contact)) => (Some(ClassicTarget::Actor(actor)), part, contact),
+                None => (None, None, None),
             }
         }
     };
@@ -4449,15 +4451,24 @@ fn preview(
                 p.shown = true;
                 continue;
             }
-            p.spot.chance = live_chance(script.as_deref_mut(), sim, target_id, w, chance_of(&p.spot, w, eye, combat.vats_cone));
             // With one capsule the whole actor is under the crosshair whenever it is.
             p.under = under.is_some_and(|u| one || p.covers(u));
-            // Real time chooses from these points before drawing. A queued mark has its own label.
+            // A camera hit need not expose the centre. Check this frame's points from
+            // the firing eye before computing the chance, even on a cached preview.
             p.shown = if let Some(rt) = &v.rt {
-                p.under || (rt.in_view(p.spot.point) && in_sight(phys, eye, p.spot.point))
+                let mut clear = |point| rt.in_view(point) && in_sight(phys, eye, point);
+                if at.is_some() && clear(p.spot.point) {
+                    true
+                } else if let Some(point) = contact.filter(|&point| p.under && clear(point)) {
+                    p.spot.point = point;
+                    true
+                } else {
+                    false
+                }
             } else {
                 queued == 0 && in_sight(phys, from, p.spot.point)
             };
+            p.spot.chance = live_chance(script.as_deref_mut(), sim, target_id, w, chance_of(&p.spot, w, eye, combat.vats_cone));
         }
     }
     v.preview = pv;
@@ -5651,6 +5662,35 @@ fn above_position(at: Vec2, screen: Vec2, w: f32, tall: f32, px: f32, bar: bool)
     (left + (width - w) / 2.0, (at.y - tall).min(screen.y - height).max(0.0))
 }
 
+#[derive(SystemParam)]
+struct PreviewCameras<'w, 's> {
+    player: Query<'w, 's, (Entity, &'static Camera, &'static GlobalTransform), With<PlayerCamera>>,
+    lens: Query<'w, 's, (Entity, &'static Projection), With<crate::aim_zoom::LensCamera>>,
+    disc: Query<'w, 's, (Entity, &'static crate::aim_zoom::LensDisc)>,
+    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
+}
+
+impl PreviewCameras<'_, '_> {
+    /// The lens image spans the disc's local diameter. Project into that image,
+    /// then project the mounted point onto the HUD. Use this frame's transforms
+    /// before propagation so the label follows the same sway as the mask.
+    fn position(&self, scoped: bool, point: [f32; 3]) -> Option<Vec2> {
+        use bevy::camera::CameraProjection;
+        let (eye, camera, transform) = self.player.single().ok()?;
+        if !scoped {
+            return camera.world_to_viewport(transform, space::to_bevy(point)).ok();
+        }
+        let (lens, Projection::Perspective(zoom)) = self.lens.single().ok()? else { return None };
+        let (disc, circle) = self.disc.single().ok()?;
+        let current = |entity| self.transforms.compute_global_transform(entity).ok();
+        let view = EntryFrustum { clip_from_view: zoom.get_clip_from_view(), transform: current(lens)?, aspect: 1.0 };
+        // Anchor at the rim when only the body fits in the lens.
+        let xy = view.world_to_ndc(point)?.truncate().clamp_length_max(1.0) * circle.radius;
+        let world = current(disc)?.transform_point(xy.extend(0.0));
+        camera.world_to_viewport(&current(eye)?, world).ok()
+    }
+}
+
 /// Put each previewed part's chance on its point (§17.5): centred on it, a label that
 /// would overlap one placed before it moved down a line, so a far actor's labels stay
 /// apart.
@@ -5659,7 +5699,7 @@ fn draw_previews(
     mut commands: Commands,
     vats: Res<VatsMode>,
     windows: Query<&Window>,
-    cameras: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    cameras: PreviewCameras,
     data: Option<Res<GameData>>,
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
@@ -5687,7 +5727,6 @@ fn draw_previews(
     let (width, height) = windows.iter().next().map_or((1280.0, 720.0), |w| (w.width(), w.height()));
     let px = height / 960.0 * crate::interface::ui_scale();
     let tall = LABEL_HEIGHT * px;
-    let camera = cameras.single().ok();
     placed.clear();
     let mut shown = vats.previewed().filter(|_| !from_file);
     // The labels in their order (the query's is not theirs).
@@ -5700,7 +5739,7 @@ fn draw_previews(
     for e in order.into_iter().flatten() {
         let Ok((e, mut label, mut node, mut vis)) = labels.get_mut(e) else { continue };
         let next = shown.next();
-        let at = next.zip(camera).and_then(|((_, p), (cam, t))| cam.world_to_viewport(t, space::to_bevy(above.unwrap_or(p))).ok());
+        let at = next.and_then(|(_, p)| cameras.position(vats.real_time_lens(), above.unwrap_or(p)));
         let want = if at.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != want {
             *vis = want;
@@ -5878,7 +5917,7 @@ impl Plugin for VatsModePlugin {
             .add_systems(Update, read_keys.in_set(VatsReadKeys).in_set(crate::player::MoveStep::Vats).after(crate::control::enforce_locks).after(crate::player::encumbered_walks))
             .add_systems(Update, update.in_set(PlaySet::Activation).in_set(VatsUpdate).after(crate::activate::activate).before(crate::combat::CombatSteps).before(crate::combat::fire))
             .add_systems(Update, (realtime::frame, realtime::hold_b).chain().in_set(PlaySet::Activation).after(VatsUpdate).before(crate::combat::CombatSteps).before(crate::combat::fire))
-            .add_systems(Update, (draw_marks, draw_labels, draw_previews.after(crate::tiles::vats_menu::write_system)).after(PlaySet::Activation))
+            .add_systems(Update, (draw_marks, draw_labels, draw_previews.after(crate::tiles::vats_menu::write_system).after(crate::aim_zoom::LensCameraUpdate)).after(PlaySet::Activation))
             .add_systems(Last, report);
     }
 }

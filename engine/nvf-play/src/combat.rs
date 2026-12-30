@@ -5924,13 +5924,13 @@ pub(crate) fn fire(
                     let jams = !no_jam && !fresh && can_jam && c.ammo.is_some() && c.rng.next_f32() < condition::jam_chance(&c.tuning, item_condition(&sim, FormId::PLAYER_REF, id));
                     let points = weapon_wear(&c.rules, script.as_deref(), id, &w, &effects);
                     let broke = wear_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), None, script.as_deref_mut(), FormId::PLAYER_REF, id, points, None).is_some_and(|w| w.broke);
-                    if (broke || jams) && rt_aim.is_some() {
-                        // The cycle may already have consumed later shots or begun a reload.
+                    if (broke || jams) && real_time_gun {
+                        // Even without a lit target the cycle may have consumed later shots or begun a reload.
                         if let Some(mut prior) = before_rt.take() {
                             let _ = prior.step_realtime(&c.tuning, input, processed);
                             *cycle = prior;
                         }
-                        if let Some(v) = vats.as_deref_mut() {
+                        if let Some(v) = vats.as_deref_mut().filter(|_| rt_aim.is_some()) {
                             v.rt_interrupt(processed);
                         }
                     }
