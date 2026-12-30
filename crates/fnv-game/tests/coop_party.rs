@@ -492,12 +492,16 @@ fn a_refused_pick_keeps_only_a_still_valid_player_greeting_pending() {
         let e = &host.extra[&clerk()];
         if invalidated {
             assert_eq!(e.current_package, None, "the story has moved on");
+            assert!(!host.talk_just_cut(clerk()));
         } else {
             assert_eq!((e.current_package, e.talked_package, e.package_goal_met), (Some(package), None, false));
+            assert!(host.talk_just_cut(clerk()));
+            assert!(host.cut_talk_waits(clerk()));
             assert_eq!(host.check_package(clerk(), package), PackageCheck::Valid);
             host.stop_combat(clerk());
             assert!(choices(&open(&mut host, guest, &[])).contains(&FormId(I_CHAT)));
             assert!(host.party_leave(1));
+            assert!(!host.talk_just_cut(clerk()));
             assert_eq!(host.check_package(clerk(), package), PackageCheck::Talked);
         }
     }

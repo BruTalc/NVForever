@@ -1579,13 +1579,10 @@ impl Game<'_> {
         }
         self.party_echo_stop(guest);
         let Some(talk) = self.party.talks.remove(&guest) else { return };
-        if self.is_dead(talk.speaker) {
-            return;
-        }
-        if let Some((actor, _, info)) = talk.listen_offered {
+        if let Some((actor, _, info)) = talk.listen_offered.filter(|_| !self.is_dead(talk.speaker)) {
             self.keep_unanswered_info(actor, info);
         }
-        if !self.pending_player_talk(talk.conv.actor) {
+        if !self.offer_cut_talk_again(talk.conv.actor, talk.conv.through, crate::ai::CutTalk::Guest) {
             self.let_go_talked_package(talk.conv.actor, talk.conv.through);
         }
     }
