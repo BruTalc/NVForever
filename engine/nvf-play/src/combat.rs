@@ -8856,6 +8856,11 @@ fn leave_space_shots(
     visuals.water_entries.clear();
     c.remote.clear();
     visuals.flying.clear();
+    // A returned quest strike can still be waiting for fly at the old space's coordinates.
+    let mut rt = script.as_deref_mut().and_then(|s| s.rt.as_mut());
+    if let Some(rt) = &mut rt {
+        rt.game.combat_requests.retain(|req| !matches!(req, CombatRequest::ShowBlast { .. }));
+    }
     let n = c.flying.len() + c.pending.len() + c.boom.len();
     if n == 0 {
         return;
@@ -8865,7 +8870,7 @@ fn leave_space_shots(
     c.flying.clear();
     c.pending.clear();
     c.boom.clear();
-    if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+    if let Some(rt) = rt {
         with_world(rt, &mut sim, |rt| {
             for r in gone {
                 rt.game.projectile_gone(r);

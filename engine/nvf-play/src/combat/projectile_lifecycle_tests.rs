@@ -302,14 +302,9 @@ fn natural_expiry_travel_and_no_runtime_keep_their_existing_boundaries() {
     assert!(a.world().resource::<Combat>().flying.iter().any(|f| f.rref == Some(last)), "missing runtime is not a deletion request");
 }
 
-/// #5771: a seamless door's crossing leaves the place left's shots behind, as a door
-/// travel's loading screen does (#1986): the flight in the air and the hitscan hit on its
-/// way are dropped with their script references, and the hit is never delivered in the
-/// place entered, whose coordinates the place left can share.
-#[test]
-fn a_seamless_crossing_drops_the_place_lefts_flights_and_hits() {
+fn door_swap() -> crate::seamless::PlaceSwap {
     use crate::seamless::{PlaceSwap, SwapMode};
-    let swap = PlaceSwap {
+    PlaceSwap {
         from: crate::Location { world: 1, interior: Some(CELL.0) },
         to: crate::Location { world: 1, interior: Some(0x7777) },
         door: 0x100,
@@ -318,7 +313,17 @@ fn a_seamless_crossing_drops_the_place_lefts_flights_and_hits() {
         feet: [0.0; 3],
         heading_deg: 0.0,
         mode: SwapMode::Cut,
-    };
+    }
+}
+
+/// #5771: a seamless door's crossing leaves the place left's shots behind, as a door
+/// travel's loading screen does (#1986): the flight in the air and the hitscan hit on its
+/// way are dropped with their script references, and the hit is never delivered in the
+/// place entered, whose coordinates the place left can share.
+#[test]
+fn a_seamless_crossing_drops_the_place_lefts_flights_and_hits() {
+    use crate::seamless::PlaceSwap;
+    let swap = door_swap();
     let mut a = lifecycle_app(0, 1, 5000.0);
     let (r, id) = launch(&mut a, "OwnedGun");
     a.world_mut().resource_mut::<Messages<PlaceSwap>>().write(swap);
@@ -384,6 +389,31 @@ fn explosions_placed_every_frame_go_with_their_blasts() {
     assert_eq!(a.world().resource::<CombatStats>().explosions as usize, FRAMES);
     assert_eq!(live_blasts(&a), 0);
     assert_eq!(created(&a) - start, FRAMES, "one reference for each blast, not two");
+}
+
+#[test]
+fn a_returned_quest_blast_waiting_for_fly_stays_in_the_space_left() {
+    let mut a = lifecycle_app(0, 1, 5000.0);
+    let returned = CombatRequest::ShowBlast { explosion: BLAST, at: [10.0, 20.0, 30.0] };
+    {
+        let mut script = a.world_mut().resource_mut::<ScriptState>();
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.coop_guest = true;
+        g.combat_requests.push(returned);
+    }
+    // As in play, cross before fly runs. No flights, hits or queued explosions yet.
+    a.world_mut().resource_mut::<Messages<crate::seamless::PlaceSwap>>().write(door_swap());
+    a.world_mut().run_system_cached(leave_space_shots).unwrap();
+    assert!(a.world().resource::<ScriptState>().rt.as_ref().unwrap().game.combat_requests.is_empty());
+    step(&mut a, 1.0 / 60.0);
+    assert!(a.world().resource::<Messages<ExplosionFx>>().is_empty());
+
+    // Ordinary travel also drops returned effects, leaving other script requests alone.
+    let other = CombatRequest::Detonate(FormId::PLAYER_REF);
+    a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.combat_requests.extend([returned, other, returned]);
+    a.world_mut().resource_mut::<Messages<crate::Travel>>().write(crate::Travel { world: None, interior: Some(CELL.0), feet: [0.0; 3], heading_deg: 0.0, pitch_deg: None });
+    a.world_mut().run_system_cached(leave_space_shots).unwrap();
+    assert_eq!(a.world().resource::<ScriptState>().rt.as_ref().unwrap().game.combat_requests, [other]);
 }
 
 #[test]
