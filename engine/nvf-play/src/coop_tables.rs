@@ -280,14 +280,15 @@ pub struct Tables {
 impl Tables {
     /// The host knows each agreement. A guest waits for the host's addressed roster.
     pub fn can_whisper(&self, id: u8) -> bool {
-        if !self.chat || self.me == Some(id) || !self.names.contains_key(&id) {
+        if !self.chat || self.me == Some(id) || (self.host && !self.chat_peers.contains(&id)) {
             return false;
         }
-        if self.host {
-            self.chat_peers.contains(&id)
-        } else {
-            self.whisper_keys.get(&id).is_some_and(|(_, name)| self.names.get(&id) == Some(name))
+        let Some((_, name)) = self.whisper_keys.get(&id) else { return false };
+        // The host keeps the raw wire name. An unnamed guest has a numbered Social row.
+        if self.host && name.is_empty() {
+            return self.names.get(&id) == Some(&trf("Player {n}", &[("n", &(u16::from(id) + 1))]));
         }
+        self.names.get(&id) == Some(name)
     }
 
     /// A co-op session is on, from what this game may have of it (`None`: no co-op side in
@@ -515,8 +516,13 @@ mod tests {
         t.names.insert(2, "Bo".into());
         assert!(!t.can_whisper(2));
         t.chat_peers.push(2);
+        assert!(!t.can_whisper(2));
+        t.whisper_keys.insert(2, (12, "Cy".into()));
+        assert!(!t.can_whisper(2), "the Social row still names the old run");
+        t.whisper_keys.insert(2, (12, "Bo".into()));
         assert!(t.can_whisper(2));
         t.host = false;
+        t.whisper_keys.clear();
         assert!(!t.can_whisper(2));
         t.whisper_keys.insert(2, (12, "Bo".into()));
         assert!(t.can_whisper(2));

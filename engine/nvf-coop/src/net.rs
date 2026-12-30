@@ -5163,6 +5163,9 @@ mod tests {
         let (hub, mut host, guest, mut clock) = host_with_raw_guest();
         let old = host.chat_roster()[&1].0;
         assert!(host.send_chat(1, old, true, vec![1]));
+        // Even if neither slot event fits, the game learns of the replacement
+        // from the address change before the first new state.
+        host.events.resize(EVENTS_MAX, Event::Back(1));
         host.drop_peer(1);
         let hello = Msg::Hello { token: 42, lobby: 0, proof: guest.admission.hello(), name: "A".into(), offer: Offer::default() };
         hub.endpoint(addr(2)).send_to(&encode(&hello), addr(1)).unwrap();
@@ -5171,7 +5174,7 @@ mod tests {
         let new = host.chat_roster()[&1].0;
         assert_ne!(old, new);
         assert!(!host.send_chat(1, old, false, vec![2]));
-        host.take_events();
+        assert!(host.take_events().iter().all(|e| matches!(e, Event::Back(1))));
         assert!(!host.send_chat(1, old, true, vec![3]));
         assert!(host.send_chat(1, new, true, vec![4]));
     }
@@ -5479,8 +5482,8 @@ mod tests {
         let Role::Guest { token, .. } = &a.role else { panic!("a guest") };
         let token = *token;
         let original = host.chat_roster()[&1].0;
-        let hello = |token| encode(&Msg::Hello { token, lobby: 0, proof: a.admission.hello(), name: "A".into(), offer: Default::default() });
-        raw.send_to(&hello(token), addr(1)).unwrap();
+        let hello = |token, name: &str| encode(&Msg::Hello { token, lobby: 0, proof: a.admission.hello(), name: name.into(), offer: Default::default() });
+        raw.send_to(&hello(token, "A"), addr(1)).unwrap();
         clock += Duration::from_millis(10);
         host.tick(clock);
         let seen = host.take_events();
@@ -5488,12 +5491,13 @@ mod tests {
         assert!(!seen.iter().any(|e| matches!(e, Event::Restarted { .. })), "a known token coming back is no restart: {seen:?}");
         assert_eq!(host.chat_roster()[&1].0, original);
         assert!(!host.send_chat(1, original, false, vec![1]), "the returning run is still unknown");
-        raw.send_to(&hello(token ^ 0x5555), addr(1)).unwrap();
+        raw.send_to(&hello(token ^ 0x5555, "B"), addr(1)).unwrap();
         clock += Duration::from_millis(10);
         host.tick(clock);
         let seen = host.take_events();
         assert!(seen.contains(&Event::Restarted { id: 1 }), "a game started again: {seen:?}");
         assert_ne!(host.chat_roster()[&1].0, original);
+        assert_eq!(host.chat_roster()[&1].1, "B");
     }
 
     /// A known token from another port on this PC is the same game's next run (split

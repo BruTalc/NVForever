@@ -2220,6 +2220,8 @@ struct Peer {
     name: String,
     /// States as they came (seconds of `Time`, state), oldest first.
     samples: VecDeque<(f32, PlayerState)>,
+    /// A missed departure left samples from another chat address.
+    stale_chat_position: bool,
     /// Its last state before it changed place or began to load, and when it did
     /// ([`judged_lately`]).
     left_from: Option<(f32, PlayerState)>,
@@ -2364,6 +2366,7 @@ impl Peer {
     /// Its state number `seq` heard at `now`, stamped by its own clock rather than when it
     /// came (`player_clock`, #6391). `speed`: how fast this game's clock runs (0: stopped).
     fn heard(&mut self, now: f32, speed: f32, seq: u32, state: PlayerState) {
+        self.stale_chat_position = false;
         // A loading pose is not a step towards the arrival point, even in one worldspace.
         if let Some(was) = self.newest().filter(|s| s.loading() != state.loading() || s.place != state.place) {
             if !was.loading() {
@@ -3154,11 +3157,36 @@ fn forget_station(id: u8, host: bool, audio: &mut nvf_play::coop_audio::SharedAu
     inbox.retain(|(from, item)| !Action::decode(item).is_some_and(|a| a.game == AUDIO && (if host { *from } else { a.from }) == id));
 }
 
+fn reconcile_chat(coop: &mut Coop, t: &mut nvf_play::coop_tables::Tables, chat_roster: net::ChatRoster) {
+    // A full event queue can lose the departure and join. Keep the old samples
+    // out of both sides of the hearing check until the next state.
+    let stale: Vec<_> = t.whisper_keys.iter()
+        .filter_map(|(&id, old)| (chat_roster.get(&id) != Some(old)).then_some(id))
+        .collect();
+    for id in stale {
+        if chat_roster.get(&id).map(|p| p.0) != Some(t.whisper_keys[&id].0) {
+            if let Some(peer) = coop.peers.get_mut(&id) {
+                peer.stale_chat_position = true;
+            }
+        }
+        forget_chat(id, true, None, t, &mut coop.actions_in);
+    }
+    // A restarted guest's Hello can change its name without another Joined.
+    // Only replace the name after retiring any public tail under the old one.
+    for (&id, (_, name)) in &chat_roster {
+        if let Some(peer) = coop.peers.get_mut(&id) {
+            peer.name.clone_from(name);
+        }
+    }
+    t.whisper_keys = chat_roster;
+    t.whisper_sync = true;
+}
+
 fn forget_chat(id: u8, host: bool, name: Option<&str>, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
     use nvf_play::{coop_chat::{Kind, Part, NO_ONE}, coop_tables::game};
     tables.chat_resets.insert(id);
+    tables.whisper_keys.remove(&id);
     if host {
-        tables.whisper_keys.remove(&id);
         tables.whisper_sync = true;
     }
     // A guest addresses a whisper by table. The host also queues separate copies
@@ -3902,17 +3930,7 @@ fn take_events(
         }
     }
     if let Some(mut tables) = tables.filter(|t| is_host && t.whisper_keys != chat_roster) {
-        let t = &mut *tables;
-        // A bounded event queue can lose a departure. Retire any old occupant
-        // still present in the game before installing the link's new addresses.
-        let stale: Vec<_> = t.whisper_keys.iter()
-            .filter_map(|(&id, old)| (chat_roster.get(&id) != Some(old)).then_some(id))
-            .collect();
-        for id in stale {
-            forget_chat(id, true, None, t, &mut coop.actions_in);
-        }
-        t.whisper_keys = chat_roster;
-        t.whisper_sync = true;
+        reconcile_chat(coop, &mut tables, chat_roster);
     }
     note_bad(coop);
     // The doors whose unlock never came are refused after all.
@@ -8505,6 +8523,62 @@ mod tests {
         assert!(g.knockout(FormId(EDE)).is_none() && !g.extra.get(&FormId(EDE)).is_some_and(|e| e.out_cold()));
         // And nothing more happens while the host's stays up.
         assert!(follow_knockdowns(&mut g, &npcs, &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn a_missed_slot_change_cannot_lend_either_player_a_chat_position() {
+        use nvf_play::{coop_chat::{split, HostChat, Kind, Room, NO_ONE}, coop_tables::Tables};
+        let session = Session::host_on(Box::new(NoTransport), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()));
+        let mut coop = Coop::new("Host".into());
+        coop.link = Some(Link::new(session).unwrap());
+        let state = PlayerState::at(Place::Exterior(7), [0.0; 3], 0.0);
+        for id in [1, 2] {
+            coop.peers.entry(id).or_default().heard(0.0, 1.0, 1, state);
+        }
+        let mut t = Tables::default();
+        t.whisper_keys.insert(2, (12, "Bo".into()));
+        // The full queue lost both Left and Joined. Only the address changed.
+        let roster = [(0, (10, "Host".into())), (1, (11, "Ann".into())), (2, (13, "Bo".into()))].into();
+        reconcile_chat(&mut coop, &mut t, roster);
+        let mut app = App::new();
+        app.insert_resource(coop).insert_resource(t).add_systems(Update, social::pump);
+        let overhears = |app: &App, target, listener| {
+            let t = app.world().resource::<Tables>();
+            let room = Room { players: t.chat_peers.clone(), spots: t.chat_spots.clone() };
+            let whisper = split("hello", Kind::Whisper, target, NO_ONE, 1).remove(0);
+            let sent = HostChat::default().take(0, &whisper, 0.0, 256, &room);
+            assert!(sent.iter().any(|d| d.to == target && d.kind == Kind::Whisper));
+            sent.iter().any(|d| d.to == listener && d.kind == Kind::Overheard)
+        };
+        app.update();
+        assert!(!overhears(&app, 1, 2));
+        assert!(!overhears(&app, 2, 1));
+        assert!(app.world().resource::<Tables>().spots.contains_key(&2), "other systems keep their samples");
+        app.world_mut().resource_mut::<Coop>().peers.get_mut(&2).unwrap().heard(1.0, 1.0, 1, state);
+        app.update();
+        assert!(overhears(&app, 1, 2));
+        assert!(overhears(&app, 2, 1));
+    }
+
+    #[test]
+    fn a_changed_hello_name_reaches_the_hosts_social_row_after_restart() {
+        use nvf_play::coop_tables::Tables;
+        let session = Session::host_on(Box::new(NoTransport), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()));
+        let mut coop = Coop::new("Host".into());
+        coop.link = Some(Link::new(session).unwrap());
+        coop.peers.entry(1).or_default().name = "Ann".into();
+        let mut t = Tables::default();
+        t.whisper_keys.insert(1, (11, "Ann".into()));
+        forget_chat(1, true, Some("Ann"), &mut t, &mut coop.actions_in);
+        coop.restart_peer(1, &mut Fighters::default());
+        reconcile_chat(&mut coop, &mut t, [(0, (10, "Host".into())), (1, (12, "Cy".into()))].into());
+        let mut app = App::new();
+        app.insert_resource(coop).insert_resource(t).add_systems(Update, social::pump);
+        app.update();
+        let t = app.world().resource::<Tables>();
+        assert_eq!(t.chat_departures[0].name, "Ann");
+        assert_eq!(t.name(1), "Cy");
+        assert!(t.can_whisper(1));
     }
 
     #[test]

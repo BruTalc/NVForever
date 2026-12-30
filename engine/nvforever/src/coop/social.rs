@@ -428,12 +428,7 @@ pub(super) fn take_roster(t: &mut Tables, blob: &[u8]) -> Option<()> {
     if !r.done() || !keys.contains_key(&0) || !keys.contains_key(&me) {
         return None;
     }
-    for (&id, old) in &t.whisper_keys {
-        if keys.get(&id) != Some(old) {
-            t.chat_resets.insert(id);
-        }
-    }
-    t.whisper_keys = keys;
+    nvf_play::coop_chat::install_roster(t, keys);
     Some(())
 }
 
@@ -802,7 +797,7 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     let chat_spots: std::collections::HashMap<u8, (u32, [f32; 3])> = if host && chat {
         spots.iter().filter_map(|(&id, &spot)| {
             let peer = coop.peers.get(&id)?;
-            (!peer.lost && !peer.newest()?.loading()).then_some((id, spot))
+            (!peer.stale_chat_position && !peer.lost && !peer.newest()?.loading()).then_some((id, spot))
         }).collect()
     } else {
         Default::default()
@@ -934,6 +929,11 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
                     let _ = take_roster(&mut tables, &a.blob);
                 }
                 continue;
+            } else if extended && tables.whisper_keys.is_empty() {
+                // An addressed stream cannot identify private deliveries before its first roster.
+                if nvf_play::coop_chat::Part::decode(&a.blob).is_some_and(|p| p.kind != nvf_play::coop_chat::Kind::Public) {
+                    continue;
+                }
             } else if !extended && nvf_play::coop_chat::public_body(&a.blob).0.is_some() {
                 continue;
             }
@@ -1903,11 +1903,16 @@ mod tests {
         host.whisper_keys.get_mut(&2).unwrap().0 = 12;
         assert!(guest_part(&host, true, &pending).is_none());
         let roster = roster_blob(&host);
+        let unrelated = split("current", Kind::Whisper, 1, 0, 2).remove(0);
+        guest.actions_in.push((0, 1, game::CHAT, unrelated.clone()));
+        guest.actions_in.push((0, 1, game::CHAT, split("old", Kind::Whisper, 1, 2, 3).remove(0)));
         for end in 0..roster.len() {
             assert!(take_roster(&mut guest, &roster[..end]).is_none());
         }
         assert_eq!(guest.whisper_keys[&2].0, 11);
+        assert_eq!(guest.actions_in.len(), 2);
         take_roster(&mut guest, &roster).unwrap();
+        assert_eq!(guest.actions_in, [(0, 1, game::CHAT, unrelated)]);
         assert!(guest.chat_resets.contains(&2));
         assert!(guest_part(&host, true, &address_request(&guest, &blob).unwrap()).is_some());
         let public = split("hello", Kind::Public, NO_ONE, NO_ONE, 1).remove(0);

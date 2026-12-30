@@ -515,11 +515,10 @@ impl Chat {
     /// when it was whole, its sender the one the host wrote. The text is cleaned again, to
     /// the hard cap only (the host cut it to its limit already).
     pub fn receive(&mut self, blob: &[u8], now: f64) -> Option<Message> {
-        self.receive_named(blob, now, |id| id.to_string())
+        self.receive_named(Part::decode(blob)?, now, |id| id.to_string())
     }
 
-    fn receive_named(&mut self, blob: &[u8], now: f64, name: impl Fn(u8) -> String) -> Option<Message> {
-        let part = Part::decode(blob)?;
+    fn receive_named(&mut self, part: Part, now: f64, name: impl Fn(u8) -> String) -> Option<Message> {
         let from = part.sender;
         if from == NO_ONE {
             return None;
@@ -883,6 +882,19 @@ fn log_sender(id: u8, tables: &crate::coop_tables::Tables, roster: &HashMap<u8, 
     tables.names.get(&id).or_else(|| roster.get(&id)).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| tables.name(id))
 }
 
+/// Apply each reliable roster in stream order. Only earlier parts are queued here.
+pub fn install_roster(t: &mut crate::coop_tables::Tables, keys: nvf_coop::net::ChatRoster) {
+    let changed = |id: u8| t.whisper_keys.get(&id) != keys.get(&id);
+    // The chat update clears earlier frames' private assemblies before taking this batch.
+    t.chat_resets.extend(t.whisper_keys.keys().copied().filter(|&id| changed(id)));
+    t.actions_in.retain(|(_, _, game, blob)| {
+        *game != crate::coop_tables::game::CHAT || !Part::decode(blob).is_some_and(|p| {
+            p.kind != Kind::Public && (changed(p.sender) || changed(p.other))
+        })
+    });
+    t.whisper_keys = keys;
+}
+
 /// Host-only public parts admitted before a slot was vacated.
 #[derive(Debug)]
 pub struct Departure {
@@ -935,7 +947,26 @@ type ChatLocation<'w> = (Option<Res<'w, crate::Location>>, Option<Res<'w, crate:
 
 fn see(chat: &mut Chat, blob: &[u8], now: f64, tables: &crate::coop_tables::Tables, roster: &HashMap<u8, String>, failed: &mut bool) {
     let (author, body) = public_body(blob);
-    if let Some(m) = chat.receive_named(body, now, |id| author.map_or_else(|| log_sender(id, tables, roster), |(_, name)| name.to_owned())) {
+    let Some(part) = Part::decode(body) else { return };
+    let private = part.kind != Kind::Public && !tables.host && !tables.whisper_keys.is_empty();
+    if private {
+        // A departure or name update can overtake this reliable delivery.
+        for id in [part.sender, part.other] {
+            let Some((_, name)) = tables.whisper_keys.get(&id) else { return };
+            // Our own name can hold what the wire's copy of it does not.
+            if tables.me != Some(id) && tables.names.get(&id) != Some(name) {
+                return;
+            }
+        }
+    }
+    let name = |id| {
+        if private {
+            tables.whisper_keys[&id].1.clone()
+        } else {
+            author.map_or_else(|| log_sender(id, tables, roster), |(_, name)| name.to_owned())
+        }
+    };
+    if let Some(m) = chat.receive_named(part, now, name) {
         let names = chat.history_names.last().expect("just received");
         let retired = author.is_some_and(|(key, _)| tables.whisper_keys.get(&m.from).map(|p| p.0) != Some(key));
         if m.kind == Kind::Public && (retired || !tables.names.contains_key(&m.from) || tables.name(m.from) != names.0) {
@@ -1908,6 +1939,60 @@ mod tests {
     }
 
     #[test]
+    fn a_roster_between_two_whispers_in_one_drain_keeps_only_the_new_one() {
+        let mut app = net_app(false, 2);
+        let queued = |blob| (0, 2, game::CHAT, blob);
+        // A different sender's public goodbye must not mask a surviving private assembly.
+        let parts = split(&"x".repeat(PART_BYTES + 1), Kind::Overheard, 1, 0, 7);
+        app.world_mut().resource_mut::<Tables>().actions_in.push(queued(parts[0].clone()));
+        app.update();
+        {
+            let mut t = app.world_mut().resource_mut::<Tables>();
+            t.names.insert(1, "Cy".into()); // The name arrived ahead of the reliable stream.
+            t.actions_in.push(queued(split("old", Kind::Whisper, 2, 1, 8).remove(0)));
+            t.actions_in.push(queued(split("old target", Kind::Overheard, 1, 0, 9).remove(0)));
+            let bye = split("bye", Kind::Public, NO_ONE, 1, 10).remove(0);
+            t.actions_in.push(queued(named_public(11, "Ann", &bye)));
+            let mut keys = t.whisper_keys.clone();
+            keys.insert(1, (13, "Cy".into()));
+            install_roster(&mut t, keys);
+            t.actions_in.push(queued(parts[1].clone()));
+            t.actions_in.push(queued(split("new", Kind::Whisper, 2, 1, 8).remove(0)));
+        }
+        app.update();
+        let chat = app.world().resource::<Chat>();
+        assert_eq!(chat.recent_lines(10), ["Ann: bye", "Cy (whisper to Bo): new"]);
+        let (from, to) = &chat.history_names[1];
+        let m = &chat.history()[1];
+        assert_eq!(log_line("12:00:00", from, m.kind, to, &m.text), "[12:00:00] Cy (whisper to Bo): new");
+    }
+
+    #[test]
+    fn private_deliveries_require_both_current_names_on_addressed_links() {
+        let mut app = net_app(false, 2);
+        let mut t = app.world_mut().resource_mut::<Tables>();
+        t.names.insert(1, "Cy".into());
+        t.actions_in.push((0, 2, game::CHAT, split("old sender", Kind::Whisper, 2, 1, 1).remove(0)));
+        t.actions_in.push((0, 2, game::CHAT, split("old target", Kind::Overheard, 1, 0, 2).remove(0)));
+        app.update();
+        assert!(app.world().resource::<Chat>().history().is_empty());
+        let mut t = app.world_mut().resource_mut::<Tables>();
+        t.whisper_keys.remove(&1);
+        t.actions_in.push((0, 2, game::CHAT, split("retired", Kind::Overheard, 1, 0, 3).remove(0)));
+        t.actions_in.push((0, 2, game::CHAT, split("current", Kind::Whisper, 2, 0, 4).remove(0)));
+        app.update();
+        assert_eq!(app.world().resource::<Chat>().recent_lines(10), ["Host (whisper to Bo): current"]);
+
+        // An 8124-only link has no addressed roster and still takes ordinary host deliveries.
+        let mut legacy = net_app(false, 2);
+        let mut t = legacy.world_mut().resource_mut::<Tables>();
+        t.whisper_keys.clear();
+        t.actions_in.push((0, 2, game::CHAT, split("hello", Kind::Overheard, 1, 0, 5).remove(0)));
+        legacy.update();
+        assert_eq!(legacy.world().resource::<Chat>().recent_lines(1), ["Host (overheard, to Ann): hello"]);
+    }
+
+    #[test]
     fn a_guests_departure_notice_can_overtake_the_tail_of_a_public_line() {
         let mut app = net_app(false, 2);
         let parts = split(&"x".repeat(PART_BYTES + 1), Kind::Public, NO_ONE, 1, 7);
@@ -1986,6 +2071,24 @@ mod tests {
         got.sort_by_key(|g| g.0);
         assert_eq!(got, [(1, Kind::Whisper), (2, Kind::Whisper), (3, Kind::Overheard), (4, Kind::Overheard)]);
         assert!(app.world().resource::<Chat>().history().is_empty(), "the host only relayed the whisper");
+    }
+
+    #[test]
+    fn the_host_waits_for_the_new_social_name_and_logs_it_on_delivery() {
+        let mut app = net_app(true, 0);
+        app.world_mut().resource_mut::<Tables>().whisper_keys.insert(1, (13, "Cy".into()));
+        app.world_mut().resource_mut::<ChatLine>().sent.push(("old".into(), Some(1), Some("Ann".into())));
+        app.update();
+        assert!(app.world().resource::<Tables>().actions_out.is_empty());
+        assert!(app.world().resource::<Chat>().history().is_empty());
+        let mut t = app.world_mut().resource_mut::<Tables>();
+        t.names.insert(1, "Cy".into());
+        t.actions_in.push((1, 0, game::CHAT, split("back", Kind::Whisper, 0, NO_ONE, 1).remove(0)));
+        app.update();
+        let chat = app.world().resource::<Chat>();
+        let (from, to) = &chat.history_names[0];
+        let m = &chat.history()[0];
+        assert_eq!(log_line("12:00:00", from, m.kind, to, &m.text), "[12:00:00] Cy (whisper to Host): back");
     }
 
     #[test]
