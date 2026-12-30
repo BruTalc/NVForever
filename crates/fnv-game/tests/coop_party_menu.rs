@@ -190,6 +190,64 @@ fn count(g: &mut Game, item: u32) -> i32 {
 }
 
 #[test]
+fn a_guest_press_cannot_run_the_hosts_playgroup_handler() {
+    let f = fixture();
+    let mut g = host(&f, 0.0);
+    ready_valves(&mut g);
+    let left = g.anim_group_code("Left").unwrap();
+    let register = format!(
+        "Begin Function {{ }}\nSetFunctionValue (SetOnPlayGroupEventHandler (Begin Function {{int code}}\nplayer.AddItem TestScrap 1\nEnd) 1 0 {left})\nEnd\n"
+    );
+    assert_eq!(g.run_query(&register, Default::default()).unwrap(), fnv_script::vm::XVal::Num(1.0));
+    let v = FormId(VALVES[0]);
+    assert_eq!(g.party_mechanism(1, None, v, true).then, MenuThen::Done);
+    assert_eq!(g.anims.playing(v), Some(left));
+    assert_eq!(count(&mut g, SCRAP), 0);
+    // The host's own press still delivers the same event on the same object.
+    let right = g.anim_group_code("Right");
+    g.anims.set_playing(v, right);
+    g.activate(FormId::PLAYER_REF, v, ActMode::Hand).unwrap();
+    assert_eq!(count(&mut g, SCRAP), 1);
+}
+
+#[test]
+fn a_deferred_quest_write_keeps_the_valve_out_of_shared_mechanisms() {
+    use fnv_game::game::InstKey;
+    use fnv_game::quest::QuestDef;
+    use fnv_script::unit::RefSlot;
+
+    // Give the same pressure counter to a quest instead of a placed boiler.
+    let mut f = fixture();
+    let quest = FormId(0xB51);
+    f.data.quests.insert(quest, QuestDef { form: quest, script: Some(FormId(S_BOILER)), ..Default::default() });
+    let script = f.data.scripts[&FormId(S_VALVE)];
+    for slot in &mut f.data.units[script].unit.refs {
+        if *slot == RefSlot::Form(BOILER) {
+            *slot = RefSlot::Form(quest.0);
+        }
+    }
+
+    let v = FormId(VALVES[0]);
+    let mut g = host(&f, 0.0);
+    ready_valves(&mut g);
+    assert_eq!(g.party_mechanism(1, None, v, true), MenuReply::refused(Refusal::NotAvailable));
+    assert!(g.anims.requests.is_empty());
+
+    // A local press still runs the script and writes the quest after playback.
+    g.activate(FormId::PLAYER_REF, v, ActMode::Hand).unwrap();
+    g.tick();
+    g.anims.set_playing(v, None);
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest }, 2).num(), 7.0);
+
+    let mut guest = game(&f);
+    guest.coop_guest = true;
+    guest.party.mechanisms = true;
+    guest.activate(FormId::PLAYER_REF, v, ActMode::Hand).unwrap();
+    assert!(guest.party.out.is_empty());
+}
+
+#[test]
 fn shared_valves_run_once_in_the_world_with_either_party_setting() {
     let f = fixture();
     for party in [false, true] {

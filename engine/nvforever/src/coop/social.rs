@@ -521,6 +521,17 @@ pub(super) fn host_rules(open: Open) -> Actions {
     a
 }
 
+// The Party system can be absent for several pumps while a world loads.
+fn retire_party_actions(tables: &mut Tables, started_over: &[u8]) {
+    tables.actions_in.retain(|(from, _, game_id, _)| *game_id != game::PARTY || !started_over.contains(from));
+    tables.actions_out.retain(|(to, game_id, _)| *game_id != game::PARTY || !started_over.iter().any(|&id| u32::from(id) == *to));
+    for &id in started_over {
+        if !tables.started_over.contains(&id) {
+            tables.started_over.push(id);
+        }
+    }
+}
+
 /// The actions out and in (module notes), and the session [`Tables`] shows.
 pub(super) fn pump(
     mut coop: ResMut<Coop>,
@@ -555,9 +566,7 @@ pub(super) fn pump(
     };
     if !started_over.is_empty() {
         // Retire both directions before appending the new run's inbox.
-        tables.actions_in.retain(|(from, _, game_id, _)| *game_id != game::PARTY || !started_over.contains(from));
-        tables.actions_out.retain(|(to, game_id, _)| *game_id != game::PARTY || !started_over.iter().any(|&id| u32::from(id) == *to));
-        tables.started_over.extend(started_over);
+        retire_party_actions(&mut tables, &started_over);
     }
     if tables.mechanism_peers != mechanism_peers {
         tables.mechanism_peers = mechanism_peers;
@@ -661,24 +670,40 @@ pub(super) fn pump(
     // Only inspect rigs while a press is queued. A guest's area can be loaded
     // for simulation without any model on the host to advance the animation.
     if host {
-        let tables = &mut *tables;
+        find_drawn_mechanisms(&mut tables, |from| mechanism_sender(coop, from), || rigs.iter().map(|r| r.form_id));
+    }
+}
+
+fn find_drawn_mechanisms<I: Iterator<Item = u32>>(tables: &mut Tables, live: impl Fn(u8) -> bool, rigs: impl Fn() -> I) {
+    use nvf_play::coop_party::Msg as PartyMsg;
+    let mut wanted = std::collections::HashSet::new();
+    let agreed = &tables.mechanism_peers;
+    tables.actions_in.retain(|(from, _, game_id, blob)| {
+        if *game_id != game::PARTY {
+            return true;
+        }
+        let Some(PartyMsg::Mechanism { reference, .. }) = PartyMsg::decode(blob) else { return true };
         // A stand-in can outlive its last pose. Only a live sender may use a rig.
-        let agreed = &tables.mechanism_peers;
-        tables.actions_in.retain(|(from, _, game_id, blob)| {
-            if *game_id != game::PARTY || !matches!(PartyMsg::decode(blob), Some(PartyMsg::Mechanism { .. })) {
-                return true;
-            }
-            agreed.contains(from) && mechanism_sender(coop, *from)
-        });
-        tables.mechanisms_drawn.clear();
-        for (from, _, game_id, blob) in &tables.actions_in {
-            if *game_id != game::PARTY || !tables.mechanism_peers.contains(from) {
-                continue;
-            }
-            if let Some(PartyMsg::Mechanism { reference, .. }) = PartyMsg::decode(blob) {
-                if rigs.iter().any(|r| r.form_id == reference) {
-                    tables.mechanisms_drawn.insert(reference);
-                }
+        if !agreed.contains(from) || !live(*from) {
+            return false;
+        }
+        wanted.insert(reference);
+        true
+    });
+    tables.mechanisms_drawn.clear();
+    let Some(&first) = wanted.iter().next() else { return };
+    // Keep the common single-target scan a direct comparison per rig.
+    if wanted.len() == 1 {
+        if rigs().any(|id| id == first) {
+            tables.mechanisms_drawn.insert(first);
+        }
+        return;
+    }
+    for id in rigs() {
+        if wanted.remove(&id) {
+            tables.mechanisms_drawn.insert(id);
+            if wanted.is_empty() {
+                break;
             }
         }
     }
@@ -699,6 +724,45 @@ fn relays_to_guests(a: &Action) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_restarts_retire_newly_queued_actions_but_need_one_reset_per_slot() {
+        let mut tables = Tables::default();
+        retire_party_actions(&mut tables, &[2, 1]);
+        tables.actions_in.push((2, 0, game::PARTY, vec![]));
+        tables.actions_in.push((1, 0, game::PARTY, vec![]));
+        tables.actions_out.push((2, game::PARTY, vec![]));
+        tables.actions_out.push((2, game::CHAT, vec![]));
+        retire_party_actions(&mut tables, &[2, 2]);
+        assert_eq!(tables.started_over, [2, 1]);
+        assert_eq!(tables.actions_in, [(1, 0, game::PARTY, Vec::<u8>::new())]);
+        assert_eq!(tables.actions_out, [(2, game::CHAT, Vec::<u8>::new())]);
+    }
+
+    #[test]
+    fn a_batch_of_presses_checks_each_rig_at_most_once() {
+        use nvf_play::coop_party::Msg as PartyMsg;
+        let mut tables = Tables::default();
+        tables.mechanism_peers.extend([1, 2]);
+        let press = |from: u8, reference| (from, 0u32, game::PARTY, PartyMsg::Mechanism { seq: 1, reference }.encode());
+        let other = (2u8, 0u32, game::CHAT, Vec::<u8>::new());
+        tables.actions_in.extend([press(1, 7), press(1, 7), press(1, 9), press(2, 8), press(3, 8), other.clone()]);
+        let seen = std::cell::Cell::new(0);
+        let rigs = || [7, 8].into_iter().inspect(|_| seen.set(seen.get() + 1));
+        find_drawn_mechanisms(&mut tables, |id| id == 1 || id == 3, rigs);
+        assert_eq!(seen.get(), 2);
+        assert_eq!(tables.actions_in, [press(1, 7), press(1, 7), press(1, 9), other]);
+        assert_eq!(tables.mechanisms_drawn, std::collections::HashSet::from([7]));
+
+        tables.actions_in = vec![press(1, 7), press(1, 7)];
+        seen.set(0);
+        find_drawn_mechanisms(&mut tables, |_| true, rigs);
+        assert_eq!(seen.get(), 1);
+        tables.actions_in.clear();
+        find_drawn_mechanisms(&mut tables, |_| true, rigs);
+        assert_eq!(seen.get(), 1);
+        assert!(tables.mechanisms_drawn.is_empty());
+    }
 
     #[test]
     fn the_host_keeps_a_guests_heard_list_from_the_other_guests() {

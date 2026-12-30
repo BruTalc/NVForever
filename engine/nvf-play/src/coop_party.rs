@@ -614,9 +614,15 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
         g.party.menu.boxes.retain(|id, _| tables.names.contains_key(id));
     }
     held.items.retain(|id, _| tables.names.contains_key(id));
-    // A guest whose game started again numbers its presses from the start.
+    // A restart keeps the slot in names and can reuse the last snapshot's
+    // sequence. Forget the old run before taking any new request fragments.
     for id in std::mem::take(&mut tables.started_over) {
         held.mechanisms.remove(&id);
+        held.items.remove(&id);
+        g.party_leave(id);
+        g.party_menu_forget(id);
+        g.party.traits.remove(&id);
+        g.party.echo.remove(&id);
     }
     held.mechanisms.retain(|id, _| tables.mechanism_peers.contains(id));
     g.party.traits.retain(|id, _| tables.names.contains_key(id));
@@ -1535,7 +1541,43 @@ mod tests {
             tables.actions_in.push((1, 0, game::PARTY, first.encode()));
             host.update();
             assert_eq!(deliver_messages(&mut host, 0, &mut guest).len(), answers);
+            assert_eq!(play(&mut host, |g| g.anims.requests.len()), 1 + answers);
         }
+    }
+
+    #[test]
+    fn restarting_in_the_same_slot_retires_the_talk_and_its_inventory() {
+        let (mut host, mut first) = (player_app(true), player_app(false));
+        give(&mut first, TOKEN, 1);
+        let old = open_talk(&mut first, &mut host);
+        assert!(offered(&mut first).contains(&DELIVER));
+        assert!(old.iter().any(|m| matches!(m, Msg::Open { seq: 1, .. })));
+
+        // A waiting box is keyed by the same slot. A different guest keeps its box.
+        play(&mut host, |g| {
+            let state = fnv_game::game::MessageBox { message: FormId(0x300), buttons: 1, pressed: None, owner: None, hidden: vec![] };
+            let waiting = fnv_game::coop_party_menu::HostBox { reference: VALVE, state };
+            g.party.menu.boxes.insert(1, waiting.clone());
+            g.party.menu.boxes.insert(2, waiting);
+        });
+        {
+            let mut tables = host.world_mut().resource_mut::<Tables>();
+            tables.names.insert(2, "Other".into());
+            tables.started_over.push(1);
+        }
+        host.update();
+        play(&mut host, |g| {
+            assert!(!g.party.talks.contains_key(&1));
+            assert!(!g.party.traits.contains_key(&1));
+            assert!(!g.party.echo.contains_key(&1));
+            assert!(!g.party.menu.boxes.contains_key(&1));
+            assert!(g.party.menu.boxes.contains_key(&2));
+        });
+
+        let mut fresh = player_app(false);
+        let new = open_talk(&mut fresh, &mut host);
+        assert!(new.iter().any(|m| matches!(m, Msg::Items { seq: 1, last: true, entries } if entries.is_empty())));
+        assert!(!offered(&mut fresh).contains(&DELIVER));
     }
 
     #[test]

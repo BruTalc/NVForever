@@ -179,22 +179,22 @@ fn link_query(unit: &Compiled, links: &BTreeSet<u32>, c: &Call) -> bool {
 
 // No character is seated for a later block. Permit the mechanism's
 // bookkeeping and a linked counter, but no deferred commands on a player.
-fn world_block(unit: &Compiled, links: &BTreeSet<u32>, event_id: u16, body: &[Stmt]) -> bool {
-    let counter = |v: &VarRef| matches!(v.var, VarSlot::Local { .. }) && v.on.is_none_or(|r| match unit.unit.slot(r) {
-        Some(RefSlot::Form(id)) => id != 0 && id != FormId::PLAYER_REF.0,
+fn world_block(unit: &Compiled, links: &BTreeSet<u32>, event_id: u16, body: &[Stmt], is_quest: &dyn Fn(FormId) -> bool) -> bool {
+    let counter = |v: &VarRef, write: bool| matches!(v.var, VarSlot::Local { .. }) && v.on.is_none_or(|r| match unit.unit.slot(r) {
+        Some(RefSlot::Form(id)) => id != 0 && id != FormId::PLAYER_REF.0 && (!write || !is_quest(FormId(id))),
         Some(RefSlot::Local(i)) => links.contains(&i),
         _ => false,
     });
     let expr = |e: &Expr, guard: bool| e.0.iter().all(|t| match t {
         Token::Num { .. } | Token::Op { .. } => true,
-        Token::Var { var } => counter(var),
+        Token::Var { var } => counter(var, false),
         Token::Call { call } => own_playback(call) || own_link(call) || (guard && event_id == event::GAME_MODE && link_query(unit, links, call)),
         _ => false,
     });
     body.iter().all(|s| match s {
-        Stmt::If { arms, otherwise } => arms.iter().all(|a| expr(&a.cond, true) && world_block(unit, links, event_id, &a.body))
-            && otherwise.as_deref().is_none_or(|b| world_block(unit, links, event_id, b)),
-        Stmt::Set { target, expr: value } => counter(target) && expr(value, false),
+        Stmt::If { arms, otherwise } => arms.iter().all(|a| expr(&a.cond, true) && world_block(unit, links, event_id, &a.body, is_quest))
+            && otherwise.as_deref().is_none_or(|b| world_block(unit, links, event_id, b, is_quest)),
+        Stmt::Set { target, expr: value } => counter(target, true) && expr(value, false),
         Stmt::Call { call } => matches!(event_id, event::GAME_MODE | event::ON_LOAD)
             && call.on.is_none() && call.opcode == PLAY_GROUP && matches!(&call.args[..], [Arg::Enum(_), Arg::Int(_)]),
         Stmt::Return => true,
@@ -202,7 +202,7 @@ fn world_block(unit: &Compiled, links: &BTreeSet<u32>, event_id: u16, body: &[St
     })
 }
 
-fn mechanism_script(unit: &Compiled) -> bool {
+fn shared_mechanism(unit: &Compiled, is_quest: &dyn Fn(FormId) -> bool) -> bool {
     *unit.mechanism.get_or_init(|| {
         let mut plays = false;
         let mut writes = BTreeSet::new();
@@ -235,7 +235,7 @@ fn mechanism_script(unit: &Compiled) -> bool {
             return false;
         }
         let links = link_slots(unit);
-        if !other().all(|b| world_block(unit, &links, b.event, &b.body)) {
+        if !other().all(|b| world_block(unit, &links, b.event, &b.body, is_quest)) {
             return false;
         }
         // The first press precedes the guest's grant of local ticks for a travel panel or menu.
@@ -316,7 +316,7 @@ impl Game<'_> {
             && self.present(reference) && !self.activation_refused(reference)
             && !self.guest_own_refs.contains_key(&reference)
             && !self.script_blocked(InstKey::Ref { reference }, script, event::ON_ACTIVATE)
-            && self.data.enabled_script(script).is_some_and(mechanism_script)
+            && self.data.enabled_script(script).is_some_and(|unit| shared_mechanism(unit, &|id| self.data.is_quest(id)))
     }
 
     /// The guest has already run the hand callbacks and vetoes. No menu, local
@@ -346,7 +346,10 @@ impl Game<'_> {
             return MenuReply::refused(why);
         }
         let player = FormId::PLAYER_REF;
-        if !self.ref_blocks(reference, event::ON_ACTIVATE, Some(Value::Ref(player.0)), Some(player)) {
+        let outer = self.party.mechanism_run.replace(reference);
+        let ran = self.ref_blocks(reference, event::ON_ACTIVATE, Some(Value::Ref(player.0)), Some(player));
+        self.party.mechanism_run = outer;
+        if !ran {
             return MenuReply::refused(Refusal::NotAvailable);
         }
         MenuReply { then: MenuThen::Done, items: Vec::new() }
@@ -732,6 +735,22 @@ mod mechanisms {
 
     fn playback(on: Option<RefIndex>) -> Stmt {
         branch(Token::Call { call: call(IS_ANIM_PLAYING, on, vec![]) }, vec![Stmt::Return])
+    }
+
+    fn mechanism_script(unit: &Compiled) -> bool {
+        shared_mechanism(unit, &|_| false)
+    }
+
+    #[test]
+    fn only_writes_to_a_fixed_quest_are_excluded() {
+        let var = VarRef { on: Some(RefIndex(1)), var: VarSlot::Local { index: 4, letter: VarLetter::Short } };
+        let read = branch(Token::Var { var }, vec![Stmt::Return]);
+        let write = Stmt::Set { target: var, expr: Expr(vec![Token::Num { value: 1.0, text: "1".into() }]) };
+        let watch = branch(Token::Call { call: call(IS_ANIM_PLAYING, None, vec![]) }, vec![write]);
+        let quest = |id| id == FormId(71);
+        assert!(shared_mechanism(&valve(vec![play()], vec![playback(None), read]), &quest));
+        assert!(mechanism_script(&valve(vec![play()], vec![watch.clone()])));
+        assert!(!shared_mechanism(&valve(vec![play()], vec![watch]), &quest));
     }
 
     #[test]

@@ -459,6 +459,8 @@ pub const PERKS_MAX: usize = 64;
 pub struct PartyState {
     /// Guest and host agreed to share self-animating mechanisms, in either Party mode.
     pub mechanisms: bool,
+    /// The host is running this object's remote OnActivate without a character swap.
+    pub(crate) mechanism_run: Option<FormId>,
     /// A guest: party mode is on (the host's setting). Set by the engine (`nvf_play::coop_party`).
     pub remote: bool,
     /// The host: party mode is on (its own lobby row). Set by the engine

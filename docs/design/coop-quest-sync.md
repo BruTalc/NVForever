@@ -310,13 +310,14 @@ Off, the guest's conversation limits remain. Shared mechanisms below work in eit
    playback, disabled state or identity against a fixed non-player reference
    on a local assigned only from the object's link. This checks assignments
    in this script, not the live contents of a saved local. Counter access through a variable
-   requires the same link assignment. No remote commands
-   or inventory calls are allowed.
+   requires the same link assignment. A fixed counter write may not target a quest.
+   No remote commands or inventory calls are allowed.
 
    [design] The host checks the sender, reach, space, current placement, script,
    availability, loaded cell and drawn rig. It runs only the reference blocks with
    the player as subject and action reference. Hand callbacks already ran on the
-   guest. There is no character or inventory swap. Later blocks are ordinary world
+   guest. During this press the object's PlayGroup does not dispatch the host's
+   JIP handlers. There is no character or inventory swap. Later blocks are ordinary world
    work. The guest waits for replicated playback, with no predicted pose, local
    latch or automatic retry. A refusal or a late answer cannot close the switch.
    The blocks read the playback the host's own press reads. A switch may act only
