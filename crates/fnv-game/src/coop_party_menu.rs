@@ -152,15 +152,23 @@ fn own_link(c: &Call) -> bool {
 
 // Only query a local this program assigns exclusively from its own link.
 // Check all branches and events, including writes in the press itself.
-fn link_slots(unit: &Compiled) -> BTreeSet<u32> {
+fn link_slots(unit: &Compiled, reference: FormId, self_link: bool) -> BTreeSet<u32> {
     let mut links = BTreeSet::new();
     let mut other = BTreeSet::new();
     unit.program.walk(&mut |s| {
         let Stmt::Set { target, expr } = s else { return };
-        let Some(i) = local(target).map(u32::from) else { return };
+        let VarSlot::Local { index, .. } = target.var else { return };
+        let i = u32::from(index);
         if matches!(&expr.0[..], [Token::Call { call }] if own_link(call)) {
-            links.insert(i);
-        } else {
+            if target.on.is_none() {
+                links.insert(i);
+            }
+        } else if target.on.is_none_or(|r| match unit.unit.slot(r) {
+            // A qualified Set addresses the same instance slot when its owner is self.
+            Some(RefSlot::Form(id)) => id == reference.0,
+            Some(RefSlot::Local(_)) => self_link,
+            _ => false,
+        }) {
             other.insert(i);
         }
     });
@@ -202,8 +210,8 @@ fn world_block(unit: &Compiled, links: &BTreeSet<u32>, event_id: u16, body: &[St
     })
 }
 
-fn shared_mechanism(unit: &Compiled, is_quest: &dyn Fn(FormId) -> bool) -> bool {
-    *unit.mechanism.get_or_init(|| {
+fn shared_mechanism(unit: &Compiled, reference: FormId, self_link: bool, is_quest: &dyn Fn(FormId) -> bool) -> bool {
+    let classify = || {
         let mut plays = false;
         let mut writes = BTreeSet::new();
         if unit.raw != 0 || !unit.program.top.is_empty() {
@@ -234,7 +242,7 @@ fn shared_mechanism(unit: &Compiled, is_quest: &dyn Fn(FormId) -> bool) -> bool 
         if !safe || !plays || !other().any(|b| reads_mechanism(&b.body, &writes)) {
             return false;
         }
-        let links = link_slots(unit);
+        let links = link_slots(unit, reference, self_link);
         if !other().all(|b| world_block(unit, &links, b.event, &b.body, is_quest)) {
             return false;
         }
@@ -242,7 +250,14 @@ fn shared_mechanism(unit: &Compiled, is_quest: &dyn Fn(FormId) -> bool) -> bool 
         let mut calls = BTreeMap::new();
         crate::intro::calls(&unit.program, &mut calls);
         !calls.contains_key(&GET_BUTTON_PRESSED) && !crate::coop_party::opens_screen_menu(&calls) && !unit.game_mode_activates_link_with_player()
-    })
+    };
+    // Only placements that cannot name themselves share a verdict. A live link
+    // can change between presses, even on the same placement.
+    if self_link || unit.unit.refs.contains(&RefSlot::Form(reference.0)) {
+        classify()
+    } else {
+        *unit.mechanism.get_or_init(classify)
+    }
 }
 
 /// The owner a box the host sent carries on the guest's game: no local script reads its
@@ -316,7 +331,9 @@ impl Game<'_> {
             && self.present(reference) && !self.activation_refused(reference)
             && !self.guest_own_refs.contains_key(&reference)
             && !self.script_blocked(InstKey::Ref { reference }, script, event::ON_ACTIVATE)
-            && self.data.enabled_script(script).is_some_and(|unit| shared_mechanism(unit, &|id| self.data.is_quest(id)))
+            && self.data.enabled_script(script).is_some_and(|unit| {
+                shared_mechanism(unit, reference, self.linked_ref(reference) == Some(reference), &|id| self.data.is_quest(id))
+            })
     }
 
     /// The guest has already run the hand callbacks and vetoes. No menu, local
@@ -738,7 +755,7 @@ mod mechanisms {
     }
 
     fn mechanism_script(unit: &Compiled) -> bool {
-        shared_mechanism(unit, &|_| false)
+        shared_mechanism(unit, FormId(72), false, &|_| false)
     }
 
     #[test]
@@ -748,9 +765,36 @@ mod mechanisms {
         let write = Stmt::Set { target: var, expr: Expr(vec![Token::Num { value: 1.0, text: "1".into() }]) };
         let watch = branch(Token::Call { call: call(IS_ANIM_PLAYING, None, vec![]) }, vec![write]);
         let quest = |id| id == FormId(71);
-        assert!(shared_mechanism(&valve(vec![play()], vec![playback(None), read]), &quest));
+        assert!(shared_mechanism(&valve(vec![play()], vec![playback(None), read]), FormId(72), false, &quest));
         assert!(mechanism_script(&valve(vec![play()], vec![watch.clone()])));
-        assert!(!shared_mechanism(&valve(vec![play()], vec![watch]), &quest));
+        assert!(!shared_mechanism(&valve(vec![play()], vec![watch]), FormId(72), false, &quest));
+    }
+
+    #[test]
+    fn a_qualified_write_can_replace_a_link_only_on_the_placement_it_names() {
+        let flag = VarRef { on: None, var: VarSlot::Local { index: 1, letter: VarLetter::Short } };
+        let link = VarRef { on: None, var: VarSlot::Local { index: 8, letter: VarLetter::Float } };
+        let counter = VarRef { on: Some(RefIndex(3)), ..flag };
+        let set = |target| Stmt::Set { target, expr: Expr(vec![Token::Num { value: 79.0, text: "79".into() }]) };
+        let script = |owner| {
+            let body = vec![
+                Stmt::Set { target: link, expr: Expr(vec![Token::Call { call: call(GET_LINKED_REF, None, vec![]) }]) },
+                set(VarRef { on: Some(owner), ..link }),
+                set(counter),
+            ];
+            let mut unit = valve(vec![play(), set(flag)], vec![branch(Token::Var { var: flag }, body)]);
+            unit.unit.refs.push(RefSlot::Local(8));
+            unit
+        };
+        let named = script(RefIndex(1)); // Fixed owner 71, shared program on 71 and 72.
+        let quest = |id| id == FormId(79);
+        assert!(shared_mechanism(&named, FormId(72), false, &quest));
+        assert!(!shared_mechanism(&named, FormId(71), false, &quest));
+        assert!(shared_mechanism(&named, FormId(72), false, &quest));
+
+        let linked = script(RefIndex(3));
+        assert!(!shared_mechanism(&linked, FormId(72), true, &quest));
+        assert!(shared_mechanism(&linked, FormId(72), false, &quest));
     }
 
     #[test]

@@ -599,6 +599,7 @@ fn talks(
         g.party = Default::default();
         held.items.clear();
         held.mechanisms.clear();
+        held.blasts.clear();
         held.last_mechanism = None;
         held.pending = None;
         held.refresh = None;
@@ -651,8 +652,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
         g.party.on = party;
     }
     g.party.spots = tables.spots.iter().map(|(&id, &(space, feet))| (id, (FormId(space), feet))).collect();
-    // A guest that left takes its talk with it; turning party mode off clears all open host boxes.
-    g.party.talks.retain(|id, _| tables.names.contains_key(id));
+    // Turning party mode off clears all open host boxes.
     if !party {
         g.party.menu.boxes.clear();
     } else {
@@ -663,12 +663,16 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
     // sequence. Forget the old run before taking any new request fragments.
     for id in std::mem::take(&mut tables.started_over) {
         held.mechanisms.remove(&id);
+        held.blasts.remove(&id);
         held.items.remove(&id);
         g.party_leave(id);
         g.party_menu_forget(id);
         g.party.traits.remove(&id);
         g.party.echo.remove(&id);
     }
+    // A departed guest is already absent from names. Let party_leave finish
+    // the speaker's Dialogue package before pruning any remaining talks.
+    g.party.talks.retain(|id, _| tables.names.contains_key(id));
     held.mechanisms.retain(|id, _| tables.mechanism_peers.contains(id));
     g.party.traits.retain(|id, _| tables.names.contains_key(id));
     g.party.echo.retain(|id, _| tables.names.contains_key(id));
@@ -1446,6 +1450,7 @@ mod tests {
     const SHOP: FormId = FormId(0x200);
     const DELIVER: FormId = FormId(0xA03);
     const VALVE: FormId = FormId(0x345);
+    const BLAST: FormId = FormId(0x346);
 
     /// A clerk in a shop with a greeting, a chat, a goodbye and a delivery: offered to a player
     /// holding a token (`GetItemCount >= 1` on the target), its result takes the token and
@@ -1500,14 +1505,26 @@ mod tests {
                       begin OnActivate\nPlayGroup Right 1\nset turns to turns + 1\nend\n\
                       begin GameMode\nif turns > 3\nset turns to 0\nendif\nend\n";
         valve.push(sub(b"SCTX", source.as_bytes().to_vec()));
+        // A quest weapon whose OnFire starts a scripted quest and names an explosion.
+        let mut fire = vec![sub(b"EDID", z("ShopFireScript"))];
+        fire.extend(unit(&[0x1D, 0, 0, 0], &[]));
+        let source = "scn ShopFireScript\nstring_var scratch\nbegin OnFire\nStartQuest ShopShot\nPlaceAtMe ShopBlast 1\nend\n";
+        fire.push(sub(b"SCTX", source.as_bytes().to_vec()));
+        let shot = record(b"QUST", 0x927, &[sub(b"EDID", z("ShopShot")), sub(b"SCRI", id(0x928)), sub(b"DATA", vec![0; 8])]);
         let shop = [record(b"CELL", SHOP.0, &[sub(b"EDID", z("Shop")), sub(b"DATA", vec![1])]), group(SHOP.0.to_le_bytes(), 6, &group(SHOP.0.to_le_bytes(), 9, &placed))].concat();
         let end = || unit(&[], &[]);
         let bytes = [
             record(b"TES4", 0, &[sub(b"HEDR", [1.34f32.to_le_bytes(), 0i32.to_le_bytes(), 0x800u32.to_le_bytes()].concat())]),
             group(*b"MISC", 0, &[misc(TOKEN.0, "ShopToken"), misc(PAY.0, "ShopPay")].concat()),
             group(*b"NPC_", 0, &[npc(FormId::PLAYER_BASE.0, "Player"), npc(0x920, "ShopClerk")].concat()),
-            group(*b"QUST", 0, &quest),
-            group(*b"SCPT", 0, &record(b"SCPT", 0x926, &valve)),
+            group(*b"QUST", 0, &[quest, shot].concat()),
+            group(*b"SCPT", 0, &[
+                record(b"SCPT", 0x926, &valve),
+                record(b"SCPT", 0x928, &unit(&[], &[])),
+                record(b"SCPT", 0x929, &fire),
+            ].concat()),
+            group(*b"WEAP", 0, &record(b"WEAP", 0x92A, &[sub(b"EDID", z("ShopGun")), sub(b"SCRI", id(0x929))])),
+            group(*b"EXPL", 0, &record(b"EXPL", BLAST.0, &[sub(b"EDID", z("ShopBlast"))])),
             group(*b"ACTI", 0, &record(b"ACTI", 0x925, &[sub(b"SCRI", id(0x926))])),
             group(
                 *b"DIAL",
@@ -1529,7 +1546,11 @@ mod tests {
     /// One player's game with [`talks`], as the engine keeps it: the played world in
     /// [`SimState`], an empty stand-in in the game.
     fn player_app(host: bool) -> App {
-        let mut script = ScriptState::over_plugins(&[clerk_plugin()]);
+        player_app_with(host, |_| {})
+    }
+
+    fn player_app_with(host: bool, tweak: impl FnOnce(&mut fnv_game::GameData)) -> App {
+        let mut script = ScriptState::over_plugins_with(&[clerk_plugin()], tweak);
         let rt = script.rt.as_mut().unwrap();
         let (forms, refs) = (rt.game.world.forms, rt.game.world.placed);
         let world = std::mem::replace(&mut rt.game.world, fnv_sim::World::new(forms, refs, Default::default()));
@@ -1658,6 +1679,67 @@ mod tests {
             assert_eq!(deliver_messages(&mut host, 0, &mut guest).len(), answers);
             assert_eq!(play(&mut host, |g| g.anims.requests.len()), 1 + answers);
         }
+    }
+
+    #[test]
+    fn disconnect_without_a_replacement_finishes_the_speakers_dialogue_package() {
+        use fnv_game::package::{PackageDef, PackageType};
+
+        let (talk, work) = (FormId(0x950), FormId(0x951));
+        let mut host = player_app_with(true, |data| {
+            data.package_defs.insert(talk, PackageDef { ty: PackageType::Dialogue, ..Default::default() });
+            data.package_defs.insert(work, PackageDef { ty: PackageType::Sandbox, ..Default::default() });
+            data.actors.get_mut(&FormId(0x920)).unwrap().packages = vec![talk, work];
+        });
+        play(&mut host, |g| {
+            g.cfg.package_interval = Some(fnv_game::ai::PACKAGE_INTERVAL);
+            assert_eq!(g.evaluate_package(CLERK), Some(talk));
+        });
+        let mut guest = player_app(false);
+        open_talk(&mut guest, &mut host);
+        play(&mut host, |g| {
+            assert!(g.party.talks.contains_key(&1));
+            assert_eq!(g.extra[&CLERK].current_package, Some(talk));
+        });
+        let mut tables = host.world_mut().resource_mut::<Tables>();
+        tables.names.remove(&1);
+        tables.spots.remove(&1);
+        tables.started_over.push(1);
+        host.update();
+        play(&mut host, |g| {
+            assert!(!g.party.talks.contains_key(&1));
+            assert_eq!(g.extra[&CLERK].talked_package, Some(talk));
+            assert_eq!(g.extra[&CLERK].current_package, Some(work));
+        });
+    }
+
+    #[test]
+    fn a_quest_weapon_cooldown_belongs_to_one_guest_in_one_session() {
+        use fnv_game::combat::CombatRequest;
+
+        let mut host = player_app(true);
+        play(&mut host, |g| {
+            g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(SHOP);
+            assert!(g.data.quest_tools().blasts.contains(&BLAST));
+        });
+        let fire = |host: &mut App| {
+            let blast = Msg::Blast { explosion: BLAST.0, at: [100.0, 0.0, 0.0] };
+            host.world_mut().resource_mut::<Tables>().actions_in.push((1, 0, game::PARTY, blast.encode()));
+            host.update();
+            assert!(host.world().resource::<Tables>().actions_out.is_empty());
+            play(host, |g| g.combat_requests.iter().filter(|r| matches!(r, CombatRequest::Explode { explosion, .. } if *explosion == BLAST)).count())
+        };
+        // The host clock stays fixed throughout, inside the same cooldown.
+        assert_eq!(fire(&mut host), 1);
+        assert_eq!(fire(&mut host), 1);
+        host.world_mut().resource_mut::<Tables>().started_over.push(1);
+        assert_eq!(fire(&mut host), 2);
+        assert_eq!(fire(&mut host), 2);
+
+        host.world_mut().resource_mut::<Tables>().on = false;
+        host.update();
+        host.world_mut().resource_mut::<Tables>().on = true;
+        assert_eq!(fire(&mut host), 3);
     }
 
     #[test]

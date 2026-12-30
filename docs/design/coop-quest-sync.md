@@ -309,8 +309,9 @@ Off, the guest's conversation limits remain. Shared mechanisms below work in eit
    prevents a changed script from turning the request into a menu.
    Without agreement the old local and Party menu rules stand.
 
-   [design] Cache the decision on the compiled script. Every use block must stay
-   on self, with at least one group play across them. Allow local assignments,
+   [design] Share the compiled script's cached decision only across placements
+   the script cannot name directly or through a link to self. Every use block
+   must stay on self, with at least one group play across them. Allow local assignments,
    conditions on locals or own playback and player identity tests. Another block
    must read own playback or a local written by the press. Exclude linked travel
    panels, button and screen menus, and existing guest grants. This is a syntactic
@@ -319,9 +320,11 @@ Off, the guest's conversation limits remain. Shared mechanisms below work in eit
    [design] Check every later branch too. Alongside bookkeeping, allow literal
    group playback on self in frame and load blocks. Frame conditions may query
    playback, disabled state or identity against a fixed non-player reference
-   on a local assigned only from the object's link. This checks assignments
-   in this script, not the live contents of a saved local. Counter access through a variable
-   requires the same link assignment. A fixed counter write may not target a quest.
+   on a local assigned only from the object's link. A qualified write to the
+   same slot on this placement counts as a local assignment too. This check
+   covers the script's assignments and leaves saved values unexamined. Counter
+   access through a variable requires the same link assignment. A fixed counter
+   write may not target a quest.
    No remote commands or inventory calls are allowed.
 
    [design] The host checks the sender, reach, space, current placement, script,
