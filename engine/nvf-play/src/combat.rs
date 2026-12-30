@@ -6488,7 +6488,10 @@ fn remote_hits(
                 } else {
                     // The host simulates actors near distant guests without drawing them.
                     parts.as_deref().and_then(|p| p.data_of(hit.target.0))
-                        .or_else(|| c.forms.body_parts_for(sim.base_of(hit.target.0)?, HUMAN_SKELETON))
+                        .or_else(|| {
+                            let base = model_base(script.as_deref(), &sim, hit.target.0)?;
+                            c.forms.body_parts_for(base, HUMAN_SKELETON)
+                        })
                 };
                 let weapon = c.forms.weapons.get(&hit.weapon.or(c.fists)?)?;
                 if let Some(body) = data.and_then(|id| c.forms.body_parts.get(&id)) {
@@ -6549,23 +6552,25 @@ fn remote_hits(
             // Of the place struck where DT and DR are localized, as a hit of this game's own.
             let zone = relayed_zone(&hit);
             let (dt, dr) = target_armor_for_zone(c, script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, Some(zone));
-            let scale = 1.0 - dr.clamp(0.0, c.rules.max_armor_rating) / 100.0;
             let mult = relayed_part_multiplier(c, parts.as_deref(), &hit, npc);
             if npc {
-                // As in actor_attacks, a blow can name a limb without multiplying health damage.
+                // Shots include the part multiplier. A blow leaves it to the defending player.
+                let raw = if npc_blow { hit.dealt } else { hit.dealt / mult };
                 let located = !npc_blow
                     || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.npc_melee_part_damage);
                 let mult = if located { mult } else { 1.0 };
-                let raw = hit.dealt / mult;
-                through = ((raw - dt) * scale).max(raw * c.tuning.dt_floor);
+                through = npc_through_armour(c, script.as_deref_mut(), &mut sim, &hit, raw, dt, dr);
                 dealt = through * mult;
             } else {
+                let scale = 1.0 - dr.clamp(0.0, c.rules.max_armor_rating) / 100.0;
                 let mitigate = |damage: f32| (damage - dt).max(damage * c.tuning.dt_floor) * scale;
                 dealt = mitigate(hit.dealt);
                 through = mitigate(hit.dealt / mult);
             }
         }
-        if from_guest {
+        // A refused blast still lands for damage. Only a confirmed blast bypasses a guard.
+        let blast = combat.as_deref().and_then(|c| remote_blast(&c.forms, &hit, from_guest));
+        if from_guest && blast.is_none() {
             if let Some(c) = combat.as_deref_mut() {
                 if let Some((left, broken)) = remote_blow_blocked(c, &sim, by, RelayedHit { dealt, ..hit }, &guard) {
                     if hit.target == FormId::PLAYER_REF {
@@ -6588,11 +6593,11 @@ fn remote_hits(
         }
         // Preserve the share left after this game's armour and blocking.
         if let Some(limb) = info.limb.as_mut().filter(|l| more.blast.is_none() && !l.points && hit.dealt > 0.0) {
-            limb.damage *= f64::from(dealt / hit.dealt);
+            let left = if npc_blow { through } else { dealt };
+            limb.damage *= f64::from(left / hit.dealt);
         }
         // A blast's limb damage and knockdown are this game's to decide, by its own records
         // and on this target as it is here, as for a blast of its own (`fly`).
-        let blast = combat.as_deref().and_then(|c| remote_blast(&c.forms, &hit, from_guest));
         let limbs = match (combat.as_deref(), &blast) {
             (Some(c), Some(_)) => blast_limb_hits(c, parts.as_deref().unwrap_or(&ActorParts::default()), hit.target, dealt, hit.weapon.and_then(|w| c.forms.weapons.get(&w))),
             _ => Vec::new(),
@@ -6639,6 +6644,46 @@ fn remote_hits(
     }
 }
 
+/// A direct NPC hit has already met the bare stand-in. Apply only the difference
+/// made by this player's protection, including the ammunition's DT and DR effects.
+fn npc_through_armour(c: &Combat, mut script: Option<&mut ScriptState>, sim: &mut SimState, hit: &RelayedHit, raw: f32, dt: f32, dr: f32) -> f32 {
+    let weapon = hit.weapon.or(c.fists).and_then(|id| c.forms.weapons.get(&id));
+    let resist = weapon.map_or(0.0, |w| target_resist(script.as_deref_mut(), sim, FormId::PLAYER_REF, w));
+    let remaining = 1.0 - resist.clamp(0.0, 100.0) / 100.0;
+    if weapon.is_some_and(|w| w.flags.iter().any(|f| f == "Ignores Normal Weapon Resistance")) {
+        return raw * remaining;
+    }
+    let game = script.and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+    let effects = hit.weapon.zip(hit.more.ammo).and_then(|(id, ammo)| {
+        let chain = c.forms.chain(id, Some(ammo)).filter(|ch| ch.ammo == Some(ammo))?;
+        Some(session_effects::ammo_effects(&c.forms, &chain.ammo_effects, game))
+    }).unwrap_or_default();
+    let effects: Vec<_> = effects.iter().collect();
+    let threshold = |v| damage::apply_effects(v, &effects, "DT Mod").max(0.0);
+    let scale = |v| 1.0 - damage::apply_effects(v, &effects, "DR Mod").clamp(0.0, c.rules.max_armor_rating) / 100.0;
+    // The stand-in has already paid any flat DT or DR on the round.
+    let bare = scale(0.0);
+    if bare <= 0.0 {
+        return raw * remaining;
+    }
+    let modified = raw / bare + threshold(0.0);
+    let through = (modified - threshold(dt)) * scale(dr);
+    // Recover the floor's input, never reapply Damage Mod. If the host already
+    // hit the floor, the inverse overestimates it, so cap the result at the
+    // received amount. Fall back to that amount for non-invertible mods.
+    let before = effects.iter().rev().filter(|e| e.kind.as_deref() == Some("Damage Mod")).try_fold(modified, |v, e| {
+        match e.operation.as_deref() {
+            Some("Add") => Some(v - e.value),
+            Some("Subtract") => Some(v + e.value),
+            Some("Multiply") if e.value > 0.0 => Some(v / e.value),
+            Some("Multiply") => None,
+            _ => Some(v),
+        }
+    });
+    let floor = before.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(raw) * c.tuning.dt_floor;
+    through.max(floor).min(raw) * remaining
+}
+
 /// Where a hit from another game struck, for the armour it wears here: a blast is no one
 /// place, a hit on the head the head, any other hit the body [design]. The location says
 /// so for a weapon that does no limb damage too (`BodyPart::location`).
@@ -6652,8 +6697,8 @@ fn relayed_zone(hit: &RelayedHit) -> Zone {
     }
 }
 
-/// The body part's damage multiplier that the relayed damage holds, from this player's
-/// own body part data [design]. An NPC's torso share distinguishes location 0
+/// The multiplier for a relayed part, from this player's own body part data.
+/// An NPC's torso share distinguishes location 0
 /// from a hit with no part. Keep 1 for blasts and ambiguous locations.
 fn relayed_part_multiplier(c: &Combat, parts: Option<&ActorParts>, hit: &RelayedHit, npc: bool) -> f32 {
     let located = (1..=13).contains(&hit.location) || (npc && hit.location == 0 && hit.limb.is_some_and(|l| l.condition == fnv_game::combat::TORSO));
@@ -6834,7 +6879,7 @@ fn is_blow(forms: &CombatForms, weapon: Option<FormId>) -> bool {
 /// goes from where `by` stands to where the target does. Records the stopped blow
 /// (`Combat::blocked_blows`) so the attacker recoils and the blocker plays its block hit.
 fn remote_blow_blocked(c: &mut Combat, sim: &SimState, by: FormId, hit: RelayedHit, guard: &Guard) -> Option<(f32, bool)> {
-    if hit.more.blast.is_some() || !is_blow(&c.forms, hit.weapon) {
+    if !is_blow(&c.forms, hit.weapon) {
         return None;
     }
     let from = sim.world.peek(by)?.pos;
@@ -8286,7 +8331,9 @@ fn actor_attacks(
         } else {
             None
         };
-        let located = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.npc_melee_part_damage);
+        // For a stand-in, remote_hits applies the defending guest's own setting.
+        let located = b.target == FormId::PLAYER_REF
+            && script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.npc_melee_part_damage);
         let part = bp.as_ref().filter(|_| located).map_or_else(HitPart::default, BodyPart::hit_part);
         let condition = if whole || b.creature_damage.is_some() { 1.0 } else { item_condition(&sim, b.attacker, id) };
         // One111's damage vector at that condition (ext-one111.md §3.1); not a creature's blow.

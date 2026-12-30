@@ -26,8 +26,9 @@ with the sample's age. Each new line is limited to once per second per reference
 ## Limb damage on a relayed hit
 
 [design] For a guest's direct hit on an NPC, use the host's posed body data
-when available. For an undrawn target, look up the creature's body data by
-base form first, then use the human skeleton. Players use human body data.
+when available. For an undrawn target, resolve leveled lists and the
+Model/Animation template as for the drawn creature. Look up that form's
+body data before falling back to the human skeleton. Players use human body data.
 Require a matching location and limb condition, use the host's pool and cap
 the share by the hit and the weapon's limb multiplier.
 
@@ -40,15 +41,21 @@ blasts in all cases. The host calculates blast shares separately.
 
 [design] For [direct NPC hits](coop-npc-hits.md) the guest subtracts DT,
 applies DR, enforces the damage floor and then applies the part multiplier,
-as in `fnv-combat` `damage::hit`. Armour wear uses the amount before that
-multiplier. As in `actor_attacks`, melee wears body armour even when the
-head supplied localized protection. This assumes matching melee settings
-and an identifiable part. A torso share distinguishes a hit at location
-zero from a hit with no part.
+as in `fnv-combat` `damage::hit`. Respect the weapon's armour bypass and
+apply named resistance after the floor. Account for DT and DR the round
+already applied on the bare stand-in. Reverse damage modifiers for the
+floor when possible, otherwise estimate it from the amount received.
+Armour wear uses the amount before the part multiplier. Melee wears body
+armour even when the head supplied localized protection. The host sends
+blows without the multiplier. The guest applies its melee setting once,
+to health only. A torso share distinguishes location zero from a hit
+with no part.
 
 [design] For a blow from another guest use the defending guest's reported
 guard, including its facing and the recovery time after a power attack.
-A successful block counts once for that guest. Blasts bypass the guard.
+A successful block counts once for that guest. Only a blast confirmed by
+the host bypasses the guard. Keep recovery while the player lowers the
+guard and forget it when the stand-in leaves.
 
 [design] Each receiver scales a direct limb share only by the fraction of
 damage left here. On a friendly hit passed through a stand-in the host can

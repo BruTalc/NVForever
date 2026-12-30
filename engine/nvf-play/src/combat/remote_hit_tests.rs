@@ -388,7 +388,12 @@ fn npc_with_one_dose() -> App {
 fn an_npc_blow_sends_its_limb_and_the_one_dose_it_spent() {
     with_god_mode_off("an_npc_blow_sends_its_limb_and_the_one_dose_it_spent", |guest| {
         let mut host = npc_with_one_dose();
-        for poison in [Some(POISON), None] {
+        // Only the defending player's melee setting counts, even when the games disagree.
+        guest_capsule(guest);
+        equip_armor(guest, VEST);
+        for (poison, host_located) in [(Some(POISON), true), (None, false)] {
+            host.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.tweaks.npc_melee_part_damage = host_located;
+            guest.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.tweaks.npc_melee_part_damage = !host_located;
             host.world_mut().write_message(ActorStrike {
                 attacker: SHOOTER, target: TARGET, weapon: Some(CLUB), creature_damage: None,
                 point: [0.0, 80.0, 94.0], dir: [0.0, 1.0, 0.0], anim: None,
@@ -401,7 +406,13 @@ fn an_npc_blow_sends_its_limb_and_the_one_dose_it_spent() {
             land_player_relay(guest, RelayedHit { target: FormId::PLAYER_REF, ..hit });
             assert_eq!(applied(guest), 1);
             let game = &guest.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
-            assert!(game.jip.hits[&FormId::PLAYER_REF].limb_damage > 0.0);
+            let last = &game.jip.hits[&FormId::PLAYER_REF];
+            assert!(hit.dealt > 0.0);
+            assert_eq!(hit.limb.unwrap().damage, f64::from(hit.dealt));
+            let through = f64::from((hit.dealt - 5.0).max(hit.dealt * guest.world().resource::<Combat>().tuning.dt_floor));
+            let mult = if host_located { 1.0 } else { 2.0 };
+            assert!((last.limb_damage - through).abs() < 1e-5);
+            assert_eq!(last.health_damage, through * mult);
         }
     });
 }
@@ -494,6 +505,12 @@ fn guest_limbs_on_an_undrawn_creature_use_its_own_parts() {
         let mut sim = world.resource_mut::<SimState>();
         with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| assert!(rt.game.is_crippled(TARGET, limb.condition)));
     });
+
+    // The same model selected through a leveled list still has the creature's leg.
+    let list = FormId(0xb65);
+    a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.other.lev_actors.entry(list).or_default().entries.push((1, ACTOR, 1, None));
+    a.world_mut().resource_mut::<SimState>().world.get(TARGET).unwrap().base = list;
+    assert_eq!(guest_limb_damage(&mut a, RelayedHit { dealt: 20.0, ..hit }), 10.0);
 }
 
 #[test]
@@ -574,6 +591,90 @@ fn an_npc_head_blow_wears_body_armour_without_a_head_multiplier() {
 }
 
 #[test]
+fn npc_protection_uses_the_round_weapon_and_named_resistance() {
+    with_god_mode_off("npc_protection_uses_the_round_weapon_and_named_resistance", |a| {
+        equip_armor(a, VEST);
+        let (round, effect) = (FormId(0xb70), FormId(0xb71));
+        {
+            let mut c = a.world_mut().resource_mut::<Combat>();
+            c.tuning.dt_floor = 0.2;
+            c.forms.weapons.get_mut(&GUN).unwrap().ammo = Some(round);
+            c.forms.ammo.insert(round, AmmoStats { effects: vec![effect], ..Default::default() });
+            c.forms.ammo_effects.insert(effect, AmmoEffect::from_numeric(2, 2, 4.0));
+        }
+        let limb = LimbHit { condition: fnv_game::combat::TORSO, health_percent: 20.0, damage: 10.0, points: false };
+        let hit = RelayedHit { limb: Some(limb), more: HitMore { ammo: Some(round), ..Default::default() }, ..player_relay(10.0, 0) };
+        let land = |a: &mut App, hit| {
+            land_player_relay(a, hit);
+            let game = &a.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            let last = &game.jip.hits[&FormId::PLAYER_REF];
+            (last.health_damage, last.limb_damage)
+        };
+        let (hp, damage) = land(a, hit);
+        assert_eq!(hp, 9.0, "the round removes four of five DT");
+        assert!((damage - 9.0).abs() < 1e-6);
+        a.world_mut().resource_mut::<Combat>().forms.armor.get_mut(&VEST).unwrap().dr_raw = 5000;
+        a.world_mut().resource_mut::<Combat>().forms.ammo_effects.insert(effect, AmmoEffect::from_numeric(1, 1, 0.0));
+        assert_eq!(land(a, hit), (5.0, 5.0), "the round cancels DR but leaves DT");
+        a.world_mut().resource_mut::<Combat>().forms.armor.get_mut(&VEST).unwrap().dr_raw = 0;
+        // A flat DT addition already took two off on the host. Only the vest remains.
+        a.world_mut().resource_mut::<Combat>().forms.ammo_effects.insert(effect, AmmoEffect::from_numeric(2, 0, 2.0));
+        assert_eq!(land(a, hit), (5.0, 5.0));
+        // The host sent five from ten. Against the vest, the floor is two in both cases.
+        let half = RelayedHit { dealt: 5.0, limb: Some(LimbHit { damage: 5.0, ..limb }), ..hit };
+        for modifier in [AmmoEffect::from_numeric(2, 0, 5.0), AmmoEffect::from_numeric(0, 1, 0.5)] {
+            a.world_mut().resource_mut::<Combat>().forms.ammo_effects.insert(effect, modifier);
+            let (hp, damage) = land(a, half);
+            assert_eq!(hp, 2.0);
+            assert!((damage - 2.0).abs() < 1e-6);
+        }
+        a.world_mut().resource_mut::<Combat>().forms.ammo_effects.insert(effect, AmmoEffect::from_numeric(1, 0, 50.0));
+        assert_eq!(land(a, half), (2.5, 2.5), "flat DR already halved the hit on the host");
+        a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&GUN).unwrap().flags.push("Ignores Normal Weapon Resistance".into());
+        assert_eq!(land(a, hit), (10.0, 10.0));
+        a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&GUN).unwrap().resist = Some("Fire Resistance".into());
+        query(a, "Player.SetAV FireResist 100");
+        assert_eq!(land(a, hit), (0.0, 0.0));
+    });
+}
+
+#[test]
+fn an_npc_shot_without_a_posed_part_leaves_fly_with_a_head_hit() {
+    let mut a = app();
+    guest_capsule(&mut a);
+    a.init_resource::<ActorParts>()
+        .init_resource::<ShotVisuals>()
+        .init_resource::<WeaponAnim>()
+        .init_resource::<crate::dismember::Dismemberment>()
+        .add_message::<PlaySound>()
+        .add_message::<ImpactFx>()
+        .add_message::<ExplosionFx>()
+        .add_message::<WeaponBroken>()
+        .add_message::<crate::world_sounds::ImpactPicked>()
+        .add_message::<crate::RefChanged>()
+        .add_systems(Update, fly);
+    {
+        let mut c = a.world_mut().resource_mut::<Combat>();
+        c.forms.weapons.get_mut(&GUN).unwrap().limb_dmg_mult = 1.0;
+        let by = By {
+            actor: SHOOTER, weapon: GUN, ammo: None, harmless: false, sure: None, vats: false,
+            sneaking: false, vats_crit_roll: None, vats_dismember_roll: None, vats_weakpoint: None, sound: None,
+        };
+        c.pending.push(Pending {
+            due: 0.0, actor: Some(TARGET.0 as ActorId), part: None, object: None,
+            point: [0.0, 80.0, 94.0], dir: [0.0, 1.0, 0.0], normal: [0.0, -1.0, 0.0],
+            material: None, projectiles: 1, force: 0.0, by, rref: None, since: 0.0, speed_mult: 1.0, flown: false,
+        });
+    }
+    a.update();
+    let (by, hit) = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
+    let limb = hit.limb.unwrap();
+    assert_eq!((by, hit.target, hit.location, limb.condition), (Some(SHOOTER), TARGET, 1, fnv_game::combat::HEAD));
+    assert!(limb.damage > 0.0);
+    assert_eq!(f64::from(hit.dealt), 2.0 * limb.damage);
+}
+
+#[test]
 fn an_npc_headshot_on_a_guest_multiplies_after_armour() {
     with_god_mode_off("an_npc_headshot_on_a_guest_multiplies_after_armour", |a| {
         guest_capsule(a);
@@ -587,6 +688,27 @@ fn an_npc_headshot_on_a_guest_multiplies_after_armour() {
         let game = &a.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
         assert_eq!(game.jip.hits[&FormId::PLAYER_REF].limb_damage, 5.0);
     });
+}
+
+#[test]
+fn only_a_confirmed_blast_bypasses_a_guests_guard() {
+    let mut a = blast_app(&[]);
+    guest_capsule(&mut a);
+    {
+        let mut c = a.world_mut().resource_mut::<Combat>();
+        c.coop_guards.guests.insert(TARGET, [0.0, -1.0]);
+        c.tuning.block = 0.5;
+    }
+    a.world_mut().resource_mut::<SimState>().world.get(SHOOTER).unwrap().pos = [0.0, -100.0, 0.0];
+    for (blast, damage) in [(None, 5.0), (Some(BLAST), 10.0)] {
+        if blast.is_some() {
+            a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&CLUB).unwrap().projectile = Some(GRENADE_PROJ);
+        }
+        send_blast(&mut a, true, Some(CLUB), None);
+        let (_, sent) = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
+        assert_eq!((sent.more.blast, sent.dealt), (blast, damage));
+    }
+    assert_eq!(a.world().resource::<Combat>().coop_guards.blocked, [TARGET]);
 }
 
 #[test]
