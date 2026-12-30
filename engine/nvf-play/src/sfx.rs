@@ -4497,21 +4497,6 @@ mod tests {
     }
 
     #[test]
-    fn a_rated_sound_multiplies_the_records_normal_playback_speed() {
-        let (mut app, _files) = sound_app_with_output();
-        beep_ready(&mut app);
-        app.world_mut().resource_mut::<Sfx>().forms.sounds.get_mut(&BEEP).unwrap().frequency_adjust_percent = 50.0;
-        app.world_mut().write_message(PlaySound { sound: BEEP, at: None });
-        app.world_mut().write_message(RatedSound { sound: BEEP, at: None, rate: 3.0 });
-        app.update();
-
-        let world = app.world_mut();
-        let mut speeds: Vec<_> = world.query::<(&OneShot, &PlaybackSettings)>().iter(world).map(|(_, playback)| playback.speed).collect();
-        speeds.sort_by(f32::total_cmp);
-        assert_eq!(speeds, vec![1.5, 4.5]);
-    }
-
-    #[test]
     fn a_steal_waits_for_its_fading_slot() {
         let (mut app, _files) = sound_app_with_output();
         beep_ready(&mut app);
@@ -4564,6 +4549,21 @@ mod tests {
         assert_eq!((sfx.replacements_started, sfx.taken_at_once, sfx.replacements_waited), (1, MAX_SAME as u32, 1));
         let after = stops(&app);
         assert_eq!((after.declicked, after.hard), (first.declicked, [0; StopReason::COUNT]), "nothing heard was stopped");
+    }
+
+    #[test]
+    fn a_rated_sound_multiplies_the_records_normal_playback_speed() {
+        let (mut app, _files) = sound_app_with_output();
+        beep_ready(&mut app);
+        app.world_mut().resource_mut::<Sfx>().forms.sounds.get_mut(&BEEP).unwrap().frequency_adjust_percent = 50.0;
+        app.world_mut().write_message(PlaySound { sound: BEEP, at: None });
+        app.world_mut().write_message(RatedSound { sound: BEEP, at: None, rate: 3.0 });
+        app.update();
+
+        let world = app.world_mut();
+        let mut speeds: Vec<_> = world.query::<(&OneShot, &PlaybackSettings)>().iter(world).map(|(_, playback)| playback.speed).collect();
+        speeds.sort_by(f32::total_cmp);
+        assert_eq!(speeds, vec![1.5, 4.5]);
     }
 
     #[test]

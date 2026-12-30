@@ -1033,8 +1033,15 @@ fn follow(
         }
     }
     let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else { return };
-    if !Tables::in_session(tables.as_deref()) {
-        // The session is over: a bet taken for a hand not settled is given back.
+    // A guest can lose the host while the link is still up for the departure save.
+    if tables.as_deref().is_none_or(|t| !t.on || t.over) {
+        finish_received(s, rt, &mut sim, &mut stats, &mut net, now);
+        net.detach();
+        // Keep the disconnect message through the fade and silence the replay.
+        s.pending = None;
+        s.sounds.clear();
+        s.wins.clear();
+        s.collect_at = None;
         let back = refund(rt, &mut sim, s);
         info!("blackjack: the co-op session ended at the table: {back} chips given back");
         s.status = Some(tr("The connection to the table was lost.").into());
@@ -1063,24 +1070,48 @@ fn follow(
     }
     // Follow every tell in order. A faster peer can deal again while this screen is
     // still turning over the dealer's cards or showing the previous result.
-    let mut views = std::mem::take(&mut net.queue).into_iter();
-    while let Some(view) = views.next() {
+    let mut followed = 0;
+    let mut done = false;
+    for (i, view) in net.queue.iter().enumerate() {
         let next_round = s.coop.as_ref().is_some_and(|c| view.round != c.round);
         if next_round && s.table.phase == Phase::Over && (now < s.busy_until || s.pending.is_some()) {
-            net.queue.push(view);
-            net.queue.extend(views);
             break;
         }
-        follow_view(s, rt, &mut sim, &mut stats, &view, tables.as_deref(), now);
-        // Up from the table once no hand of this seat is left to play.
-        if s.leave_told && s.betting() && !s.coop.as_ref().is_some_and(|c| c.dealt_in(views.as_slice())) {
+        follow_view(s, rt, &mut sim, &mut stats, view, tables.as_deref(), now);
+        followed = i + 1;
+        // Keep the final result on the panel, before the roster drops this seat.
+        // A ban ends play even if another deal has already arrived.
+        if s.banned_at.is_some() || (s.leave_told && s.betting() && !s.coop.as_ref().is_some_and(|c| c.dealt_in(&net.queue[followed..]))) {
+            done = true;
+            break;
+        }
+    }
+    if done {
+        if s.leave_told {
             net.detach();
-            break;
+        } else {
+            net.leave();
         }
+    } else {
+        net.queue.drain(..followed);
     }
     let held = s.coop.as_ref().is_some_and(|c| c.dealt_in(&net.queue));
     if let Some(c) = s.coop.as_mut() {
         c.held = held;
+    }
+}
+
+/// Settle hands already received before refunding any unfinished stake. Each
+/// settlement includes the whole log, even when the deal never reached the screen.
+fn finish_received(s: &mut Session, rt: &mut nvf_play::script::Runtime, sim: &mut SimState, stats: &mut BlackjackStats, net: &mut BlackjackNet, now: f32) {
+    let Some(me) = s.coop.as_ref().map(|c| c.me) else { return };
+    for view in net.queue.drain(..) {
+        if s.banned_at.is_some() {
+            break;
+        }
+        if view.phase == Phase::Over && matches!(view.seat(me).and_then(|seat| seat.steps.last()), Some(Step::Settle { .. })) {
+            follow_view(s, rt, sim, stats, &view, None, now);
+        }
     }
 }
 
@@ -1358,11 +1389,20 @@ fn step(time: AidTime, mut screen: ResMut<BlackjackScreen>, mut next: ResMut<Nex
     }
 }
 
-fn close(mut screen: ResMut<BlackjackScreen>, mut script: Option<ResMut<ScriptState>>, mut sounds: MessageWriter<UiSound>, mut corner: Option<ResMut<nvf_play::corner_messages::CornerMessages>>, mut net: ResMut<BlackjackNet>, mut sim: ResMut<SimState>) {
+fn close(
+    mut screen: ResMut<BlackjackScreen>,
+    mut script: Option<ResMut<ScriptState>>,
+    mut sounds: MessageWriter<UiSound>,
+    mut corner: Option<ResMut<nvf_play::corner_messages::CornerMessages>>,
+    mut net: ResMut<BlackjackNet>,
+    mut sim: ResMut<SimState>,
+    (mut stats, time): (ResMut<BlackjackStats>, AidTime),
+) {
     let Some(mut s) = screen.0.take() else { return };
     if s.coop.is_some() {
         // Walking away from the table (a hand not settled is given back, the host stands it).
         if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
+            finish_received(&mut s, rt, &mut sim, &mut stats, &mut net, time.elapsed_secs());
             let back = refund(rt, &mut sim, &mut s);
             if back > 0 {
                 info!("blackjack: the menu closed in a hand: {back} chips given back");
@@ -1939,6 +1979,83 @@ mod tests {
         r
     }
 
+    fn two_naturals() -> Rig {
+        let mut r = Rig::new(500);
+        r.frame(0.1);
+        r.other(Intent::Arrive { casino: 7, min: 5, max: 100, chips: 300 });
+        // Both seats have blackjack against 16. Let the fast peer deal again
+        // before this screen follows either settlement.
+        r.host.stack(T, &cards("Ah Ac 9d Kh Kc 7s"));
+        r.other(Intent::Deal { chips: 300 });
+        r.wait(2);
+        r.host.stack(T, &cards("As Ad 9h Ks Kd 7c"));
+        r.other(Intent::Deal { chips: 307 });
+        assert_eq!(r.host.table(T).unwrap().seat_of(ME).unwrap().chips, 514);
+        r
+    }
+
+    #[test]
+    fn a_received_settlement_survives_session_end_and_menu_close_once() {
+        // The link went away, the host ended the lobby with the link still up,
+        // or the menu closed directly.
+        for link in [Some(false), Some(true), None] {
+            let mut r = two_naturals();
+            r.frame(0.01);
+            assert_eq!(r.chips(), 507);
+            assert!(r.s().coop.as_ref().unwrap().held);
+            if let Some(on) = link {
+                r.app.init_resource::<Time<Real>>().add_systems(PreUpdate, crate::coop_tables::blackjack::pump);
+                let mut tables = r.app.world_mut().resource_mut::<Tables>();
+                tables.on = on;
+                tables.over = true;
+                r.frame(0.01);
+                assert!(r.s().leaving.is_some());
+                assert_eq!((r.s().earnings, r.chips()), (14, 514));
+            }
+            r.app.add_systems(PreUpdate, close);
+            r.app.update();
+            assert_eq!(r.chips(), 514);
+            let world = r.app.world();
+            let stats = world.resource::<BlackjackStats>();
+            assert_eq!((stats.rounds, stats.net), (2, 14));
+            let game = &world.resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(game.misc_stat(fnv_game::misc_stats::BLACKJACK_GAMES_PLAYED), 2.0);
+            assert!(world.resource::<BlackjackNet>().queue.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_ban_ends_play_even_if_another_settlement_has_arrived() {
+        let mut r = two_naturals();
+        r.s().max_winnings = 5;
+        r.frame(0.01);
+        assert!(r.s().banned_at.is_some());
+        assert!(r.host.table(T).unwrap().seat_of(ME).is_none());
+        assert!(!r.s().coop.as_ref().unwrap().held);
+        r.wait(10);
+        r.frame(0.01);
+        r.frame(0.01);
+        assert_eq!((r.s().table.rounds, r.chips()), (1, 507));
+        assert_eq!(r.app.world().resource::<BlackjackStats>().banned, 1);
+    }
+
+    #[test]
+    fn a_queued_loss_still_counts_when_the_session_ends_after_exit() {
+        let mut r = rig_with_a_second_hand_queued();
+        let chips = r.chips();
+        r.app.world_mut().write_message(BlackjackInput::Exit);
+        r.frame(0.01);
+        r.frame(0.01);
+        r.other(Intent::Act { action: Action::Stay, chips: 295 });
+        // The settlement followed by a roster without this seat is still queued.
+        assert!(r.host.table(T).unwrap().seat_of(ME).is_none());
+        assert_eq!(r.chips(), chips);
+        r.app.world_mut().resource_mut::<Tables>().over = true;
+        r.frame(0.01);
+        assert_eq!(r.chips(), chips - 5, "17 loses to 19");
+        assert_eq!(r.s().table.rounds, 2);
+    }
+
     #[test]
     fn host_exits_as_the_queued_hand_starts() {
         let mut r = rig_with_a_second_hand_queued();
@@ -1982,6 +2099,7 @@ mod tests {
         r.frame(0.01);
         assert_eq!((r.s().table.rounds, r.s().table.phase), (2, Phase::Over));
         assert_eq!(r.chips(), settled_chips - 5, "17 loses to 19: the stake is paid");
+        assert!(r.s().coop.as_ref().unwrap().view.as_ref().unwrap().seat(ME).is_some(), "the panel still shows this seat's result");
         assert!(r.app.world().resource::<BlackjackNet>().at.is_none());
         r.wait(10);
         r.frame(0.01);
