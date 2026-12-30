@@ -49,6 +49,9 @@ pub(super) const BLAST_TURN: u32 = 10059;
 pub(super) const KEY_UNLOCK: u32 = 10433;
 /// Host NPC speech with a talking activator or an in-range subtitle override (#10723).
 pub(super) const LINE_SOURCES: u32 = 10723;
+/// Which players are cloaked (#10905, [`crate::cloak`]), both ways. A peer without it is told
+/// of none and tells none: its player is measured and drawn as not cloaked, as before.
+pub(super) const CLOAK: u32 = 10905;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -101,6 +104,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         BLAST_TURN => Some("Placed Explosion Turn"),
         KEY_UNLOCK => Some("Key Unlocks"),
         LINE_SOURCES => Some("Spatial Subtitles"),
+        CLOAK => Some("Player Cloaks"),
         LISTEN => Some("Listen to Conversation"),
         _ => None,
     }
