@@ -1,6 +1,7 @@
 """Write the in-game scripts that show the blood on the screen when the player is hurt.
 
-Usage: python make_scripts.py OUTDIR [trial|amount|kinds|stream] [moveto|noclock]
+Usage: python make_scripts.py OUTDIR [view|trial|amount|kinds|stream] [moveto|noclock]
+  view    is the picture empty sky without the HUD, does the camera stay, does the blood fade ten times as fast at ten times the game's speed
   trial   does it appear, how does it fade, does ClearScreenSplatter or the console's csb take it away, and how it looks beside TriggerScreenSplatter
   amount  the same creatures at different Health and DT: does the amount follow the Health lost, its share of the maximum, or neither
   kinds   a gun, an explosion, a fall, DamageActorValue, third person, an actor blown apart close by
@@ -8,8 +9,8 @@ Usage: python make_scripts.py OUTDIR [trial|amount|kinds|stream] [moveto|noclock
   moveto  for NVForever only: MoveTo the marker comes first (as in ../creature_dt)
   noclock leaves the hour and the time scale as the new game has them
 The same scripts run in the original (xNVSE and JIP LN NVSE) and in NVForever. Script functions only: nothing reads or patches a game program.
-Place: the Searchlight Airport runway (WastelandNV 37000, -117160), clear weather, 9:00, the player looking up into the empty sky, away from the
-sun, menus and HUD off. A picture tool outside the game takes the window's picture at each PIC line.
+Place: the Searchlight Airport runway (WastelandNV 37000, -117160), clear weather, 9:00, the player looking up into the empty sky to the north,
+ menus and HUD off. A picture tool outside the game takes the window's picture at each PIC line.
 Log, fields split by "|":
   RUN|time|job|xNVSE|JIP
   TRY|time|command      DID|time|command      before and after each command of BEFORE and AFTER and each step of a case; a crash leaves a TRY without its DID
@@ -29,31 +30,35 @@ NV, NAME = "FalloutNV.esm", "hurtblood"
 X, Y, Z = 37000, -117160, 6096
 RAD, CLAW, GECKO, TROOPER = "14F401", "14F42C", "14F3FD", "9A24F"
 FRAG = "179DA"  # GrenadeFragExplosion
-WEATHER = "FFC88"  # NVWastelandClear
+WEATHER = "5CF9C"  # gWastelandClear01: clouds near the horizon only, and none that move (WTHR DNAM, ONAM)
 FADE = [0.1, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24]
 QUICK = [0.1, 0.5, 1, 2]
 # name: source, form, maximum Health, DT, times of the pictures, clearing command (at 3 s), third person, pitch
 #   source: creature, gun, blast, fall, damageav, gib, trigger N
-def case(name, source="creature", form=RAD, health=300, dt=0, times=QUICK, clear="", third=0, pitch=-60):
+def case(name, source="creature", form=RAD, health=300, dt=0, times=QUICK, clear="", third=0, pitch=-75):
     return dict(name=name, source=source, form=form, health=health, dt=dt, times=times, clear=clear, third=third, pitch=pitch)
 
 
 AFTER = [0.1, 0.5, 1, 2, 2.8, 3.3, 4, 6]
 TRIAL = [case("radscorpion, fade", times=FADE), case("radscorpion, ClearScreenSplatter", times=AFTER, clear="splatter"), case("radscorpion, csb", times=AFTER, clear="csb"),
          case("TriggerScreenSplatter 10 20 1 1", "trigger 10", times=QUICK), case("TriggerScreenSplatter 1 20 1 1", "trigger 1", times=QUICK)]
+VIEW = [case("radscorpion, fade", times=FADE), case("gecko 50000", form=GECKO, health=50000), case("deathclaw 300", form=CLAW), case("TriggerScreenSplatter 10 20 1 1, fade", "trigger 10", times=FADE),
+        case("radscorpion again")]
 AMOUNT = [case(f"{n} {h} DT {d}", form=f, health=h, dt=d) for n, f, h, d in
           [("gecko", GECKO, 300, 0), ("radscorpion", RAD, 300, 0), ("deathclaw", CLAW, 300, 0), ("radscorpion", RAD, 1500, 0), ("deathclaw", CLAW, 1500, 0),
            ("gecko", GECKO, 50000, 0), ("deathclaw", CLAW, 50000, 0), ("radscorpion", RAD, 300, 200), ("deathclaw", CLAW, 300, 200)]] * 4
 KINDS = [case("10mm gun", "gun", TROOPER), case("frag explosion", "blast", FRAG, 1500), case("fall", "fall", health=1500), case("DamageActorValue 100", "damageav"),
          case("radscorpion, third person", third=1), case("actor blown apart 80 away", "gib", GECKO, pitch=0)] * 3
 STREAM = [case("deathclaw, 50000", form=CLAW, health=50000, times=list(range(0, 42))), case("deathclaw, 5000", form=CLAW, health=5000, times=list(range(0, 42)))]
-JOBS = dict(trial=TRIAL, amount=AMOUNT, kinds=KINDS, stream=STREAM)
+JOBS = dict(view=VIEW, trial=TRIAL, amount=AMOUNT, kinds=KINDS, stream=STREAM)
 FAR = [f"Player.MoveToCell rWorld {X} {Y} {Z}", 'Console "cow WastelandNV 9 -29"', "CenterOnWorld WastelandNV 9 -29"]
 NEAR = ["Player.MoveTo rSpot 851 228 40", f"Player.SetPosEx {X} {Y} {Z}"]
 # One command a second, each in a script of its own. The clock indoors, before the way to the runway: set gamehour outdoors crashed the original in earlier tests.
 # Both console lines in the first frame of the new game were followed by a crash, twice; whether they caused it is not known.
 BEFORE = [("GameHour 9", ["set GameHour to 9"]), ("TimeScale 1", ["set TimeScale to 1"])]
 AFTER_GO = [("KillAllActors", ["KillAllActors"]), ("ForceWeather", [f'ref rSky = GetFormFromMod "{NV}" "{WEATHER}"', "ForceWeather rSky 1"]), ("tm", ['Console "tm"'])]
+# The view job tries each way to hide the HUD, with a picture (case -1) after each.
+HIDE = ("HUDMainMenu visible 0", [f'Player.AuxVarSetFlt "*lk_hide" 1'])
 STATE = "st ph b s t0 th k hp go wt i".split()
 
 
@@ -90,8 +95,11 @@ def by_case(cases, f):
 def scripts(kind, option=""):
     cases, moveto = JOBS[kind], option == "moveto"
     before = [] if option == "noclock" else BEFORE
-    todo = before + AFTER_GO
-    stream, wash = kind == "stream", 1.5 if kind != "trial" else 25
+    todo = before + AFTER_GO[:2] + [HIDE]
+    if kind == "view":
+        look = ("picture", ['WriteStringToFile "hurtblood.log" 1 "PIC|0|-1|-1|-1|0|0%r"'])
+        todo = before + AFTER_GO[:2] + [look, AFTER_GO[2], look, ("tm again", ['Console "tm"']), look, HIDE, look]
+    stream, wash = kind == "stream", 4
     far = [NEAR[0], *FAR] if moveto else FAR
     head = ["ref rFn = Player", 'string_var sOut = ""', f"int b = {g('b')}", "float t = GetSessionTime"]
     tail = ["sv_Destruct sOut"]
@@ -99,12 +107,12 @@ def scripts(kind, option=""):
     loop = [*head, *[f"int {k} = {g(k)}" for k in ("st", "ph", "s", "i")], f"float t0 = {g('t0')}", f"float wt = {g('wt')}", "float d = t - t0", "int mm = GetActiveMenuMode", s("st", "(st + 1)"),
             "if ph > 1", "  return", "endif",
             "if ph == 0", "  if mm == 1013", "    if (st % 600) == 45", "      CenterOnCell GSDocMitchellHouse", "    endif",
-            f"  elseif {play}", *["    " + x for x in [s("ph", 1), s("t0", "(t + 4.5)"), s("wt", 3), "SetInChargen 0", "EnablePlayerControls 1 1 1 1 1 1 1", 'SetNumericINISetting "fAutoVanityModeDelay:Camera" 100000']],
+            f"  elseif {play}", *["    " + x for x in [s("ph", 1), s("t0", "(t + 4.5)"), s("wt", 3), "SetInChargen 0", "EnablePlayerControls 1 1 1 1 1 1 1", 'SetNumericGameSetting "fVanityModeAutoDelay" 100000']],
             *log(f"RUN|%.3f|{kind}|%g|%g", "t", "(GetNVSEVersionFull)", '(GetPluginVersion "JIP LN NVSE")', pad="    "),
             "  elseif (st % 30) == 0", "    CloseActiveMenu", '    ClickMenuButton "MessageMenu#1" 1', "  endif", "  return", "endif",
             "int inplay = 0", f"if {play}", "  let inplay := 1", "endif",
             "if inplay == 0", "  if (st % 10) == 0", "    CloseActiveMenu", '    ClickMenuButton "MessageMenu#1" 1', "  endif", "  return", "endif",
-            "if d < 0", "  return", "endif",
+            *call("lk_hide"), "if d < 0", "  return", "endif",
             f"if s == 0 && i < {len(before)} && d > 1", f"  {s('t0', 't')}", *call("lk_todo", "  "),
             f"elseif s == 0 && i >= {len(before)} && d > wt", f"  {s('t0', 't')}", *call("lk_go", "  "),
             f"elseif s == 1 && i < {len(todo)} && d > 1", f"  {s('t0', 't')}", *call("lk_todo", "  "),
@@ -129,8 +137,8 @@ def scripts(kind, option=""):
     # What the player is before the hit. RestoreAV, because SetAV keeps the damage taken.
     setup = [*head, "float high = 300", "float armor = 0", "float up = -60", "int third = 0", 'string_var sN = ""',
              *by_case(cases, lambda c: [f"let high := {c['health']}", f"let armor := {c['dt']}", f"let up := {c['pitch']}", f"let third := {c['third']}", f'let sN := "{c["name"]}"']),
-             *log("TRY|%.3f|case %g", "t", "b"), "Player.RemoveAllItems", "SetGameDifficulty 2", "Player.SetAV Health high", "Player.RestoreAV Health 60000", *[f"Player.RestoreAV {x}Condition 100" for x in ("Perception", "Endurance", "LeftAttack", "RightAttack", "LeftMobility", "RightMobility")],
-             "Player.SetAV DamageThreshold armor", "Player.SetAV PoisonResist 100", f"Player.SetPosEx {X} {Y} {Z}", "Player.SetAngle Z 270", "Player.SetAngle X up",
+             *log("TRY|%.3f|case %g", "t", "b"), "SetGlobalTimeMultiplier 1", "Player.RemoveAllItems", "SetGameDifficulty 2", "Player.SetAV Health high", "Player.RestoreAV Health 60000", *[f"Player.RestoreAV {x}Condition 100" for x in ("Perception", "Endurance", "LeftAttack", "RightAttack", "LeftMobility", "RightMobility")],
+             "Player.SetAV DamageThreshold armor", "Player.SetAV PoisonResist 100", f"Player.SetPosEx {X} {Y} {Z}", "Player.SetAngle Z 0", "Player.SetAngle X up",
              "float full = Player.GetBaseActorValue Health", "float now = Player.GetAV Health", "float dt = Player.GetAV DamageThreshold", "int dif = GetGameDifficulty",
              *log("CASE|%.3f|%g|%z|%g|%g|%g|%g|%.2f|%g", "t", "b", "sN", "full", "now", "dt", "dif", "GameHour", "TimeScale"), "sv_Destruct sN",
              *log("TRY|%.3f|view", "t"), *call("lk_view"), *log("DID|%.3f|view", "t"), *tail]
@@ -147,7 +155,7 @@ def scripts(kind, option=""):
             out = [form, f"let rC := Player.PlaceAtMe rBase 1 {away} 0", 'Player.AuxVarSetRef "*lk_c" rC']
             if src == "gun":
                 out += ['let rGun := GetFormFromMod "FalloutNV.esm" "434F"', 'let rAmm := GetFormFromMod "FalloutNV.esm" "4241"', "rC.RemoveAllItems", "rC.SetAV Confidence 4", "rC.AddItem rAmm 100 1", "rC.AddItem rGun 1 1", "rC.EquipItem rGun 0 1"]
-            return out + ([] if src == "gib" else ["rC.SetAV Aggression 3", "rC.StartCombat Player"])
+            return out + ([] if src == "gib" else ["rC.SetAV CritChance 0", "rC.SetAV Aggression 3", "rC.StartCombat Player"])
         if src == "blast":
             return [form, "Player.PlaceAtMe rBase 1 0 0"]
         if src == "fall":
@@ -168,14 +176,14 @@ def scripts(kind, option=""):
              "if s == 5", f"  float since = t - ({g('th')})",
              "  if act && ca == 0 && since > 3", f"    {s('ca', 1)}", "    if act == 1", *call("lk_wash", "      "), "    else", *call("lk_csb", "      "), "    endif", *log("ACT|%.3f|%g|%g", "t", "b", "act", pad="    "), "  endif",
              "  if k < last && since >= due", *call("lk_pic", "    "), f"    {s('k', '(k + 1)')}", "  elseif k >= last", *log("END|%.3f|%g", "t", "b", pad="    "), f"    {s('ca', 0)}", f"    {s('s', 6)}", f"    {s('t0', 't')}",
-             *call("lk_clear", "    "), *([] if kind == "trial" else call("lk_wash", "    ") + call("lk_csb", "    ")), "  endif", "endif", *tail]
+             *call("lk_clear", "    "), *call("lk_fast", "    "), "  endif", "endif", *tail]
     more = ['string_var sOut = ""', "int cr = Player.GetHitExtendedFlag 1", "int part = Player.GetHitLocation", *log("MORE|%g|%g", "cr", "part"), *tail]
     clear = ['ref rC = Player.AuxVarGetRef "*lk_c"', "if rC == 0 || rC == Player", "  return", "endif", "if rC.IsInCombat", "  rC.StopCombat", "endif", "rC.Disable", "rC.MarkForDelete", "Player.StopCombat", 'Player.AuxVarSetRef "*lk_c" Player']
     parts = dict(lk_loop=loop, lk_go=go, lk_todo=run, **{f"lk_do{j}": x for j, (_, x) in enumerate(todo)}, lk_case=setup, lk_view=view, lk_pic=pic, lk_put=put, lk_gib=gib, lk_watch=watch, lk_more=more, lk_clear=clear,
-                 lk_wash=["ClearScreenSplatter"], lk_csb=['Console "csb"'], **ways)
+                 lk_hide=[f"int h = {g('hide')}", "if h", '  SetUIFloatAlt "HUDMainMenu\\visible" 0', "endif"], lk_fast=["SetGlobalTimeMultiplier 10"], lk_wash=["ClearScreenSplatter"], lk_csb=['Console "csb"'], **ways)
     files = {f"user_defined_functions/{k}.gek": udf(v) for k, v in parts.items()}
     # casino_luck's name on purpose: xNVSE starts every such file, and in a copy used for both this one takes the other's place.
-    files["Plugins/Scripts/gr_casino_luck.txt"] = "\r\n".join([*[s(k, 0) for k in [*STATE, "ca"]], 'SetGameMainLoopCallback (CompileScript "lk_loop.gek") 1 1 3', ""])
+    files["Plugins/Scripts/gr_casino_luck.txt"] = "\r\n".join([*[s(k, 0) for k in [*STATE, "ca", "hide"]], 'SetGameMainLoopCallback (CompileScript "lk_loop.gek") 1 1 3', ""])
     return files
 
 
@@ -184,7 +192,7 @@ def write(outdir, kind="trial", first=""):
         p = Path(outdir) / "Data/NVSE" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(text.encode("ascii"))
-    limit = dict(trial=420, amount=1200, kinds=900, stream=300)[kind]
+    limit = dict(view=300, trial=420, amount=900, kinds=900, stream=300)[kind]
     (Path(outdir) / "run.json").write_text(json.dumps({"log": NAME + ".log", "max_seconds": limit, "fps_clamp": 0}))
 
 
