@@ -19,7 +19,7 @@ use fnv_save::{RuntimeFormBinding, RuntimeFormsSection};
 use fnv_sim::forms::{BaseData, BaseForm, Entry, Item, ItemKind, LeveledEntry};
 use fnv_sim::FormId;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// One active `.glb`/`.gltf`/`procedural:*` model swap or runtime world object visual
 /// consumed by `engine/nvforever/src/codemod_content.rs`.
@@ -105,18 +105,25 @@ pub struct ActiveCodemodVoice {
     pub duration: f32,
     /// Normalized 0.0..=1.0 amplitude envelope sampled at ~30 Hz for jaw lip-sync fallback.
     pub envelope: Vec<f32>,
-    lip: Option<fnv_voice::Lip>,
+    lip: Option<VoiceLip>,
+}
+
+#[derive(Clone, Debug)]
+struct VoiceLip {
+    track: Arc<fnv_voice::Lip>,
+    seconds: f64,
+    // None until the audio clock takes over. Headless callers can still tick the line.
+    playback: Option<f64>,
 }
 
 // [design] Use the same package limits as facial voices in codemod_p2a.
 fn load_voice_lip(
     bridge: &crate::codemod_p2a::Phase2aBridge,
     owner: &str,
-    audio: &str,
+    path: &str,
 ) -> Option<fnv_voice::Lip> {
-    let path = fnv_voice::lip::lip_path(audio);
     let bytes = bridge
-        .read_mod_asset(owner, &path, &[".lip"], 2 << 20)
+        .read_mod_asset(owner, path, &[".lip"], 2 << 20)
         .ok()?;
     let declared = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
     if declared > 4 << 20 {
@@ -139,7 +146,11 @@ impl ActiveCodemodVoice {
     fn phonemes(&self) -> [f32; fnv_voice::lip::PHONEMES] {
         let mut mouth = [0.0; fnv_voice::lip::PHONEMES];
         if let Some(lip) = &self.lip {
-            if let Some(frame) = lip.sample(f64::from(self.elapsed)) {
+            let t = lip.playback.unwrap_or(f64::from(self.elapsed)).max(0.0);
+            if t >= lip.seconds {
+                return mouth;
+            }
+            if let Some(frame) = lip.track.sample(t) {
                 mouth.copy_from_slice(&frame[..fnv_voice::lip::PHONEMES]);
             }
         } else {
@@ -942,6 +953,20 @@ impl Phase2cBridge {
         self.with_voice(actor, ActiveCodemodVoice::phonemes)
     }
 
+    /// Mouths keyed by drawn world reference, including silent frames of active lines.
+    pub fn active_mouths(&self) -> BTreeMap<u32, [f32; fnv_voice::lip::PHONEMES]> {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut mouths = BTreeMap::new();
+        for (&id, voice) in &st.active_voices {
+            // A line may predate placement. Prefer a direct world entry, as with_voice does.
+            let actor = st.bridge_to_world.get(&id).copied().unwrap_or(id);
+            if actor == id || !st.active_voices.contains_key(&actor) {
+                mouths.insert(actor, voice.phonemes());
+            }
+        }
+        mouths
+    }
+
     fn with_voice<T>(
         &self,
         actor: u32,
@@ -987,6 +1012,12 @@ impl Phase2cBridge {
         self.push_active_voice_with_lip(owner_mod_id, actor, text, duration, envelope, None);
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn test_voice_lip(&self, actor: u32, lip: fnv_voice::Lip) {
+        let lip = VoiceLip { track: Arc::new(lip), seconds: 1.0, playback: None };
+        self.push_active_voice_with_lip("speaker".into(), actor, "Line".into(), 1.0, vec![], Some(lip));
+    }
+
     fn push_active_voice_with_lip(
         &self,
         owner_mod_id: String,
@@ -994,7 +1025,7 @@ impl Phase2cBridge {
         text: String,
         duration: f32,
         envelope: Vec<f32>,
-        lip: Option<fnv_voice::Lip>,
+        lip: Option<VoiceLip>,
     ) {
         let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let live_actor = st.bridge_to_world.get(&actor).copied().unwrap_or(actor);
@@ -2159,6 +2190,8 @@ pub(crate) fn sync_phase2c_world(
     }
 
     // 4. Play any queued `say-line` voice clips + compute PCM amplitude envelope for `lips.rs`.
+    // Share live decodes within this drain without pinning replaced voices or stale files.
+    let mut lips = BTreeMap::new();
     for req in voices {
         let mut lip = None;
         let mut envelope = Vec::new();
@@ -2175,7 +2208,13 @@ pub(crate) fn sync_phase2c_world(
                     crate::sfx::PcmSound::from_encoded(bytes)
                 };
                 if let Ok(pcm) = decoded {
-                    lip = load_voice_lip(b2a, &req.owner_mod_id, asset_path);
+                    let key = (req.owner_mod_id.clone(), fnv_voice::lip::lip_path(asset_path));
+                    let track = lips.get(&key).and_then(Weak::upgrade).or_else(|| {
+                        let track = Arc::new(load_voice_lip(b2a, &key.0, &key.1)?);
+                        lips.insert(key, Arc::downgrade(&track));
+                        Some(track)
+                    });
+                    lip = track.map(|track| VoiceLip { track, seconds: pcm.seconds(), playback: None });
                     envelope = pcm.pcm_envelope_30hz();
                     if let Some(ref mut assets) = pcm_assets {
                         let handle = assets.add(pcm);
@@ -2667,12 +2706,32 @@ fn codemod_dialogue_draw(
     });
 }
 
+// Existing PCM voices continue in menus. Use the rate applied to the sinks last
+// PostUpdate, before Update can change it or start another line. Leave subtitles alone.
+fn advance_voice_lips(
+    bridge: Res<Phase2cBridge>,
+    real: Option<Res<Time<Real>>>,
+    speed: Option<Res<crate::audio_out::SoundSpeed>>,
+    out: Option<Res<crate::audio_out::AudioOut>>,
+) {
+    let (Some(real), Some(speed)) = (real, speed) else { return };
+    let rate = f64::from(speed.0);
+    let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
+    for lip in st.active_voices.values_mut().filter_map(|v| v.lip.as_mut()) {
+        let t = lip.playback.get_or_insert_with(|| {
+            -out.as_ref().map_or(0.0, |o| o.added_delay().as_secs_f64()) * rate
+        });
+        *t += real.delta_secs_f64() * rate;
+    }
+}
+
 pub struct Phase2cPlugin;
 
 impl Plugin for Phase2cPlugin {
     fn build(&self, app: &mut App) {
         crate::ScriptStep::CodeModForms.configure(app);
         app.init_resource::<Phase2cBridge>()
+            .add_systems(PreUpdate, advance_voice_lips.run_if(crate::codemods::host_active_or_standalone))
             .add_systems(
                 Update,
                 (sync_phase2c_world, codemod_dialogue_input)
@@ -2756,6 +2815,8 @@ mod tests {
                 },
             }),
         ]);
+        // This voice starts before its actor is placed.
+        bridge.push_active_voice("mod-a".into(), bridge_actor, "Early".into(), 2.0, vec![0.25]);
         {
             let mut st = bridge.state.lock().unwrap();
             st.spawned_refs.get_mut(&bridge_actor).unwrap().world_ref_id = Some(live_actor);
@@ -2813,9 +2874,11 @@ mod tests {
         assert!(bridge.find_dialogue_root_for_mod("mod-b", live_actor, None, Some("root")).is_none());
         assert!(bridge.find_dialogue_root_for_mod("mod-a", live_actor, None, Some("root")).is_some());
 
-        // Voice lip-sync works when pushed with bridge_actor and queried with live_actor.
+        assert_eq!(bridge.active_mouths()[&live_actor][0], 0.25);
+        // A subsequent line keyed by the live actor takes precedence.
         bridge.push_active_voice("mod-a".into(), bridge_actor, "Hello".into(), 2.0, vec![0.75]);
         assert!((bridge.jaw_open(live_actor).unwrap() - 0.75).abs() < 1e-4);
+        assert_eq!(bridge.active_mouths()[&live_actor][0], 0.75);
 
         // AI Follow translates BOTH actor and target to live world ref IDs.
         let (sets, _) = bridge.drain_ai_updates();
@@ -2840,6 +2903,7 @@ mod tests {
         let (_, clears) = bridge.drain_ai_updates();
         assert_eq!(clears, vec![live_actor]);
         assert!(bridge.jaw_open(live_actor).is_none());
+        assert!(bridge.active_mouths().is_empty());
         let st = bridge.state.lock().unwrap();
         assert!(!st.dirty_companions.contains(&live_actor));
         assert!(st.pending_despawn_refs.contains(&live_actor));
@@ -3072,42 +3136,59 @@ mod tests {
         world.insert_resource(package.clone());
         assert!(bridge.phonemes(SYNC_NPC_REF).is_none());
 
-        // A made-up mono PCM clip at 8000 Hz.
-        let mut wav = b"RIFF\x24\x02\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        // 128 ms of mono PCM, long enough to outlast the two-frame track.
+        let mut wav = b"RIFF\x24\x08\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
         wav.extend(8000u32.to_le_bytes());
         wav.extend(16000u32.to_le_bytes());
-        wav.extend(b"\x02\0\x10\0data\0\x02\0\0");
-        wav.extend([0u8, 64].repeat(256));
-        std::fs::write(assets.join("line.wav"), wav).unwrap();
-        let play = |world: &mut World| {
+        wav.extend(b"\x02\0\x10\0data\0\x08\0\0");
+        wav.extend([0u8, 64].repeat(1024));
+        std::fs::write(assets.join("line.wav"), &wav).unwrap();
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(other.join("assets")).unwrap();
+        std::fs::write(other.join("assets/line.wav"), wav).unwrap();
+        package.register_package_root("other", other);
+        let queue = |owner: &str, actor| {
             bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SayLine {
-                owner: test_owner("speaker", 1),
-                actor: SYNC_NPC_REF,
+                owner: test_owner(owner, 1),
+                actor,
                 text: "Over here.".into(),
                 audio_asset: Some("assets/line.wav".into()),
                 duration_secs: 1.0,
             })]);
+        };
+        let play = |world: &mut World| {
+            queue("speaker", SYNC_NPC_REF);
             world.run_system_once(sync_phase2c_world).unwrap();
             bridge.phonemes(SYNC_NPC_REF).unwrap()
         };
         let plain = play(&mut world);
-        assert!(plain[0] > 0.0 && plain[1..].iter().all(|&w| w == 0.0));
+        assert_eq!(plain[0], 1.0, "expected the decoded PCM envelope");
+        assert!(plain[1..].iter().all(|&w| w == 0.0));
 
         let path = assets.join("line.lip");
         let mut frame = [0.0; CHANNELS];
         frame[2] = 0.75;
         frame[PHONEMES] = 1.0;
-        let lip = fnv_voice::Lip {
+        let mut lip = fnv_voice::Lip {
             version: 1,
             flag: 1,
             start_frame: 0,
             frames: vec![frame; 2],
         };
         std::fs::write(&path, lip.to_bytes()).unwrap();
-        assert!(load_voice_lip(&package, "other", "assets/line.wav").is_none());
+        assert!(load_voice_lip(&package, "other", "assets/line.lip").is_none());
         let mut expected = [0.0; PHONEMES];
         expected[2] = 0.75;
+        queue("speaker", SYNC_BOONE_REF);
+        queue("other", 0x402);
         assert_eq!(play(&mut world), expected);
+        assert_eq!(bridge.phonemes(0x402), Some(plain));
+        {
+            let st = bridge.state.lock().unwrap();
+            let first = st.active_voices[&SYNC_NPC_REF].lip.as_ref().unwrap();
+            let second = st.active_voices[&SYNC_BOONE_REF].lip.as_ref().unwrap();
+            assert!(Arc::ptr_eq(&first.track, &second.track));
+        }
         bridge.tick_voices(0.1);
         assert_eq!(bridge.phonemes(SYNC_NPC_REF), Some([0.0; PHONEMES]));
 
@@ -3117,12 +3198,61 @@ mod tests {
         truncated.truncate(fnv_voice::lip::HEADER_BYTES);
         std::fs::write(&path, truncated).unwrap();
         assert_eq!(play(&mut world), plain);
-        let mut oversized = lip.to_bytes();
-        oversized[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-        std::fs::write(path, oversized).unwrap();
+        // Each file parses and crosses just one package limit.
+        lip.frames = vec![frame; 32_000];
+        let unpacked = lip.to_bytes();
+        assert!(unpacked.len() < 2 << 20 && fnv_voice::Lip::parse(&unpacked).is_ok());
+        assert!(u32::from_le_bytes(unpacked[4..8].try_into().unwrap()) > 4 << 20);
+        std::fs::write(&path, unpacked).unwrap();
+        assert_eq!(play(&mut world), plain);
+        lip.frames = vec![[0.1; CHANNELS]; 16_000];
+        let packed = lip.to_bytes();
+        assert!(packed.len() > 2 << 20 && fnv_voice::Lip::parse(&packed).is_ok());
+        assert!(u32::from_le_bytes(packed[4..8].try_into().unwrap()) < 4 << 20);
+        std::fs::write(&path, packed).unwrap();
+        assert_eq!(play(&mut world), plain);
+        lip.frames.clear();
+        std::fs::write(path, lip.to_bytes()).unwrap();
         assert_eq!(play(&mut world), plain);
         bridge.tick_voices(1.0);
         assert!(bridge.phonemes(SYNC_NPC_REF).is_none());
+    }
+
+    #[test]
+    fn lip_follows_sound_speed_while_the_line_timer_is_stopped() {
+        use fnv_voice::lip::CHANNELS;
+        use std::time::Duration;
+
+        let bridge = Phase2cBridge::default();
+        let mut frames = vec![[0.0; CHANNELS]; 10];
+        frames[1][2] = 0.25;
+        frames[2][2] = 0.75;
+        frames[4][2] = 0.875;
+        frames[5][2] = 0.875;
+        frames[7][2] = 1.0;
+        frames[8][2] = 1.0;
+        let track = Arc::new(fnv_voice::Lip { version: 1, flag: 1, start_frame: 0, frames });
+        let lip = VoiceLip { track, seconds: 0.2, playback: None };
+        bridge.push_active_voice_with_lip("speaker".into(), 1, "Line".into(), 1.0, vec![], Some(lip));
+        let mut app = App::new();
+        app.insert_resource(bridge.clone()).add_plugins(Phase2cPlugin);
+        let world = app.world_mut();
+        world.insert_resource(State::new(crate::PlayState::Menu));
+        world.insert_resource(crate::audio_out::SoundSpeed(0.5));
+        let mut real = Time::<Real>::default();
+        real.update_with_duration(Duration::ZERO);
+        world.insert_resource(real);
+        // No dialogue ticks. Three real steps reach frames 1.5, 4.5 and 7.5.
+        let advance = |world: &mut World| {
+            world.resource_mut::<Time<Real>>().update_with_duration(Duration::from_millis(100));
+            world.run_schedule(PreUpdate);
+            bridge.active_mouths()[&1][2]
+        };
+        assert!((advance(world) - 0.5).abs() < 1e-5);
+        world.resource_mut::<crate::audio_out::SoundSpeed>().0 = 1.0;
+        assert_eq!(advance(world), 0.875);
+        assert_eq!(advance(world), 0.0, "clip ended before the track");
+        assert_eq!(bridge.active_subtitle().as_deref(), Some("Line"));
     }
 
     #[test]

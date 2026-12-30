@@ -274,10 +274,11 @@ package `assets/guide.lip` alongside the sound used here.
 dialogue_audio.say_line(actor, "Meet me outside.", "assets/guide.ogg", 1.5)
 ```
 
-The face uses the 16 phoneme weights at the line's elapsed time and rests outside
-the file's frames. Missing, unreadable, empty or malformed files leave the usual
-jaw motion in place. The file limit is 2 MiB and the declared unpacked size limit
-is 4 MiB.
+While the line is active, the face samples the 16 phoneme weights at the
+voice's playback speed, even in menus that stop the dialogue timer. The mouth
+rests outside the file's frames or once the clip ends. Missing, unreadable,
+empty or malformed files leave the usual jaw motion in place. The file limit
+is 2 MiB and the declared unpacked size limit is 4 MiB.
 
 ### 11. Apparel stats (`forms-v04`, `game.read`)
 - `apparel(form)` answers for an ARMO form: `damage-threshold`,
