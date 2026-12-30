@@ -434,7 +434,7 @@ fn crosshair_prompt_suppression_retains_both_strings_with_eager_and_deferred_hud
 
 #[test]
 fn a_mod_can_hide_the_tile_prompt_without_losing_the_target() {
-    use crate::codemod_p2b::ControlConsumeState;
+    use crate::codemod_hooks::ControlConsumeState;
 
     for eager in [false, true] {
         let mut app = item_prompt_scene();

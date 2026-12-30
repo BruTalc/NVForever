@@ -1749,8 +1749,8 @@ fn origins(ui: &Ui, menu: TileId) -> (usize, usize) {
 
 #[derive(SystemParam)]
 pub(crate) struct View<'w, 's> {
-    render_fx: Option<Res<'w, crate::codemod_p3c::Phase3cBridge>>,
-    consumed: Option<Res<'w, crate::codemod_p2b::ControlConsumeState>>,
+    render_fx: Option<Res<'w, crate::codemod_hooks::CodemodFxHooks>>,
+    consumed: Option<Res<'w, crate::codemod_hooks::ControlConsumeState>>,
     menus: Option<Res<'w, TileMenus>>,
     readability: Option<Res<'w, crate::menu_readability::MenuReadability>>,
     hud: Option<Res<'w, HudView>>,
@@ -3549,7 +3549,7 @@ mod tests {
 
     #[test]
     fn prompt_visibility_changes_even_when_a_menu_holds_the_tile_hud() {
-        use crate::codemod_p2b::ControlConsumeState;
+        use crate::codemod_hooks::ControlConsumeState;
 
         let mut app = tutorial_drawing(false);
         let menus = TileMenus::parse("HUDMainMenu,QuantityMenu").0;
