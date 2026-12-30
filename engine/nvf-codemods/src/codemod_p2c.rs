@@ -2714,8 +2714,8 @@ fn codemod_dialogue_draw(
 fn advance_voice_lips(
     bridge: Res<Phase2cBridge>,
     real: Option<Res<Time<Real>>>,
-    speed: Option<Res<crate::audio_out::SoundSpeed>>,
-    out: Option<Res<crate::audio_out::AudioOut>>,
+    speed: Option<Res<nvf_play::audio_out::SoundSpeed>>,
+    out: Option<Res<nvf_play::audio_out::AudioOut>>,
 ) {
     let (Some(real), Some(speed)) = (real, speed) else { return };
     let rate = f64::from(speed.0);
@@ -3260,7 +3260,7 @@ mod tests {
         app.insert_resource(bridge.clone()).add_plugins(Phase2cPlugin);
         let world = app.world_mut();
         world.insert_resource(State::new(crate::PlayState::Menu));
-        world.insert_resource(crate::audio_out::SoundSpeed(0.5));
+        world.insert_resource(nvf_play::audio_out::SoundSpeed(0.5));
         let mut real = Time::<Real>::default();
         real.update_with_duration(Duration::ZERO);
         world.insert_resource(real);
@@ -3271,7 +3271,7 @@ mod tests {
             bridge.active_mouths()[&1][2]
         };
         assert!((advance(world) - 0.5).abs() < 1e-5);
-        world.resource_mut::<crate::audio_out::SoundSpeed>().0 = 1.0;
+        world.resource_mut::<nvf_play::audio_out::SoundSpeed>().0 = 1.0;
         assert_eq!(advance(world), 0.875);
         assert_eq!(advance(world), 0.0, "clip ended before the track");
         assert_eq!(bridge.active_subtitle().as_deref(), Some("Line"));

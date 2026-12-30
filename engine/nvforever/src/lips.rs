@@ -2059,7 +2059,7 @@ mod tests {
         let mut line = speaking_line();
         line.start_frame = 3;
         let mut t = Talker::new(&line, false);
-        let bridge = nvf_play::codemod_p2c::Phase2cBridge::default();
+        let bridge = nvf_codemods::codemod_p2c::Phase2cBridge::default();
         t.app.insert_resource(bridge.clone());
         bridge.test_voice_lip(SPEAKER.0, line);
         t.faces();
