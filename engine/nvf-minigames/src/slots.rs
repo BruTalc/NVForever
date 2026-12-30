@@ -1381,7 +1381,7 @@ mod tests {
         const T: u32 = 0x2222;
         let mut app = slots_app(speed, Phase::Betting);
         let mut net = SlotsNet { at: Some(T), force: Some([0, 1, 2]), ..Default::default() };
-        assert_eq!(net.host.handle(0.0, 0, T, &Intent::Arrive { casino: 42, min: 1, max: 10 }, &|_| Some(14), None), None);
+        assert_eq!(net.host.handle(0.0, 0, T, &Intent::Arrive { casino: 42, min: 1, max: 10 }, &|_| Some((0..14).map(|i| (i % 7) as u8).collect()), None), None);
         {
             let mut screen = app.world_mut().resource_mut::<SlotsScreen>();
             let s = screen.0.as_mut().unwrap();
