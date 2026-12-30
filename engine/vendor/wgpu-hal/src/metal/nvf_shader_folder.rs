@@ -54,15 +54,15 @@ type Archive = Retained<ProtocolObject<dyn MTLBinaryArchive>>;
 type Device = Retained<ProtocolObject<dyn MTLDevice>>;
 
 /// The most archive files opened; the oldest beyond it are removed.
-const MAX_ARCHIVES: usize = 16;
+const MAX_ARCHIVES: usize = 48;
 /// The worker starts once no shader was asked for this long, so it does not compete with a
 /// loading screen's compiles for the processor and Apple's compiler service [observed
 /// 2026-12-30, a cold start: 42 s with it working at once, 30 s without].
 const QUIET: Duration = Duration::from_secs(3);
 /// It does not wait longer than this for a quiet moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(90);
-/// While there is work left this run's archive is written this often, so a short session
-/// keeps what it made.
+/// While there is work left an archive is written this often, so a short session keeps what
+/// it made.
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 
 /// A Metal object moved to, or read from, another thread. Metal devices and archives opened
@@ -243,21 +243,13 @@ fn archive_name(name: &str, prefix: &str) -> Option<(String, u32)> {
     Some((run.to_owned(), n.parse().ok()?))
 }
 
-/// Of the archive files in a folder: those to open (each run's last), and those to remove.
+/// Of the archive files in a folder: those to open, newest first, and those beyond the cap.
 fn keep_archives(names: impl IntoIterator<Item = String>, prefix: &str) -> (Vec<String>, Vec<String>) {
     let mut all: Vec<_> =
         names.into_iter().filter_map(|f| archive_name(&f, prefix).map(|k| (k, f))).collect();
     all.sort_by(|a, b| b.0.cmp(&a.0));
-    let (mut keep, mut drop): (Vec<String>, Vec<String>) = Default::default();
-    let mut last_run = None;
-    for ((run, _), file) in all {
-        if last_run.as_ref() == Some(&run) || keep.len() >= MAX_ARCHIVES {
-            drop.push(file);
-        } else {
-            keep.push(file);
-        }
-        last_run = Some(run);
-    }
+    let mut keep: Vec<_> = all.into_iter().map(|(_, file)| file).collect();
+    let drop = keep.split_off(keep.len().min(MAX_ARCHIVES));
     (keep, drop)
 }
 
@@ -439,10 +431,16 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let run = format!("{run:016}{:010}", std::process::id());
-    let archive = device.newBinaryArchiveWithDescriptor_error(&MTLBinaryArchiveDescriptor::new());
-    let archive = archive
-        .inspect_err(|e| log::warn!(target: "nvf_metal_shaders", "metal shaders: no archive made ({e:?})"))
-        .ok();
+    // One archive for each save: one written out and then added to is not written out whole
+    // again [observed 2026-12-30, macOS 27.3.1: "expecting 'fragment' stage in pipeline no. '222'",
+    // then a file with the 2 new pipelines only].
+    let new_archive = || {
+        device
+            .newBinaryArchiveWithDescriptor_error(&MTLBinaryArchiveDescriptor::new())
+            .inspect_err(|e| log::warn!(target: "nvf_metal_shaders", "metal shaders: no archive made ({e:?})"))
+            .ok()
+    };
+    let mut archive = new_archive();
     let (mut unsaved, mut saves, mut libraries) = (0_u32, 0_u32, 0_u32);
     let mut compiler = None;
     let mut made_libraries = MadeLibraries::new();
@@ -477,10 +475,11 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
         }
         let job = waiting.pop_front();
         if job.is_none() || saved.elapsed() > SAVE_EVERY {
-            if let Some(archive) = archive.as_ref().filter(|_| unsaved > 0) {
-                save(archive, dir, &format!("{prefix}{run}-{saves}"), unsaved);
+            if let Some(full) = archive.as_ref().filter(|_| unsaved > 0) {
+                save(full, dir, &format!("{prefix}{run}-{saves}"), unsaved);
                 saves += 1;
                 unsaved = 0;
+                archive = new_archive();
             }
             saved = Instant::now();
         }
@@ -520,8 +519,7 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
     }
 }
 
-/// This run's archive to a file of its own. A file it was written to before is left for the
-/// next launch to remove: Metal goes on reading it.
+/// An archive to a file of its own.
 fn save(archive: &Archive, dir: &Path, stem: &str, added: u32) {
     let began = Instant::now();
     // The final name only once whole, so a crash midway leaves nothing a launch would open.
@@ -627,16 +625,15 @@ mod tests {
     }
 
     #[test]
-    fn each_runs_last_archive_is_kept_up_to_the_cap() {
+    fn archives_are_kept_newest_first_up_to_the_cap() {
         let f = |run: u32, n: u32| format!("gpu-k-{run:04}-{n}-0123.bin");
         let (keep, drop) = keep_archives(
-            [f(1, 0), f(1, 9), f(1, 10), f(2, 0), "gpu-other-0003-0-0123.bin".into(), "a.metallib".into()],
+            [f(1, 9), f(1, 10), f(2, 0), "gpu-other-0003-0-0123.bin".into(), "a.metallib".into()],
             "gpu-k-",
         );
-        assert_eq!(keep, [f(2, 0), f(1, 10)]);
-        assert_eq!(drop, [f(1, 9), f(1, 0)]);
-        let (keep, drop) = keep_archives((0..20).map(|r| f(r, 0)), "gpu-k-");
-        assert_eq!((keep.len(), drop.len()), (MAX_ARCHIVES, 4));
-        assert!(drop.contains(&f(0, 0)) && keep.contains(&f(19, 0)));
+        assert_eq!(keep, [f(2, 0), f(1, 10), f(1, 9)]);
+        assert!(drop.is_empty());
+        let (keep, drop) = keep_archives((0..50).map(|r| f(r, 0)), "gpu-k-");
+        assert_eq!((keep.len(), drop), (MAX_ARCHIVES, vec![f(1, 0), f(0, 0)]));
     }
 }
