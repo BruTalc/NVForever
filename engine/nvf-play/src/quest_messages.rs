@@ -156,9 +156,16 @@ pub(crate) fn objective_text(o: &Objective) -> String {
 /// A line for the log. Each objective is followed by its quest's FormID and its index
 /// ("[quest 0010A214, objective 3]"), so a check can name the objective without its text.
 pub fn describe(n: &QuestNotice) -> String {
+    describe_from(n, &None)
+}
+
+fn describe_from(n: &QuestNotice, source: &Source) -> String {
     match n {
         QuestNotice::Added(name) | QuestNotice::Completed(name) | QuestNotice::Failed(name) | QuestNotice::Discovered(name) => format!("{}: {}", label(n).unwrap_or_default(), name.to_uppercase()),
-        QuestNotice::Objectives(list) => list.iter().map(|o| format!("{} [quest {:08X}, objective {}]", objective_text(o), o.quest, o.index)).collect::<Vec<_>>().join(" | "),
+        QuestNotice::Objectives(list) => list.iter().map(|o| {
+            let index = if source.is_some() { i64::from(o.index.cast_unsigned()) } else { i64::from(o.index) };
+            format!("{} [quest {:08X}, objective {}]", objective_text(o), o.quest, index)
+        }).collect::<Vec<_>>().join(" | "),
     }
 }
 
@@ -220,9 +227,11 @@ impl Hidden {
 }
 
 impl QuestMessages {
-    /// Whether this line waits or is on screen now.
+    /// Whether a native line already waits or is on screen. A mod with the
+    /// same title can disappear before the host's quest result is shown.
     pub fn holds(&self, n: &QuestNotice) -> bool {
-        self.showing() == Some(n) || self.waiting.iter().any(|(line, _)| line == n)
+        (self.showing_source.is_none() && self.showing() == Some(n))
+            || self.waiting.iter().any(|(line, source)| source.is_none() && line == n)
     }
 
     /// Add a line behind those waiting. Objectives join a list of their own quest's that
@@ -260,7 +269,10 @@ impl QuestMessages {
             }
             // One completed before its list was on screen is shown completed, once.
             for o in more {
-                match list.iter_mut().find(|e| e.text == o.text) {
+                match list.iter_mut().find(|e| {
+                    if source.is_some() { e.index == o.index } else { e.text == o.text }
+                }) {
+                    Some(e) if source.is_some() => e.clone_from(o),
                     Some(e) => e.completed = o.completed,
                     None => list.push(o.clone()),
                 }
@@ -271,9 +283,21 @@ impl QuestMessages {
     }
 
     fn queue(&mut self, n: QuestNotice, source: Source) {
+        let repeats = |last: &QuestNotice, prior: &Source| {
+            if !same_source(prior, &source) || last != &n {
+                return false;
+            }
+            // Native equality ignores indices. Two mod steps can share a label.
+            match (last, &n) {
+                (QuestNotice::Objectives(a), QuestNotice::Objectives(b)) if source.is_some() => {
+                    a.iter().zip(b).all(|(x, y)| x.index == y.index)
+                }
+                _ => true,
+            }
+        };
         let duplicate = match self.waiting.back() {
-            Some((last, prior)) => last == &n && same_source(prior, &source),
-            None => self.showing() == Some(&n) && same_source(&self.showing_source, &source),
+            Some((last, prior)) => repeats(last, prior),
+            None => self.showing().is_some_and(|last| repeats(last, &self.showing_source)),
         };
         if !duplicate && self.waiting.len() < MAX_WAITING {
             self.mod_waiting |= source.is_some();
@@ -291,7 +315,8 @@ impl QuestMessages {
             if hold && matches!(n, QuestNotice::Objectives(_)) {
                 *age = age.min(seconds(n));
             }
-            if *age >= seconds(n) + FADE {
+            let retired = self.showing_source.as_ref().is_some_and(|s| s.strong_count() == 0);
+            if retired || *age >= seconds(n) + FADE {
                 self.showing = None;
                 self.showing_source = None;
                 changed = true;
@@ -594,7 +619,7 @@ fn draw(
                 spawn_area(&mut commands, n, kit, data.as_deref(), &mut images, bc, over);
                 return;
             }
-            info!("quest message on screen: {} ({} waiting)", describe(n), quests.waiting());
+            info!("quest message on screen: {} ({} waiting)", describe_from(n, &quests.showing_source), quests.waiting());
             spawn_area(&mut commands, n, kit, data.as_deref(), &mut images, bc, over);
             // Script override (`SetUIUpdateSound`), else the player's tweak for a discovered
             // place [design: docs/design/tweaks.md], else the default sound EDID.
@@ -647,6 +672,47 @@ mod tests {
 
     fn objectives(list: &[(&str, bool)]) -> QuestNotice {
         QuestNotice::Objectives(list.iter().enumerate().map(|(i, (t, c))| Objective { quest: 1, index: i as i32, text: t.to_string(), completed: *c }).collect())
+    }
+
+    #[test]
+    fn native_indices_stay_signed_and_do_not_split_identical_lines_in_slot_fe() {
+        let line = |index| QuestNotice::Objectives(vec![Objective {
+            quest: fnv_codemod::phase2c1::CODEMOD_QUEST_FORM_BASE,
+            index,
+            text: "Find parts".into(),
+            completed: false,
+        }]);
+        let mut hud = QuestMessages::default();
+        hud.push(line(-1));
+        hud.push(line(1));
+        hud.step(0.0);
+        assert_eq!(describe(hud.showing().unwrap()), "Find parts [quest FE7F0000, objective -1]");
+        hud.push(line(2));
+        assert_eq!(hud.waiting(), 0);
+
+        let owner = std::sync::Arc::new(("salvage".to_string(), "repair".to_string()));
+        let source = Some(std::sync::Arc::downgrade(&owner));
+        hud.push_from(line(-1), source);
+        assert!(hud.step(10.0));
+        assert_eq!(describe_from(hud.showing().unwrap(), &hud.showing_source), "Find parts [quest FE7F0000, objective 4294967295]");
+    }
+
+    #[test]
+    fn a_mod_cannot_suppress_a_host_quest_with_the_same_title() {
+        use std::sync::Arc;
+        let owner = Arc::new(("salvage".to_string(), "repair".to_string()));
+        let mut hud = QuestMessages::default();
+        let end = QuestNotice::Completed("Scrap Run".into());
+        hud.push_from(end.clone(), Some(Arc::downgrade(&owner)));
+        assert!(!hud.holds(&end));
+        hud.step(0.0);
+        assert!(!hud.holds(&end));
+        hud.push(end.clone());
+        assert!(hud.holds(&end));
+        drop(owner);
+        assert!(hud.step(0.0));
+        assert!(hud.holds(&end));
+        assert_eq!(hud.waiting(), 0);
     }
 
     /// Letters 14 wide and lines of 36, about font 7; capitals 22 wide, about font 8.

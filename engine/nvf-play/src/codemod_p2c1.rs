@@ -343,11 +343,11 @@ impl Phase2c1State {
                                 .entry(q.form_id)
                                 .or_insert_with(|| q.is_done());
                         }
-                        let show = matches!(
-                            (before, state),
-                            (None, ObjectiveState::Active)
-                                | (Some(ObjectiveState::Active), ObjectiveState::Completed)
-                        );
+                        let show = match state {
+                            ObjectiveState::Active => before != Some(ObjectiveState::Active),
+                            ObjectiveState::Completed => before == Some(ObjectiveState::Active),
+                            ObjectiveState::Failed => false,
+                        };
                         let first = q.objectives.is_empty();
                         if show && self.quest_notices.len() + usize::from(first) < MAX_QUEST_NOTICES
                         {
@@ -357,7 +357,7 @@ impl Phase2c1State {
                             }
                             let line = Objective {
                                 quest: q.form_id,
-                                index: i32::try_from(obj_id).unwrap_or(i32::MAX),
+                                index: obj_id.cast_signed(),
                                 text: text.clone(),
                                 completed: state == ObjectiveState::Completed,
                             };
@@ -1922,9 +1922,55 @@ mod tests {
         assert_eq!(take(), [QuestNotice::Failed("Scrap Run".into())]);
         bridge.apply_actions(&[set(10, "Find parts", ObjectiveState::Failed)]);
         assert!(take().is_empty());
+        bridge.apply_actions(&[set(10, "Recover", ObjectiveState::Active)]);
+        assert_eq!(take(), [line(10, "Recover", false)]);
         bridge.apply_actions(&[set(20, "Fix it", ObjectiveState::Active)]);
         bridge.lock().retire_owner(&owner);
         assert!(take().is_empty());
+
+        // Keep a second ID open while a menu holds the same list across syncs.
+        let mut hud = crate::quest_messages::QuestMessages::default();
+        let a = u32::MAX - 1;
+        let b = u32::MAX;
+        bridge.apply_actions(&[
+            register(),
+            set(a, "Find parts", ObjectiveState::Active),
+            set(b, "Find parts", ObjectiveState::Active),
+        ]);
+        bridge.lock().publish_quest_notices(&mut hud);
+        for i in 0..=MAX_QUEST_NOTICES {
+            bridge.apply_actions(&[
+                set(a, "Find parts", ObjectiveState::Active),
+                set(a, &format!("Part {i}"), ObjectiveState::Completed),
+            ]);
+            bridge.lock().publish_quest_notices(&mut hud);
+        }
+        hud.step(0.0);
+        hud.step(10.0);
+        let Some(QuestNotice::Objectives(list)) = hud.showing() else {
+            panic!("missing objectives");
+        };
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].index.cast_unsigned(), a);
+        assert_eq!(list[0].text, format!("Part {MAX_QUEST_NOTICES}"));
+        assert!(list[0].completed);
+        assert_eq!(list[1].index.cast_unsigned(), b);
+        assert_eq!(list[1].text, "Find parts");
+        assert!(!list[1].completed);
+
+        hud.hold_objectives = true;
+        bridge.apply_actions(&[set(a, "Try again", ObjectiveState::Active)]);
+        bridge.lock().publish_quest_notices(&mut hud);
+        assert!(hud.step(10.0));
+        assert!(matches!(hud.showing(), Some(QuestNotice::Objectives(v))
+            if v.len() == 1 && v[0].index.cast_unsigned() == a && v[0].text == "Try again" && !v[0].completed));
+        bridge.apply_actions(&[set(30, "Try again", ObjectiveState::Active)]);
+        bridge.lock().publish_quest_notices(&mut hud);
+        assert!(hud.step(10.0));
+        assert!(matches!(hud.showing(), Some(QuestNotice::Objectives(v)) if v[0].index == 30));
+        bridge.import_world_section(bridge.export_world_section(), &loaded);
+        assert!(hud.step(0.0));
+        assert!(hud.showing().is_none());
 
         for release in [true, false] {
             let mut hud = crate::quest_messages::QuestMessages::default();
@@ -1942,7 +1988,7 @@ mod tests {
             } else {
                 bridge.lock().retire_owner(&owner);
             }
-            hud.step(10.0);
+            assert!(hud.step(0.0));
             assert_eq!(hud.showing(), Some(&native));
             assert_eq!(hud.waiting(), 0);
         }
