@@ -23,7 +23,8 @@ powers = load("powers", alone=False)
 hits, make_scripts = load("hits"), load("make_scripts")
 rule = load("rule", alone=False)
 replay = load("replay", alone=False)
-walkback = load("walkback")
+walkback = load("walkback", alone=False)
+sixty = load("sixty")
 
 
 class Scripts(unittest.TestCase):
@@ -74,6 +75,18 @@ class Replay(unittest.TestCase):
         self.assertEqual(real[0], 3.0)
         self.assertEqual(model[:20], [3.0] * 20)   # 110 units at 3 s, an attack chance of 100
         self.assertEqual((max(far), len(far), beyond), (150.0, 3, 1))
+
+
+class Sixty(unittest.TestCase):
+    def test_gap_push_and_frame_rate_of_a_case(self):
+        log = ["CASE|1.0|0|Gecko|0|2|0|100|0|0|1"] + [f"FPS|{t}.5|0|60.0|{t}|100000" for t in range(1, 9)]
+        log += [f"BLOW|{2 * i + 2}.0|0|0|84|{80 * i}|0|{100 + 2 * i}.0|30|1" for i in range(4)] + ["END|9.0|0|3"]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.log"
+            p.write_text("\n".join(log))
+            c, r = sixty.case(p, "Gecko"), sixty.rates(p)
+        self.assertEqual((c["n"], c["gap"], c["push"], c["clock"]), (3, 2.0, 80.0, 1.0))
+        self.assertEqual(r, {"Gecko": [60.0] * 8})
 
 
 class WalkBack(unittest.TestCase):

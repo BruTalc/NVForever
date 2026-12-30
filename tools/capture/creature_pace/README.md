@@ -15,6 +15,7 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `hits.py` | how many attacks hit, and the damage per minute of game clock |
 | `replay.py` | the rule replayed on a free case's log, the original's or a build's, and how far off its left and right attacks began (the reach is read from the original's own logs) |
 | `chain.py` | how often the next attack begins at the `a:` key, over all attacks and over left and right ones alone |
+| `sixty.py` | the pace and the push at 60 frames a second (job `sixty`) beside job `swap` |
 | `walkback.py` | how fast it moves on its way back, while its swing plays and after |
 | `rule.py` | the rule beside the measured gaps, and two other readings of it |
 | `counts/free.txt` | `fights.py` on jobs `swap` and `rest`, 2026-12-29 |
@@ -33,7 +34,8 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `counts/rule.txt` | `rule.py --again` on `pin` and `chance` |
 
 Jobs: `trial` (2 cases, 1 minute), `swap` and `rest` (free player, own and swapped combat
-styles), `pintrial`, `pin` (held in reach), `chance` (one body, many styles, held in reach).
+styles), `pintrial`, `pin` (held in reach), `chance` (one body, many styles, held in reach),
+`sixty` (gecko and deathclaw, free, at 60 frames a second; not run yet).
 `swap` and `rest` as they ran held two cases called "damage 1": SetAttackDamage was meant to weaken
 the push, changed nothing, and was taken out, so those are repeats. In `rest` the spore carrier slept.
 
