@@ -1,0 +1,35 @@
+Gecko                                    chance  60   all: reach  84,  0 of  0   ordinary: reach  84,  0 of  0
+Gecko, deathclaw style                   chance 100   all: reach  84,  0 of  0   ordinary: reach  84,  0 of  0
+Gecko, spore carrier style               chance 100   all: reach  84,  0 of  0   ordinary: reach  84,  0 of  0
+Green Gecko                              chance  70   all: reach 285,  8 of 17   ordinary: reach 285,  8 of 17
+Green Gecko, gecko style                 chance  60   all: reach 366,  3 of 17   ordinary: reach 275,  0 of  0
+Deathclaw                                chance 100   all: reach 304,  0 of  1   ordinary: reach 302,  0 of  0
+Deathclaw, spore carrier style           chance 100   all: reach 300,  7 of 19   ordinary: reach 292,  5 of  6
+Deathclaw, mole rat style                chance  40   all: reach 515,  1 of 25   ordinary: reach 302,  0 of  0
+Giant Radscorpion                        chance  70   all: reach 468,  0 of 27   ordinary: reach 202,  0 of  0
+Giant Radscorpion, damage 1              chance  70   all: reach 488,  0 of 25   ordinary: reach 202,  0 of  0
+Gecko, damage 1                          chance  60   all: reach  84,  0 of  0   ordinary: reach  84,  0 of  0
+Mole Rat                                 chance  40   all: reach 112,  0 of  0   ordinary: reach 112,  0 of  0
+Mole Rat, spore carrier style            chance 100   all: reach 112,  0 of  0   ordinary: reach 112,  0 of  0
+Giant Rat                                chance  40   all: reach  89,  0 of  0   ordinary: reach  90,  0 of  0
+Cazador                                  chance  90   all: reach 221,  0 of 14   ordinary: reach 169,  0 of  0
+Cazador, spore carrier style             chance 100   all: reach 182,  0 of 23   ordinary: reach 173,  0 of  0
+Night Stalker                            chance  40   all: reach 131,  0 of  2   ordinary: reach 131,  0 of  2
+Fire Gecko                               chance  70   all: reach 241,  0 of  5   ordinary: reach 241,  0 of  2
+Spore Carrier                            chance 100   
+Gecko, pinned                            chance  60   all: reach  69, 19 of 40   ordinary: reach  69, 19 of 25
+Green Gecko, pinned                      chance  70   all: reach  88, 24 of 44   ordinary: reach  88, 24 of 44
+Deathclaw, pinned                        chance 100   all: reach 246, 16 of 40   ordinary: reach 246, 16 of 18
+Deathclaw, mole rat style, pinned        chance  40   all: reach 302,  3 of 14   ordinary: reach 298,  1 of  9
+Giant Radscorpion, pinned                chance  70   all: reach 469,  4 of 28   ordinary: reach 202,  2 of  3
+Cazador, pinned                          chance  90   all: reach 172, 22 of 39   ordinary: reach 171, 21 of 28
+Mole Rat, pinned                         chance  40   all: reach 111, 10 of 28   ordinary: reach 111, 10 of 21
+Mole Rat, spore carrier style, pinned    chance 100   all: reach  92, 27 of 52   ordinary: reach  92, 25 of 25
+Giant Rat, pinned                        chance  40   all: reach  90,  8 of 23   ordinary: reach  90,  8 of 18
+Night Stalker, pinned                    chance  40   all: reach 111,  8 of 24   ordinary: reach 111,  8 of 24
+Spore Carrier, pinned                    chance 100   all: reach 179, 11 of 31   ordinary: reach 179, 11 of 14
+Spore Carrier                            chance 100   
+free all 19 of 175 (11 %)
+free ordinary 13 of 27 (48 %)
+held all 152 of 363 (42 %)
+held ordinary 145 of 229 (63 %)
