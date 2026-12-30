@@ -285,7 +285,7 @@ itself turns exactly as the mouse says.
   0.3 px at 1080 lines [design: a stand-alone f32 copy of the chain against f64, no game
   run]. Since #5055 the vertex shaders of the arms, the weapon and the Pip-Boy take each place
   from the eye before anything is multiplied or weighted (engine/vendor/README.md "Eye-relative
-  vertices"); through world coordinates the raised Pip-Boy jumped by up to 0.28 px across at 1080
+  vertices"); through world coordinates the raised Pip-Boy jumped by 0.3 to 0.9 px across at 1080
   lines, west of Goodsprings (x = -82233), while the eye settled by 0.03 units after a walk
   [observed: NVForever, 24 screenshots over 2.4 s]. The bones' own rounding is left.
 - Bob: a dip at each footfall and one sideways swing a stride, at the phase of the
