@@ -433,23 +433,30 @@ fn crosshair_prompt_suppression_retains_both_strings_with_eager_and_deferred_hud
 }
 
 #[test]
-fn a_mod_can_hide_the_tile_prompt_without_losing_the_target() {
+fn eager_and_deferred_hud_writers_hide_and_restore_the_same_target_prompt() {
     use crate::codemod_hooks::ControlConsumeState;
 
+    let visibility = format!(r#"SetFunctionValue (GetUIFloat "{VALUE}/visible")"#);
     for eager in [false, true] {
         let mut app = item_prompt_scene();
+        app.init_resource::<ControlConsumeState>();
         hud_snapshot(&mut app, eager, None);
         set_ray_target(&mut app, None, Some(COLA));
         app.update();
-        let mut held = ControlConsumeState::default();
-        assert!(held.consume_control("sample", "prompt"));
-        app.insert_resource(held);
-        assert!(!crate::tiles::settle_hud_for_test(app.world_mut(), eager));
-        assert!(target(&app).is_some());
-        app.world_mut()
-            .resource_mut::<ControlConsumeState>()
-            .clear_frame();
-        assert!(crate::tiles::settle_hud_for_test(app.world_mut(), eager));
+
+        // Exercise the writers directly. The draw test covers holds added after the snapshot.
+        for (held, expected) in [(false, 1.0), (true, 0.0), (false, 1.0)] {
+            let mut controls = app.world_mut().resource_mut::<ControlConsumeState>();
+            if held {
+                assert!(controls.consume_control("sample", "prompt"));
+            } else {
+                controls.clear_prompt();
+            }
+            crate::tiles::settle_hud_for_test(app.world_mut(), eager);
+            // Reading the tile also flushes a deferred write.
+            assert_eq!(query(&mut app, &visibility), XVal::Num(expected), "eager={eager}, held={held}");
+            assert_eq!(target(&app), Some((COLA, Source::Collision)));
+        }
     }
 }
 

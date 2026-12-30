@@ -506,16 +506,16 @@ impl DynamicInputRegistry {
         axes: AxisSnapshot,
         mut sample_bind: impl FnMut(DynamicBind) -> bool,
     ) {
-        self.snapshot_edges(allowed, axes, |bind, _| (sample_bind(bind), None));
+        self.snapshot_edges(allowed, axes, |bind| (sample_bind(bind), None));
     }
 
-    // Sample a bind with its previous level. An explicit press edge takes
-    // precedence over level changes, so a tap can end before the snapshot.
+    // Only Escape supplies an explicit press edge for taps that end before the snapshot.
+    // Other binds use changes in the sampled level.
     fn snapshot_edges(
         &mut self,
         allowed: bool,
         axes: AxisSnapshot,
-        mut sample_bind: impl FnMut(DynamicBind, bool) -> (bool, Option<bool>),
+        mut sample_bind: impl FnMut(DynamicBind) -> (bool, Option<bool>),
     ) {
         self.events.clear();
         let focused = self.window_focused();
@@ -525,7 +525,7 @@ impl DynamicInputRegistry {
         let mut pending_events = Vec::new();
         for (key, action) in &mut self.actions {
             let (now_pressed, edge) = if active {
-                sample_bind(action.active_bind, action.pressed)
+                sample_bind(action.active_bind)
             } else {
                 (false, None)
             };
@@ -625,7 +625,7 @@ fn snapshot_dynamic_input(
     };
     let is_pad = bindings.device == InputDevice::Controller;
     let allow_keys = !is_pad || nvf_play::bindings::keys_with_pad();
-    registry.snapshot_edges(allowed, axes, |bind, was_pressed| {
+    registry.snapshot_edges(allowed, axes, |bind| {
         // Start also produces Escape in pad::menu_keys. Use pause::open's
         // filtered view, including the edge of a tap that has already ended.
         if bind == DynamicBind::key(KeyCode::Escape) {
@@ -646,12 +646,7 @@ fn snapshot_dynamic_input(
                     .iter()
                     .any(|g| d.amount(g.left_stick()) >= nvf_play::pad::STICK_PRESS),
             });
-        // PadStart is one action across all controllers. Preserve its level
-        // transitions, including a held Start when input becomes active.
-        let tap = is_pad && !was_pressed && !pad_hit
-            && bind == DynamicBind::pad(PadInput::Button(GamepadButton::Start))
-            && pads.iter().any(|g| g.just_pressed(GamepadButton::Start));
-        (km || pad_hit, tap.then_some(true))
+        (km || pad_hit, None)
     });
     let samples = match raw_pad {
         Some(mut r) => raw_sticks.read(r.read()),
@@ -3174,14 +3169,13 @@ end
     }
 
     #[test]
-    fn start_tap_reaches_escape_and_pad_start_preserves_aggregate_edges() {
+    fn start_tap_reaches_escape_but_pad_start_only_tracks_sampled_levels() {
         let mut app = dismissal_app();
         let mut bindings = Bindings::game_defaults();
         bindings.device = InputDevice::Controller;
         let mut input = app.world_mut().resource_mut::<DynamicInputRegistry>();
-        for (name, bind) in [("dismiss", "Escape"), ("start", "PadStart")] {
-            input.register_action("menu", name, parse_dynamic_bind(bind).unwrap(), &bindings).unwrap();
-        }
+        input.register_action("menu", "dismiss", parse_dynamic_bind("Escape").unwrap(), &bindings).unwrap();
+        input.register_action("legacy", "start", parse_dynamic_bind("PadStart").unwrap(), &bindings).unwrap();
         app.insert_resource(bindings);
         let mut pad = Gamepad::default();
         pad.digital_mut().press(GamepadButton::Start);
@@ -3190,11 +3184,10 @@ end
         app.update();
         let input = app.world().resource::<DynamicInputRegistry>();
         assert!(input.just_pressed("menu", "dismiss"));
-        assert!(input.just_pressed("menu", "start") && input.just_released("menu", "start"));
-        assert!(!input.is_pressed("menu", "start"));
-        let edges: Vec<_> = input.peek_events().iter()
-            .filter(|e| e.name == "start").map(|e| e.edge).collect();
-        assert_eq!(edges, [InputEdge::Pressed, InputEdge::Released]);
+        assert!(!input.is_pressed("legacy", "start"));
+        assert!(!input.just_pressed("legacy", "start"));
+        assert!(!input.just_released("legacy", "start"));
+        assert!(!input.peek_events().iter().any(|e| e.owner == "legacy"));
 
         // The first pad is already held at sampling time, with no fresh edge.
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
@@ -3204,14 +3197,14 @@ end
             pad.digital_mut().clear();
         }
         app.update();
-        assert!(app.world().resource::<DynamicInputRegistry>().just_pressed("menu", "start"));
+        assert!(app.world().resource::<DynamicInputRegistry>().just_pressed("legacy", "start"));
         let mut second = Gamepad::default();
         second.digital_mut().press(GamepadButton::Start);
         app.world_mut().spawn(second);
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
         app.update();
         let input = app.world().resource::<DynamicInputRegistry>();
-        assert!(input.is_pressed("menu", "start") && !input.just_pressed("menu", "start"));
+        assert!(input.is_pressed("legacy", "start") && !input.just_pressed("legacy", "start"));
     }
 
     #[test]
