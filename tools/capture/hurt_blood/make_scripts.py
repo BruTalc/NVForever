@@ -1,11 +1,14 @@
 """Write the in-game scripts that show the blood on the screen when the player is hurt.
 
-Usage: python make_scripts.py OUTDIR [view|trial|amount|kinds|stream] [moveto|noclock]
+Usage: python make_scripts.py OUTDIR [view|trial|amount|kinds|stream|fresh|clock] [moveto|noclock]
   view    is the picture empty sky without the HUD, does the camera stay, does the blood fade ten times as fast at ten times the game's speed
   trial   does it appear, how does it fade, does ClearScreenSplatter or the console's csb take it away, and how it looks beside TriggerScreenSplatter
   amount  the same creatures at different Health and DT: does the amount follow the Health lost, its share of the maximum, or neither
   kinds   a gun, an explosion, a fall, DamageActorValue, third person, an actor blown apart close by
   stream  one creature striking for 40 s: does the blood pile up, and is there a limit
+  fresh   Health losses the rule from the amount job wasn't fitted to, and TriggerScreenSplatter with known numbers to see how many splats the count misses
+  clock   the fade at the frame rate the game has by itself, at 60 and at 30 a second (a loop in the script takes up the rest of each frame): does the game's
+          clock keep real time, and which of the two does the blood follow
   moveto  for NVForever only: MoveTo the marker comes first (as in ../creature_dt)
   noclock leaves the hour and the time scale as the new game has them
 The same scripts run in the original (xNVSE and JIP LN NVSE) and in NVForever. Script functions only: nothing reads or patches a game program.
@@ -19,6 +22,7 @@ Log, fields split by "|":
   PIC|time|case|picture|seconds since the hit (-1: before it)|Health|pitch|game clock, s (it does not run as fast as real time)
   HIT|time|case|Health lost   (a MORE line before it: critical|hit location)
   ACT|time|case|what                     the clearing command
+  FPS|time|case|frames a second|game clock, s|turns of the loop   once a second, clock job only
   NOHIT|time|case                        no Health lost within 25 s
   END|time|case    FAIL|time|case|why    DONE|time|cases
 """
@@ -35,8 +39,8 @@ FADE = [0.1, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24]
 QUICK = [0.1, 0.5, 1, 2]
 # name: source, form, maximum Health, DT, times of the pictures, clearing command (at 3 s), third person, pitch
 #   source: creature, gun, blast, fall, damageav, gib, trigger N
-def case(name, source="creature", form=RAD, health=300, dt=0, times=QUICK, clear="", third=0, pitch=-75, crit=0):
-    return dict(name=name, source=source, form=form, health=health, dt=dt, times=times, clear=clear, third=third, pitch=pitch, crit=crit)
+def case(name, source="creature", form=RAD, health=300, dt=0, times=QUICK, clear="", third=0, pitch=-75, crit=0, rate=0):
+    return dict(rate=rate, name=name, source=source, form=form, health=health, dt=dt, times=times, clear=clear, third=third, pitch=pitch, crit=crit)
 
 
 AFTER = [0.1, 0.5, 1, 2, 2.8, 3.3, 4, 6]
@@ -48,10 +52,16 @@ VIEW = [case("radscorpion, fade", times=FADE), case("gecko 50000", form=GECKO, h
 AMOUNT = [case(f"{n} {h} DT {d}" + " critical" * c, form=f, health=h, dt=d, crit=100 * c) for n, f, h, d, c in
           [("gecko", GECKO, 300, 0, 0), ("gecko", GECKO, 50000, 0, 0), ("radscorpion", RAD, 300, 0, 0), ("radscorpion", RAD, 1500, 0, 0), ("deathclaw", CLAW, 300, 0, 0), ("deathclaw", CLAW, 50000, 0, 0),
            ("deathclaw", CLAW, 300, 65, 0), ("deathclaw", CLAW, 300, 95, 0), ("radscorpion", RAD, 300, 50, 0), ("gecko", GECKO, 300, 29, 0), ("deathclaw", CLAW, 1500, 0, 1)]] * 4
+FRESH = [*[case(f"{n} DT {d}" + " critical" * c, form=f, health=1500, dt=d, crit=100 * c, times=[0.5]) for n, f, d, c in
+           [("deathclaw", CLAW, 20, 0), ("deathclaw", CLAW, 50, 0), ("deathclaw", CLAW, 80, 0), ("radscorpion", RAD, 38, 0), ("deathclaw", CLAW, 50, 1), ("deathclaw", CLAW, 100, 1)]],
+         *[case(f"TriggerScreenSplatter {n} 20 1 1", f"trigger {n}", times=[0.5]) for n in (5, 15, 25)]] * 5 + [case("TriggerScreenSplatter 10 20 1 1, ClearScreenSplatter", "trigger 10", times=[0.5, 4.5], clear="splatter"),
+         case("radscorpion, ClearScreenSplatter", times=[0.5, 4.5], clear="splatter")] * 2
+CLOCK = [case(f"{n}, {r or 'own'} frames a second", s, times=list(range(0, 25)), rate=r) for n, s, r in
+         [("TriggerScreenSplatter 10", "trigger 10", 0), ("TriggerScreenSplatter 10", "trigger 10", 60), ("radscorpion", "creature", 60), ("TriggerScreenSplatter 10", "trigger 10", 30)]]
 KINDS = [case("10mm gun", "gun", TROOPER), case("frag explosion", "blast", FRAG, 1500), case("fall", "fall", health=1500), case("DamageActorValue 100", "damageav"),
          case("radscorpion, third person", third=1), case("actor blown apart 80 away", "gib", GECKO, pitch=0)] * 3
 STREAM = [case("deathclaw, 50000", form=CLAW, health=50000, times=list(range(0, 42))), case("deathclaw, 5000", form=CLAW, health=5000, times=list(range(0, 42)))]
-JOBS = dict(view=VIEW, trial=TRIAL, amount=AMOUNT, kinds=KINDS, stream=STREAM)
+JOBS = dict(view=VIEW, trial=TRIAL, amount=AMOUNT, kinds=KINDS, stream=STREAM, fresh=FRESH, clock=CLOCK)
 FAR = [f"Player.MoveToCell rWorld {X} {Y} {Z}", 'Console "cow WastelandNV 9 -29"', "CenterOnWorld WastelandNV 9 -29"]
 NEAR = ["Player.MoveTo rSpot 851 228 40", f"Player.SetPosEx {X} {Y} {Z}"]
 # One command a second, each in a script of its own. The clock indoors, before the way to the runway: set gamehour outdoors crashed the original in earlier tests.
@@ -113,7 +123,7 @@ def scripts(kind, option=""):
             "  elseif (st % 30) == 0", "    CloseActiveMenu", '    ClickMenuButton "MessageMenu#1" 1', "  endif", "  return", "endif",
             "int inplay = 0", f"if {play}", "  let inplay := 1", "endif",
             "if inplay == 0", "  if (st % 10) == 0", "    CloseActiveMenu", '    ClickMenuButton "MessageMenu#1" 1', "  endif", "  return", "endif",
-            *call("lk_hide"), "if d < 0", "  return", "endif",
+            *call("lk_hide"), *(call("lk_rate") if kind == "clock" else []), "if d < 0", "  return", "endif",
             f"if s == 0 && i < {len(before)} && d > 1", f"  {s('t0', 't')}", *call("lk_todo", "  "),
             f"elseif s == 0 && i >= {len(before)} && d > wt", f"  {s('t0', 't')}", *call("lk_go", "  "),
             f"elseif s == 1 && i < {len(todo)} && d > 1", f"  {s('t0', 't')}", *call("lk_todo", "  "),
@@ -166,6 +176,10 @@ def scripts(kind, option=""):
         return [s("th", "t"), s("s", 5), f"TriggerScreenSplatter {src.split()[1]} 20 1 1"]
     put = [f"int b = {g('b')}", "float t = GetSessionTime", *[f"ref {r} = Player" for r in ("rBase", "rC", "rGun", "rAmm")], *by_case(cases, act)]
     gib = ['ref rC = Player.AuxVarGetRef "*lk_c"', "float t = GetSessionTime", s("th", "t"), s("s", 5), "rC.KillActor Player 1 1"]
+    rate = [*head, "float aim = 0", *by_case(cases, lambda c: [f"let aim := {c['rate']}"] if c["rate"] else []), f"int fr = ({g('fr')}) + 1", f"float tf = {g('tf')}", f"int turns = {g('n')}", "float per = 0", "int j = 0",
+            "if (t - tf) >= 1", "  let per := fr / (t - tf)", *log("FPS|%.3f|%g|%.1f|%.2f|%g", "t", "b", "per", "(GetCurrentTime * 3600 / TimeScale)", "turns", pad="  "),
+            "  if aim == 0", "    let turns := 0", "  elseif turns == 0", "    let turns := 5000", "  else", "    let turns := turns * (per / aim) * (per / aim)", "  endif",
+            f"  {s('n', 'turns')}", f"  {s('tf', 't')}", "  let fr := 0", "endif", s("fr", "fr"), "while j < turns", "  let j += 1", "loop", *tail]
     count = by_case(cases, lambda c: [f"let last := {len(c['times'])}", *[x for j, v in enumerate(c["times"]) for x in (f"{'if' if j == 0 else 'elseif'} k == {j}", f"  let due := {v}")], "endif",
                                       *([f"let gib := 1"] if c["source"] == "gib" else []), *([f"let act := {1 if c['clear'] == 'splatter' else 2}"] if c["clear"] else [])])
     watch = [*head, *[f"int {k} = {g(k)}" for k in ("s", "k", "ca")], f"float t0 = {g('t0')}", f"float hp = {g('hp')}", "float now = Player.GetAV Health", "float due = 0", "int last = 0", "int gib = 0", "int act = 0", *count,
@@ -181,10 +195,10 @@ def scripts(kind, option=""):
     more = ['string_var sOut = ""', "int cr = Player.GetHitExtendedFlag 1", "int part = Player.GetHitLocation", *log("MORE|%g|%g", "cr", "part"), *tail]
     clear = ['ref rC = Player.AuxVarGetRef "*lk_c"', "if rC == 0 || rC == Player", "  return", "endif", "if rC.IsInCombat", "  rC.StopCombat", "endif", "rC.Disable", "rC.MarkForDelete", "Player.StopCombat", 'Player.AuxVarSetRef "*lk_c" Player']
     parts = dict(lk_loop=loop, lk_go=go, lk_todo=run, **{f"lk_do{j}": x for j, (_, x) in enumerate(todo)}, lk_case=setup, lk_view=view, lk_pic=pic, lk_put=put, lk_gib=gib, lk_watch=watch, lk_more=more, lk_clear=clear,
-                 lk_hide=[f"int h = {g('hide')}", "if h", '  SetUIFloatAlt "HUDMainMenu\\visible" 0', "endif"], lk_fast=["SetGlobalTimeMultiplier 10"], lk_wash=["ClearScreenSplatter"], lk_csb=['Console "csb"'], **ways)
+                 lk_hide=[f"int h = {g('hide')}", "if h", '  SetUIFloatAlt "HUDMainMenu\\visible" 0', "endif"], lk_fast=["SetGlobalTimeMultiplier 10"], lk_wash=["ClearScreenSplatter"], lk_csb=['Console "csb"'], **(dict(lk_rate=rate) if kind == "clock" else {}), **ways)
     files = {f"user_defined_functions/{k}.gek": udf(v) for k, v in parts.items()}
     # casino_luck's name on purpose: xNVSE starts every such file, and in a copy used for both this one takes the other's place.
-    files["Plugins/Scripts/gr_casino_luck.txt"] = "\r\n".join([*[s(k, 0) for k in [*STATE, "ca", "hide"]], 'SetGameMainLoopCallback (CompileScript "lk_loop.gek") 1 1 3', ""])
+    files["Plugins/Scripts/gr_casino_luck.txt"] = "\r\n".join([*[s(k, 0) for k in [*STATE, "ca", "hide", "fr", "tf", "n"]], 'SetGameMainLoopCallback (CompileScript "lk_loop.gek") 1 1 3', ""])
     return files
 
 
@@ -193,7 +207,7 @@ def write(outdir, kind="trial", first=""):
         p = Path(outdir) / "Data/NVSE" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(text.encode("ascii"))
-    limit = dict(view=300, trial=420, amount=1200, kinds=900, stream=300)[kind]
+    limit = dict(view=300, trial=420, amount=1200, kinds=900, stream=300, fresh=900, clock=300)[kind]
     (Path(outdir) / "run.json").write_text(json.dumps({"log": NAME + ".log", "max_seconds": limit, "fps_clamp": 0}))
 
 
