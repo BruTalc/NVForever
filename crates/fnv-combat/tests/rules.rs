@@ -58,22 +58,22 @@ fn gun_damage_skill_and_dt() {
     // DT never takes more than 80 % (dt_floor 0.2).
     let d = hit(&w, 1, &skilled(), &Target { dt: 30.0, ..Target::default() }, &[], HitPart::default(), 0.99);
     assert!(close(d.dealt, 4.0));
-    // DR scales what DT leaves.
+    // DR scales the hit, then DT comes off: 20 x 0.5 - 5.
     let d = hit(&w, 1, &skilled(), &Target { dt: 5.0, dr: 50.0, ..Target::default() }, &[], HitPart::default(), 0.99);
-    assert!(close(d.dealt, 7.5));
+    assert!(close(d.dealt, 5.0));
 }
 
 #[test]
 fn a_damage_type_takes_its_resistance_as_well_as_dr() {
     // DR cuts a laser's hit [observed, damage-armour.md §4] and Energy Resistance does
-    // too (see docs/spec-notes/weapon-data-fields.md §3); DT first.
+    // too (see docs/spec-notes/weapon-data-fields.md §3); DR first, then DT.
     let laser = WeaponStats { resist: Some("Energy Resistance".into()), ..gun(20) };
     assert_eq!(damage::resistance_of(&laser), Some("Energy Resistance"));
     let d = hit(&laser, 1, &skilled(), &Target { dt: 5.0, dr: 50.0, resist: 20.0, ..Target::default() }, &[], HitPart::default(), 0.99);
-    assert!(close(d.dr, 50.0) && close(d.dealt, 6.0), "{d:?}");
+    assert!(close(d.dr, 50.0) && close(d.dealt, 4.0), "{d:?}");
     // No resistance of that kind: DR alone.
     let d = hit(&laser, 1, &skilled(), &Target { dt: 5.0, dr: 50.0, ..Target::default() }, &[], HitPart::default(), 0.99);
-    assert!(close(d.dealt, 7.5));
+    assert!(close(d.dealt, 5.0));
     // Named resistance caps at 100% (full immunity), bypassing fMaxArmorRating and dt_floor,
     // and reports armour_penetrated=false in unpatched FNV (observed ap100=0 at DT=0, DR=0
     // with bIgnoreDTDRFix=0).
@@ -83,7 +83,7 @@ fn a_damage_type_takes_its_resistance_as_well_as_dr() {
     for r in ["None", "Damage Resistance"] {
         let w = WeaponStats { resist: Some(r.into()), ..gun(20) };
         assert_eq!(damage::resistance_of(&w), None);
-        assert!(close(hit(&w, 1, &skilled(), &Target { dt: 5.0, dr: 50.0, resist: 90.0, ..Target::default() }, &[], HitPart::default(), 0.99).dealt, 7.5));
+        assert!(close(hit(&w, 1, &skilled(), &Target { dt: 5.0, dr: 50.0, resist: 90.0, ..Target::default() }, &[], HitPart::default(), 0.99).dealt, 5.0));
     }
 }
 
@@ -167,20 +167,26 @@ fn npc_against_npc_hits_of_the_originals_fight() {
 
 /// The original's figures, hit by hit, at skill 50 with a weapon in full condition
 /// [observed 2026-11-21: the damage parity matrix, docs/spec-notes/damage-armour.md].
+///
+/// The rows with both DT and DR above the floor (`dt_first`) took DT off first. That run
+/// had JIP LN loaded and doesn't state its patches; the game without them takes DR off
+/// first (`dr_comes_off_before_dt_as_in_the_plain_game`), and so does [`damage::hit`]. The
+/// measured figures stay as they are, and hold the damage and the DT the hit goes in with.
 #[test]
 fn armour_steps_match_the_measured_hits() {
     let a = Attacker::default();
     let near = |d: &damage::Damage, v: f32| (d.dealt - v).abs() < 0.01;
     let (torso, head) = (HitPart::default(), HitPart { damage_mult: 2.0, head: true });
     let on = |dt: f32, dr: f32| Target { dt, dr, ..Target::default() };
+    let dt_first = |d: &damage::Damage, v: f32| d.dr > 0.0 && ((d.raw - d.dt) * (1.0 - d.dr / 100.0) * d.part_mult - v).abs() < 0.01;
     let rifle = WeaponStats { crit_damage: 52, ..gun(52) };
     let pistol = WeaponStats { crit_damage: 16, ..gun(16) };
     // The part's multiplier after DT, the floor and DR (#3215).
     assert!(near(&hit(&pistol, 1, &a, &on(4.0, 0.0), &[], head.clone(), 0.99), 16.0));
     assert!(near(&hit(&pistol, 1, &a, &on(11.0, 0.0), &[], torso.clone(), 0.99), 2.4));
     assert!(near(&hit(&pistol, 1, &a, &on(11.0, 0.0), &[], head.clone(), 0.99), 4.8));
-    assert!(near(&hit(&rifle, 1, &a, &on(19.0, 30.0), &[], torso.clone(), 0.99), 14.0));
-    assert!(near(&hit(&rifle, 1, &a, &on(19.0, 30.0), &[], head.clone(), 0.99), 28.0));
+    assert!(dt_first(&hit(&rifle, 1, &a, &on(19.0, 30.0), &[], torso.clone(), 0.99), 14.0));
+    assert!(dt_first(&hit(&rifle, 1, &a, &on(19.0, 30.0), &[], head.clone(), 0.99), 28.0));
     // A critical: its bonus before DT, doubled on the head with the rest.
     assert!(near(&hit(&pistol, 1, &a, &on(11.0, 0.0), &[], head.clone(), 0.0), 34.0));
     assert!(near(&hit(&rifle, 1, &a, &on(11.0, 0.0), &[], head.clone(), 0.0), 160.0));
@@ -194,11 +200,11 @@ fn armour_steps_match_the_measured_hits() {
     assert!(near(&hit(&rifle, 1, &a, &on(24.0, 30.0), &hp, head.clone(), 0.99), 15.6));
     // The ammunition's multiplier is on the critical bonus too (#3217).
     assert!(near(&hit(&rifle, 1, &a, &on(0.0, 0.0), &hp, torso.clone(), 0.0), 159.25));
-    assert!(near(&hit(&rifle, 1, &a, &on(24.0, 30.0), &hp, torso.clone(), 0.0), 61.075));
+    assert!(dt_first(&hit(&rifle, 1, &a, &on(24.0, 30.0), &hp, torso.clone(), 0.0), 61.075));
     let ap = [effect("Damage Mod", "Multiply", 0.95), effect("DT Mod", "Subtract", 15.0)];
     let ap: Vec<&AmmoEffect> = ap.iter().collect();
     assert!(near(&hit(&rifle, 1, &a, &on(11.0, 0.0), &ap, torso.clone(), 0.0), 86.45));
-    assert!(near(&hit(&rifle, 1, &a, &on(19.0, 30.0), &ap, torso.clone(), 0.99), 23.135));
+    assert!(dt_first(&hit(&rifle, 1, &a, &on(19.0, 30.0), &ap, torso.clone(), 0.99), 23.135));
     // Buckshot (x1.2), 7 pellets of a 70 shotgun: the floor from 7.5, and a pellet's
     // critical adds the weapon's whole 10.
     let shotgun = WeaponStats { crit_damage: 10, ..gun(70) };
@@ -208,7 +214,7 @@ fn armour_steps_match_the_measured_hits() {
     assert!(near(&hit(&shotgun, 7, &a, &on(11.0, 0.0), &buck, torso.clone(), 0.99), 1.5));
     assert!(near(&hit(&shotgun, 7, &a, &on(5.0, 0.0), &buck, torso.clone(), 0.0), 16.0));
     assert!(near(&hit(&shotgun, 7, &a, &on(18.0, 0.0), &buck, torso.clone(), 0.0), 3.5));
-    // DT leaves 4, DR would make it 2.8: the floor's 3.5 holds after DR too.
+    // DT and DR leave less than the floor's 3.5, in either order: DR does not cut it.
     assert!(near(&hit(&shotgun, 7, &a, &on(17.0, 30.0), &buck, torso.clone(), 0.0), 3.5));
     assert!(near(&hit(&shotgun, 7, &a, &on(25.0, 0.0), &buck, head.clone(), 0.0), 7.0));
     // DR cuts a laser and a plasma rifle (the cell takes 2 off DT) (#3218).
@@ -217,8 +223,59 @@ fn armour_steps_match_the_measured_hits() {
     let laser = WeaponStats { resist: Some("Energy Resistance".into()), ..gun(22) };
     let plasma = WeaponStats { resist: Some("Energy Resistance".into()), ..gun(47) };
     assert!(near(&hit(&laser, 1, &a, &on(0.0, 30.0), &cell, torso.clone(), 0.99), 11.55));
-    assert!(near(&hit(&plasma, 1, &a, &on(24.0, 30.0), &cell, torso.clone(), 0.99), 9.275));
+    assert!(dt_first(&hit(&plasma, 1, &a, &on(24.0, 30.0), &cell, torso.clone(), 0.99), 9.275));
     assert!(near(&hit(&laser, 1, &a, &on(21.0, 30.0), &cell, head, 0.99), 6.6));
+}
+
+/// DR comes off before DT in the game without JIP LN's patches [observed 2026-12-29: the
+/// player with DR 30 or 40 on the Searchlight runway, docs/spec-notes/damage-armour.md §2]. The
+/// damage before armour is what the same hit took with neither.
+#[test]
+fn dr_comes_off_before_dt_as_in_the_plain_game() {
+    let near = |d: &damage::Damage, v: f32| (d.dealt - v).abs() < 0.01;
+    let on = |dt: f32, dr: f32| Target { dt, dr, ..Target::default() };
+    let (body, head) = (HitPart::default(), HitPart { damage_mult: 2.0, head: true });
+    // A giant radscorpion's blow: neither, DT alone, DR alone, both (DT first would be 28).
+    let blow = WeaponStats { crit_damage: 60, ..gun(60) };
+    for (dt, dr, v) in [(0.0, 0.0, 60.0), (20.0, 0.0, 40.0), (0.0, 30.0, 42.0), (20.0, 30.0, 22.0)] {
+        assert!(near(&hit(&blow, 1, &skilled(), &on(dt, dr), &[], body.clone(), 0.99), v), "DT {dt} DR {dr}");
+    }
+    // Its critical (120 before armour), and the floor, which DR does not cut.
+    assert!(near(&hit(&blow, 1, &skilled(), &on(20.0, 30.0), &[], body.clone(), 0.0), 64.0));
+    let floor = hit(&blow, 1, &skilled(), &on(200.0, 30.0), &[], body.clone(), 0.99);
+    assert!(near(&floor, 12.0) && !floor.armour_penetrated, "{floor:?}");
+    assert!(near(&hit(&blow, 1, &skilled(), &on(200.0, 30.0), &[], body.clone(), 0.0), 24.0));
+    // A 10mm Pistol's 16.06, body and head; the head's x2 comes after armour.
+    let a = Attacker { skill: 46.0, ..Attacker::default() };
+    let pistol = gun(22);
+    assert!(near(&hit(&pistol, 1, &a, &on(0.0, 0.0), &[], body.clone(), 0.99), 16.06));
+    assert!(near(&hit(&pistol, 1, &a, &on(0.0, 30.0), &[], body.clone(), 0.99), 11.24));
+    let both = hit(&pistol, 1, &a, &on(5.0, 30.0), &[], body.clone(), 0.99);
+    assert!(near(&both, 6.24) && both.armour_penetrated, "{both:?}");
+    // At DR 40: DT 5, and DT 10, where DR and DT together reach the floor.
+    assert!(near(&hit(&pistol, 1, &a, &on(5.0, 40.0), &[], body.clone(), 0.99), 4.636));
+    assert!(near(&hit(&pistol, 1, &a, &on(10.0, 40.0), &[], body.clone(), 0.99), 3.212));
+    // The armour's wear reads the damage through it: the same on the head.
+    let on_head = hit(&pistol, 1, &a, &on(5.0, 30.0), &[], head.clone(), 0.99);
+    assert!(near(&on_head, 12.48) && close(on_head.through_armour(), both.through_armour()), "{on_head:?}");
+    // A Laser Rifle, whose cell takes 2 off DT.
+    let laser = WeaponStats { resist: Some("Energy Resistance".into()), ..gun(22) };
+    let cell = [effect("DT Mod", "Subtract", 2.0)];
+    let cell: Vec<&AmmoEffect> = cell.iter().collect();
+    let a = Attacker { skill: 15.0, ..Attacker::default() };
+    for (dt, dr, v) in [(0.0, 0.0, 12.65), (5.0, 0.0, 9.65), (0.0, 30.0, 8.86), (5.0, 30.0, 5.86)] {
+        assert!(near(&hit(&laser, 1, &a, &on(dt, dr), &cell, body.clone(), 0.99), v), "DT {dt} DR {dr}");
+    }
+    assert!((hit(&laser, 1, &a, &on(5.0, 30.0), &cell, head, 0.99).dealt - 11.71).abs() < 0.011);
+}
+
+/// Armour can stop a hit with DT and DR together that neither stops alone: it is the
+/// floor's then, and the armour counts as not penetrated.
+#[test]
+fn dr_and_dt_together_reach_the_floor() {
+    // 20 x 0.5 - 7 = 3, under the floor's 4; DT alone leaves 13, DR alone 10.
+    let d = hit(&gun(20), 1, &skilled(), &Target { dt: 7.0, dr: 50.0, ..Target::default() }, &[], HitPart::default(), 0.99);
+    assert!(close(d.dealt, 4.0) && !d.armour_penetrated, "{d:?}");
 }
 
 #[test]
@@ -369,7 +426,7 @@ fn a_blast_passes_the_damage_and_dt_entry_points() {
     let blast = |dt, dr, a: &dyn damage::PerkHooks, d: &dyn damage::PerkHooks| damage::blast_hit(&r, &t, 100.0, dt, dr, a, d);
     let demolition = ops(CALCULATE_WEAPON_DAMAGE, Mul(1.2));
     let deck = ops(MODIFY_DAMAGE_THRESHOLD_DEFENDER, Add(25.0));
-    // Without perks: DT off the damage, then DR.
+    // Without perks: DT off the damage, then DR (a blast's own order, [`damage::blast_hit`]).
     let plain = blast(10.0, 20.0, &NoPerks, &NoPerks);
     assert!(close(plain.modified, 100.0) && close(plain.dt, 10.0) && close(plain.dealt, 72.0), "{plain:?}");
     assert!(close(blast(0.0, 0.0, &NoPerks, &NoPerks).dealt, 100.0));
@@ -2114,7 +2171,7 @@ fn companion_nerve_raises_damage_and_armour() {
     // DT 8 at Charisma 5 (+25 %) is 10; DR 10 % is 12.5 %.
     let t = Target { dt: 8.0, dr: 10.0, nerve: 0.25, ..Target::default() };
     let d = hit(&w, 1, &skilled(), &t, &[], HitPart::default(), 0.99);
-    assert!(close(d.dt, 10.0) && close(d.dr, 12.5) && close(d.dealt, 10.0 * 0.875), "{d:?}");
+    assert!(close(d.dt, 10.0) && close(d.dr, 12.5) && close(d.dealt, 20.0 * 0.875 - 10.0), "{d:?}");
 }
 
 #[test]

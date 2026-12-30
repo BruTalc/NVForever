@@ -579,7 +579,9 @@ python tools/capture/damage_parity.py rule <dir>/nvforever.rows.json
 ```
 - `rule` judges one side's rows alone, each hit by its own DT and DR, against the rule
   measured in the original (docs/spec-notes/damage-armour.md) with the weapons' `figures`
-  of the matrix, and lists the body part multiplier each part showed. It is the check
+  of the matrix, and lists the body part multiplier each part showed. The rule takes DR off
+  before DT; add `--dt-first` for rows recorded with JIP LN's default patches and for those
+  of 2026-11-21. It is the check
   to trust where `compare` says "the target's dt differs": leveled outfits dress the same
   record differently from one spawn to the next, in both games.
 - The original's shots are `player.FireWeapon` with the equipped weapon and its hits are
