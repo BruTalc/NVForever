@@ -1840,15 +1840,26 @@ impl ScopeState {
     }
 
     fn push_bounded_action(owner: &OwnerScope, transaction: &mut Transaction, action: ScopeAction) {
+        let _ = Self::try_push_bounded_action(owner, transaction, action);
+    }
+
+    fn try_push_bounded_action(
+        owner: &OwnerScope,
+        transaction: &mut Transaction,
+        action: ScopeAction,
+    ) -> Result<(), &'static str> {
         const MAX_TRANSACTION_ACTIONS: usize = 4096;
         if transaction.actions.len() < MAX_TRANSACTION_ACTIONS {
             transaction.actions.push(action);
-        } else if transaction.actions.len() == MAX_TRANSACTION_ACTIONS {
+            return Ok(());
+        }
+        if transaction.actions.len() == MAX_TRANSACTION_ACTIONS {
             tracing::warn!(
                 "codemod[{owner}]: per-call command queue reached {MAX_TRANSACTION_ACTIONS}; \
                  dropping further commands in this call"
             );
         }
+        Err("per-call command queue is full")
     }
 
     pub(super) fn record_phase2b_command(&mut self, owner: &OwnerScope, command: Phase2bCommand) {
@@ -1904,8 +1915,16 @@ impl ScopeState {
         owner: &OwnerScope,
         command: Phase2dCommand,
     ) {
+        let _ = self.try_record_phase2d_command(owner, command);
+    }
+
+    pub(super) fn try_record_phase2d_command(
+        &mut self,
+        owner: &OwnerScope,
+        command: Phase2dCommand,
+    ) -> Result<(), &'static str> {
         match self.open.get_mut(owner) {
-            Some(transaction) => Self::push_bounded_action(
+            Some(transaction) => Self::try_push_bounded_action(
                 owner,
                 transaction,
                 ScopeAction::Phase2d {
@@ -1920,6 +1939,7 @@ impl ScopeState {
                         command,
                     }]);
                 }
+                Ok(())
             }
         }
     }
