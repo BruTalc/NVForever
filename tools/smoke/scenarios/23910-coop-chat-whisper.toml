@@ -2,7 +2,7 @@
 name = "coop-chat-whisper"
 source = "[design] docs/design/coop-social.md, Text chat. The host whispers to the connected guest and receives its own copy."
 note = "A local lobby with one headless guest. Check both directions and both echoes, including a guest request using the negotiated roster. Keep the chat log in the smoke home."
-areas = ["coop"]
+areas = ["menus"]
 paths = ["engine/nvf-play/src/coop_chat.rs", "engine/nvf-play/src/coop_tables.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvforever/src/coop.rs", "engine/nvforever/src/coop/social.rs", "engine/nvforever/src/coop/test_service.rs", "engine/nvf-coop/features/whisper.wire", "engine/nvf-coop/src/net.rs", "engine/nvf-coop/src/net/features.rs", "engine/nvf-coop/src/action.rs"]
 env = { NVFOREVER_HOME = "coop-chat-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27996", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "ChatGuest", NVF_COOP_TEST_GUEST_WHISPER = "reply!", NVF_COOP_PASSWORD = "smoke", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit,19:admit", NVF_PLAY_TEST_CHAT = "28:whisper=1=hello" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
