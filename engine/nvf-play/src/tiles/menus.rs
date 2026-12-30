@@ -355,6 +355,8 @@ pub fn row_button(ui: &Ui, tile: TileId) -> Option<usize> {
 ///   `visible`; a box without a title has a whole top line, message-menu.md §2-§3];
 /// - `MM_MessageText`'s `string`; `MM_MessageIcon`'s `filename` and `visible` for a box
 ///   with a picture (the file makes room for it while it is visible) [documented];
+/// - the title's and the text's `justify`, whatever the file writes
+///   ([`one_line`]);
 /// - one row from `MM_ButtonTemplate` per button under `MM_ButtonList`, made or unloaded
 ///   to match, each with its `string`, `listindex` (the file shows a row with an index of 0
 ///   or more), `height` (its text's and the template's `_VerticalSpacing`, which the
@@ -485,14 +487,28 @@ pub fn write_message(ui: &mut Ui, view: &PanelView, selected: Option<usize>, fir
             super::list::write_bar_value(ui, bar, first as f64);
         }
     }
+    // The texts' side, by the text's lines (its wrap width leaves room for a picture, so
+    // after the update above).
+    let text = ui.find_tile(&path("MM_MessageText"));
+    let centered = text.is_none_or(|t| one_line(ui, t, size));
+    for t in [ui.find_tile(&path("MM_Title")), text].into_iter().flatten() {
+        set(ui, t, "justify", Value::Sym(if centered { "center" } else { "left" }.into()));
+    }
+    ui.update();
     // The box's width from its texts.
     // The text's place (the file moves it right for the icon), its widest line and the
     // buffer on its right.
-    let text_need = match ui.find_tile(&path("MM_MessageText")) {
-        Some(t) if !view.text.trim().is_empty() => num(ui, t, "x") + measure_tile(ui, t, size).0 + horbuf,
+    let text_need = match text {
+        Some(t) if !view.text.trim().is_empty() => {
+            // A centered text's place is the box's middle, so its room is read from the wrap
+            // width: the most a box can be wide, less both buffers and the icon's room.
+            let beside = if centered { num(ui, menu, "_MaxMenuWidth") - num(ui, t, "wrapwidth") } else { num(ui, t, "x") + horbuf };
+            measure_tile(ui, t, size).0 + beside
+        }
         _ => 0.0,
     };
     let title_need = match ui.find_tile(&path("MM_Title")) {
+        Some(t) if !title.is_empty() && centered => measure_tile(ui, t, size).0 + CENTERED_TITLE_ROOM,
         Some(t) if !title.is_empty() => {
             let x = num(ui, t, "x");
             // The title's left room again on its right, past the line's gap [design].
@@ -507,6 +523,18 @@ pub fn write_message(ui: &mut Ui, view: &PanelView, selected: Option<usize>, fir
     if let Some(bg) = ui.find_tile("MessageMenu/NOGLOW_BRANCH/MM_Background") {
         set(ui, bg, "alpha", Value::Num(background_alpha()));
     }
+}
+
+/// Whether a box's text is one line, which the original centers, its title too; a longer
+/// one starts at the left. The code writes the `justify` of both over whatever the file says
+/// [observed: `GetUIFloat` 2 on the six boxes of one line and 1 on the six of more, titled
+/// and untitled, wrapped and broken by hand, messages and `MessageBoxEx`; also with a file
+/// that leaves the trait out, and with Vanilla UI Plus's; message-menu.md §5a]. A file that
+/// leaves it out needs it: it places both texts by comparing the trait with `&left;` and with
+/// `&center;`, and a missing one reads 0 and equals both. No text counts as one line [design].
+fn one_line(ui: &Ui, text: TileId, size: &Size<'_>) -> bool {
+    let font = ui.tile(text).get("font").map_or(0.0, Value::num);
+    measure_tile(ui, text, size).1 <= size(font, "A", None).1
 }
 
 /// Hold a scrolling list where [`write_message`] put it: the file's own scroll bar counts the
@@ -568,6 +596,9 @@ pub fn another_box(was: Option<&BoxShown>, now: &BoxShown) -> bool {
 /// The gap between the title and the top line's right piece [documented: message_menu.xml,
 /// `MM_headline_h2` starts 10 past the title].
 const TITLE_GAP: f64 = 10.0;
+/// What a box is wider than a centered title [observed: 356 for a title of 256,
+/// message-menu.md §5a].
+pub const CENTERED_TITLE_ROOM: f64 = 100.0;
 
 /// A text tile's size by its string, font and wrap width as the tree holds them.
 fn measure_tile(ui: &Ui, t: TileId, size: &Size<'_>) -> (f64, f64) {
@@ -1091,7 +1122,7 @@ mod tests {
     <rect name="MM_MainRect">
       <text name="MM_Title"><font>6</font><x>50</x></text>
       <image name="MM_MessageIcon"><visible>&false;</visible></image>
-      <text name="MM_MessageText"><font>2</font><wrapwidth>580</wrapwidth>
+      <text name="MM_MessageText"><font>2</font><wrapwidth><copy>540</copy><sub><copy>90</copy><onlyif src="sibling(MM_MessageIcon)" trait="visible"/></sub></wrapwidth>
         <x><copy src="sibling(MM_MessageIcon)" trait="visible"/><mul>90</mul><add>30</add></x></text>
       <rect name="MM_ButtonList"><_scroll_delta>25</_scroll_delta>
         <image name="lb_scrollbar"/>
@@ -1384,9 +1415,60 @@ mod tests {
         assert_eq!(f(&ui, "MM_MessageIcon/visible"), 1.0);
         assert_eq!(ui.get_string("MessageMenu/NOGLOW_BRANCH/MM_MainRect/MM_MessageIcon/filename").as_deref(), v.icon.as_deref());
         // The layout moves the text 90 right while the icon shows; the box keeps that room
-        // (the text's place, its 50 and the buffer).
+        // (the buffer, the icon's, the text's 50 and the buffer).
         assert_eq!(f(&ui, "MM_MessageText/x"), 120.0);
         assert_eq!(ui.get_float("MessageMenu/NOGLOW_BRANCH/MM_MainRect/width"), Some(30.0 + 90.0 + 50.0 + 30.0));
+    }
+
+    /// A box whose texts are placed as the file's are: from the left for `&left;`, by the
+    /// middle of the box and the icon's room for `&center;` (made-up numbers).
+    fn placed_box(justify: &str) -> Ui {
+        let place = |own: &str| {
+            format!(
+                r#"{justify}<x><copy>0</copy><add><copy>{own}</copy><add src="sibling(MM_MessageIcon)" trait="visible"/><onlyif><copy src="me()" trait="justify"/><eq>&left;</eq></onlyif></add><add><copy src="parent()" trait="width"/><add><copy>90</copy><onlyif src="sibling(MM_MessageIcon)" trait="visible"/></add><div>2</div><onlyif><copy src="me()" trait="justify"/><eq>&center;</eq></onlyif></add></x>"#
+            )
+        };
+        message_changed(|xml| {
+            let texts = xml.replace("<x>50</x>", &place("50")).replace(r#"<x><copy src="sibling(MM_MessageIcon)" trait="visible"/><mul>90</mul><add>30</add></x>"#, &place("30"));
+            assert_eq!(texts.matches("<eq>&center;</eq>").count(), 2);
+            texts
+        })
+    }
+
+    #[test]
+    fn a_text_of_one_line_is_centered_and_a_longer_one_starts_at_the_left() {
+        let wrapped = "a".repeat(60); // over the wrap width of 54 letters
+        for justify in ["", "<justify>&left;</justify>", "<justify>&center;</justify>"] {
+            let mut ui = placed_box(justify);
+            // One after the other in the same tree: the place follows the text shown now.
+            for (text, one) in [("Hello there", true), (wrapped.as_str(), false), ("Hello", true)] {
+                for title in [Some("Title"), None] {
+                    write_message(&mut ui, &view(title, text, &["Yes"]), None, 0, true, &size);
+                    ui.update();
+                    let middle = f(&ui, "width") / 2.0;
+                    let places = if one { (middle, middle) } else { (50.0, 30.0) };
+                    assert_eq!((f(&ui, "MM_Title/x"), f(&ui, "MM_MessageText/x")), places, "{justify} {title:?} {text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_centered_box_is_as_wide_as_its_text_or_title_needs() {
+        let mut ui = placed_box("");
+        let text = "A text that is wider than its only button";
+        let need = 10.0 * text.len() as f64;
+        let mut icon = view(None, text, &["Ok"]);
+        icon.icon = Some("a.dds".into());
+        // The text and two buffers, a picture's room, and a title that is wider than the text.
+        for (view, width) in [(view(None, text, &["Ok"]), need + 60.0), (icon, need + 60.0 + 90.0), (view(Some(text), "Hi", &["Ok"]), need + CENTERED_TITLE_ROOM)] {
+            // Written again without a change, it keeps its width.
+            for _ in 0..3 {
+                write_message(&mut ui, &view, None, 0, false, &size);
+                ui.update();
+                assert_eq!(f(&ui, "width"), width);
+            }
+        }
     }
 
     #[test]
