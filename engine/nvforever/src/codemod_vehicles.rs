@@ -54,6 +54,19 @@ pub struct CodemodVehiclesRenderState {
 }
 
 impl CodemodVehiclesRenderState {
+    #[cfg(test)]
+    pub(crate) fn preview_fixture(token: HandleToken, root: Entity, node: Entity) -> Self {
+        let mut state = Self::default();
+        state.vehicles.insert(token, RenderedVehicle {
+            root,
+            asset: "assets/a.glb".into(),
+            parts: BTreeMap::from([("hood".into(), (node, Transform::IDENTITY))]),
+            ref_id: 0,
+            last_collider_pos: [0.0; 3],
+        });
+        state
+    }
+
     pub(crate) fn preview_target(&self, token: HandleToken, node: Option<&str>) -> Option<Entity> {
         let vehicle = self.vehicles.get(&token)?;
         match node {

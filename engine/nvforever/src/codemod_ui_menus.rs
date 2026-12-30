@@ -689,6 +689,13 @@ pub fn preview_projection_params(framing: &PreviewFraming) -> (f32, f32) {
     (fov, near)
 }
 
+// The stage has a unit bounding sphere, while framing distances are in model metres.
+fn stage_lens(framing: &PreviewFraming, camera: Vec3, focus: Vec3) -> (f32, f32, f32) {
+    let (fov, near) = preview_projection_params(framing);
+    let distance = camera.distance(focus);
+    (fov, near.min((distance * 0.25).max(1e-5)), 100.0_f32.max(distance + 2.0))
+}
+
 /// Compute world-space AABB `(min, max)` of a parsed glTF asset across all its nodes/primitives.
 pub fn compute_gltf_bounds(asset: &crate::codemod_gltf::ParsedGltfAsset) -> (Vec3, Vec3) {
     let mut min = Vec3::splat(f32::INFINITY);
@@ -970,7 +977,8 @@ fn spawn_preview_stage(
         eye_stage,
         norm_scale,
     );
-    let (cam_fov, cam_near) = preview_projection_params(&framing);
+    let (cam_fov, cam_near, cam_far) =
+        stage_lens(&framing, cam_tf.translation, focus_stage.unwrap_or(stage_origin));
     let camera_entity = commands
         .spawn((
             Name::new(format!("CodemodUiPreviewCam {mod_id}:{widget_id}")),
@@ -988,7 +996,7 @@ fn spawn_preview_stage(
             Projection::Perspective(PerspectiveProjection {
                 fov: cam_fov,
                 near: cam_near,
-                far: 100.0,
+                far: cam_far,
                 aspect_ratio: aspect,
                 ..default()
             }),
@@ -1116,7 +1124,7 @@ fn rebuild_panel_ui(
     let (layout, title) = panel_layout(&panel.spec.title);
     let split = layout == PanelLayoutKind::SplitWork;
     let carousel = layout == PanelLayoutKind::Carousel;
-    let live = panel.widgets.values().any(|w| {
+    let live = panel.spec.modal && panel.widgets.values().any(|w| {
         panel.is_widget_visible_in_tab(w)
             && matches!(&w.kind, UiWidgetKind::Preview3d(p) if live_vehicle_framing(&p.asset_path).is_some())
     });
@@ -1905,7 +1913,7 @@ fn rebuild_panel_ui(
                 }
             }
             UiWidgetKind::Preview3d(p) => {
-                let in_world = live_vehicle_framing(&p.asset_path).is_some();
+                let in_world = panel.spec.modal && live_vehicle_framing(&p.asset_path).is_some();
                 if in_world && split {
                     continue;
                 }
@@ -2048,7 +2056,7 @@ fn apply_phase3f_ops_system(
                     .as_ref()
                     .is_some_and(|p| live_vehicle_framing(&p.asset_path).is_some());
                 let needs_new_preview = if let Some(panel) = state.panels.get_mut(&key) {
-                    if let Some(pspec) = new_preview_spec.as_ref().filter(|_| !live_vehicle) {
+                    if let Some(pspec) = new_preview_spec.as_ref().filter(|_| !panel.spec.modal || !live_vehicle) {
                         match panel.previews.get_mut(&wid) {
                             Some(existing)
                                 if existing.asset_path
@@ -2800,6 +2808,9 @@ fn ui_menus_keyboard_gamepad_system(
 
     // Check if focused widget is a visible TextInput for printable character editing.
     let focused_is_text = state.text_input_focused();
+    let layout = panel_layout(&state.panels[&panel_key].spec.title).0;
+    let up = keys.just_pressed(KeyCode::ArrowUp) || pad_up;
+    let down = keys.just_pressed(KeyCode::ArrowDown) || pad_down;
 
     if focused_is_text {
         let focus = state.focused.clone().unwrap();
@@ -2863,20 +2874,21 @@ fn ui_menus_keyboard_gamepad_system(
                 );
             }
         }
-        if !keys.just_pressed(KeyCode::Tab) {
+        let leave_field = layout != PanelLayoutKind::Standard && (up || down);
+        if !keys.just_pressed(KeyCode::Tab) && !leave_field {
             return;
         }
     } else {
         key_events.clear();
     }
 
-    let layout = panel_layout(&state.panels[&panel_key].spec.title).0;
     let carousel = layout == PanelLayoutKind::Carousel;
     let split = layout == PanelLayoutKind::SplitWork;
-    let left = keys.just_pressed(KeyCode::ArrowLeft) || pad_left || (carousel && keys.just_pressed(KeyCode::KeyA));
-    let right = keys.just_pressed(KeyCode::ArrowRight) || pad_right || (carousel && keys.just_pressed(KeyCode::KeyD));
-    let up = keys.just_pressed(KeyCode::ArrowUp) || pad_up;
-    let down = keys.just_pressed(KeyCode::ArrowDown) || pad_down;
+    let editing_layout = focused_is_text && layout != PanelLayoutKind::Standard;
+    let left = !editing_layout
+        && (keys.just_pressed(KeyCode::ArrowLeft) || pad_left || (carousel && keys.just_pressed(KeyCode::KeyA)));
+    let right = !editing_layout
+        && (keys.just_pressed(KeyCode::ArrowRight) || pad_right || (carousel && keys.just_pressed(KeyCode::KeyD)));
     let mut list_step = false;
     let browse = {
         let panel = &state.panels[&panel_key];
@@ -2955,6 +2967,11 @@ fn ui_menus_keyboard_gamepad_system(
                 panel.dirty = true;
             }
         }
+    }
+
+    // A space or submit typed on the way out must not activate the next control.
+    if editing_layout {
+        return;
     }
 
     // Left / Right adjusts focused slider, ScrollList selection, or InventoryGrid cursor.
@@ -3226,7 +3243,7 @@ fn tick_preview_3d_system(
                 preview.auto_spin_deg_per_sec,
                 preview.sway_phase,
             );
-            if let Ok(mut tf) = transforms.get_mut(preview.camera_entity) {
+            let (fov, near, far) = if let Ok(mut tf) = transforms.get_mut(preview.camera_entity) {
                 *tf = preview_camera_transform_framed(
                     preview.stage_origin,
                     OrbitView { yaw_deg: yaw, pitch_deg: preview.pitch_deg, zoom: preview.zoom },
@@ -3235,13 +3252,16 @@ fn tick_preview_3d_system(
                     preview.eye_stage,
                     preview.norm_scale,
                 );
-            }
-            let (fov, near) = preview_projection_params(&preview.framing);
+                stage_lens(&preview.framing, tf.translation, preview.focus_stage.unwrap_or(preview.stage_origin))
+            } else {
+                continue;
+            };
             if let Ok(mut proj) = projections.get_mut(preview.camera_entity) {
                 if let Projection::Perspective(p) = &mut *proj {
-                    if (p.fov - fov).abs() > 1e-6 || (p.near - near).abs() > 1e-6 {
+                    if (p.fov, p.near, p.far) != (fov, near, far) {
                         p.fov = fov;
                         p.near = near;
+                        p.far = far;
                     }
                 }
             }
@@ -3300,7 +3320,8 @@ impl Plugin for CodemodUiMenusPlugin {
                     sync_dialogue_v04_overlay,
                     sync_layout_hud,
                 )
-                    .chain(),
+                    .chain()
+                    .before(crate::codemod_ui_live_camera::live_vehicle_camera_system),
             );
     }
 }
@@ -3531,6 +3552,41 @@ mod tests {
         assert_eq!(snap_slider_value(0.0, 100.0, 5.0, 150.0), 100.0);
         assert_eq!(snap_slider_value(10.0, 50.0, 0.0, -5.0), 10.0);
         assert_eq!(snap_slider_value(10.0, 50.0, 1.0, f32::NAN), 10.0);
+    }
+
+    #[test]
+    fn stage_clip_planes_follow_the_focus_on_camera_reuse() {
+        let mut view = UiWidgetSpec {
+            widget_id: "view".into(), parent_tab: None, order: 1, grid_span: 1,
+            kind: UiWidgetKind::Preview3d(UiPreview3dSpec {
+                asset_path: "assets/a.glb".into(),
+                width_px: 256, height_px: 256, yaw_deg: 0.0, pitch_deg: 0.0,
+                zoom: 1.0, auto_spin_deg_per_sec: 0.0,
+                bg_color: sample_panel_spec(false).bg_color,
+            }),
+        };
+        let (mut app, own, tok) = arrows_app("Garage", vec![view.clone()]);
+        let key = (own.clone(), tok);
+        let camera = app.world().resource::<CodemodUiMenusState>().panels[&key].previews["view"].camera_entity;
+        for (distance, scale) in [(0.05_f32, 0.5), (50.0, 4.0)] {
+            // Supply the normalization of a two-metre or quarter-metre bounding sphere.
+            let mut menus = app.world_mut().resource_mut::<CodemodUiMenusState>();
+            let panel = menus.panels.get_mut(&key).unwrap();
+            panel.previews.get_mut("view").unwrap().norm_scale = scale;
+            let UiWidgetKind::Preview3d(p) = &mut view.kind else { panic!() };
+            p.asset_path = format!("assets/a.glb?distance={distance}");
+            app.world().resource::<Phase3fBridge>().apply_actions(&[Phase3fAction::Command {
+                owner: own.clone(),
+                command: Phase3fCommand::UpsertWidget { token: tok, widget: view.clone() },
+            }]);
+            app.update();
+            let preview = &app.world().resource::<CodemodUiMenusState>().panels[&key].previews["view"];
+            assert_eq!(preview.camera_entity, camera);
+            let depth = app.world().get::<Transform>(camera).unwrap().translation.distance(preview.stage_origin);
+            assert!((depth - distance * scale).abs() < 0.004);
+            let Projection::Perspective(p) = app.world().get::<Projection>(camera).unwrap() else { panic!() };
+            assert!(p.near < depth && depth < p.far);
+        }
     }
 
     #[test]
@@ -4162,6 +4218,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn layout_navigation_can_leave_a_text_field_without_tab() {
+        for title in ["layout:carousel", "layout:split_work"] {
+            let field = UiWidgetSpec {
+                widget_id: "name".into(), order: 1, grid_span: 1, parent_tab: None,
+                kind: UiWidgetKind::TextInput(UiTextInputSpec {
+                    label: "Name".into(), placeholder: String::new(), text: String::new(), max_len: 8,
+                }),
+            };
+            let (mut app, own, tok) = arrows_app(title, vec![field, slider_widget("paint", 2)]);
+            press(&mut app, KeyCode::ArrowDown);
+            assert_eq!(focused_id(&app).as_deref(), Some("name"));
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyD);
+            press(&mut app, KeyCode::ArrowDown);
+            assert_eq!(focused_id(&app).as_deref(), Some("paint"));
+            assert_eq!(slider_value(&app, &own, tok, "paint"), 50.0);
+            press(&mut app, KeyCode::ArrowUp);
+            assert_eq!(focused_id(&app).as_deref(), Some("name"));
+            press(&mut app, KeyCode::ArrowUp);
+            assert_eq!(focused_id(&app).as_deref(), Some("paint"));
+        }
+    }
+
     /// jojokengly's review of #8895: on the split work screen Up/Down always stepped the
     /// list, so without Tab (a controller) the widgets after it could never be focused.
     #[test]
@@ -4207,6 +4286,64 @@ mod tests {
         assert_eq!(slider_value(&app, &own, tok, "paint"), 50.0);
     }
 
+    #[test]
+    fn live_camera_tracks_current_chassis_and_part_before_propagation() {
+        use crate::codemod_ui_live_camera::{live_vehicle_camera_system, LiveVehicleCamera};
+        use crate::codemod_vehicles::CodemodVehiclesRenderState;
+        use nvf_play::codemod_p2b::CameraLayerState;
+        use nvf_play::PlayerCamera;
+        let view = UiWidgetSpec {
+            widget_id: "view".into(), parent_tab: None, order: 1, grid_span: 1,
+            kind: UiWidgetKind::Preview3d(UiPreview3dSpec {
+                asset_path: "assets/a.glb?vehicle=9&focus_node=hood&distance=1&fov_deg=10".into(),
+                width_px: 256, height_px: 256, yaw_deg: 0.0, pitch_deg: 0.0,
+                zoom: 1.0, auto_spin_deg_per_sec: 0.0,
+                bg_color: sample_panel_spec(true).bg_color,
+            }),
+        };
+        let (mut app, _, _) = arrows_app("layout:carousel|Garage", vec![view]);
+        let root = app.world_mut().spawn(Transform::IDENTITY).id();
+        let hinge = app.world_mut().spawn((Transform::from_scale(Vec3::splat(3.0)), ChildOf(root))).id();
+        let node = app.world_mut().spawn((Transform::IDENTITY, ChildOf(hinge))).id();
+        let camera = app.world_mut().spawn((PlayerCamera, Transform::IDENTITY,
+            Projection::Perspective(PerspectiveProjection::default()))).id();
+        app.insert_resource(CodemodVehiclesRenderState::preview_fixture(HandleToken::new(9).unwrap(), root, node))
+            .init_resource::<LiveVehicleCamera>()
+            .init_resource::<CameraLayerState>()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)))
+            .add_systems(Update, live_vehicle_camera_system);
+        for _ in 0..6 {
+            app.update();
+        }
+        app.world_mut().get_mut::<Transform>(root).unwrap().translation.x = 100.0;
+        app.world_mut().get_mut::<Transform>(node).unwrap().translation.y = 5.0;
+        app.update();
+        let eye = app.world().get::<Transform>(camera).unwrap().translation;
+        assert!(eye.distance(Vec3::new(100.0, 15.0, 70.0)) < 1e-3, "{eye:?}");
+        let mut lens = Projection::Perspective(PerspectiveProjection {
+            near: 5.0, fov: 60_f32.to_radians(), ..default()
+        });
+        let mut pose = Transform::IDENTITY;
+        {
+            let mut layers = app.world_mut().resource_mut::<CameraLayerState>();
+            assert!(layers.locks_player_movement());
+            assert_eq!(layers.resolved_body_visibility(), nvf_play::codemod_p2b::BodyVisibility::HideAll);
+            layers.apply_cosmetics(0.1, 1.0, true, &mut pose, &mut lens);
+            let Projection::Perspective(p) = &lens else { panic!() };
+            assert!((p.fov.to_degrees() - 10.0).abs() < 1e-4);
+            assert!(p.near < 3.5);
+            layers.restore_pre_cosmetic(&mut pose, &mut lens);
+        }
+        press(&mut app, KeyCode::Escape);
+        let layers = app.world().resource::<CameraLayerState>();
+        assert!(!layers.locks_player_movement());
+        assert_eq!(layers.resolved_body_visibility(), nvf_play::codemod_p2b::BodyVisibility::Inherit);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(app.world().resource::<CameraLayerState>().is_empty());
+    }
+
     /// jojokengly's review of #8895: a non-modal panel leaves the player playing, so its
     /// live vehicle preview must not borrow the game camera (and lock movement).
     #[test]
@@ -4235,6 +4372,23 @@ mod tests {
         let key = (owner("garage"), HandleToken::new(3).unwrap());
         state.panels.insert(key.clone(), panel);
         assert!(state.live_vehicle_preview().is_none());
+
+        // Non-modal panels still display the model, including the split layout.
+        let widget = state.panels[&key].widgets["view"].clone();
+        let (mut app, own, tok) = arrows_app("layout:split_work|Garage", vec![]);
+        let panel_key = (own.clone(), tok);
+        app.world_mut().resource_mut::<CodemodUiMenusState>().panels.get_mut(&panel_key).unwrap().spec.modal = false;
+        app.world().resource::<Phase3fBridge>().apply_actions(&[Phase3fAction::Command {
+            owner: own, command: Phase3fCommand::UpsertWidget { token: tok, widget },
+        }]);
+        app.update();
+        let menus = app.world().resource::<CodemodUiMenusState>();
+        assert!(menus.live_vehicle_preview().is_none());
+        assert_eq!(menus.active_preview_count(), 1);
+        let world = app.world_mut();
+        assert_eq!(world.query::<&PreviewViewportMarker>().iter(world).count(), 1);
+        assert_eq!(world.query::<&ImageNode>().iter(world).count(), 1);
+
         state.panels.get_mut(&key).unwrap().spec.modal = true;
         assert_eq!(state.live_vehicle_preview().map(|p| p.framing.vehicle), Some(Some(7)));
     }

@@ -273,9 +273,23 @@ fn local_bounds(
 #[derive(SystemParam)]
 pub struct VehicleNodes<'w, 's> {
     children: Query<'w, 's, &'static Children>,
-    names: Query<'w, 's, &'static Name>,
+    transforms: Query<'w, 's, (&'static Transform, Option<&'static ChildOf>), Without<PlayerCamera>>,
     globals: Query<'w, 's, &'static GlobalTransform>,
     aabbs: Query<'w, 's, (&'static GlobalTransform, &'static Aabb)>,
+}
+
+impl VehicleNodes<'_, '_> {
+    // drive_vehicles writes local transforms this Update. GlobalTransform still
+    // describes the last rendered frame until PostUpdate propagates the tree.
+    fn position_in_root(&self, root: Entity, mut node: Entity) -> Option<Vec3> {
+        let mut point = Vec3::ZERO;
+        while node != root {
+            let (local, parent) = self.transforms.get(node).ok()?;
+            point = local.transform_point(point);
+            node = parent?.parent();
+        }
+        point.is_finite().then_some(point)
+    }
 }
 
 pub fn live_vehicle_camera_system(
@@ -287,13 +301,13 @@ pub fn live_vehicle_camera_system(
     nodes: VehicleNodes,
     mut cams: Query<(&mut Transform, &Projection), With<PlayerCamera>>,
 ) {
-    let VehicleNodes { children, names, globals, aabbs } = nodes;
     let shot = menus
         .as_deref()
         .and_then(CodemodUiMenusState::live_vehicle_preview);
     if shot.is_none() && !cam_state.has_shot() && cam_state.last_out.is_none() {
         if cam_state.layer_set {
             if let Some(l) = layers.as_deref_mut() {
+                l.set_preview_fov(None);
                 l.clear_layer(LAYER_OWNER, LAYER_NAME);
             }
             cam_state.layer_set = false;
@@ -302,6 +316,7 @@ pub fn live_vehicle_camera_system(
     }
     let Ok((mut cam_tf, projection)) = cams.single_mut() else {
         if let Some(l) = layers.as_deref_mut() {
+            l.set_preview_fov(None);
             l.clear_layer(LAYER_OWNER, LAYER_NAME);
         }
         *cam_state = LiveVehicleCamera::default();
@@ -324,22 +339,13 @@ pub fn live_vehicle_camera_system(
         let vehicles = vehicles2d.as_deref();
         let root = token.and_then(|t| vehicles?.preview_target(t, None));
         if let Some((root, frame)) = root.and_then(|r| {
-            globals
-                .get(r)
-                .ok()
-                .map(|gt| (r, VehicleFrame::from_global(gt)))
+            nodes.transforms.get(r).ok()
+                .map(|(tf, _)| (r, VehicleFrame::from_global(&GlobalTransform::from(*tf))))
         }) {
             let node_local = |name: &Option<String>| -> Option<Vec3> {
                 let name = name.as_deref()?;
-                let entity = vehicles?.preview_target(token?, Some(name)).or_else(|| {
-                    children
-                        .iter_descendants(root)
-                        .find(|e| names.get(*e).is_ok_and(|n| n.as_str() == name))
-                })?;
-                globals
-                    .get(entity)
-                    .ok()
-                    .map(|gt| frame.to_local(gt.translation()))
+                let entity = vehicles?.preview_target(token?, Some(name))?;
+                nodes.position_in_root(root, entity)
             };
             let focus_local = node_local(&shot.framing.focus_node);
             let eye_local = if shot.framing.first_person {
@@ -350,7 +356,10 @@ pub fn live_vehicle_camera_system(
             let cached = cam_state.bounds;
             let bounds = match cached {
                 Some((r, c, rad)) if r == root => (c, rad),
-                _ => match local_bounds(frame, root, &children, &aabbs) {
+                // Bounds come from one propagated snapshot, including its root.
+                _ => match nodes.globals.get(root).ok().and_then(|gt| {
+                    local_bounds(VehicleFrame::from_global(gt), root, &nodes.children, &nodes.aabbs)
+                }) {
                     Some((c, rad)) => {
                         cam_state.bounds = Some((root, c, rad));
                         (c, rad)
@@ -378,7 +387,9 @@ pub fn live_vehicle_camera_system(
             );
             let turn = screen_offset_yaw(target.fov, aspect, shot.screen_x_ndc);
             let tf = offset_toward_screen_x(target.transform, target.focus, turn);
-            desired = Some((shot.key, tf, target.fov));
+            if tf.translation.is_finite() && tf.rotation.is_finite() && target.focus.is_finite() {
+                desired = Some((shot.key, tf, target.fov));
+            }
         }
     }
     if desired.is_none() {
@@ -407,16 +418,17 @@ pub fn live_vehicle_camera_system(
                         } else {
                             BodyVisibility::Inherit
                         },
-                        fov_multiplier: Some((fov / base_fov).clamp(0.25, 2.5)),
                         ..Default::default()
                     },
                 );
+                l.set_preview_fov(Some(fov));
                 cam_state.layer_set = true;
             }
         }
         None => {
             if cam_state.layer_set {
                 if let Some(l) = layers.as_deref_mut() {
+                    l.set_preview_fov(None);
                     l.clear_layer(LAYER_OWNER, LAYER_NAME);
                 }
                 cam_state.layer_set = false;
@@ -434,19 +446,38 @@ pub fn reset_live_vehicle_camera(
 ) {
     if cam_state.layer_set {
         if let Some(l) = layers.as_deref_mut() {
+            l.set_preview_fov(None);
             l.clear_layer(LAYER_OWNER, LAYER_NAME);
         }
     }
     *cam_state = LiveVehicleCamera::default();
 }
 
+// Observe the camera after the zoom and cosmetic systems have written its projection.
+fn report_settled_preview(
+    state: Res<LiveVehicleCamera>,
+    cameras: Query<&Projection, With<PlayerCamera>>,
+    mut settled: Local<bool>,
+) {
+    let was_settled = *settled;
+    *settled = state.has_shot() && state.progress >= 1.0;
+    if *settled && !was_settled {
+        if let Ok(Projection::Perspective(p)) = cameras.single() {
+            info!("vehicle preview settled at {:.1} degrees vertical FOV, near {:.2}", p.fov.to_degrees(), p.near);
+        }
+    }
+}
+
 /// The live vehicle camera: after the normal camera is placed, while playing only.
 pub fn install(app: &mut App) {
     app.init_resource::<LiveVehicleCamera>()
+        .add_systems(Last, report_settled_preview)
         .add_systems(
             Update,
             live_vehicle_camera_system
-                .in_set(nvf_play::PlaySet::Physics)
+                .after(nvf_play::PlaySet::Ui)
+                .after(crate::codemod_vehicles::drive_vehicles)
+                .before(nvf_play::PlaySet::Sync)
                 .after(nvf_play::control::place_camera)
                 .run_if(in_state(nvf_play::PlayState::Playing)),
         )

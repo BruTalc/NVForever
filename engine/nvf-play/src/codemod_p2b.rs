@@ -817,16 +817,25 @@ pub struct CameraLayerState {
     /// `DialogueZoom` never mistake cosmetic mod FOV for a permanent user FOV change.
     applied_fov: Option<f32>,
     underlying_fov: Option<f32>,
+    /// Absolute lens requested for this frame by the modal vehicle preview.
+    preview_fov: Option<f32>,
+    underlying_near: Option<f32>,
     /// Previously applied cosmetic rotation delta so non-placed frames never accumulate roll.
     applied_rot_delta: Option<Quat>,
 }
 
 impl CameraLayerState {
+    /// Absolute vertical angle in radians for the engine's live menu shot, including easing.
+    pub fn set_preview_fov(&mut self, fov: Option<f32>) {
+        self.preview_fov = fov;
+    }
+
     pub fn is_empty(&self) -> bool {
         self.pose_layers.is_empty()
             && self.roll_rad.is_empty()
             && self.fov_offset_deg.is_empty()
             && self.fov_multiplier.is_empty()
+            && self.preview_fov.is_none()
             && self.trauma.is_empty()
     }
 
@@ -845,6 +854,7 @@ impl CameraLayerState {
         !self.roll_rad.is_empty()
             || !self.fov_offset_deg.is_empty()
             || !self.fov_multiplier.is_empty()
+            || self.preview_fov.is_some()
             || !self.trauma.is_empty()
     }
 
@@ -1201,6 +1211,11 @@ impl CameraLayerState {
         if let Some(delta) = self.applied_rot_delta.take() {
             transform.rotation = (transform.rotation * delta.inverse()).normalize();
         }
+        if let (Some(near), Projection::Perspective(p)) = (self.underlying_near.take(), &mut *projection) {
+            if p.near == 0.1 {
+                p.near = near;
+            }
+        }
         if let (Some(applied), Some(base)) = (self.applied_fov.take(), self.underlying_fov.take()) {
             if let Projection::Perspective(p) = projection {
                 if (p.fov - applied).abs() < 1e-6 {
@@ -1230,10 +1245,20 @@ impl CameraLayerState {
             transform.rotation = (transform.rotation * delta).normalize();
             self.applied_rot_delta = Some(delta);
         }
-        if !self.fov_offset_deg.is_empty() || !self.fov_multiplier.is_empty() {
+        if self.preview_fov.is_some() || !self.fov_offset_deg.is_empty() || !self.fov_multiplier.is_empty() {
             if let Projection::Perspective(p) = projection {
                 let base = p.fov;
-                let target = self.effective_fov_rad(base);
+                // The preview's screen offset uses this exact vertical angle. Apply it
+                // after zoom and leave the normal layer limits unchanged for gameplay.
+                let target = if let Some(fov) = self.preview_fov.take() {
+                    if p.near > 0.1 {
+                        self.underlying_near = Some(p.near);
+                        p.near = 0.1;
+                    }
+                    fov
+                } else {
+                    self.effective_fov_rad(base)
+                };
                 if (target - base).abs() > 1e-6 {
                     self.underlying_fov = Some(base);
                     self.applied_fov = Some(target);
@@ -1244,13 +1269,15 @@ impl CameraLayerState {
     }
 }
 
+// The camera can still need restoration after the mod host shuts down.
+fn camera_needs_restore(state: Res<CameraLayerState>) -> bool {
+    state.applied_fov.is_some() || state.applied_rot_delta.is_some() || state.underlying_near.is_some()
+}
+
 fn restore_camera_cosmetics(
     mut state: ResMut<CameraLayerState>,
     mut cams: Query<(&mut Transform, &mut Projection), With<PlayerCamera>>,
 ) {
-    if state.applied_fov.is_none() && state.applied_rot_delta.is_none() {
-        return;
-    }
     if let Ok((mut t, mut p)) = cams.single_mut() {
         state.restore_pre_cosmetic(&mut t, &mut p);
     }
@@ -2137,7 +2164,7 @@ impl Plugin for CodemodPhase2bPlugin {
             .init_resource::<Phase2bPlayRuntime>()
             .add_systems(
                 PreUpdate,
-                restore_camera_cosmetics.run_if(crate::codemods::host_active_or_standalone),
+                restore_camera_cosmetics.run_if(camera_needs_restore),
             )
             .add_systems(OnEnter(PlayState::Playing), restore_consumed)
             .add_systems(OnExit(PlayState::Playing), clear_consumed_controls)
@@ -3857,6 +3884,30 @@ mod tests {
             .unwrap();
         assert!(reloaded.used_user_override);
         assert_eq!(reloaded.active_bind, DynamicBind::key(KeyCode::KeyG));
+    }
+
+    #[test]
+    fn preview_lens_overrides_zoom_and_restores_fov_and_near() {
+        let mut app = App::new();
+        app.init_resource::<CameraLayerState>()
+            .init_resource::<Time>()
+            .insert_resource(State::new(PlayState::Playing))
+            .add_systems(Update, apply_camera_cosmetics)
+            .add_systems(PreUpdate, restore_camera_cosmetics.run_if(camera_needs_restore));
+        let camera = app.world_mut().spawn((PlayerCamera, Transform::IDENTITY)).id();
+        for (base, requested) in [(60_f32, 10_f32), (35.0, 120.0), (38.0, 38.0)] {
+            app.world_mut().entity_mut(camera).insert(Projection::Perspective(PerspectiveProjection {
+                fov: base.to_radians(), near: 5.0, ..default()
+            }));
+            app.world_mut().resource_mut::<CameraLayerState>().set_preview_fov(Some(requested.to_radians()));
+            app.update();
+            let Projection::Perspective(p) = app.world().get::<Projection>(camera).unwrap() else { panic!() };
+            assert_eq!((p.fov, p.near), (requested.to_radians(), 0.1));
+            app.update();
+            let Projection::Perspective(p) = app.world().get::<Projection>(camera).unwrap() else { panic!() };
+            assert_eq!((p.fov, p.near), (base.to_radians(), 5.0));
+            assert!(app.world().resource::<CameraLayerState>().is_empty());
+        }
     }
 
     #[test]
