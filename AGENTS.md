@@ -92,9 +92,11 @@ python -m unittest discover -s tools/release/tests
 ```
 
 **Scope the run to the change** (owner decision 2026-12-04): the suites above are what CI
-runs on the pull request; on your machine run only what the branch touched. For each crate
-you changed, its own tests and clippy: `cargo test --release --locked -p <crate>` (while
-iterating, narrower: `--lib <module>`) and `cargo clippy --release --locked -p <crate>
+runs on the pull request (with `--profile ci-test` in `ci.yml`, opt-level 1 for workspace
+crates and opt-level 3 for dependencies, while `.github/workflows/release-tests.yml` runs
+the full test suite daily at `--release`); on your machine run only what the branch touched.
+For each crate you changed, its own tests and clippy: `cargo test --release --locked -p <crate>`
+(while iterating, narrower: `--lib <module>`) and `cargo clippy --release --locked -p <crate>
 --all-targets -- -D warnings`. For what depends on it, one compile and no tests:
 `cargo check --workspace --all-targets --release --locked`, and
 `(cd engine && cargo check --release --locked --all-targets)` when `crates/` changed. A
@@ -106,8 +108,8 @@ change in one crate; leave that to CI.
 --locked -p <crate> --lib -- <filter>` reuses `cargo quick`'s incremental build (in `engine/`
 for the engine crates), where a `--release` test run compiles everything again in a profile
 of its own. The workspace's own crates build at opt-level 1 there, so the last run before the
-push is the `--release` command above, as CI runs it: a test that depends on timing can pass
-under one profile and fail under the other.
+push is the `--release` command above: a test that depends on timing or optimization level can
+pass under one profile and fail under the other.
 
 With game data available (owner's install, read-only): build `fnvtool`, set
 `parity-lab/lab.local.json`, run `python -m fnvlab run` and report the summary.
