@@ -14,9 +14,11 @@ the calling generation's gameplay handle. Suspension takes precedence over
 missing physics so a corpse handoff still reports why control was lost.
 Check every requested index against built bodies, including holes. Success
 means queued, with no guarantee that a motor can turn a joint next step.
-Recheck authority before finalize. A new suspension or a switch to guest
-control can invalidate writes queued earlier in the frame. The original
-driver handle must still be live for a distant pose to be used.
+Recheck authority before finalize, including current idles and furniture
+use. Keep earlier refusals for the frame. A new suspension suppresses fresh
+and held poses and animation keys. Both suspension and a switch to guest
+control can invalidate rig writes queued earlier in the frame. The original driver
+handle must still be live for a distant pose to be used.
 Count refused queries against the 256-command limit to bound capture size.
 Version 2 tapes include each engine decision in order. Version 1 had no
 decision queries and replays with its original queue semantics.
@@ -27,7 +29,11 @@ root for distance. Beyond ordinary motion range keep up to four distant
 roots per mod at the existing slowest cadence, nearest first, breaking ties
 by actor ID. Four is a provisional budget for a small group. Only the
 current root driver's live rig and pose claim qualify for extra updates.
-A suspended distant root does not spend a slot. A death hold still qualifies.
+Losing the pose claim alone leaves distance measured at the physics root.
+If another handle keeps the rig alive after the driver leaves, return the
+root to animation and stand the actor up unless a new root command succeeds
+in the same step. A suspended distant root does not spend a slot. A death
+hold still qualifies.
 Keep the walking transform for movement and displacement calculations.
 This state is transient and never enters saves.
 

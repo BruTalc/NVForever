@@ -222,6 +222,11 @@ impl Phase4aBridge {
         }
     }
 
+    /// Release and retirement revoke the applied driver even on a shared rig.
+    pub fn is_root_driver(&self, actor: u32, handle: &RigHandle) -> bool {
+        self.lock().drivers.get(&actor).is_some_and(|(driver, _)| driver == handle)
+    }
+
     /// Distance follows the moving root. A released or replaced handle cannot
     /// carry a claim past the cutoff, even when another mod keeps the rig alive.
     fn driven_lods(
@@ -235,9 +240,7 @@ impl Phase4aBridge {
         let mut distant = Vec::new();
         for (&actor, (handle, root)) in &inner.drivers {
             let owner = &handle.0;
-            if actor == PLAYER || !loaded(actor) || inner.rigs.get(handle) != Some(&actor)
-                || !inner.pose.iter().any(|((o, _), (id, _))| o == owner && *id == actor)
-            {
+            if actor == PLAYER || !loaded(actor) {
                 continue;
             }
             let Some(body) = inner.body_states.get(&actor)
@@ -246,8 +249,13 @@ impl Phase4aBridge {
             let d = (body.pos[0] - player[0]).hypot(body.pos[1] - player[1]);
             if let Some(lod) = lod_for(d) {
                 lods.insert(actor, DrivenLod { owner: owner.clone(), lod: Some(lod), distant: false });
-            } else if d.is_finite() && controlled(actor) {
+            } else if d.is_finite() && controlled(actor) && inner.rigs.get(handle) == Some(&actor)
+                && inner.pose.iter().any(|((o, _), (id, _))| o == owner && *id == actor)
+            {
                 distant.push((d, actor, owner));
+            } else {
+                // Omitting a driven root would fall back to the walking feet.
+                lods.insert(actor, DrivenLod { owner: owner.clone(), lod: None, distant: true });
             }
         }
         distant.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -770,21 +778,29 @@ impl MotionFrame {
 
     /// Activation, scripts and co-op can take control after prepare. Keep
     /// prepare's refusals for this frame and add any new ones before finalize.
-    pub fn refresh_rig_control(&self, bridge: &Phase4aBridge, script: Option<&ScriptState>, guest: bool) {
-        if self.prepared_root.is_empty() && self.rig_only.is_empty() {
+    pub fn refresh_rig_control(&mut self, bridge: &Phase4aBridge, script: Option<&ScriptState>, guest: bool) {
+        if self.prepared_root.is_empty() && self.held.is_empty() && self.rig_only.is_empty() {
             return;
         }
         let mut inner = bridge.lock();
         inner.guest = guest;
-        if inner.rigs.is_empty() {
-            return;
-        }
-        for &actor in self.prepared_root.keys() {
+        for &actor in self.prepared_root.keys().chain(&self.held) {
             let (flags, scripted) = self.suspension(script, actor);
             if flags & FrameFlags::SUSPENDED != 0 {
-                inner.suspended.insert(actor, suspension_reason(flags, scripted));
+                self.suspended.insert(actor);
+                inner.suspended.entry(actor).or_insert_with(|| suspension_reason(flags, scripted));
             }
         }
+        // Prepare can already have emitted keys for an actor just taken over.
+        self.keys.retain(|(mod_id, actor, _)| {
+            if !self.suspended.contains(actor) {
+                return true;
+            }
+            if let Some(stats) = self.stats.get_mut(mod_id) {
+                stats.keys = stats.keys.saturating_sub(1);
+            }
+            false
+        });
     }
 
     /// Budget left this frame.
@@ -1355,8 +1371,8 @@ pub fn combat_events(
 }
 
 /// Frame flags for an actor the engine owns: dead, out cold (ragdolled) or
-/// in a conversation [design §6.2; scripted idles, furniture and VATS are not
-/// yet detected].
+/// in a conversation [design §6.2]. MotionFrame::suspension adds scripted
+/// idles and furniture, and handles held deaths.
 pub fn suspension_flags(dead: bool, out_cold: bool, talking: bool) -> u8 {
     let mut flags = 0;
     if dead {
@@ -1753,13 +1769,13 @@ pub fn motion_prepare(
             root.npcs.insert(actor, v);
         }
     }
-    if inputs.is_empty() {
-        return;
-    }
     {
         let mut inner = bridge.lock();
         inner.guest = guest;
         inner.suspended = suspended_rigs;
+    }
+    if inputs.is_empty() {
+        return;
     }
     frame.retain_in_range(&bridge, &mut claims);
     let dt = frame.dt;
@@ -2650,6 +2666,42 @@ mod tests {
     }
 
     #[test]
+    fn late_dialogue_suspends_prepared_and_held_poses_and_keys() {
+        let bridge = Phase4aBridge::new();
+        claimed_rig(&bridge, "m", 7);
+        let mut frame = MotionFrame::default();
+        frame.prepared_root.insert(PLAYER, [0.0; 3]);
+        frame.held.insert(7);
+        frame.take_keys("m", vec![(PLAYER, AnimKey::Land)]);
+        let mut script = ScriptState::over_no_plugins();
+        script.rt.as_mut().unwrap().game.dialogue = Some(fnv_game::dialogue::Conversation {
+            actor: FormId(7), through: None, line: None, choices: vec![], topic_list: false,
+            lines: 0, then: None, ending: false,
+        });
+        frame.refresh_rig_control(&bridge, Some(&script), false);
+        assert_eq!(frame.suspended, HashSet::from([PLAYER, 7]));
+        assert_eq!(bridge.lock().suspended[&7], SuspendReason::Dialogue);
+        frame.take_keys("m", vec![(PLAYER, AnimKey::Land), (7, AnimKey::Land), (8, AnimKey::Land)]);
+        assert_eq!(frame.keys, [("m".to_owned(), 8, AnimKey::Land)]);
+        assert_eq!(frame.stats["m"].keys, 1);
+    }
+
+    #[test]
+    fn finalize_keeps_prepare_refusals_and_respects_idle_exceptions() {
+        let bridge = Phase4aBridge::new();
+        let mut frame = MotionFrame::default();
+        frame.prepared_root.extend([(7, [0.0; 3]), (8, [0.0; 3]), (9, [0.0; 3])]);
+        frame.suspended.insert(7);
+        bridge.lock().suspended.insert(7, SuspendReason::Scripted);
+        frame.npc_busy.extend([8, 9]);
+        frame.rising.insert(8);
+        frame.death_held.insert(9);
+        frame.refresh_rig_control(&bridge, None, false);
+        assert_eq!(frame.suspended, HashSet::from([7]));
+        assert_eq!(bridge.lock().suspended, HashMap::from([(7, SuspendReason::Scripted)]));
+    }
+
+    #[test]
     fn only_the_current_root_driver_gets_extra_motion_range() {
         let bridge = Phase4aBridge::new();
         let handle = claimed_rig(&bridge, "driver", 7);
@@ -2688,6 +2740,30 @@ mod tests {
     }
 
     #[test]
+    fn releasing_only_the_drivers_pose_does_not_restore_nearby_feet_distance() {
+        let bridge = Phase4aBridge::new();
+        let handle = claimed_rig(&bridge, "driver", 7);
+        claimed_rig(&bridge, "other", 7);
+        bridge.set_root_driver(7, &handle, Some(1));
+        bridge.apply_actions(&[Phase4aAction::Command {
+            owner: handle.0,
+            command: Phase4aCommand::ReleasePose { token: HandleToken::new(1007).unwrap() },
+        }]);
+        let mut frame = MotionFrame::default();
+        let lods = |x| {
+            bridge.set_rig_body_states(7, vec![rig_body(1, x)]);
+            bridge.driven_lods([0.0; 3], |_| true, |_| true)
+        };
+        assert_eq!(frame.npc_lod(7, 100.0, lods(LOD_NEAR + 1.0).get(&7)), Some(1));
+        let mut claims = bridge.pose_claims();
+        frame.retain_in_range(&bridge, &mut claims);
+        assert_eq!(claims.len(), 1, "ordinary range still permits the other pose");
+        assert_eq!(frame.npc_lod(7, 100.0, lods(5000.0).get(&7)), None);
+        frame.retain_in_range(&bridge, &mut claims);
+        assert!(claims.is_empty(), "no other owner may replay a distant pose");
+    }
+
+    #[test]
     fn distant_root_budget_is_per_mod_nearest_first_and_stable_on_ties() {
         let bridge = Phase4aBridge::new();
         for (actor, id, offset) in [
@@ -2705,7 +2781,7 @@ mod tests {
             assert_eq!(lods[&id].lod, Some(2));
         }
         let active = bridge.driven_lods([0.0; 3], |id| id != 6, |id| id != 1);
-        assert!(!active.contains_key(&1), "suspended");
+        assert_eq!(active[&1].lod, None, "suspended, without falling back to the feet");
         assert_eq!(active[&2].lod, Some(2));
         bridge.set_rig_layout(1, None);
         assert_eq!(bridge.driven_lods([0.0; 3], |id| id != 6, |_| true)[&2].lod, Some(2));

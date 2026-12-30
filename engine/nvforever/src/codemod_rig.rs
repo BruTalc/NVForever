@@ -40,7 +40,7 @@ use fnv_phys::{BodyMode as PhysMode, MotorTarget as PhysTarget, RagdollStart};
 use nvf_assets::bone_overrides::BoneOverrideSystems;
 use nvf_assets::data::GameData;
 use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::{BodyMode, RigBalance, RigBodyState, RigCommand, RigContact, RigInfo};
-use nvf_codemods::codemod_p4a::{MotionFrame, Phase4aBridge, PLAYER};
+use nvf_codemods::codemod_p4a::{MotionFrame, Phase4aBridge, RigHandle, PLAYER};
 use nvf_play::coop_progress::{CoopProgress, Role};
 use nvf_play::phys::PhysState;
 use nvf_play::player::Player;
@@ -96,6 +96,8 @@ struct Powered {
     modes: Vec<BodyMode>,
     /// The body with no joint parent the actor stands on: the pelvis.
     root: usize,
+    /// The handle that successfully put this root under physics.
+    driver: Option<RigHandle>,
     /// The engine plays its hit reactions on the actor (`set-hit-reactions`).
     engine_reactions: bool,
     /// Seconds a killing hit leaves the rig the mod's (`set-death-hold`; 0 none).
@@ -148,6 +150,18 @@ pub(crate) fn impact_height(speed: f32, gravity: f32) -> f32 {
 impl Powered {
     fn stunned(&self) -> bool {
         self.modes.get(self.root).is_some_and(|m| *m != BodyMode::Kinematic)
+    }
+
+    fn set_mode(&mut self, phys: &mut PhysState, actor: u32, body: usize, mode: BodyMode) -> bool {
+        if body >= self.modes.len() || !phys.world.set_ragdoll_body_mode(actor, body, phys_mode(mode)) {
+            return false;
+        }
+        if mode == BodyMode::Kinematic && self.modes[body] != BodyMode::Kinematic {
+            self.ease.resize(self.modes.len(), (0.0, None));
+            self.ease[body].0 = EASE_BACK;
+        }
+        self.modes[body] = mode;
+        true
     }
 }
 
@@ -333,7 +347,7 @@ fn drive_rigs(
             b.set_rig_layout(id, Some(layout));
         }
         let modes = vec![BodyMode::Kinematic; corpse.data.bodies.len()];
-        rigs.rigs.insert(id, Powered { rig: rig.clone(), corpse, modes, root, engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false, ease: Vec::new(), since_stunned: RISE_GRACE });
+        rigs.rigs.insert(id, Powered { rig: rig.clone(), corpse, modes, root, driver: None, engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false, ease: Vec::new(), since_stunned: RISE_GRACE });
         rigs.built += 1;
     }
     // The frame's commands, in order.
@@ -345,15 +359,11 @@ fn drive_rigs(
                 let was_stunned = p.stunned();
                 for (index, mode) in modes {
                     let body = usize::from(index);
-                    if body < p.modes.len() && phys.world.set_ragdoll_body_mode(actor, body, phys_mode(mode)) {
-                        if let Some(b) = bridge.as_deref().filter(|_| body == p.root) {
-                            b.set_root_driver(actor, &handle, (mode != BodyMode::Kinematic).then_some(index));
+                    if p.set_mode(&mut phys, actor, body, mode) && body == p.root {
+                        p.driver = (mode != BodyMode::Kinematic).then(|| handle.clone());
+                        if let Some(b) = bridge.as_deref() {
+                            b.set_root_driver(actor, &handle, p.driver.as_ref().map(|_| index));
                         }
-                        if mode == BodyMode::Kinematic && p.modes[body] != BodyMode::Kinematic {
-                            p.ease.resize(p.modes.len(), (0.0, None));
-                            p.ease[body].0 = EASE_BACK;
-                        }
-                        p.modes[body] = mode;
                     }
                 }
                 if was_stunned && !p.stunned() {
@@ -402,6 +412,14 @@ fn drive_rigs(
     frame.death_holds = rigs.rigs.iter().filter(|(_, p)| p.death_hold > 0.0).map(|(&id, p)| (id, p.death_hold)).collect();
     let gravity = phys.world.params.gravity;
     for (&id, p) in &mut rigs.rigs {
+        // A second handle can keep the rig alive. Give its commands a chance
+        // to take over before returning an abandoned root to animation.
+        if let (Some(b), Some(driver)) = (bridge.as_deref(), p.driver.as_ref()) {
+            if !b.is_root_driver(id, driver) && p.set_mode(&mut phys, id, p.root, BodyMode::Kinematic) {
+                p.driver = None;
+                stand_up(&mut phys, player.as_deref_mut(), id, p.root);
+            }
+        }
         for (i, &b) in p.corpse.body_bones().iter().enumerate() {
             if p.modes.get(i) != Some(&BodyMode::Kinematic) {
                 continue;
@@ -639,12 +657,86 @@ mod tests {
 
     #[test]
     fn stunned_follows_the_root_body() {
-        let mut p = Powered { rig: test_rig(), corpse: Corpse::default(), modes: vec![BodyMode::Kinematic; 3], root: 1, engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false, ease: Vec::new(), since_stunned: RISE_GRACE };
+        let mut p = Powered { rig: test_rig(), corpse: Corpse::default(), modes: vec![BodyMode::Kinematic; 3], root: 1, driver: None, engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false, ease: Vec::new(), since_stunned: RISE_GRACE };
         assert!(!p.stunned());
         p.modes[0] = BodyMode::Powered;
         assert!(!p.stunned(), "an arm powered: still on its feet");
         p.modes[1] = BodyMode::Limp;
         assert!(p.stunned());
+    }
+
+    #[test]
+    fn a_shared_root_recovers_on_release_unless_a_live_driver_takes_over() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_codemods::codemod_p4a::fnv_codemod::{
+            modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind},
+            owned_handles::HandleToken,
+            phase4a::{Phase4aAction, Phase4aCommand, Phase4aHost},
+            RetireReason, ScopeEvent,
+        };
+
+        // Reuse the one-body fixture as a living rig, with no corpse on the actor.
+        let (mut world, entity) = crate::ragdoll::tests::killed(false, false, false);
+        let corpse = world.entity_mut(entity).take::<Corpse>().unwrap();
+        let rig = world.get::<ActorRig>(entity).unwrap().clone();
+        let actor = rig.reference;
+        let start = RagdollStart {
+            form_id: actor, ragdoll: &corpse.data, scale: 1.0, nodes: &[Iso::IDENTITY],
+            velocity: [0.0; 3], parts: &[], asleep: false,
+        };
+        assert_eq!(world.resource_mut::<PhysState>().world.add_living_ragdoll(&start).bodies, 1);
+        world.init_resource::<Time>();
+        world.init_resource::<MotionFrame>();
+        world.init_resource::<PoweredRigs>();
+        world.resource_mut::<PoweredRigs>().rigs.insert(actor, Powered {
+            rig, corpse, root: 0, modes: vec![BodyMode::Kinematic], driver: None,
+            engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false,
+            ease: Vec::new(), since_stunned: RISE_GRACE,
+        });
+        let bridge = Phase4aBridge::new();
+        world.insert_resource(bridge.clone());
+        let owner = |id: &str| OwnerScope::new(SessionEpoch::FIRST, id, InstanceGeneration(1), TierKind::Gameplay);
+        let token = HandleToken::new(1).unwrap();
+        let create = |id: &str| Phase4aAction::Command {
+            owner: owner(id), command: Phase4aCommand::CreateRig { token, actor },
+        };
+        let release = Phase4aAction::Command {
+            owner: owner("a"), command: Phase4aCommand::DestroyRig { token },
+        };
+        let queue = |world: &mut World, id: &str, mode| {
+            world.resource_mut::<MotionFrame>().take_rig(&bridge, id, vec![
+                RigCommand::SetModes { actor, modes: vec![(0, mode)] },
+            ]);
+        };
+        bridge.apply_actions(&[create("a"), create("b")]);
+        world.run_system_once(drive_rigs).unwrap(); // Publish the built body.
+        queue(&mut world, "a", BodyMode::Limp);
+        world.run_system_once(drive_rigs).unwrap();
+        assert!(world.resource::<MotionFrame>().stunned.contains(&actor));
+
+        bridge.apply_actions(std::slice::from_ref(&release));
+        world.run_system_once(drive_rigs).unwrap();
+        assert_eq!(bridge.rig_actors(), [actor]);
+        assert_eq!(world.resource::<PhysState>().world.ragdoll_body_kinematic(actor, 0), Some(true));
+        assert!(!world.resource::<MotionFrame>().stunned.contains(&actor));
+        assert!(world.resource::<MotionFrame>().rising.contains(&actor));
+        assert_eq!(world.resource::<PoweredRigs>().rigs[&actor].ease[0].0, EASE_BACK);
+
+        bridge.apply_actions(&[create("a")]);
+        queue(&mut world, "a", BodyMode::Limp);
+        world.run_system_once(drive_rigs).unwrap();
+        queue(&mut world, "b", BodyMode::Powered);
+        bridge.apply_actions(&[release]);
+        world.run_system_once(drive_rigs).unwrap();
+        assert_eq!(world.resource::<PoweredRigs>().rigs[&actor].modes[0], BodyMode::Powered);
+        assert!(world.resource::<MotionFrame>().stunned.contains(&actor));
+
+        bridge.apply_actions(&[create("a"), Phase4aAction::Scope(ScopeEvent::OwnerRetired {
+            owner: owner("b"), reason: RetireReason::Unload, targets: Vec::new(), released: Vec::new(),
+        })]);
+        world.run_system_once(drive_rigs).unwrap();
+        assert_eq!(world.resource::<PhysState>().world.ragdoll_body_kinematic(actor, 0), Some(true));
+        assert!(!world.resource::<MotionFrame>().stunned.contains(&actor));
     }
 
     #[test]
