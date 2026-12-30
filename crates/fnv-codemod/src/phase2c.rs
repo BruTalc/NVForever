@@ -790,7 +790,9 @@ pub fn validate_container_rules(rules: &ContainerRules) -> Result<(), String> {
     {
         if text.trim().is_empty()
             || text.chars().count() > MAX_CONTAINER_RULE_TEXT_CHARS
-            || text.chars().any(char::is_control)
+            || text
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         {
             return Err(format!(
                 "expected one line of 1 to {MAX_CONTAINER_RULE_TEXT_CHARS} characters"

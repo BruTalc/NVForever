@@ -2305,6 +2305,7 @@ fn pending_deposit_allows_a_clear_but_requires_a_live_definition() {
     assert!(m.quantity.is_some());
     set(None);
     assert!(refresh(&mut m, &w) && m.container_rules.is_none());
+    let mut cleared = m.clone();
     set(Some(ContainerRules::default()));
     assert!(refresh(&mut m, &w) && m.container_rules.is_some());
     bridge.apply_actions(&[Phase2cAction::Scope(ScopeEvent::HandlesReleased {
@@ -2314,6 +2315,8 @@ fn pending_deposit_allows_a_clear_but_requires_a_live_definition() {
     assert!(!w.peek(c).unwrap().deleted());
     assert!(bridge.container_rules(c.0, base).is_none());
     assert!(!refresh(&mut m, &w));
+    assert!(cleared.quantity.is_some());
+    assert!(!refresh(&mut cleared, &w));
 }
 
 #[test]
@@ -2343,24 +2346,61 @@ fn deposit_weight_follows_cloned_ammo_in_both_modes() {
 #[test]
 fn retired_spawn_cannot_receive_a_pending_transfer() {
     let f = fixture();
-    let (bridge, base, _, _) = runtime_box(&f.forms);
+    let (bridge, base, owner, _) = runtime_box(&f.forms);
     let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
     let c = w.place(FormId(base), None, [0.0; 3], [0.0; 3], 1).unwrap();
     w.mark_transient_reference(c).unwrap();
+    // An unruled transient (e.g. an encounter) need not have a spawn alias.
+    let mut unruled = MenuModel::open_container(&mut w, c).unwrap();
+    assert!(super::super::refresh_container_rules(&mut unruled, &w, c, Some(&bridge)));
+    let alias = bridge.allocate_world_ref(base).unwrap();
+    let token = HandleToken::new(2).unwrap();
+    bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SpawnWorldRef {
+        owner: owner.clone(),
+        token,
+        ref_id: alias,
+        spec: fnv_codemod::phase2c::SpawnRefSpec {
+            base,
+            cell: None,
+            position: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: 1.0,
+        },
+    })]);
+    bridge.link_spawn_for_test(alias, c.0);
+    let set = |rules| {
+        bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SetContainerRules {
+            owner: owner.clone(),
+            container: c.0,
+            base,
+            rules,
+        })]);
+    };
+    let refresh = |m: &mut MenuModel, w: &World<'_>| {
+        super::super::refresh_container_rules(m, w, c, Some(&bridge))
+    };
     let mut m = MenuModel::open_container(&mut w, c).unwrap();
-    m.container_rules = Some(restricted_box(BULLETS, None));
+    set(Some(ContainerRules::default()));
+    assert!(refresh(&mut m, &w) && m.container_rules.is_some());
+    let mut ruled = m.clone();
+    select(&mut ruled, Side::Player, "Ammo");
+    ruled.apply(&mut w, Command::One);
+    assert!(ruled.quantity.is_some());
+    set(None);
+    assert!(refresh(&mut m, &w) && m.container_rules.is_none());
     select(&mut m, Side::Player, "Ammo");
     m.apply(&mut w, Command::One);
     assert!(m.quantity.is_some());
-    w.set_enabled(c, false).unwrap();
+    bridge.apply_actions(&[Phase2cAction::Scope(ScopeEvent::HandlesReleased {
+        owner,
+        released: vec![(token, OwnedResource::new(HandleKind::WorldReference, u64::from(alias)))],
+    })]);
     assert!(bridge.has_container_definition(base));
-    assert!(!super::super::refresh_container_rules(
-        &mut m,
-        &w,
-        c,
-        Some(&bridge)
-    ));
-    assert!(m.container_rules.is_some());
+    assert!(w.peek(c).unwrap().enabled());
+    assert!(!refresh(&mut m, &w));
+    w.set_enabled(c, false).unwrap();
+    assert!(!refresh(&mut ruled, &w));
+    assert!(ruled.container_rules.is_some());
 }
 
 #[test]

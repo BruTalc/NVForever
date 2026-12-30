@@ -811,14 +811,14 @@ fn refresh_container_rules(
     bridge: Option<&crate::codemod_p2c::Phase2cBridge>,
 ) -> bool {
     let target = world.peek(c);
-    if m.container_rules.is_some()
-        && (target.is_none_or(|r| {
-            r.deleted() || bridge.is_none_or(|b| !b.has_container_definition(r.base.0))
-        })
-            || (world.is_transient_reference(c)
-                && bridge.is_none_or(|b| b.resolve_bridge_ref(c.0) == c.0)))
-    {
-        return false;
+    if let Some(base) = m.ruled_container_base {
+        let Some(bridge) = bridge else { return false };
+        if target.is_none_or(|r| r.deleted() || r.base != base)
+            || !bridge.has_container_definition(base.0)
+            || (world.is_transient_reference(c) && bridge.resolve_bridge_ref(c.0) == c.0)
+        {
+            return false;
+        }
     }
     m.container_rules = target.and_then(|r| {
         if !fnv_codemod::phase2c::is_runtime_form_id(r.base.0) {
@@ -826,6 +826,9 @@ fn refresh_container_rules(
         }
         bridge?.container_rules(c.0, r.base.0)
     });
+    if m.container_rules.is_some() {
+        m.ruled_container_base = target.map(|r| r.base);
+    }
     true
 }
 

@@ -866,6 +866,8 @@ refused("invalid-arg", 0, {})
 refused("invalid-arg", 0x109, { text = " " })
 refused("invalid-arg", 0x109, { text = string.rep("a", 121) })
 refused("invalid-arg", 0x109, { text = "two\nlines" })
+refused("invalid-arg", 0x109, { text = "two" .. string.char(226, 128, 168) .. "lines" })
+refused("invalid-arg", 0x109, { only = { { item = 5, text = "a" .. string.char(226, 128, 169) .. "b" } } })
 refused("invalid-arg", 0x109, { max_weight = -1 })
 refused("invalid-arg", 0x109, { max_weight = 0 / 0 })
 refused("invalid-arg", 0x109, { only = { { item = 0 } } })
@@ -955,14 +957,67 @@ assert(not ok and err.code == "denied")
     let pkg = v04_package(other.path(), "other", r#""game.write""#, denied);
     h.load_package_in_game(&pkg, other.path(), None, &mut game)
         .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let pkg = v04_package(dir.path(), "reader", r#""game.read""#, denied);
-    h.load_package_in_game(&pkg, dir.path(), None, &mut game)
-        .unwrap();
     h.dispatch_second_action("rack", 3, Some(&mut game));
     assert!(h.gameplay_active("rack"));
     assert_eq!(h.snapshot()["rack"].storage["after_release"], b"denied");
     assert_eq!(normalize_commands(&recording.actions()).len(), 6);
+}
+
+#[test]
+fn container_rules_require_write_even_for_the_defining_mod() {
+    assert_eq!(
+        crate::capabilities::import_any_permissions("container-rules", Some("set-rules")),
+        &["game.write"],
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = v04_package(
+        dir.path(),
+        "reader",
+        r#""content.define", "game.read""#,
+        r#"
+assert(content.define_world_object({key = "rack", kind = "container", name = "Rack"}))
+local function denied(rules)
+    local ok, err = inventory.set_rules(0x109, rules)
+    assert(not ok and err.code == "denied" and string.find(err.message, "game.write", 1, true))
+end
+denied({})
+denied(nil)
+"#,
+    );
+    let fixture = WorldFixture::placing(0x109, CODEMOD_RUNTIME_FORM_BASE);
+    let mut h = host();
+    h.set_phase2c_host(RecordingPhase2cHost::new()).unwrap();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut fixture.game())
+        .unwrap();
+}
+
+#[test]
+fn container_rules_reject_an_item_cloned_as_a_container() {
+    let fixture = WorldFixture::new();
+    let mut game = fixture.game();
+    // The engine's clone keeps the source record's signature and data.
+    let mut form = game.world.forms.bases[&fnv_sim::FormId(0x104)].clone();
+    form.id = fnv_sim::FormId(CODEMOD_RUNTIME_FORM_BASE);
+    let base = form.id;
+    game.world.forms.upsert_runtime_base(form);
+    let target = game.world.place(base, None, [0.0; 3], [0.0; 3], 1).unwrap();
+    assert!(game.world.inspect_inventory(target).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let script = r#"
+assert(content.define_world_object({key = "rack", kind = "container", name = "Rack", clone_from = 0x104}))
+local ok, err = inventory.set_rules(TARGET_ID, {})
+assert(not ok and err.code == "denied")
+"#;
+    let pkg = v04_package(
+        dir.path(),
+        "wrong-kind",
+        r#""content.define", "game.write""#,
+        &script.replace("TARGET_ID", &target.0.to_string()),
+    );
+    let mut h = host();
+    h.set_phase2c_host(RecordingPhase2cHost::new()).unwrap();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
 }
 
 #[test]

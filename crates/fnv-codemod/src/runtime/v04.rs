@@ -2577,11 +2577,16 @@ impl Data {
                         "no live container handle",
                     ));
                 }
-                match world.peek(id) {
-                    Some(r) => (!r.deleted()).then_some(r.base.0),
-                    None => world.placed.get(id).map(|r| r.base.0),
+                let base = match world.peek(id) {
+                    Some(r) => (!r.deleted()).then_some(r.base),
+                    None => world.placed.get(id).map(|r| r.base),
                 }
-                .ok_or_else(|| gameplay::error(ErrorCode::NotFound, "no such container"))
+                .ok_or_else(|| gameplay::error(ErrorCode::NotFound, "no such container"))?;
+                // A restored reference can precede its overlay. Check known clones now.
+                if world.forms.sig(base).is_some_and(|sig| sig != *b"CONT") {
+                    return Err(gameplay::error(ErrorCode::Denied, "expected a container"));
+                }
+                Ok(base.0)
             })
             .await?;
         self.scope

@@ -1122,6 +1122,8 @@ pub struct MenuModel {
     /// every command that moves items, whatever the tweaks): what the player gives it stops
     /// at that weight, with its name and the load order's `sTeammateOverencumbered` (#7067).
     pub teammate_capacity: Option<f32>,
+    /// Once the menu has seen rules, keep checking this base even after a clear.
+    pub(super) ruled_container_base: Option<FormId>,
     /// Refreshed before each transfer, including a quantity confirmation.
     pub container_rules: Option<Arc<ContainerRules>>,
     pub refusal: Option<String>,
@@ -1782,6 +1784,7 @@ impl MenuModel {
             sort: SortBy::Name,
             companion_carry: None,
             teammate_capacity: None,
+            ruled_container_base: None,
             container_rules: None,
             refusal: None,
             moved_items: false,

@@ -1811,14 +1811,10 @@ pub(crate) fn sync_phase2c_world(
             _ => {}
         }
         st.prune_deleted_containers(&sim.world);
-        if st.container_rules.is_empty() {
-            st.rules_world = None;
-        } else if let Some(place) = location.as_deref() {
-            if st
-                .rules_world
-                .replace(place.world)
-                .is_some_and(|old| old != place.world)
-            {
+        // The first rule may be committed after this sync, just before travel.
+        if let Some(place) = location.as_deref() {
+            let previous = st.rules_world.replace(place.world);
+            if previous.is_some_and(|old| old != place.world) {
                 st.container_rules.clear();
             }
         }
@@ -1917,6 +1913,13 @@ pub(crate) fn sync_phase2c_world(
         let edid = base.edid.clone();
         let full_name = base.name.clone();
         sim.forms.upsert_runtime_base(base);
+        // Rules may predate this overlay (restore or a new clone under the same key).
+        if sig != *b"CONT"
+            && spec_opt.as_ref().is_some_and(|s| s.kind() == RuntimeFormKind::WorldContainer)
+        {
+            let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
+            st.container_rules.retain(|_, (base, _)| *base != id);
+        }
 
         // Mirror metadata (and ActorDef for NPCs) into `GameData`.
         if let Some(ref rt) = script.rt {
@@ -2764,6 +2767,16 @@ mod tests {
         assert_eq!(changed, [SYNC_NPC_REF]);
     }
 
+    impl Phase2cBridge {
+        // Mirror the mapping published by sync_phase2c_world after placement.
+        pub(crate) fn link_spawn_for_test(&self, alias: u32, live: u32) {
+            let mut st = self.state.lock().unwrap();
+            st.spawned_refs.get_mut(&alias).unwrap().world_ref_id = Some(live);
+            st.bridge_to_world.insert(alias, live);
+            st.world_to_bridge.insert(live, alias);
+        }
+    }
+
     #[test]
     fn bidirectional_ref_translation_for_activator_dialogue_voice_ai_and_retire() {
         let bridge = Phase2cBridge::default();
@@ -2807,15 +2820,8 @@ mod tests {
             }),
         ]);
         assert!(bridge.container_target(&owner, bridge_target).is_none());
-        {
-            let mut st = bridge.state.lock().unwrap();
-            st.spawned_refs.get_mut(&bridge_actor).unwrap().world_ref_id = Some(live_actor);
-            st.spawned_refs.get_mut(&bridge_target).unwrap().world_ref_id = Some(live_target);
-            st.bridge_to_world.insert(bridge_actor, live_actor);
-            st.world_to_bridge.insert(live_actor, bridge_actor);
-            st.bridge_to_world.insert(bridge_target, live_target);
-            st.world_to_bridge.insert(live_target, bridge_target);
-        }
+        bridge.link_spawn_for_test(bridge_actor, live_actor);
+        bridge.link_spawn_for_test(bridge_target, live_target);
 
         for id in [bridge_target, live_target] {
             assert_eq!(Phase2cHost::resolve_world_ref(&bridge, id), live_target);
@@ -2925,25 +2931,24 @@ mod tests {
         assert!(state.container_rules.is_empty());
     }
 
-    #[test]
-    fn container_rules_follow_the_reference_and_the_defining_owner() {
+    fn define_rack(
+        bridge: &Phase2cBridge,
+        owner: &OwnerScope,
+        token: HandleToken,
+        clone_from: Option<u32>,
+    ) -> u32 {
         use fnv_codemod::phase2c::{WorldObjectDef, WorldObjectKind};
 
-        const PLACED: u32 = 0xFF00_0123;
-        let bridge = Phase2cBridge::default();
-        let owner = test_owner("racks", 1);
-        let other = test_owner("other", 1);
         let base = bridge
-            .allocate_runtime_form("racks", "rack", RuntimeFormKind::WorldContainer)
+            .allocate_runtime_form(&owner.mod_id, "rack", RuntimeFormKind::WorldContainer)
             .unwrap();
-        let token = HandleToken::new(42).unwrap();
         bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
             owner: owner.clone(),
             token,
             form_id: base,
             spec: RuntimeFormSpec::WorldObject(WorldObjectDef {
                 key: "rack".into(),
-                clone_from: None,
+                clone_from,
                 kind: WorldObjectKind::Container,
                 name: "Rack".into(),
                 model: None,
@@ -2951,6 +2956,69 @@ mod tests {
                 light_color: None,
             }),
         })]);
+        base
+    }
+
+    fn world_with_first_rule(dir: &std::path::Path) -> (World, Phase2cBridge, OwnerScope) {
+        use bevy::ecs::system::RunSystemOnce;
+        let bridge = Phase2cBridge::default();
+        let owner = test_owner("racks", 1);
+        let base = define_rack(&bridge, &owner, HandleToken::new(1).unwrap(), None);
+        let mut world = build_actor_play_world(dir, &bridge);
+        world.insert_resource(crate::Location { world: 1, interior: None });
+        world.run_system_once(sync_phase2c_world).unwrap();
+        let container = world
+            .resource_mut::<crate::sim::SimState>()
+            .world
+            .place(FormId(base), None, [0.0; 3], [0.0; 3], 1)
+            .unwrap();
+        bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SetContainerRules {
+            owner: owner.clone(),
+            container: container.0,
+            base,
+            rules: Some(ContainerRules::default()),
+        })]);
+        assert!(bridge.container_rules(container.0, base).is_some());
+        (world, bridge, owner)
+    }
+
+    #[test]
+    fn first_rule_between_sync_and_travel_expires_on_arrival() {
+        use bevy::ecs::system::RunSystemOnce;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut world, bridge, _) = world_with_first_rule(dir.path());
+        world.resource_mut::<crate::Location>().world = 2;
+        world.run_system_once(sync_phase2c_world).unwrap();
+        assert!(bridge.ruled_containers().is_empty());
+    }
+
+    #[test]
+    fn replacing_a_container_with_an_actor_clone_releases_its_rule_slot() {
+        use bevy::ecs::system::RunSystemOnce;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut world, bridge, owner) = world_with_first_rule(dir.path());
+        world.run_system_once(sync_phase2c_world).unwrap();
+        assert_eq!(bridge.ruled_containers().len(), 1);
+        let base = define_rack(
+            &bridge,
+            &owner,
+            HandleToken::new(2).unwrap(),
+            Some(SYNC_NPC_BASE),
+        );
+        world.run_system_once(sync_phase2c_world).unwrap();
+        let sim = world.resource::<crate::sim::SimState>();
+        assert_eq!(sim.forms.sig(FormId(base)), Some(*b"NPC_"));
+        assert!(bridge.ruled_containers().is_empty());
+    }
+
+    #[test]
+    fn container_rules_follow_the_reference_and_the_defining_owner() {
+        const PLACED: u32 = 0xFF00_0123;
+        let bridge = Phase2cBridge::default();
+        let owner = test_owner("racks", 1);
+        let other = test_owner("other", 1);
+        let token = HandleToken::new(42).unwrap();
+        let base = define_rack(&bridge, &owner, token, None);
         let set = |who: &OwnerScope, text: Option<&str>| {
             let rules = text.map(|s| ContainerRules {
                 only: Some(Vec::new()),
