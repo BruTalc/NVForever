@@ -2531,14 +2531,18 @@ impl Session {
     }
 
     // Older guests accept a non-ban kick only after an answer identifies the host.
-    // The same proof as for an incompatible offer needs no slot or password exchange.
-    fn kick_returning(&self, from: SocketAddr, token: u64, offer: &Offer) {
-        // Use the bounded build string already prepared for the wire.
-        if let Some(DiagPacket::ProfilePage { build, .. }) = self.diag_pages.first() {
-            if !build.is_empty() && self.offer.select(offer).is_ok_and(|a| a.has(features::JOIN_DIAG)) {
-                let proof = self.admission.answer(token, None);
-                self.sock_send(&Msg::JoinDiag(DiagPacket::HostBuild { proof, build: build.clone() }), from);
-            }
+    // Without a build to send, PasswordRequest carries the same proof. Never
+    // challenge its automatic reply again, even if the first kick was lost.
+    fn kick_returning(&self, from: SocketAddr, token: u64, offer: &Offer, hello: bool) {
+        if hello {
+            let proof = self.admission.answer(token, None);
+            let answer = match self.diag_pages.first() {
+                Some(DiagPacket::ProfilePage { build, .. }) if !build.is_empty() && self.offer.select(offer).is_ok_and(|a| a.has(features::JOIN_DIAG)) => {
+                    Msg::JoinDiag(DiagPacket::HostBuild { proof, build: build.clone() })
+                }
+                _ => Msg::PasswordRequest { proof },
+            };
+            self.sock_send(&answer, from);
         }
         self.sock_send(&Msg::Kicked { banned: false }, from);
     }
@@ -2570,12 +2574,12 @@ impl Session {
                         return;
                     }
                     Admit::Kicked => {
-                        self.kick_returning(from, token, &offer);
+                        self.kick_returning(from, token, &offer, response.is_none());
                         return;
                     }
                 };
                 if local && self.local_kick.is_some_and(|(held, until)| token == held && now < until) {
-                    self.kick_returning(from, token, &offer);
+                    self.kick_returning(from, token, &offer, response.is_none());
                     return;
                 }
                 let agreed = match self.offer.select(&offer) {
@@ -5453,6 +5457,9 @@ mod tests {
         host.host_take(hello(), None, local(3), now);
         assert!(host.peers.is_empty());
         let mut buf = [0; 1500];
+        // No build string yet, even though the guest offers diagnostics.
+        let (n, _) = next.recv_from(&mut buf).unwrap().unwrap();
+        assert!(matches!(decode(&buf[..n]), Some(Msg::PasswordRequest { proof }) if secret().answered(7, None, proof)));
         let (n, _) = next.recv_from(&mut buf).unwrap().unwrap();
         assert!(matches!(decode(&buf[..n]), Some(Msg::Kicked { banned: false })));
         // The other path through admission cannot bypass the same hold.
@@ -5468,18 +5475,44 @@ mod tests {
         assert!(matches!(decode(&buf[..n]), Some(Msg::JoinDiag(DiagPacket::HostBuild { proof, build })) if build == "0.10.1" && secret().answered(7, None, proof)));
         let (n, _) = next.recv_from(&mut buf).unwrap().unwrap();
         assert!(matches!(decode(&buf[..n]), Some(Msg::Kicked { banned: false })));
-        let mut older = hello();
-        let Msg::Hello { offer, .. } = &mut older else { unreachable!() };
-        offer.without_join_diag();
-        host.host_take(older, None, local(3), now);
-        let (n, _) = next.recv_from(&mut buf).unwrap().unwrap();
-        assert!(matches!(decode(&buf[..n]), Some(Msg::Kicked { banned: false })));
+
         host.host_take(hello(), None, local(3), now + crate::stack::KICK_HOLD);
         assert_eq!(host.peers.len(), 1);
         // A shared secret cannot ban. The kick still holds.
         assert!(!host.kick(1, true));
         host.host_take(hello(), None, local(4), Instant::now());
         assert!(host.peers.is_empty());
+    }
+
+    #[test]
+    fn an_older_guest_without_join_diag_recognizes_the_kick() {
+        let now = Instant::now();
+        let at = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1));
+        let (a, b) = pair(at, SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 2)));
+        let mut host = Session::host_on(Box::new(a), Box::new(crate::seam::TogetherAdmission::new(Box::new(secret()))));
+        host.set_join_profile("0.10.1", &[]);
+        host.local_kick = Some((7, now + crate::stack::KICK_HOLD));
+        let mut guest = Session::join_on(Box::new(b), Box::new(secret()), &[at], 0, "", 7);
+        guest.offer.without_join_diag();
+        guest.tick(now);
+        host.receive(now);
+
+        // Apply the old receiver's rule before the current one can accept a bare kick.
+        let mut buf = [0; 1500];
+        while let Some((n, from)) = guest.transport.recv_from(&mut buf).unwrap() {
+            if guest.host_addr().is_none() && matches!(decode(&buf[..n]), Some(Msg::Kicked { banned: false })) {
+                continue;
+            }
+            guest.handle(&buf[..n], from, now);
+        }
+        assert_eq!(guest.take_events(), [Event::Kicked { banned: false }]);
+
+        // The automatic PasswordReply gets only a kick, never another challenge or a slot.
+        host.receive(now);
+        assert!(host.peers.is_empty());
+        let (n, _) = guest.transport.recv_from(&mut buf).unwrap().unwrap();
+        assert!(matches!(decode(&buf[..n]), Some(Msg::Kicked { banned: false })));
+        assert!(guest.transport.recv_from(&mut buf).unwrap().is_none());
     }
 
     #[test]
