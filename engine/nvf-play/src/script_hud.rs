@@ -340,7 +340,7 @@ pub(crate) fn hud_subtitle_texts(hud: &ScriptHud, game: &fnv_game::Game<'_>, sim
 /// line [design: docs/spec-notes/scripts.md §7.7].
 fn select_subtitle(s: &Speech, coop_game: bool, actor_forced: bool, heard: Option<bool>) -> Option<bool> {
     let coop = coop_game || s.remote;
-    let forced = actor_forced || s.force_subtitles;
+    let forced = actor_forced || s.force_subtitles || s.local_subtitles || s.remote_source.is_some_and(|source| source.local_subtitles);
     // [observed: nvforever's lines_out] A SayTo can lose its target on the way to a guest.
     // [design] Only an untargeted Say with its own force flag addresses the whole party.
     let announcement = s.force_subtitles && !s.say_to && s.target.is_none();
@@ -365,7 +365,8 @@ fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Op
         // Heard where it is said: through a talking activator, at the activator, with no
         // distance attenuation (`crate::voice::subtitle_in_reach`).
         let heard = player.map(|p| {
-            crate::voice::audible_line(sim, Some(p), s.place(), crate::voice::said_through_activator(g, s), (reach > 0.0).then_some(reach))
+            let place = s.heard_through().unwrap_or(s.speaker);
+            place != FormId(0) && crate::voice::audible_line(sim, Some(p), place, crate::voice::said_through_activator(g, s), (reach > 0.0).then_some(reach))
         });
         let Some(forced) = select_subtitle(s, g.coop_game, g.always_subtitles(s.speaker), heard) else { continue };
         crate::hud_probe::add(crate::hud_probe::K::SubHeard, 1);
@@ -629,6 +630,8 @@ mod tests {
             look: Default::default(),
             response: 0,
             force_subtitles: true,
+            local_subtitles: false,
+            remote_source: None,
             two_d: false,
             end_ran: false,
             remote: false,
@@ -687,6 +690,56 @@ mod tests {
         let line = Speech { force_subtitles: false, ..forced_say_to() };
         assert_eq!(select_subtitle(&line, true, false, None), None);
         assert_eq!(select_subtitle(&line, false, false, None), Some(false));
+    }
+
+    #[test]
+    fn the_host_supplies_the_remote_actor_override_without_announcing_a_say() {
+        let source = fnv_game::game::RemoteSource { through: None, local_subtitles: true };
+        let mut line = Speech { remote: true, say_to: false, target: None, force_subtitles: false, remote_source: Some(source), ..forced_say_to() };
+        assert_eq!(select_subtitle(&line, true, false, Some(false)), None);
+        let forced = select_subtitle(&line, true, false, Some(true)).unwrap();
+        assert!(crate::voice::overheard_drawn(false, forced));
+        line.remote_source = Some(fnv_game::game::RemoteSource { local_subtitles: false, ..source });
+        assert_eq!(select_subtitle(&line, true, true, Some(true)), Some(true), "guest script");
+        assert_eq!(select_subtitle(&line, true, false, Some(true)), Some(false));
+        line.remote_source = None;
+        assert_eq!(select_subtitle(&line, true, true, Some(true)), Some(true), "older host");
+        line.remote = false;
+        line.local_subtitles = true;
+        assert_eq!(select_subtitle(&line, true, false, Some(false)), None);
+        assert_eq!(select_subtitle(&line, true, false, Some(true)), Some(true));
+        assert_eq!(select_subtitle(&line, false, false, Some(false)), Some(true));
+    }
+
+    #[test]
+    fn a_remote_forced_say_to_is_logged_and_drawn_in_the_intercoms_interior_only() {
+        use crate::sim::test_world::{item_base, placed, sim};
+        let mut actor = placed(0x901, 0x801);
+        actor.cell = Some(FormId(0x201));
+        let mut intercom = placed(0x902, 0x802);
+        intercom.cell = Some(FormId(0x202));
+        let mut sim = sim(vec![item_base(0x801), item_base(0x802)], vec![actor, intercom]);
+        let mut script = ScriptState::over_no_plugins();
+        let g = &mut script.rt.as_mut().unwrap().game;
+        let source = fnv_game::game::RemoteSource { through: Some(FormId(0x902)), local_subtitles: false };
+        let line = Speech { speaker: FormId(0x901), remote_source: Some(source), target: None, ..forced_say_to() };
+        let saved = serde_json::to_value(&line).unwrap();
+        assert!(saved.get("remote_source").is_none());
+        let mut hud = ScriptHud::default();
+        hud.remember_line(line.info, vec!["Synthetic call".into()]);
+        g.set_remote_speech(vec![line], |_| false);
+        let p = crate::player::Player { heading: 0.0, pitch: 0.0, eye_height: 64.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None };
+        sim.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(0x201));
+        let away = subtitles(&hud, g, &sim, Some(&p));
+        assert!(away.logged.is_empty() && away.on_screen.is_empty());
+        sim.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(0x202));
+        let here = subtitles(&hud, g, &sim, Some(&p));
+        assert!(here.logged.contains("Synthetic call"));
+        assert_eq!(here.on_screen, ["Synthetic call"]);
+        g.speech[0].remote_source.as_mut().unwrap().through = Some(FormId(0));
+        assert!(subtitles(&hud, g, &sim, Some(&p)).logged.is_empty());
+        g.speech[0].say_to = false;
+        assert_eq!(subtitles(&hud, g, &sim, Some(&p)).on_screen, ["Synthetic call"]);
     }
 
     #[test]

@@ -1434,6 +1434,12 @@ listener in the same worldspace or interior and within subtitle range. Forcing t
 line or the actor's subtitles overrides the Overheard switch. Only a `Say` with no
 target and its own force flag can announce text beyond that range, even across spaces.
 A `SayTo` whose target was lost stays local. A 2D line still uses the usual switch anywhere.
+A forced `SayTo` renewing an existing `Say` overrides the switch locally without
+turning that line into an announcement. Result scripts can replace the line
+or renew it with their own flags. With spatial subtitles (docs/design/coop-net-core.md),
+guests hear a line through the host's shared talking activator. Either game's
+actor override can enable the text in reach. Older links lack the extra source
+and local override and fall back to the speaker and the guest's actor setting.
 
 Since 2026-10-10 the choice of the line is shared with conversations (`Game::select_line`,
 docs/spec-notes/dialogue.md §4: quest priority, then stored order, Random stacks picked
