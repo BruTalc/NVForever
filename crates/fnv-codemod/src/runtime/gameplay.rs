@@ -495,8 +495,11 @@ impl super::v031::actor_query::Host for Data {
     }
 
     async fn get_equipped_weapon(&mut self, r: u32) -> HostResult<GuestResult<Option<u32>>> {
-        let r = self.live_ref(r);
+        let target = self.scope.state().spawn_target(&self.scope.owner, r);
         Ok(self.inspect(move |g| {
+            let SpawnTarget::Live(r) = target else {
+                return Err(error(ErrorCode::NotFound, "unknown spawn"));
+            };
             let id = actor(g, r)?;
             Ok(g.world.inspect_inventory(id).ok().and_then(|inv| {
                 inv.equipped_iter().find(|&w| g.data.sig(w).as_ref() == Some(b"WEAP")).map(|w| w.0)
@@ -988,7 +991,7 @@ impl script::Host for Data {
         if let Err(e) = self.permit("game.write") {
             return Ok(Err(e));
         }
-        let on = on.map(|r| self.live_ref(r));
+        let owner = self.scope.owner.clone();
         let args: Vec<types::Value> = args
             .into_iter()
             .map(|v| match v {
@@ -996,12 +999,34 @@ impl script::Host for Data {
                 v => v,
             })
             .collect();
-        let ctx = context(format!("codemod[{}]", self.id), on);
+        let mut ctx = context(format!("codemod[{}]", self.id), on);
         Ok(self
             .bridge
             .request(move |host, game| {
                 let game = game
                     .ok_or_else(|| error(ErrorCode::NotLoaded, "no game attached to this call"))?;
+                if let Some(raw) = on {
+                    // Resolve catalogue aliases (e.g. EquipObject) before choosing the
+                    // subject lookup. Form arguments keep the usual live mapping.
+                    let table = &game.data.table;
+                    let canonical = table
+                        .by_name(&name)
+                        .and_then(|op| table.get(op))
+                        .map_or(name.as_str(), |f| f.name.as_str());
+                    let state = super::ownership::lock(&host.scope);
+                    let id = if ["EquipItem", "UnequipItem", "GetEquipped"]
+                        .iter()
+                        .any(|verb| canonical.eq_ignore_ascii_case(verb))
+                    {
+                        let SpawnTarget::Live(id) = state.spawn_target(&owner, raw) else {
+                            return Err(error(ErrorCode::NotFound, "unknown spawn"));
+                        };
+                        id
+                    } else {
+                        state.phase2c().map_or(raw, |h| h.resolve_world_ref(raw))
+                    };
+                    ctx.on = Some(FormId(id));
+                }
                 let args = args.into_iter().map(bridge::from_wit).collect();
                 let kind = match host.registry.by_name(&game.data.table, &name) {
                     Some(Kind::CodeMod { sig, .. }) => host

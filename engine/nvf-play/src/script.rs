@@ -3738,7 +3738,7 @@ pub(crate) fn run_scripts(
                             with_world(&mut rt, &mut sim, |rt| {
                                 // Bind Phase 2C to the restored world before starting its guests.
                                 if let Some(b2c) = code_mods.as_deref().and_then(|l| l.phase2c_bridge()) {
-                                    b2c.reset_for_new_session(rt.game.world.instance_id());
+                                    b2c.reset_for_new_session(rt.game.world.instance_id(), rt.game.world.legacy_spawn_ids());
                                 }
                                 rt.codemods = crate::codemods::Session::start(
                                     code_mods.as_deref(), saved_code_mods, &mut rt.game,
@@ -3786,7 +3786,7 @@ pub(crate) fn run_scripts(
                     if code_mods.is_some() {
                         with_world(&mut rt, &mut sim, |rt| {
                             if let Some(b2c) = code_mods.as_deref().and_then(|l| l.phase2c_bridge()) {
-                                b2c.reset_for_new_session(rt.game.world.instance_id());
+                                b2c.reset_for_new_session(rt.game.world.instance_id(), rt.game.world.legacy_spawn_ids());
                             }
                             rt.codemods = crate::codemods::Session::start(
                                 code_mods.as_deref(), Default::default(), &mut rt.game,

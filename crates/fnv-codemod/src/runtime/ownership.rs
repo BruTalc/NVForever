@@ -199,6 +199,8 @@ enum ScopeAction {
 
 type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 
+const MAX_TRANSACTION_ACTIONS: usize = 4096;
+
 /// Changes staged by one guest call. Commit publishes the events; rollback
 /// restores the registries and drops the events.
 #[derive(Default)]
@@ -206,6 +208,9 @@ struct Transaction {
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
+    // Only this call's spawns and releases override the host's live mapping.
+    staged_spawns: BTreeMap<u32, SpawnTarget>,
+    staged_equipment: BTreeMap<u32, usize>,
     staged_state_sets: BTreeSet<(String, String)>,
     staged_state_deletes: BTreeSet<(String, String)>,
     staged_entities: BTreeMap<HandleToken, String>,
@@ -1839,6 +1844,12 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn command_queue_full(&self, owner: &OwnerScope) -> bool {
+        self.open
+            .get(owner)
+            .is_some_and(|tx| tx.actions.len() >= MAX_TRANSACTION_ACTIONS)
+    }
+
     fn push_bounded_action(owner: &OwnerScope, transaction: &mut Transaction, action: ScopeAction) {
         Self::try_push_bounded_action(owner, transaction, action);
     }
@@ -1848,8 +1859,18 @@ impl ScopeState {
         transaction: &mut Transaction,
         action: ScopeAction,
     ) -> bool {
-        const MAX_TRANSACTION_ACTIONS: usize = 4096;
         if transaction.actions.len() < MAX_TRANSACTION_ACTIONS {
+            // Index only accepted actions. Commit still publishes the original sequence.
+            match &action {
+                ScopeAction::Phase2c(Phase2cCommand::SpawnWorldRef { ref_id, .. }) => {
+                    transaction.staged_spawns.insert(*ref_id, SpawnTarget::Pending(0));
+                    transaction.staged_equipment.remove(ref_id);
+                }
+                ScopeAction::Phase2c(Phase2cCommand::ChangeSpawnEquipment { ref_id, .. }) => {
+                    *transaction.staged_equipment.entry(*ref_id).or_default() += 1;
+                }
+                _ => {}
+            }
             transaction.actions.push(action);
             return true;
         }
@@ -1885,38 +1906,20 @@ impl ScopeState {
     }
 
     pub(super) fn spawn_target(&self, owner: &OwnerScope, raw: u32) -> SpawnTarget {
-        // A new spawn and any releases in this callback are still private to its transaction.
-        let mut queued = 0;
-        if let Some(tx) = self.open.get(owner) {
-            for action in tx.actions.iter().rev() {
-                match action {
-                    ScopeAction::Scope(ScopeEvent::HandlesReleased { released, .. })
-                        if released.iter().any(|(_, res)| {
-                            res.kind == HandleKind::WorldReference && res.backend == u64::from(raw)
-                        }) =>
-                    {
-                        return SpawnTarget::Invalid;
-                    }
-                    ScopeAction::Phase2c(Phase2cCommand::SpawnWorldRef { ref_id, .. })
-                        if *ref_id == raw =>
-                    {
-                        return SpawnTarget::Pending(queued);
-                    }
-                    ScopeAction::Phase2c(Phase2cCommand::ChangeSpawnEquipment { ref_id, .. })
-                        if *ref_id == raw =>
-                    {
-                        queued += 1;
-                    }
-                    _ => {}
-                }
+        let tx = self.open.get(owner);
+        let target = tx
+            .and_then(|t| t.staged_spawns.get(&raw).copied())
+            .unwrap_or_else(|| {
+                self.phase2c
+                    .as_ref()
+                    .map_or(SpawnTarget::Live(raw), |host| host.spawn_target(owner, raw))
+            });
+        match target {
+            SpawnTarget::Pending(n) => {
+                let queued = tx.and_then(|t| t.staged_equipment.get(&raw)).copied().unwrap_or(0);
+                SpawnTarget::Pending(n + queued)
             }
-        }
-        match &self.phase2c {
-            Some(host) => match host.spawn_target(owner, raw) {
-                SpawnTarget::Pending(n) => SpawnTarget::Pending(n + queued),
-                target => target,
-            },
-            None => SpawnTarget::Live(raw),
+            _ => target,
         }
     }
 
@@ -2445,6 +2448,11 @@ impl ScopeState {
         if let Some(transaction) = self.open.get_mut(owner) {
             for (rel_tok, entry) in &released {
                 match entry.resource.kind {
+                    HandleKind::WorldReference => {
+                        if let Ok(id) = u32::try_from(entry.resource.backend) {
+                            transaction.staged_spawns.insert(id, SpawnTarget::Invalid);
+                        }
+                    }
                     HandleKind::PostShader => {
                         transaction.staged_post_shaders.remove(rel_tok);
                         transaction.staged_removed_post_shaders.insert(*rel_tok);
@@ -3072,6 +3080,23 @@ mod tests {
         );
         assert_eq!(state.spawn_target(&m, ref_id), SpawnTarget::Pending(1));
         assert_eq!(state.spawn_target(&owner(2), ref_id), live);
+        // Unrelated actions must not grow the lookup tables or change the count.
+        for _ in 0..4000 {
+            assert!(state.record_phase2c_command(
+                &m,
+                Phase2cCommand::SetHeldDown {
+                    owner: m.clone(),
+                    actor: 42,
+                    held: true,
+                },
+            ));
+        }
+        let tx = &state.open[&m];
+        assert_eq!(tx.staged_spawns.len(), 1);
+        assert_eq!(tx.staged_equipment.len(), 1);
+        assert_eq!(tx.staged_equipment[&ref_id], 1);
+        assert_eq!(state.spawn_target(&m, 42), SpawnTarget::Live(42));
+        assert_eq!(state.spawn_target(&m, ref_id), SpawnTarget::Pending(1));
         state
             .release_handle(&m, token, HandleKind::WorldReference)
             .unwrap();
