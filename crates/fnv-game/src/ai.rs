@@ -710,6 +710,22 @@ impl<'a> Game<'a> {
         self.evaluate_package(actor);
     }
 
+    /// A guest's interrupted answer leaves a pending greeting for the player eligible.
+    /// A line already said may have invalidated the package. Release it normally then.
+    pub(crate) fn pending_player_talk(&mut self, actor: FormId) -> bool {
+        let Some(e) = self.extra.get(&actor) else { return false };
+        let Some(p) = e.current_package else { return false };
+        if !self.runs_packages() || e.script_package == Some(p) || e.package_goal_met {
+            return false;
+        }
+        let for_player = self.package_def(&p).is_some_and(|d| {
+            d.ty == crate::package::PackageType::Dialogue
+                && !d.dialogue.is_some_and(|talk| talk.say_to)
+                && self.package_target(actor, d) == Some(FormId::PLAYER_REF)
+        });
+        for_player && self.check_package(actor, p) == PackageCheck::Valid
+    }
+
     /// The actor's current package: the one last chosen, or chosen now when it never
     /// evaluated its packages (an actor always runs a package once loaded [hypothesis]).
     /// Asked while the actor chooses (a condition of one of its packages), it is the one

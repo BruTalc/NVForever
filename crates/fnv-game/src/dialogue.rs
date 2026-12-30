@@ -2252,6 +2252,11 @@ impl<'a> Game<'a> {
     /// script runs again when it is said again.
     fn keep_unanswered_line(&mut self, speaker: FormId) {
         let Some(info) = self.last_line_said else { return };
+        self.keep_unanswered_info(speaker, info);
+    }
+
+    /// A stored Party conversation has its own last offer, independent of the host's line.
+    pub(crate) fn keep_unanswered_info(&mut self, speaker: FormId, info: FormId) {
         let dv = self.dialogue_view();
         let unanswered = dv.info(&info).is_some_and(|d| d.say_once && !d.choices.is_empty() && !d.has(info_flag::GOODBYE));
         if unanswered && self.said.contains(&(speaker, info)) {
