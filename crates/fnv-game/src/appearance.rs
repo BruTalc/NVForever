@@ -130,7 +130,10 @@ impl Game<'_> {
         let base = crate::functions::base_of(self, r).unwrap_or(r);
         match self.face_from_base.get(&base) {
             Some(&src) => self.data.actors.get(&src).map(|d| (src, d)),
-            None => self.traits_source(r),
+            None => match self.extra.get(&r).and_then(|e| e.codemod_face) {
+                Some(donor) => self.template_source(donor, r, |d| d.template_traits),
+                None => self.traits_source(r),
+            },
         }
     }
 

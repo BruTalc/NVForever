@@ -732,6 +732,9 @@ pub fn validate_runtime_form_spec(spec: &RuntimeFormSpec) -> Result<(), String> 
                 if item.item == 0 || item.count == 0 {
                     return Err("npc inventory item and count must be non-zero".to_string());
                 }
+                if d.face_from.is_some() && i32::try_from(item.count).is_err() {
+                    return Err("npc inventory count exceeds i32::MAX".to_string());
+                }
             }
         }
         RuntimeFormSpec::WorldObject(d) => {

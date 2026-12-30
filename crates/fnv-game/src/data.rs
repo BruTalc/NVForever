@@ -1155,7 +1155,8 @@ struct GameDataRuntimeOverlay {
     full_names: HashMap<FormId, String>,
     actors: HashMap<FormId, ActorDef>,
     template_base: HashMap<FormId, u32>,
-    face_donors: HashMap<FormId, u32>,
+    // A request with neither a valid donor nor a fallback still owns its factions.
+    face_donors: HashMap<FormId, Option<u32>>,
     leveled_actor_injections: HashMap<FormId, Vec<(u64, FormId, u16, u16)>>,
     recipes: HashMap<FormId, crate::crafting::RecipeDef>,
     /// The perks code mods registered (`content.define`'s `define-perk`), by FormID.
@@ -3332,6 +3333,11 @@ impl GameData {
                 // association when an old caller only updates actor metadata.
                 ov.face_donors.remove(&id);
                 ov.actors.insert(id, a);
+            } else if sig != *b"NPC_" && sig != *b"CREA" {
+                // A mod may reuse its durable key for a different kind of form.
+                ov.actors.remove(&id);
+                ov.face_donors.remove(&id);
+                ov.template_base.remove(&id);
             }
             self.has_runtime_overlay.store(true, std::sync::atomic::Ordering::Release);
         }
@@ -3353,12 +3359,27 @@ impl GameData {
     pub fn set_runtime_face_donor(&self, id: FormId, donor: Option<u32>) {
         if let Ok(mut ov) = self.runtime_overlay.write() {
             ov.template_base.remove(&id);
-            ov.face_donors.remove(&id);
-            if let Some(base) = donor {
-                ov.face_donors.insert(id, base);
-            }
+            ov.face_donors.insert(id, donor);
             self.has_runtime_overlay.store(true, std::sync::atomic::Ordering::Release);
         }
+    }
+
+    /// The selected NPC for an explicit face request, including a matching clone fallback.
+    pub(crate) fn runtime_face_donor(&self, id: FormId) -> Option<FormId> {
+        if !fnv_save::is_codemod_runtime_form(id.0) {
+            return None;
+        }
+        self.runtime_overlay.read().ok()?.face_donors.get(&id).copied().flatten().map(FormId)
+    }
+
+    /// Only face-enabled definitions replace the clone's faction inheritance.
+    pub(crate) fn runtime_face_factions(&self, id: FormId) -> Option<Vec<(FormId, i8)>> {
+        if !fnv_save::is_codemod_runtime_form(id.0) {
+            return None;
+        }
+        let ov = self.runtime_overlay.read().ok()?;
+        ov.face_donors.get(&id)?;
+        Some(ov.actors.get(&id)?.factions.clone())
     }
 
     /// Return the visual template base FormID for a runtime-defined NPC, if any.
@@ -3369,8 +3390,8 @@ impl GameData {
         self.runtime_overlay.read().ok().and_then(|ov| {
             ov.face_donors
                 .get(&id)
-                .or_else(|| ov.template_base.get(&id))
                 .copied()
+                .unwrap_or_else(|| ov.template_base.get(&id).copied())
         })
     }
 

@@ -37,9 +37,10 @@ Use a loaded NPC base FormID for `face_from`. The donor supplies the visual
 template, race and sex for new spawns. Existing residents keep their appearance.
 The definition supplies the new ID, name and factions. A matching NPC clone
 supplies the starting inventory and overrides `inventory`. Without a matching
-clone the definition supplies the inventory. Omit `face_from` for normal clone
-appearance. An unavailable or non-NPC donor falls back to a matching NPC
-clone. Zero is invalid.
+clone the definition supplies the inventory. With `face_from`, every supplied
+count must be between 1 and 2,147,483,647, even if a clone overrides it.
+Omit `face_from` for normal clone appearance. An unavailable or non-NPC
+donor falls back to a matching NPC clone. Zero is invalid.
 Rust guests can use `content::define_npc_with_face` with `NpcFaceDef` or keep
 using `define_npc` and the original `NpcDef`.
 

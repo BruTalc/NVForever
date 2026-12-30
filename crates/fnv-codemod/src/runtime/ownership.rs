@@ -199,7 +199,7 @@ enum ScopeAction {
 
 type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 
-const MAX_TRANSACTION_ACTIONS: usize = 4096;
+pub(super) const MAX_TRANSACTION_ACTIONS: usize = 4096;
 
 /// Changes staged by one guest call. Commit publishes the events; rollback
 /// restores the registries and drops the events.
@@ -1755,6 +1755,9 @@ impl ScopeState {
             .is_some_and(|tx| tx.rollback_on_script_error)
         {
             self.rollback(owner);
+            // An audio pass can still call another export before the outer commit.
+            // Keep those calls staged so a second error can undo them too.
+            self.begin(owner);
         }
     }
 
