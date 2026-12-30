@@ -36,7 +36,7 @@ use nvf_play::combat::{ActorHit, CombatStats, ForcedHitReaction};
 use nvf_play::drink_contest::{Drink, DrinkEvent, DrinkScreen, Page};
 use nvf_play::drink_world::DrinkWorld;
 use nvf_play::extra_games::{self, ExtraGames};
-use nvf_play::loading::Loading;
+use nvf_play::loading::{CoverRequest, Loading, TravelRequest};
 use nvf_play::{space, Location, PlayerCamera};
 use std::sync::Arc;
 
@@ -67,7 +67,14 @@ impl Plugin for DrinkStagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StageLight>()
             .add_systems(Update, (light, camera.after(nvf_play::PlaySet::Physics).after(crate::player_knockdown::follow)))
-            .add_systems(Update, sips.after(nvf_play::PlaySet::Ui).after(idles::drive).before(crate::anim_objects::hold).before(crate::locomotion::drive));
+            .add_systems(
+                Update,
+                sips.after(nvf_play::PlaySet::Ui)
+                    .after(idles::drive)
+                    .after(crate::handoff::leave)
+                    .before(crate::anim_objects::hold)
+                    .before(crate::locomotion::drive),
+            );
     }
 }
 
@@ -95,6 +102,15 @@ fn drinker(d: &Drink, slot: usize, puppet: impl FnOnce(u8) -> Option<(u32, Entit
         Who::Player(id) => puppet(id).map(|(r, root)| (r, Some(root))),
         Who::Npc(r) => Some((r, None)),
     }
+}
+
+/// Only ambient idles and our own last sip give way. A script, dialogue or
+/// gameplay action (in particular an injection) keeps control of the slot.
+fn can_sip<C>(slot: &IdleSlot<C>, actor: Option<Entity>, active: &[Sip]) -> bool {
+    slot.playing().is_none_or(|p| {
+        matches!(p.source, IdleSource::Fidget | IdleSource::HolsteredFidget | IdleSource::FurnitureFidget | IdleSource::PackageIdles | IdleSource::MarkerIdles)
+            || (p.source == IdleSource::Script && active.iter().any(|s| s.actor == actor && s.serial == p.serial && s.idle == p.idle))
+    })
 }
 
 /// One pass even for a looping record. Start afresh on each drink, retaining
@@ -142,12 +158,12 @@ fn sips(
     mut events: MessageReader<DrinkEvent>,
     (screen, extra): (Res<DrinkScreen>, Option<Res<ExtraGames>>),
     (coop, here): (Option<Res<crate::coop::Coop>>, Option<Res<Location>>),
-    loading: Option<Res<Loading>>,
+    (loading, mut trips, mut covers): (Option<Res<Loading>>, MessageReader<TravelRequest>, MessageReader<CoverRequest>),
     script: Option<Res<nvf_play::script::ScriptState>>,
     (mut hits, mut forced): (MessageReader<ActorHit>, MessageReader<ForcedHitReaction>),
     (stats, mut last_hits): (Option<Res<CombatStats>>, Local<u32>),
     down: Option<Res<crate::player_knockdown::PlayerKnockdown>>,
-    mut player: ResMut<PlayerIdles>,
+    (mut player, player_body): (ResMut<PlayerIdles>, Option<Res<crate::player_body::PlayerBody>>),
     mut actors: Query<DrinkerRig, With<nvf_play::RefVisual>>,
     interrupted: Query<(), Interrupted>,
     objects: Res<AnimObjects>,
@@ -156,6 +172,10 @@ fn sips(
 ) {
     let count = stats.as_ref().map_or(0, |s| s.player_hits);
     let hit = std::mem::replace(&mut *last_hits, count) != count;
+    // Loading sets its flags in Sync. Drain our own readers even between contests.
+    let requested = !trips.is_empty() || !covers.is_empty();
+    trips.clear();
+    covers.clear();
     if active.is_empty() && events.is_empty() {
         hits.clear();
         forced.clear();
@@ -165,12 +185,13 @@ fn sips(
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     // Keep running while away to release our idles and drain missed shrinks.
     let contest = screen.0.as_ref().filter(|d| {
-        extra_games::enabled(extra.as_deref()) && at_bar(d.bottle, here.as_deref(), loading.as_deref(), |edid| game?.data.by_edid(edid))
+        !requested && extra_games::enabled(extra.as_deref()) && at_bar(d.bottle, here.as_deref(), loading.as_deref(), |edid| game?.data.by_edid(edid))
     });
     let target = |slot| {
         let (r, root) = drinker(contest?, slot, |id| coop.as_deref()?.drinking_puppet(id, here.as_deref()?))?;
         let player_down = r == FormId::PLAYER_REF.0 && (hit || down.as_ref().is_some_and(|k| k.active()));
-        (!player_down && !struck.contains(&r) && !idles::out_cold(game?, r)).then_some((r, root))
+        let fighting = root.is_none() && r != FormId::PLAYER_REF.0 && game?.awareness.state(FormId(r)).in_combat();
+        (!player_down && !fighting && !struck.contains(&r) && !idles::out_cold(game?, r)).then_some((r, root))
     };
     active.retain(|sip| {
         let keep = target(sip.slot).is_some_and(|(r, root)| r == sip.reference && (root.is_none() || root == sip.actor));
@@ -186,27 +207,49 @@ fn sips(
         let Event::Shrink { slot, step, .. } = e.event else { continue };
         let Some(game) = game.filter(|_| contest.is_some_and(|d| d.bottle == e.bottle)) else { continue };
         let Some((reference, root)) = target(slot) else { continue };
-        let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
-        let Some((idle, clip)) = ["aoDrinkingStandingA", "aoDrinkingStandingB"].into_iter().find_map(|name| {
-            let idle = objects.idle_for_object(name)?;
-            let path = idles::clip_path_for(game, FormId(reference), Some(IdlePov::Third), FormId(idle), |p| ctx.models.data.vfs.exists(p))?;
-            Some((idle, ctx.clip(&path)?))
-        }) else {
-            warn!("drink stage: no standing drink with a usable clip and prop");
-            continue;
-        };
-        let keys = IdleKeys::read(clip.start, clip.stop, &clip.text_keys);
-        let (actor, serial) = if reference == FormId::PLAYER_REF.0 {
-            (None, start_sip(&mut player.third, idle, clip, keys))
+        let body = if reference == FormId::PLAYER_REF.0 {
+            if !can_sip(&player.third, None, &active) {
+                continue;
+            }
+            None
         } else {
             let body = match root {
                 Some(e) => actors.get_mut(e).ok().filter(|(_, rig, ..)| rig.reference == reference),
                 None => actors.iter_mut().find(|(_, rig, ..)| rig.reference == reference),
             };
             let Some((entity, rig, current, seat)) = body else { continue };
-            if interrupted.contains(entity) || seat.is_some_and(|s| s.leaving()) {
+            if interrupted.contains(entity) || seat.is_some_and(|s| s.leaving()) || current.as_ref().is_some_and(|i| !can_sip(&i.0, Some(entity), &active)) {
                 continue;
             }
+            Some((entity, rig, current))
+        };
+        let skel = match &body {
+            Some((_, rig, _)) => &rig.skel,
+            None => {
+                let Some((_, skel, _)) = player_body.as_deref().and_then(|b| b.script_rig_ref(false)) else { continue };
+                skel
+            }
+        };
+        let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
+        let Some((idle, clip)) = ["aoDrinkingStandingA", "aoDrinkingStandingB"].into_iter().find_map(|name| {
+            let (idle, model) = objects.idle_for_object(name)?;
+            let path = idles::clip_path_for(game, FormId(reference), Some(IdlePov::Third), FormId(idle), |p| ctx.models.data.vfs.exists(p))?;
+            let clip = ctx.clip(&path)?;
+            if !clip.tracks.iter().any(|(name, _)| nvf_assets::actor::clip_target(skel, name).is_some()) {
+                return None;
+            }
+            // Use hold's cache. Even a model without any drawable shapes can have a rig.
+            let prepared = ctx.models.model_for_idle(model, idle, &clip)?;
+            if prepared.rig.as_ref()?.shapes.is_empty() && !prepared.particles {
+                return None;
+            }
+            Some((idle, clip))
+        }) else {
+            warn!("drink stage: no standing drink with a usable clip and prop");
+            continue;
+        };
+        let keys = IdleKeys::read(clip.start, clip.stop, &clip.text_keys);
+        let (actor, serial) = if let Some((entity, rig, current)) = body {
             let bound = Arc::new(bind_clip(&rig.skel, clip));
             let serial = match current {
                 Some(mut i) => start_sip(&mut i.0, idle, bound, keys),
@@ -218,6 +261,8 @@ fn sips(
                 }
             };
             (Some(entity), serial)
+        } else {
+            (None, start_sip(&mut player.third, idle, clip, keys))
         };
         active.push(Sip { slot, reference, actor, idle, serial });
         info!("drink stage: slot {slot} sip {step} on {reference:08X} (idle {idle:08X})");
@@ -341,6 +386,23 @@ mod tests {
         assert_eq!(drinker(&d, 0, puppet), Some((41, Some(Entity::PLACEHOLDER))));
         d.page = Page::Result;
         assert_eq!(drinker(&d, 0, puppet), None);
+    }
+
+    #[test]
+    fn a_shrink_respects_gameplay_and_scripted_idles_but_can_repeat_a_sip() {
+        let keys = IdleKeys::read(0.0, 2.0, &[]);
+        let mut slot = IdleSlot::default();
+        let actor = Some(Entity::PLACEHOLDER);
+        let serial = start_sip(&mut slot, 42, (), keys);
+        let active = [Sip { slot: 0, reference: 71, actor, idle: 42, serial }];
+        assert!(can_sip(&slot, actor, &active));
+        assert!(!can_sip(&slot, None, &active));
+        for source in [IdleSource::Stimpak, IdleSource::Script, IdleSource::PackageEnd] {
+            slot.start_clip(source, (), IdlePlay::new(keys, Some(1)));
+            assert!(!can_sip(&slot, actor, &active));
+        }
+        slot.start_clip(IdleSource::HolsteredFidget, (), IdlePlay::new(keys, Some(1)));
+        assert!(can_sip(&slot, actor, &active));
     }
 
     #[test]
