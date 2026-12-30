@@ -155,7 +155,7 @@ thread_local! {
 
 impl VehicleState {
     /// Classify the committed contacts once, only for get-vehicle-surfaces.
-    pub(crate) fn surfaces(&self) -> (String, Vec<String>) {
+    pub fn surfaces(&self) -> (String, Vec<String>) {
         #[cfg(test)]
         SURFACE_VOTES.set(SURFACE_VOTES.get() + 1);
 

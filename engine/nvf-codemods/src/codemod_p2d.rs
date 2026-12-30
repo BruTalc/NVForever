@@ -1183,6 +1183,10 @@ pub(crate) fn pre_physics_vehicles(
     }
 }
 
+/// `Fallout3HavokMaterial` 2, dirt [documented: nif.xml]. The default landscape texture
+/// counts as dirt, as it does for footsteps [design].
+const DIRT: u32 = 2;
+
 /// Post-physics sync: pull committed vehicle telemetry from `PhysWorld`, update mounted
 /// actor poses, dispatch `events-v02::vehicle-impact`, and service trunk open/cleanup.
 #[allow(clippy::too_many_arguments)]
@@ -1199,8 +1203,12 @@ pub(crate) fn post_physics_vehicles(
     mut active_menu: Option<ResMut<nvf_play::menu::ActiveMenu>>,
     state: Res<State<nvf_play::PlayState>>,
     mut next_state: ResMut<NextState<nvf_play::PlayState>>,
+    ground: (Option<Res<nvf_play::PlayWorld>>, Option<Res<nvf_play::Location>>),
+    mut land_materials: Local<nvf_play::land_material::LandMaterials>,
 ) {
     let Some(bridge) = bridge else { return };
+    // The plugins and the worldspace, for what the land under a wheel is made of.
+    let ground = ground.0.as_deref().zip(ground.1.as_deref());
     let mut impacts_to_dispatch: Vec<EventV02> = Vec::new();
     let mut seated_player_tick: Option<([f32; 3], [f32; 3], bool)> = None;
     let mut trunks_to_open: Vec<(OwnerScope, HandleToken)> = Vec::new();
@@ -1231,7 +1239,14 @@ pub(crate) fn post_physics_vehicles(
                             .into_iter()
                             .map(|w| WheelState {
                                 grounded: w.grounded,
-                                material: w.material,
+                                material: match w.land {
+                                    Some(cell) => Some(
+                                        ground
+                                            .and_then(|(d, l)| land_materials.at(d, l.world, cell, w.contact_pos))
+                                            .unwrap_or(DIRT),
+                                    ),
+                                    None => w.material,
+                                },
                                 slip: w.slip,
                                 travel: w.travel,
                                 contact_pos: w.contact_pos,
@@ -1518,6 +1533,97 @@ mod tests {
             trunk_capacity: with_trunk.then_some(250.0),
             tuning: None,
         }
+    }
+
+    /// The plugins' side of a game whose one exterior cell, (0, 0) of worldspace 0x3C, has
+    /// a landscape texture of its own in each quadrant but the default one in the north-west.
+    fn painted_land() -> nvf_play::PlayWorld {
+        use fnv_esm::raw::{write_subrecords, Subrecord};
+        let sub = |sig: &[u8; 4], data: Vec<u8>| Subrecord { sig: *sig, data, extended: false };
+        let record = |sig: &[u8; 4], flags: u32, id: u32, subs: &[Subrecord]| {
+            let body = write_subrecords(subs);
+            [&sig[..], &(body.len() as u32).to_le_bytes(), &flags.to_le_bytes(), &id.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &body].concat()
+        };
+        let group = |sig: &[u8; 4], body: &[u8]| [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), sig, &0i32.to_le_bytes(), &[0; 8], body].concat();
+        const LAND: u32 = 0x900;
+        let [dirt, sand, stone, heavy] = [0x801u32, 0x802, 0x803, 0x804];
+        let textures = [(dirt, 2u8), (sand, 18), (stone, 0), (heavy, 10)]
+            .map(|(id, material)| record(b"LTEX", 0, id, &[sub(b"HNAM", vec![material, 30, 30])]))
+            .concat();
+        let layer = |sig: &[u8; 4], texture: u32, quadrant: u8, layer: i16| sub(sig, [&texture.to_le_bytes()[..], &[quadrant, 0], &layer.to_le_bytes()].concat());
+        let opaque = (0u16..289).flat_map(|p| [&p.to_le_bytes()[..], &[0; 2], &1.0f32.to_le_bytes()].concat()).collect();
+        let land = record(b"LAND", 0, LAND, &[
+            // South-west: sand painted over dirt. South-east: stone. North-east: heavy stone.
+            layer(b"BTXT", dirt, 0, -1),
+            layer(b"ATXT", sand, 0, 0),
+            sub(b"VTXT", opaque),
+            layer(b"BTXT", stone, 1, -1),
+            layer(b"BTXT", heavy, 3, -1),
+        ]);
+        let hedr = [&1.34f32.to_le_bytes()[..], &0i32.to_le_bytes(), &0x1000u32.to_le_bytes()].concat();
+        let bytes = [record(b"TES4", 1, 0, &[sub(b"HEDR", hedr)]), group(b"LTEX", &textures), group(b"LAND", &land)].concat();
+        let plugins: &'static [fnv_esm::Plugin] = Box::leak(Box::new([fnv_esm::Plugin::parse(&bytes, "Test.esm".into()).unwrap()]));
+        let lo = Box::leak(Box::new(fnv_esm::LoadOrder::new(plugins).unwrap()));
+        let schema = Box::leak(Box::new(fnv_esm::Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap()));
+        let mut index = fnv_world::WorldIndex::default();
+        let space = fnv_world::Worldspace { grid: [((0, 0), 0x910)].into(), ..Default::default() };
+        index.worldspaces.insert(0x3C, space);
+        index.cells.insert(0x910, fnv_world::Cell { land: Some(LAND), ..Default::default() });
+        nvf_play::PlayWorld(nvf_play::PlayData {
+            lo, schema, index: Box::leak(Box::new(index)),
+            world: 0x3C, interior: None, eye: [0.0; 3], heading_deg: 0.0, pitch_deg: 0.0,
+            auto_walk: 0.0, start_at_cell_spot: false, packages: false,
+        })
+    }
+
+    #[test]
+    fn wheels_on_open_ground_read_the_landscape_texture_under_them() {
+        use fnv_codemod::phase2d::WheelSpec;
+        use nvf_play::phys::PhysState;
+
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<PhysState>();
+        world.init_resource::<nvf_play::furniture::PlayerSeat>();
+        world.init_resource::<Messages<nvf_play::OpenContainer>>();
+        world.init_resource::<NextState<nvf_play::PlayState>>();
+        world.insert_resource(State::new(nvf_play::PlayState::Playing));
+        world.insert_resource(nvf_play::player::Player {
+            heading: 0.0, pitch: 0.0, eye_height: 0.0, feet: [0.0; 3],
+            body_eye: None, body_view: None, placed: None,
+        });
+        world.insert_resource(painted_land());
+        world.insert_resource(nvf_play::Location { world: 0x3C, interior: None });
+        let vehicles = Phase2dBridge::new();
+        world.insert_resource(vehicles.clone());
+
+        // A wheel in each quadrant, round the middle of the cell.
+        let middle = fnv_world::CELL_SIZE / 2.0;
+        let mut spec = sample_spec(false);
+        for (x, y) in [(-60.0, -60.0), (60.0, -60.0), (-60.0, 60.0), (60.0, 60.0)] {
+            spec.wheels.push(WheelSpec {
+                mount: [x, y, 0.0], radius: 20.0, travel: 40.0, stiffness: 1000.0,
+                damping: 0.0, steerable: false, driven: false, max_steer_rad: 0.0, grip: 1.0,
+            });
+        }
+        let own = owner("driver");
+        let token = HandleToken::new(1).unwrap();
+        let apply = |command| vehicles.lock().apply_command(own.clone(), command);
+        apply(Phase2dCommand::DefineVehicle { spec });
+        apply(Phase2dCommand::SpawnVehicle {
+            token, vehicle_key: "buggy".into(), pos: [middle, middle, 40.0], rot: [0.0, 0.0, 0.0, 1.0],
+        });
+        {
+            let mut phys = world.resource_mut::<PhysState>();
+            phys.world.add_terrain((0, 0), &[0.0; fnv_world::land::SIDE * fnv_world::land::SIDE]);
+            phys.world.update_queries();
+        }
+        world.run_system_once(pre_physics_vehicles).unwrap();
+        world.resource_mut::<PhysState>().world.step();
+        world.run_system_once(post_physics_vehicles).unwrap();
+        let state = vehicles.get_vehicle_state(&own, token).unwrap();
+        assert!(state.wheels.iter().all(|w| w.grounded));
+        assert_eq!(state.surfaces().1, ["sand", "road", "dirt", "rock"]);
     }
 
     #[test]

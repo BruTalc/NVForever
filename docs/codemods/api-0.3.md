@@ -42,9 +42,9 @@ assert(vehicles.set_pass_through(cart, {}))
 wheel in definition order. Only the boolean `true` requests the surface
 query. If that query fails, the call returns `nil` and the error.
 The values are `road`, `dirt`, `rock` and `sand`. Only grounded wheels
-vote. The first wheel breaks ties. Unknown materials and no contact give
-`road`. Wasm callers can read the pair with `get-vehicle-surfaces` alongside
-the unchanged state record.
+vote. The first wheel breaks ties. On open ground a wheel reads the landscape
+texture under it. Other materials and no contact give `road`. Wasm callers can
+read the pair with `get-vehicle-surfaces` alongside the unchanged state record.
 
 ```luau
 local state = assert(vehicles.get_vehicle_state(cart, true))

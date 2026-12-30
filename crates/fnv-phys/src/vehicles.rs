@@ -151,7 +151,11 @@ impl VehicleControls {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WheelTelemetry {
     pub grounded: bool,
+    /// Havok material of the placed object under the wheel ([`crate::RayHit::material`]).
     pub material: Option<u32>,
+    /// The exterior cell whose terrain is under the wheel. Terrain has no material here:
+    /// it is the landscape texture's, which the caller looks up.
+    pub land: Option<(i32, i32)>,
     pub slip: f32,
     pub travel: f32,
     pub contact_pos: [f32; 3],
@@ -1141,6 +1145,7 @@ impl PhysWorld {
                     new_wheel_state.push(WheelTelemetry {
                         grounded: false,
                         material: None,
+                        land: None,
                         slip: 0.0,
                         travel: 0.0,
                         contact_pos: [0.0; 3],
@@ -1245,6 +1250,10 @@ impl PhysWorld {
                 new_wheel_state.push(WheelTelemetry {
                     grounded: true,
                     material: hit.material,
+                    land: match hit.owner {
+                        Owner::Terrain { x, y } => Some((x, y)),
+                        _ => None,
+                    },
                     slip,
                     travel: comp_u,
                     contact_pos: hit.point,
