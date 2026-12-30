@@ -255,7 +255,7 @@ impl QuestMessages {
         }
     }
 
-    pub(crate) fn push_from(&mut self, n: QuestNotice, source: Source) {
+    pub fn push_from(&mut self, n: QuestNotice, source: Source) {
         if self.hidden.hides(&n) {
             return;
         }
@@ -677,7 +677,7 @@ mod tests {
     #[test]
     fn native_indices_stay_signed_and_do_not_split_identical_lines_in_slot_fe() {
         let line = |index| QuestNotice::Objectives(vec![Objective {
-            quest: fnv_codemod::phase2c1::CODEMOD_QUEST_FORM_BASE,
+            quest: crate::codemod_hooks::consts::CODEMOD_QUEST_FORM_BASE,
             index,
             text: "Find parts".into(),
             completed: false,

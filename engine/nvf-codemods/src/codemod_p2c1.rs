@@ -6,7 +6,7 @@
 //! barter (`menu.rs`), interactive multi-page terminal UI, and bounded `.nvfsave`
 //! persistence (`codemod_world_v1`).
 
-use crate::script_events::{Objective, QuestNotice};
+use nvf_play::script_events::{Objective, QuestNotice};
 use bevy::prelude::*;
 use fnv_codemod::modifiers::OwnerScope;
 use fnv_codemod::owned_handles::HandleToken;
@@ -654,7 +654,7 @@ impl Phase2c1State {
         lines
     }
 
-    fn publish_quest_notices(&mut self, hud: &mut crate::quest_messages::QuestMessages) {
+    fn publish_quest_notices(&mut self, hud: &mut nvf_play::quest_messages::QuestMessages) {
         for (id, notice) in self.take_quest_notices() {
             if let Some(source) = self.quest_by_form.get(&id) {
                 hud.push_from(notice, Some(Arc::downgrade(source)));
@@ -1236,7 +1236,7 @@ pub fn sync_phase2c1_world(
     state: Res<State<nvf_play::PlayState>>,
     mut next_state: ResMut<NextState<nvf_play::PlayState>>,
     time: Res<Time>,
-    quest_lines: Option<ResMut<crate::quest_messages::QuestMessages>>,
+    quest_lines: Option<ResMut<nvf_play::quest_messages::QuestMessages>>,
 ) {
     let resolve_ref = |raw: u32| -> u32 {
         p2c.as_deref()
@@ -1935,7 +1935,7 @@ mod tests {
         assert!(take().is_empty());
 
         // Keep a second ID open while a menu holds the same list across syncs.
-        let mut hud = crate::quest_messages::QuestMessages::default();
+        let mut hud = nvf_play::quest_messages::QuestMessages::default();
         let a = u32::MAX - 1;
         let b = u32::MAX;
         bridge.apply_actions(&[
@@ -1979,7 +1979,7 @@ mod tests {
         assert!(hud.showing().is_none());
 
         for release in [true, false] {
-            let mut hud = crate::quest_messages::QuestMessages::default();
+            let mut hud = nvf_play::quest_messages::QuestMessages::default();
             bridge.apply_actions(&[register(), set(10, "Find parts", ObjectiveState::Active)]);
             bridge.lock().publish_quest_notices(&mut hud);
             hud.step(0.0);
