@@ -3,7 +3,7 @@ name = "codemod-prompt"
 source = "[design] docs/spec-notes/codemod-prompt.md. Use the same target and Ready Item press as codemod-v04-additions with a replacement on the tile HUD."
 note = "Inspect the capture for a single Check prompt, Hold G, the note above the divider and a filled crosshair. The reticle log alone cannot verify final visibility."
 areas = ["codemod", "activation", "hud"]
-paths = ["engine/nvf-play/src/reticle.rs", "engine/nvf-play/src/codemod_p2b.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-codemod/src/runtime/v04.rs", "crates/fnv-codemod/luau-host/src/api_v04.rs", "tools/smoke/fixtures/codemod-prompt/**"]
+paths = ["engine/nvf-play/src/reticle.rs", "engine/nvf-codemods/src/codemod_p2b.rs", "engine/nvf-play/src/codemod_hooks/p2b_state.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-codemod/src/runtime/v04.rs", "crates/fnv-codemod/luau-host/src/api_v04.rs", "tools/smoke/fixtures/codemod-prompt/**"]
 env = { NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_FACE = "7:000E9B02", NVF_PLAY_TEST_LOOK = "7.5:0:-48", NVF_PLAY_TEST_SHOTS = "9:codemod_prompt.png", NVF_PLAY_TEST_KEYS = "10:r" }
 args = ["--cell", "Goodsprings", "--play", "--pos=-59493,-19100,6600", "--hour", "12", "--no-voice", "--no-messages", "--codemod", "{repo}/tools/smoke/fixtures/codemod-prompt"]
 run_seconds = 16

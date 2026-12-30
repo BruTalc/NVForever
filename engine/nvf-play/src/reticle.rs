@@ -109,7 +109,7 @@ const VALUE_END: f32 = 135.0;
 /// over "Sunny Smiles", `o40i_target5.016.sunny_0`]. The prompt names the
 /// Activate control's own key, or its controller button while a controller works the
 /// controls (`crate::bindings::Bindings::prompt`: "A)").
-const KEY: &str = "E)";
+pub const KEY: &str = "E)";
 /// The least room between a figure's word and the figure, when a long word or figure
 /// would otherwise meet it [design].
 const FIGURE_GAP: f32 = 8.0;
@@ -180,9 +180,9 @@ pub fn set_stack_figures(on: bool) {
 
 /// The XATO Activation Prompt of reference `form_id`, else of its base (an ACTI).
 pub fn activation_prompt(sim: &SimState, form_id: u32) -> Option<String> {
-    // NVForever's poker tables are blackjack tables in the plugins (`crate::poker_tables`).
-    if crate::poker_tables::is_poker_table(sim, fnv_sim::FormId(form_id)) {
-        return Some(crate::poker_tables::prompt().into());
+    // NVForever's poker tables are blackjack tables in the plugins (`nvf_minigames::poker_tables`).
+    if let Some(prompt) = crate::minigame_hooks::poker_table_prompt(sim, fnv_sim::FormId(form_id)) {
+        return Some(prompt.into());
     }
     let own = sim.refs.get(fnv_sim::FormId(form_id)).and_then(|r| r.prompt.clone());
     own.or_else(|| sim.base_of(form_id).and_then(|b| sim.forms.get(b)).and_then(|b| b.prompt.clone()))
@@ -194,73 +194,8 @@ impl Prompt {
         if self.key.is_empty() { KEY } else { &self.key }
     }
 
-    pub(crate) fn from_mod(
-        spec: fnv_codemod::phase2b::PromptSpec,
-        sim: Option<&SimState>,
-        bindings: Option<&crate::bindings::Bindings>,
-        resolve: impl Fn(&str) -> Option<crate::codemod_p2b::DynamicBind>,
-    ) -> Self {
-        use crate::bindings::{key_name, mouse_name, Control, InputDevice};
-        let key = |id: Option<&str>| {
-            let Some(id) = id else {
-                return bindings
-                    .map(|b| b.prompt(Control::Activate))
-                    .unwrap_or_default();
-            };
-            let bind = resolve(id).unwrap_or_default();
-            let pad = bind.pad.map(crate::pad::pad_shown).map(String::from);
-            let keyboard = bind
-                .key
-                .and_then(key_name)
-                .map(String::from)
-                .or_else(|| bind.mouse.map(mouse_name))
-                .or_else(|| match bind.wheel {
-                    1 => Some("Wheel Up".into()),
-                    -1 => Some("Wheel Down".into()),
-                    _ => None,
-                });
-            let label = if bindings.is_some_and(|b| b.device == InputDevice::Controller) {
-                pad
-            } else {
-                keyboard
-            };
-            format!("{})", label.as_deref().unwrap_or("?"))
-        };
-        let figures = spec
-            .form
-            .and_then(|id| base_figures(sim?, fnv_sim::FormId(id), 1))
-            .or_else(|| {
-                (spec.weight.is_some() || spec.value.is_some())
-                    .then(|| [weight_text(spec.weight), weight_text(spec.value)])
-            });
-        let lines = spec
-            .lines
-            .into_iter()
-            .map(|line| {
-                let mut label = key(line.key.as_deref());
-                if label.is_empty() {
-                    label = KEY.into();
-                }
-                if line.hold {
-                    label = format!("{} {label}", fnv_util::words::tr("Hold"));
-                }
-                (label, line.action)
-            })
-            .collect();
-        Self {
-            action: spec.action,
-            name: spec.name,
-            key: key(spec.key.as_deref()),
-            figures,
-            note: spec.note,
-            grey: spec.grey,
-            lines,
-            ..Default::default()
-        }
-    }
-
     /// Bind the same prompt for drawing and tile writes [design].
-    pub(crate) fn bound(t: &Targeted, sim: &SimState, bindings: Option<&crate::bindings::Bindings>) -> Prompt {
+    pub fn bound(t: &Targeted, sim: &SimState, bindings: Option<&crate::bindings::Bindings>) -> Prompt {
         let key = bindings.map(|b| b.prompt(crate::bindings::Control::Activate)).unwrap_or_default();
         Prompt { key, ..Prompt::of(t, sim) }
     }
@@ -277,15 +212,15 @@ impl Prompt {
 
     /// Whether a mod's second action joins this prompt: it has an action to stand beside
     /// and no second one of the engine's own.
-    fn takes_mod_second(&self, claim: Option<&crate::codemod_p2c::ModSecondAction>) -> bool {
+    fn takes_mod_second(&self, claim: Option<&crate::codemod_hooks::ModSecondAction>) -> bool {
         claim.is_some() && self.second.is_none() && !self.action.is_empty()
     }
 
     /// With the second action a code mod claimed on this reference (`second-action-v04`,
-    /// `crate::codemod_second_action`): the mod's word on Ready Item, and its word for
+    /// `crate::codemod_hooks::SECOND`): the mod's word on Ready Item, and its word for
     /// Activate when it gave one. The engine's own second action, where there is one,
     /// stays; without a claim the prompt is left as it is.
-    pub(crate) fn with_mod_second(mut self, claim: Option<&crate::codemod_p2c::ModSecondAction>, bindings: Option<&crate::bindings::Bindings>) -> Prompt {
+    pub(crate) fn with_mod_second(mut self, claim: Option<&crate::codemod_hooks::ModSecondAction>, bindings: Option<&crate::bindings::Bindings>) -> Prompt {
         if !self.takes_mod_second(claim) {
             return self;
         }
@@ -293,15 +228,15 @@ impl Prompt {
         if let Some(word) = &claim.activate_word {
             self.action = word.clone();
         }
-        let key = bindings.map(|b| b.prompt(crate::codemod_second_action::SECOND)).unwrap_or_else(|| "R)".into());
+        let key = bindings.map(|b| b.prompt(crate::codemod_hooks::SECOND)).unwrap_or_else(|| "R)".into());
         self.second = Some((key, claim.word.clone()));
         self
     }
 
     pub fn of(t: &Targeted, sim: &SimState) -> Prompt {
         let (mut action, mut name) = outcome::prompt(&t.name, &t.action);
-        if crate::poker_tables::is_poker_table(sim, fnv_sim::FormId(t.form_id)) {
-            name = crate::poker_tables::name().into();
+        if let Some(poker_name) = crate::minigame_hooks::poker_table_name(sim, fnv_sim::FormId(t.form_id)) {
+            name = poker_name.into();
         }
         // Session changes share the script reader's authority; XATO below still wins
         // (docs/spec-notes/string-settings.md).
@@ -368,7 +303,8 @@ pub(crate) fn item_figures(sim: &SimState, form_id: u32, action: &Action) -> Opt
     base_figures(sim, sim.base_of(form_id)?, n)
 }
 
-fn base_figures(sim: &SimState, base: fnv_sim::FormId, n: i32) -> Option<[String; 2]> {
+/// Figures for a stack of a known base item, including prompts without a placed reference.
+pub fn base_figures(sim: &SimState, base: fnv_sim::FormId, n: i32) -> Option<[String; 2]> {
     let BaseData::Item(item) = &sim.forms.get(base)?.data else {
         return None;
     };
@@ -1044,11 +980,11 @@ fn draw(
     mut kit: Local<Option<Kit>>,
     (mut shown, mut mod_second, mut sweep, campfires, p2c, consumed, mut mod_prompt): (
         Local<Option<Prompt>>,
-        Option<ResMut<crate::codemod_second_action::ShownSecond>>,
+        Option<ResMut<crate::codemod_hooks::ShownSecond>>,
         Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>,
         Option<Res<crate::campfire::Campfires>>,
-        Option<Res<crate::codemod_p2c::Phase2cBridge>>,
-        Option<Res<crate::codemod_p2b::ControlConsumeState>>,
+        Option<Res<crate::codemod_hooks::CodemodWorldHooks>>,
+        Option<Res<crate::codemod_hooks::ControlConsumeState>>,
         ResMut<ShownModPrompt>,
     ),
     mut root: Query<&mut Visibility, With<Root>>,
@@ -1057,7 +993,7 @@ fn draw(
         Query<(&Drawn, &mut Visibility, &mut Node, &mut BackgroundColor, &mut Outline, Option<&Children>), (Without<Root>, Without<Cross>, Without<look::Ring>)>,
         look::Rings,
     ),
-    (texts, (roots, mut rebuild, mut seen), glance, arm, arm_seat, script, fx): (Query<Entity, With<Texts>>, (Query<Entity, With<Root>>, crate::interface::HudRebuild, Local<u32>), Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::armwrestle::ArmScreen>>, Option<Res<crate::armwrestle_coop::ArmSeat>>, Option<Res<crate::script::ScriptState>>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
+    (texts, (roots, mut rebuild, mut seen), glance, minigames, script, fx): (Query<Entity, With<Texts>>, (Query<Entity, With<Root>>, crate::interface::HudRebuild, Local<u32>), Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::minigame_hooks::MinigameState>>, Option<Res<crate::script::ScriptState>>, Option<Res<crate::codemod_hooks::CodemodFxHooks>>),
 ) {
     mod_prompt.0 = false;
     // A mod's second action is on the screen only if this pass gets to draw it.
@@ -1177,8 +1113,8 @@ fn draw(
     // Nor over an arm-wrestling match: its card holds the keys (in co-op it stays up while
     // playing). Nor is the crosshair itself over the bout and its result, drawn by the
     // table's own HUD (`ArmSeat::hud`): it sat on the clasped hands [design].
-    let wrestling = arm.is_some_and(|a| a.0.is_some());
-    let bout = arm_seat.is_some_and(|a| a.hud);
+    let wrestling = minigames.as_deref().is_some_and(|m| m.armwrestle_open);
+    let bout = minigames.as_deref().is_some_and(|m| m.armwrestle_hud);
     locks.movement |= pip_up || bout;
     locks.rollover |= wrestling;
     let foe = hostile.is_some_and(|h| h.0);
@@ -1290,7 +1226,7 @@ fn draw(
             .as_ref()
             .filter(|t| t.prompted())
             .map(|t| {
-                let claim = p2c.as_deref().and_then(|b| b.second_action_for(t.form_id));
+                let claim = p2c.as_deref().and_then(|b| b.0.second_action_for(t.form_id));
                 let own = Prompt::bound(t, &sim, bindings.as_deref()).with_second(
                     t,
                     campfires.as_deref(),
@@ -1494,7 +1430,7 @@ mod tests {
     /// with no action, and where the engine's own second action already stands.
     #[test]
     fn a_mods_second_action_joins_the_prompt() {
-        use crate::codemod_p2c::ModSecondAction;
+        use crate::codemod_hooks::ModSecondAction;
         let claim = |activate: Option<&str>| ModSecondAction { mod_id: "mod-a".into(), target: 0x501, word: "Light fire".into(), activate_word: activate.map(str::to_owned) };
         let p = prompt("Activate", "Campfire", None).with_mod_second(Some(&claim(Some("Craft"))), None);
         assert_eq!((p.action.as_str(), p.second.clone()), ("Craft", Some(("R)".to_string(), "Light fire".to_string()))));
@@ -1811,94 +1747,6 @@ mod tests {
         let l = layout(&ps, &font());
         let (_, corner, _) = l.glyph.expect("a glyph");
         assert!((l.texts[2].x - corner.x).abs() < 0.01);
-    }
-
-    #[test]
-    fn a_mod_item_uses_the_native_layout_and_live_figures() {
-        use crate::sim::test_world::{item_base, placed, sim};
-        use fnv_codemod::phase2b::{PromptLine, PromptSpec};
-        let sim = sim(vec![item_base(42)], vec![placed(101, 42)]);
-        let target = Targeted {
-            form_id: 101,
-            name: "Pump".into(),
-            action: Action::Take { count: 1 },
-            distance: 60.0,
-            source: crate::activate::pick::Source::Bounds,
-            crime: false,
-            empty: false,
-            through: None,
-        };
-        let bindings = crate::bindings::Bindings::game_defaults();
-        let native = Prompt::bound(&target, &sim, Some(&bindings));
-        let spec = PromptSpec {
-            action: native.action.clone(),
-            name: native.name.clone(),
-            form: Some(42),
-            weight: Some(99.0),
-            value: Some(77.0),
-            ..default()
-        };
-        let requested = Prompt::from_mod(spec.clone(), Some(&sim), Some(&bindings), |_| None);
-        assert_eq!(requested.figures, Some(["0.5".into(), "1".into()]));
-        assert_eq!(requested, native);
-        assert_eq!(layout(&requested, &font()), layout(&native, &font()));
-
-        let extra = Prompt::from_mod(
-            PromptSpec {
-                note: Some("Spare".into()),
-                grey: true,
-                lines: vec![PromptLine {
-                    key: Some("fly".into()),
-                    hold: true,
-                    action: "Fly".into(),
-                }],
-                ..spec
-            },
-            Some(&sim),
-            Some(&bindings),
-            |name| {
-                assert_eq!(name, "fly");
-                Some(crate::codemod_p2b::DynamicBind::key(KeyCode::KeyG))
-            },
-        );
-        assert!(extra.grey && extra.lines[0].0.ends_with(" G)"));
-        let drawn = layout(&extra, &font());
-        assert!(drawn.divider.unwrap().y > drawn.texts[5].base);
-    }
-
-    #[test]
-    fn mod_hints_only_use_the_active_device() {
-        use crate::bindings::{Bindings, InputDevice};
-        use crate::codemod_p2b::DynamicBind;
-        use crate::pad::PadInput;
-        use fnv_codemod::phase2b::{PromptLine, PromptSpec};
-
-        let spec = PromptSpec {
-            action: "Use".into(),
-            key: Some("use".into()),
-            lines: vec![PromptLine {
-                action: "Inspect".into(),
-                key: Some("inspect".into()),
-                hold: false,
-            }],
-            ..default()
-        };
-        let pad = PadInput::Button(GamepadButton::South);
-        let draw = |device| {
-            let mut bindings = Bindings::game_defaults();
-            bindings.device = device;
-            Prompt::from_mod(spec.clone(), None, Some(&bindings), |id| match id {
-                "use" => Some(DynamicBind::key(KeyCode::KeyG)),
-                "inspect" => Some(DynamicBind::pad(pad)),
-                _ => None,
-            })
-        };
-        let keyboard = draw(InputDevice::KeyboardMouse);
-        assert_eq!(keyboard.key, "G)");
-        assert_eq!(keyboard.lines[0].0, "?)");
-        let controller = draw(InputDevice::Controller);
-        assert_eq!(controller.key, "?)");
-        assert_eq!(controller.lines[0].0, format!("{})", crate::pad::pad_shown(pad)));
     }
 
     #[test]
