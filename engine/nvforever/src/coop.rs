@@ -1096,6 +1096,8 @@ struct NpcTrack {
     attacked_at: Option<f32>,
     /// The block-hit count played up to (None until the first state).
     blocked: Option<u8>,
+    /// When this player's last ordinary melee blow on it went to the host ([`own_blow_blocked`]).
+    struck_at: Option<f32>,
 }
 
 /// The NPCs traced on host and guest (`NVF_COOP_NPC_TRACE`: hex references,
@@ -1609,6 +1611,16 @@ impl Coop {
     /// in the world, so before, its reason reached the log only (#6312) [design].
     fn failure_to_tell(&mut self, screen_open: bool) -> Option<String> {
         self.untold_failure.take().filter(|_| !screen_open)
+    }
+
+    /// This downed player respawned beside another player. A summon that came while it lay
+    /// there ([`leash`] keeps it until the guest is up) is over: a scene goes on without a
+    /// guest that is down, and by now the host may be far from where the summon points
+    /// (#9673) [design].
+    fn respawned(&mut self) {
+        self.downed_at = None;
+        self.told_respawn = false;
+        self.repl.summon = None;
     }
 
     fn stop_joining(&mut self) {
@@ -2722,7 +2734,7 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
     // Block held with fists or a melee weapon ready is a block, not an aim: the others draw its
     // block idle and the host's NPCs' blows meet its guard (`Combat::player_blocks`).
     let ready = doing.anim.as_deref().is_some_and(|a| a.ready);
-    let block_held = held && doing.combat.as_deref().is_some_and(|c| c.player_blocks(true, true));
+    let block_held = held && doing.combat.as_deref().is_some_and(|c| c.player_weapon_blocks());
     let blocking = held && doing.combat.as_deref().is_some_and(|c| c.player_blocks(true, ready));
     let aiming = held && !block_held;
     let mut flags = 0;
@@ -3892,6 +3904,9 @@ fn leash(
     // script that moves the host's player (a DLC's start, MoveTo) takes the guests along
     // (`replication`'s Summon).
     let Some((interior, w, feet, yaw)) = coop.repl.summon.take() else { return };
+    // A summon while this guest is still joining is its joining trip: its saved place would
+    // take it away from the scene that waits for it (#9673).
+    coop.progress.places.summoned();
     // Beside the host, not on it: a guest put on the host's feet pushed the host 40 units
     // aside, out of a 250-unit greeting's reach, and the greeting never came
     // [observed: buckallobill, in game, FNV 1.4.0.525].
@@ -4326,6 +4341,18 @@ fn stand_ins(
 fn block_pulse(seen: &mut Option<u8>, count: u8, mask: u8) -> bool {
     let count = count & mask;
     seen.replace(count).is_some_and(|was| was != count)
+}
+
+/// How long after this player's blow a block hit of the NPC struck is taken as that blow's,
+/// seconds: there and back, and the host's pose rate [design].
+const OWN_BLOW_BLOCKED: f32 = 0.6;
+
+/// On a guest, whether the block hit an NPC of the host's just counted is of this player's own
+/// blow at `struck`, so that they recoil (#10777). The host's word is only the NPC's count, not
+/// whose blow it was: another's blow blocked in the same moment is taken for this player's
+/// [design]. One blow, one recoil.
+fn own_blow_blocked(struck: &mut Option<f32>, now: f32) -> bool {
+    struck.take().is_some_and(|at| now - at <= OWN_BLOW_BLOCKED)
 }
 
 /// The guests blocking now, by their stand-in actors, each with the way it faces (horizontal,
@@ -5116,6 +5143,9 @@ fn follow_npcs(
             }
             info!("co-op: the host gets this game's hit on {} for {:.1}", h.target, h.dealt);
             link.send_hit(hit_view(&h));
+            if let Some(t) = coop.npcs.get_mut(&h.target.0) {
+                t.struck_at = (!h.power && h.more.blast.is_none() && is_melee(actor_world.as_deref(), h.weapon)).then_some(now);
+            }
         }
     }
     coop.npcs.retain(|_, t| t.samples.back().is_some_and(|(at, _)| now - at < NPC_FORGET));
@@ -5216,6 +5246,9 @@ fn follow_npcs(
         }
         let sights = s.has(npc_flag::SIGHTS);
         let block_hit = block_pulse(&mut t.blocked, s.blocks, npc_block::COUNT);
+        if block_hit && own_blow_blocked(&mut t.struck_at, now) {
+            stats.own_blow_blocked = true;
+        }
         let blocking = drawn && s.blocks & npc_block::BLOCKING != 0;
         let fighting = drawn && (s.has(npc_flag::AIMING) || blocking || t.attacked_at.is_some_and(|at| now - at < AIM_AFTER_ATTACK));
         fighters.set_puppet(r, fighting.then_some(PuppetPose { pitch: s.pitch, weapon, sights, crouched: s.has(npc_flag::SNEAKING), blocking }));
@@ -6494,8 +6527,7 @@ fn downed_body(
             } else {
                 say(tr("You respawned").into());
             }
-            coop.downed_at = None;
-            coop.told_respawn = false;
+            coop.respawned();
             *shown = None;
         }
         return;
@@ -7040,6 +7072,15 @@ mod tests {
     }
 
     #[test]
+    fn a_block_hit_soon_after_this_players_blow_is_that_blows_once() {
+        let mut struck = Some(10.0);
+        assert!(own_blow_blocked(&mut struck, 10.2));
+        assert!(!own_blow_blocked(&mut struck, 10.25), "one blow, one recoil");
+        assert!(!own_blow_blocked(&mut Some(10.0), 10.0 + OWN_BLOW_BLOCKED + 0.1), "another's blow, later");
+        assert!(!own_blow_blocked(&mut None, 10.0), "this player struck nothing");
+    }
+
+    #[test]
     fn guests_hold_a_guard_only_while_drawn_blocking_and_up() {
         let stand_in = FormId(0xFF00_0812);
         let at = |yaw: f32, flags: u8, more: u8| {
@@ -7103,6 +7144,19 @@ mod tests {
         app.update();
         assert!(app.world().resource::<Social>().story.is_none());
         assert!(!app.world().resource::<Social>().story_accepted);
+    }
+
+    /// #9673: a guest that was down in a scene and respawned beside the host was pulled
+    /// back to the scene's old spot by the summon it had kept.
+    #[test]
+    fn a_respawn_drops_the_summon_kept_while_down() {
+        let mut guest = Coop::new(String::new());
+        guest.downed_at = Some(10.0);
+        guest.told_respawn = true;
+        guest.repl.summon = Some((7, 0, [0.0; 3], 0.0));
+        guest.respawned();
+        assert!(guest.downed_at.is_none() && !guest.told_respawn);
+        assert!(guest.repl.summon.is_none());
     }
 
     #[test]
@@ -8045,7 +8099,7 @@ mod tests {
         let cup = PreparedModel { root: bevy::math::Affine3A::IDENTITY, rig: Some(Rig {
             nodes: vec![RigNode { name: Some("Cup".into()), parent: None, local: Transform::IDENTITY, hidden: false, billboard: None }],
             shapes: vec![RigShape { node: 0, mesh: default(), material: default(), skin: None, morph: None,
-                look: ("Cup".into(), [0.0; 3], 1.0, 1.0), refraction: 0.0, animated: false, block: 0 }],
+                look: ("Cup".into(), [0.0; 3], 1.0, 1.0), refraction: 0.0, animated: false, external_emittance: false, block: 0 }],
             idle: None, door: None, groups: Vec::new(), effect: None,
         }), ..default() };
         let mut empty = cup.clone();
