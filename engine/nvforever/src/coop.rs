@@ -8496,10 +8496,7 @@ mod tests {
     #[test]
     fn a_restarted_guest_gets_no_old_cards_bets_or_stack() {
         use nvf_minigames::coop_tables::{blackjack as bj, game, poker, roulette, Tables};
-        let mut tables = Tables::default();
-        tables.on = true;
-        tables.host = true;
-        tables.me = Some(0);
+        let mut tables = Tables { on: true, host: true, me: Some(0), ..Default::default() };
         let mut cards = bj::BlackjackNet::default();
         let mut wheel = roulette::RouletteNet::default();
         let mut pot = poker::PokerNet::default();
@@ -8551,10 +8548,7 @@ mod tests {
     fn a_reused_slot_hears_the_idle_machine_once_and_inherits_no_seat() {
         use nvf_coop::action::{Action, ANYONE};
         use nvf_minigames::coop_tables::{game, slots::{pump, Intent, SlotsNet, Tell, Why}, Tables};
-        let mut tables = Tables::default();
-        tables.on = true;
-        tables.host = true;
-        tables.me = Some(0);
+        let mut tables = Tables { on: true, host: true, me: Some(0), ..Default::default() };
         for id in [0, 1, 2] {
             tables.names.insert(id, String::new());
         }
