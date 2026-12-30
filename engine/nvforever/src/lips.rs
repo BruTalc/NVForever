@@ -1133,16 +1133,19 @@ fn drive(
         st.speaking.remove(&s);
     }
 
-    // A Code Mod speaker needs its own face even outside idle range or with idle off.
+    // A loaded Code Mod track needs a face even on silent frames. A fallback jaw
+    // only moves a face already in use.
     let mouths = if st.enabled && st.hold.is_none() {
         p2c.as_deref().map(|b| b.active_mouths()).unwrap_or_default()
     } else {
         BTreeMap::new()
     };
 
+    let has_lip = |reference: u32| mouths.get(&reference).is_some_and(|mouth| mouth.has_lip);
+
     // A speaker drawn again while it speaks (its cell reloaded) gets its face back.
     for (root, actor, rig, ..) in &rigs {
-        let speaking = st.speaking.contains_key(&FormId(actor.reference)) || mouths.contains_key(&actor.reference);
+        let speaking = st.speaking.contains_key(&FormId(actor.reference)) || has_lip(actor.reference);
         if speaking && st.faces.get(&actor.reference).is_none_or(|f| f.root != root) {
             ensure_face(st, &mut commands, root, actor, rig, &world, &data, &mut meshes, clock);
         }
@@ -1210,9 +1213,9 @@ fn drive(
                 taken = sp.emotion_share(heard);
                 w[s] += full * taken;
             }
-        } else if let Some(&mouth) = mouths.get(&reference) {
-            speech = mouth.iter().copied().fold(0.0, f32::max);
-            w[..PHONEMES].copy_from_slice(&mouth);
+        } else if let Some(mouth) = mouths.get(&reference) {
+            speech = mouth.weights.iter().copied().fold(0.0, f32::max);
+            w[..PHONEMES].copy_from_slice(&mouth.weights);
         }
         let far = cam.is_none_or(|c| g.translation().distance(c) > IDLE_RELEASE);
         let asks = st.enabled && face.held.is_none() && !far && morphs.is_some_and(|m| !m.is_empty());
@@ -1249,7 +1252,7 @@ fn drive(
             let v = (tv + glance.1).clamp(-EYE_LIMIT, EYE_LIMIT);
             layered_eyes(&mut w, (h, v), lids, lid_share);
         }
-        if face.held.is_none() && !st.speaking.contains_key(&FormId(reference)) && !mouths.contains_key(&reference) && !idle_here && !asks {
+        if face.held.is_none() && !st.speaking.contains_key(&FormId(reference)) && !has_lip(reference) && !idle_here && !asks {
             gone.push(reference);
             continue;
         }
@@ -2052,6 +2055,29 @@ mod tests {
     fn speaking_line() -> Lip {
         let c = |n| channel(n).unwrap();
         lip(-3, vec![frame(&[(c("Aah"), 0.6), (c("BlinkLeft"), 0.5), (c("BlinkRight"), 0.5), (c("LookLeft"), 0.15), (HEAD_PITCH, 0.06)]); 93])
+    }
+
+    #[test]
+    fn a_codemod_jaw_only_moves_a_face_kept_for_another_reason() {
+        // Text alone, then a PCM envelope standing in for a WAV without a lip file.
+        for (envelope, jaw) in [(vec![], 0.25), (vec![0.75], 0.75)] {
+            let mut t = Talker::new(&speaking_line(), false);
+            let bridge = nvf_codemods::codemod_p2c::Phase2cBridge::default();
+            t.app.insert_resource(bridge.clone());
+            bridge.push_active_voice("speaker".into(), SPEAKER.0, "Line".into(), 1.0, envelope);
+            t.faces();
+            assert!(t.app.world().resource::<LipState>().tris.is_empty(), "prepared a face");
+            assert!(test_faces::moved(&t.app).is_empty());
+
+            t.app.world_mut().resource_mut::<LipState>().idle = true;
+            t.faces();
+            assert_eq!(t.shown()[0], jaw);
+
+            t.app.world_mut().resource_mut::<LipState>().idle = false;
+            t.faces();
+            assert!(test_faces::moved(&t.app).is_empty());
+            assert_eq!(t.app.world().get::<Mesh3d>(t.shape.entity).unwrap().0, t.shape.rest);
+        }
     }
 
     #[test]
