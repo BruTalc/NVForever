@@ -907,3 +907,8 @@ object, bhkRigidBody vs bhkRigidBodyT, every supported shape (box, sphere, capsu
 vertices, multi-sphere, list, transform, convex transform, MOPP over packed strips with
 sub-parts, NiTriStrips shape), phantoms, and each skip reason. No game data is needed or
 used.
+
+## Armor on a hit relayed in co-op (`coop_dr_dt/`)
+
+Whether DR or DT comes off first on a guest the host's NPC hits, checked in NVForever with two games
+on one PC: [coop_dr_dt/README.md](coop_dr_dt/README.md).

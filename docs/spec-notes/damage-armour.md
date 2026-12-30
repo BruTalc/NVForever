@@ -163,7 +163,8 @@ weapon-data-fields.md §3; NVForever applies both.
   perks on either side were not in the matrix; `hit` keeps its earlier rules for them.
 - Open: explosions on a target with both DR and DT. `blast_hit` takes DT first, and DR cuts
   its floor too [design]. A blast another player's game relays in co-op does the same; a
-  relayed shot or blow follows `hit`.
+  relayed shot or blow follows `hit`. Both were checked in NVForever with two games on one PC
+  (`tools/capture/coop_dr_dt`), which says nothing about the original's blasts.
 - Open: the order for the targets, weapons and DR values the second capture didn't have, and
   the first capture's DR rows with JIP LN's patches known.
 - **Uncapped `GetAV` resistance stacking**: `GetAV` reports stacked resistance totals above 85 and 100 without clamping (`drHi=105,dt=100,rr=165,fr=142,el=120,emp=120`) — using `ModAV` on `DamageResist`, `DamageThreshold`, `ElectricResist`, and `EMPResist` (combined with `AddSpell`/`EquipItem` for `DamageResist` and `DamageThreshold`), and `AddSpell` + `EquipItem` (`RadX`, `AntNectar`, `AtomicCocktail`) for `RadResist` (`165`) and `FireResist` (`142`) — confirming combat caps apply during damage calculation rather than clamping the actor value itself [observed: 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730), 10 official base masters, read-only `PrintToConsole` probe `w6d12_40_resistance_stacking_and_caps_dr_dt_rad_fire_poison_emp` (`tools/capture/nvse/catalogs/wave6d12_magic_effects_explosions_proj.json`): `base(end=5,pr=20,rr=8,dr0=0)|cap(drS=75,drHi=105,dt=100,rr=165,fr=142,pr=20,el=120,emp=120)`; no DLL or source consulted].
