@@ -2,7 +2,7 @@
 """How the original places, dims and scales menu text: a message box's `justify`, a `brightness`
 or `alpha` whose operators begin without a `<copy>`, and a text's `zoom` with and without UIO.
 
-Usage: python menu_text_probe.py COPY --stock DIR [JOB ...] [--uio DIR] [--mod DIR] [--message ID ...]
+Usage: python menu_text_probe.py COPY --stock DIR [JOB ...] [--uio DIR] [--mod DIR] [--message ID ...] [--text TEXT ...]
                                  [--device NAME] [--clean]
        python menu_text_probe.py --write OUTDIR --stock DIR JOB [--uio DIR] [--mod DIR]
        python menu_text_probe.py --read LOG
@@ -15,6 +15,7 @@ JOB    stock  the game's own message box, and this probe's texts added to the HU
        mod    a mod's own Menus folder (--mod: the folder that holds Menus) with UIO; only the boxes are read
        Without a JOB: stock and bare, then uio and mod if their folders are given.
 --message  shows this message of FalloutNV.esm too, after the three boxes; ID is its FormID, such as 0011E661.
+--text     a script's box with this text too, %r for a line break.
 --write    writes one job's files under OUTDIR\\Data, for NVForever's --mod-layer; its log is in <home>\\mods\\GameRoot.
 --clean    takes every file of the probe out of COPY again (a run that is cut off leaves them there).
 
@@ -59,6 +60,13 @@ def add_message(form):
         raise argparse.ArgumentTypeError(f"{form} is no FormID")
     BOXES.append((f"message {form.upper()}", [f'ref rMsg = GetFormFromMod "FalloutNV.esm" "{form.lstrip("0").upper()}"', "ShowMessage rMsg"]))
     return form
+
+
+def add_text(text):
+    if not text.isascii() or set(text) & set('|"^\r\n'):
+        raise argparse.ArgumentTypeError('plain ASCII without | " ^, and %r for a line break')
+    BOXES.append((f"text of {len(text.replace('%r', ' '))} letters, {text.count('%r')} breaks", [f'MessageBoxEx "{text}|Fine"']))
+    return text
 
 
 ZOOMS = (100, 75, 50, 200, 0.1)
@@ -303,8 +311,9 @@ def play(game, job, run):
     print(f"{job}: starting", flush=True)
     began = time.time()
     subprocess.Popen([str(game / "nvse_loader.exe")], cwd=game)
-    why = "after 5 minutes"
-    while time.time() - began < 300:
+    limit = 240 + 20 * len(BOXES)
+    why = f"after {limit} seconds"
+    while time.time() - began < limit:
         now = run.processes(run.GAME)
         games |= now
         run.stop_at_launcher(before, games)
@@ -366,6 +375,7 @@ def main(argv=None):
     for name in ("--stock", "--uio", "--mod", "--read"):
         ap.add_argument(name, type=Path)
     ap.add_argument("--message", type=add_message, action="append")
+    ap.add_argument("--text", type=add_text, action="append")
     ap.add_argument("--device")
     ap.add_argument("--write", type=Path)
     ap.add_argument("--clean", action="store_true")

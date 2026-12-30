@@ -90,6 +90,14 @@ class MenuTextProbeTests(unittest.TestCase):
         with self.assertRaises(argparse.ArgumentTypeError):
             probe.add_message("a name")
 
+    def test_a_text_of_ones_own_is_one_more_box(self):
+        self.addCleanup(probe.BOXES.pop)
+        probe.add_text("One%rtwo")
+        self.assertIn(b'MessageBoxEx "One%rtwo|Fine"', self.files("stock")["NVSE/user_defined_functions/lk_show3.gek"])
+        for bad in ('a"b', "a|b", "a\nb"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                probe.add_text(bad)
+
     def test_no_script_negates_a_bracket(self):
         # xNVSE 6.4.8 refused `!(a || b)` (2026-12-30), and the whole script with it.
         for job in probe.JOBS:
