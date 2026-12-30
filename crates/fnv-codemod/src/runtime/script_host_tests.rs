@@ -72,6 +72,38 @@ fn add(game: &mut Game<'_>, name: &str) {
 }
 
 #[test]
+fn api_01_functions_keep_precedence_over_companion_queries() {
+    let fixture = WorldFixture::new();
+    let ctx = fnv_game::functions::Ctx {
+        unit: "test".into(),
+        opcode: 0,
+        on: Some(fnv_sim::FormId::PLAYER_REF),
+        self_ref: None,
+        action_ref: None,
+        quest: None,
+        inst: None,
+        in_condition: false,
+    };
+    for (prefix, name) in [("Get", "GetCoopLeader"), ("Is", "IsToldToWait")] {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = package(
+            dir.path(),
+            &HELLO.replace("HelloScript_", prefix),
+            &LUA.replace("HelloScript_Add", name),
+        );
+        let mut game = fixture.game();
+        let mut h = host();
+        // With no registration the host answers for the actor.
+        assert_eq!(h.call_function(&mut game, name, &ctx, vec![]).unwrap(), XVal::Num(0.0));
+        h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+            .unwrap();
+        Host::attach_to_game(Arc::new(Mutex::new(h)), &mut game);
+        // Only the registered function accepts two numbers and returns their sum.
+        add(&mut game, &name.to_ascii_lowercase());
+    }
+}
+
+#[test]
 fn hello_script_loads_via_discovery_logs_calls_and_restores_storage() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().join("codemods/hello-script");

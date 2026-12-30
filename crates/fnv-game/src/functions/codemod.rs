@@ -133,7 +133,6 @@ impl Registry {
         if lookup_name(name).is_some()
             || table.by_name(name).is_some()
             || table.unnumbered.contains_key(&lower)
-            || matches!(lower.as_str(), "istoldtowait" | "getcoopleader")
             || self.by_name.contains_key(&lower)
         {
             return Err(format!("function {name} is already defined"));
@@ -295,6 +294,9 @@ impl Game<'_> {
                         return Some(Err("StopIdle needs a live reference".into()));
                     }
                     self.clear_pending_idle_requests(actor);
+                    // The animation driver resolves these picks after consuming stops.
+                    self.idle_picks.retain(|&a| a != actor);
+                    self.activate_idles.retain(|&a| a != actor);
                     self.gaps.idle_stops.push(actor);
                     return Some(Ok(XVal::from_value(Value::ZERO)));
                 }

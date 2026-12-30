@@ -62,11 +62,10 @@ pub struct Senses {
     /// crosshair's ray meets at any range (GetCrosshairRefEx), as the engine tells them.
     pub crosshair_ref: Option<FormId>,
     pub crosshair_far: Option<FormId>,
-    /// Whether the activation prompt is currently shown for `crosshair_ref` (`Some(bool)`
-    /// when supplied by the play loop, `None` falling back to `crosshair_ref.is_some()`
-    /// for headless callers) [design].
+    /// Whether the native target qualifies for an activation prompt. Headless callers
+    /// fall back to `crosshair_ref.is_some()` when the play loop supplies no answer [design].
     pub activation_prompt_shown: Option<bool>,
-    /// The final prompt after code mods offer portals and interactables.
+    /// Prompt eligibility after mod targeting, before the HUD applies visibility rules.
     pub any_prompt_shown: Option<bool>,
     /// The reference the player holds with the grab (`nvf-play` grab.rs), told by the
     /// engine ([`Game::set_player_grab`]); `None` while the player holds nothing. Not

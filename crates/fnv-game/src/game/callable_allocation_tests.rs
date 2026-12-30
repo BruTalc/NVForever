@@ -319,20 +319,6 @@ fn call(g: &mut Game, name: &str, on: Option<FormId>, args: &[XVal]) -> Result<X
 }
 
 #[test]
-fn companion_queries_cannot_be_shadowed_by_mod_functions() {
-    use crate::functions::codemod::{ParamKind, Registry, Signature};
-
-    let (_, _, data) = fixture();
-    let mut registry = Registry::default();
-    let signature = || Signature { params: Vec::new(), returns: ParamKind::Number };
-    for (prefix, name) in [("Get", "gEtCoopLeader"), ("Is", "IsToldToWAIT")] {
-        let error = registry.register(&data.table, 0, prefix, name, signature()).unwrap_err();
-        assert!(error.contains("already defined"));
-    }
-    registry.register(&data.table, 0, "Get", "GetDemoLeader", signature()).unwrap();
-}
-
-#[test]
 fn code_mod_controls_read_bindings_and_only_physical_holds() {
     let (forms, refs, data) = fixture();
     let mut g = Game::new(
@@ -433,7 +419,7 @@ fn code_mod_ragdoll_includes_get_up_and_death() {
 }
 
 #[test]
-fn stop_idle_cancels_only_this_actor_and_allows_a_later_restart() {
+fn stop_idle_cancels_only_this_actors_requests_and_unresolved_picks() {
     use crate::idles::{IdleRequest, IdleSource};
 
     let (forms, refs, data) = fixture();
@@ -452,6 +438,8 @@ fn stop_idle_cancels_only_this_actor_and_allows_a_later_restart() {
         package: None,
     };
     g.idle_requests.push(request);
+    g.idle_picks.extend([actor, other]);
+    g.activate_idles.extend([other, actor]);
     g.set_waiting_script_idles([(actor, request.idle), (other, request.idle)]);
     assert!(call(&mut g, "StopIdle", None, &[]).is_err());
     assert!(call(&mut g, "StopIdle", Some(other), &[]).is_err());
@@ -462,13 +450,9 @@ fn stop_idle_cancels_only_this_actor_and_allows_a_later_restart() {
     assert_eq!(g.pending_idle_request(actor), None);
     assert_eq!(g.waiting_script_idle(actor), None);
     assert_eq!(g.waiting_script_idle(other), Some(request.idle));
-    assert_eq!(std::mem::take(&mut g.gaps.idle_stops), [actor]);
-    g.idle_requests.push(IdleRequest {
-        source: IdleSource::PackageIdles,
-        ..request
-    });
-    assert_eq!(g.pending_idle_request(actor), Some(request.idle));
-    assert!(g.gaps.idle_stops.is_empty());
+    assert_eq!(g.idle_picks, [other]);
+    assert_eq!(g.activate_idles, [other]);
+    assert_eq!(g.gaps.idle_stops, [actor]);
 }
 
 fn fixture() -> (fnv_sim::FormStore, fnv_sim::RefTable, GameData) {

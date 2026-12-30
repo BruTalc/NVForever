@@ -273,6 +273,9 @@ reference (`0x14`) for local queries. A co-op guest reads their own player.
 Use `pcall` on older hosts, before a game is attached or when a call might
 be refused. Flags return the number 1 or 0, both truthy in Luau.
 
+The host provides `IsToldToWait` and `GetCoopLeader` as fallbacks. If a mod
+registers either name, calls to that name use the mod's function.
+
 | Example | Result |
 | --- | --- |
 | `script.call("GetDebugModeState", nil, {0})` | Local god mode. Only mode 0 is accepted. |
@@ -284,9 +287,9 @@ be refused. Flags return the number 1 or 0, both truthy in Luau.
 | `script.call("IsControlPressed", nil, {9})` | 1 while Run is held on the selected device. Returns 0 in menus, while typing, without focus or when disabled. A mod consuming a control can still read it. |
 | `script.call("GetAttackDamage", nil, {{form = weapon}})` | Base damage for the whole shot, shared across pellets, before skill, condition, ammo or perks. |
 | `script.call("GetWeaponNumProjectiles", nil, {{form = weapon}})` | Base projectile count. Ammo and weapon mods can change the number fired. |
-| `script.call("GetIsActivationPromptShown", nil, {})` | 1 while the resolved target shows a prompt outside menus. Includes the calling mod's interactables and portals. Game scripts still see only native prompts. |
-| `script.call("IsAiming", nil, {})` | 1 while aiming with a gun out, whether the player holds or toggles aim. |
-| `script.call("StopIdle", actor, {})` | Cancels the actor's queued special idle and asks the engine to stop the current one next frame. AI can start another immediately. On a guest this affects only the local copy. |
+| `script.call("GetIsActivationPromptShown", nil, {})` | 1 outside menus when the target qualifies for a prompt, including mod interactables and portals. Quick Loot can replace the prompt and HUD settings can hide it while this still returns 1. Game scripts use the native target. |
+| `script.call("IsAiming", nil, {})` | Reads the shared aim/block flag. Held or toggled gun aim returns 1. Holding Block with fists or a melee weapon ready also returns 1, even with no sights up. |
+| `script.call("StopIdle", actor, {})` | Cancels this actor's pending special idles, including earlier script and activation picks. The animation driver stops the current idle on its next pass and can start a later request in that same pass. On a guest this affects only the local copy. |
 
 Control numbers run from 0 to 27. Movement uses 0–3, attack 4, activate 5,
 aim 6, ready item 7, crouch 8, run 9 and jump 12. Check the binding before

@@ -89,10 +89,9 @@ pub struct Targeted {
 }
 
 impl Targeted {
-    /// Whether the crosshair shows it: its prompt is drawn and the crosshair takes its
-    /// "something to use" picture. Not for a living hostile actor ([`Action::Hostile`]),
-    /// which stays the target only so that E does nothing and the HUD knows who is aimed
-    /// at (issue #2536).
+    /// Whether the target qualifies for a prompt and the "something to use" crosshair.
+    /// The HUD can still hide either. A living hostile actor ([`Action::Hostile`]) stays
+    /// targeted only so E does nothing and the HUD knows who is aimed at (issue #2536).
     pub fn prompted(&self) -> bool {
         self.action != Action::Hostile
     }
@@ -436,7 +435,7 @@ pub(crate) fn find_target(
             }
         }
     }
-    // Game scripts keep the native pick. A code mod also sees its own prompt.
+    // Game scripts keep the native pick. Mod queries include eligible mod targets.
     if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
         let has_prompts =
             p2c.is_some() || p3b.as_ref().is_some_and(|h| h.0.has_interaction_provider());
@@ -843,8 +842,8 @@ impl TargetPicker<'_,'_,'_>{
     };
     if publish_crosshair {
         if let Some(rt) = script.and_then(|s| s.rt.as_mut()) {
-            // [design, #6869] Track whether the HUD actually shows a prompt for the
-            // resolved target (covering promoted targets like door_behind/boxes/beds
+            // [design, #6869] Track prompt eligibility for the resolved native target
+            // (covering promoted targets like door_behind/boxes/beds
             // and excluding refused, culled, interaction-disabled, or hostile targets).
             rt.game.senses.activation_prompt_shown = Some(chosen.as_ref().is_some_and(Targeted::prompted));
             // Synchronous mod handlers must not prefer the previous frame's final pick.
