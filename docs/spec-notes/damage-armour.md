@@ -25,12 +25,12 @@ script. With nothing worn, DR 0 or 30: a giant radscorpion's blows, and an NCR t
 with only a 10mm Pistol or a Laser Rifle. In combat armour: the 10mm Pistol at DR 40, total
 DT 5 or 10, the radscorpion at DR 40, DT 5 to 40, and a deathclaw at DR 20, DT 10 or 45,
 and DR 70, DT 5 or 10. Health was read before and after each hit. Fallout: New Vegas
-1.4.0.525 (Steam), no mods, xNVSE 6.4.8, JIP LN NVSE 57.30, and a small plugin of the contributor's
-that only logs the frame rate. JIP LN's `[GamePatches]` were all 0 (`GetOptionalPatch
+1.4.0.525 (Steam), no mods, xNVSE 6.4.8, JIP LN NVSE 57.30, and a small plugin of the
+contributor's that only logs the frame rate. JIP LN's `[GamePatches]` were all 0 (`GetOptionalPatch
 "bIgnoreDTDRFix"` and `"bProjImpactDmgFix"` read back 0) in every run but three. Those three
 (the radscorpion at DR 30, the 10mm Pistol at DR 40, the deathclaw at DR 20 and 70) had no
-settings file, so JIP LN's defaults (both read back 1). The scripts and their printed output are a pull request of their
-own (#10893).
+settings file, so JIP LN's defaults (both read back 1). The scripts and their printed
+output are `tools/capture/creature_dt` and its `counts/`, added by pull request #10928.
 
 Names used below, for one projectile:
 
@@ -68,7 +68,7 @@ on the torso after all of armour [observed]:
 | 9mm Pistol, 12 | DT 11 | 2.4 (the floor) | 4.8 |
 | Hunting Rifle, 39 | DT 19, DR 30 | 14 (**DT first**) | 28 (**DT first**) |
 | 10mm Pistol, 16.06 (second capture) | DT 5, DR 30 | 6.24 | 12.48 |
-| Laser Rifle, 12.65 (second capture) | DT 5 − 2, DR 30 | 5.86 | 11.71 |
+| Laser Rifle, 12.65 (second capture) | DT 5, DR 30 | 5.86 | 11.71 |
 | Hunting Rifle critical, 39 + 52 | DT 11 | | 160 |
 
 So DT is taken once from the hit as it left the weapon, and the critical bonus is doubled
@@ -99,12 +99,15 @@ fits a multiplier applied to the Health damage at the end.
   | its blow on Hard, DT 20 | 90 | 60 | 63 | 33 | not run |
   | its critical on Hard, DT 20 | 180 | | | 96 | not run |
   | 10mm Pistol, DT 5 | 16.06 | 11.06 | 11.24 | 6.24 | not run |
-  | Laser Rifle, DT 5 − 2 | 12.65 | 9.65 | 8.86 | 5.86 | not run |
+  | Laser Rifle, DT 5 | 12.65 | 9.65 | 8.86 | 5.86 | not run |
   | 10mm Pistol, DR 40, DT 5 | 16.06 | 11.06 | | 4.64 | 6.64 |
   | 10mm Pistol, DR 40, DT 10 | 16.06 | 6.06 | | 3.21 (the floor) | 3.64 |
 
   No critical landed at DR 30 and DT 20 on Normal: its 64 is the one on Hard, 96, without
-  Hard's × 1.5. A deathclaw's blow (125, its critical 250) at other values of DR:
+  Hard's × 1.5. DT 5 took 3 off the laser, not 5: its ammunition lowers DT (§5).
+
+  A deathclaw's blow, which took 125 with neither and 250 as a critical, at other values
+  of DR:
 
   | Deathclaw's blow | Both | Both, JIP LN's defaults |
   |---|---|---|

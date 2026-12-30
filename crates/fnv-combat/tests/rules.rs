@@ -229,7 +229,7 @@ fn armour_steps_match_the_measured_hits() {
 
 /// DR comes off before DT in the game without JIP LN's patches [observed 2026-12-29: the
 /// player with DR 30 or 40 on the Searchlight runway, docs/spec-notes/damage-armour.md §2]. The
-/// damage before armour is what the same hit took with neither.
+/// damage before armour is what the same hit took with neither, not a record's.
 #[test]
 fn dr_comes_off_before_dt_as_in_the_plain_game() {
     let near = |d: &damage::Damage, v: f32| (d.dealt - v).abs() < 0.01;
@@ -246,28 +246,33 @@ fn dr_comes_off_before_dt_as_in_the_plain_game() {
     let floor = hit(&blow, 1, &skilled(), &on(200.0, 30.0), &[], body.clone(), 0.99);
     assert!(near(&floor, 12.0) && !floor.armour_penetrated, "{floor:?}");
     assert!(near(&hit(&blow, 1, &skilled(), &on(200.0, 30.0), &[], body.clone(), 0.0), 24.0));
-    // A 10mm Pistol's 16.06, body and head; the head's x2 comes after armour.
-    let a = Attacker { skill: 46.0, ..Attacker::default() };
-    let pistol = gun(22);
-    assert!(near(&hit(&pistol, 1, &a, &on(0.0, 0.0), &[], body.clone(), 0.99), 16.06));
-    assert!(near(&hit(&pistol, 1, &a, &on(0.0, 30.0), &[], body.clone(), 0.99), 11.24));
-    let both = hit(&pistol, 1, &a, &on(5.0, 30.0), &[], body.clone(), 0.99);
-    assert!(near(&both, 6.24) && both.armour_penetrated, "{both:?}");
-    // At DR 40: DT 5, and DT 10, where DR and DT together reach the floor.
-    assert!(near(&hit(&pistol, 1, &a, &on(5.0, 40.0), &[], body.clone(), 0.99), 4.636));
-    assert!(near(&hit(&pistol, 1, &a, &on(10.0, 40.0), &[], body.clone(), 0.99), 3.212));
-    // The armour's wear reads the damage through it: the same on the head.
-    let on_head = hit(&pistol, 1, &a, &on(5.0, 30.0), &[], head.clone(), 0.99);
-    assert!(near(&on_head, 12.48) && close(on_head.through_armour(), both.through_armour()), "{on_head:?}");
-    // A Laser Rifle, whose cell takes 2 off DT.
-    let laser = WeaponStats { resist: Some("Energy Resistance".into()), ..gun(22) };
-    let cell = [effect("DT Mod", "Subtract", 2.0)];
-    let cell: Vec<&AmmoEffect> = cell.iter().collect();
-    let a = Attacker { skill: 15.0, ..Attacker::default() };
-    for (dt, dr, v) in [(0.0, 0.0, 12.65), (5.0, 0.0, 9.65), (0.0, 30.0, 8.86), (5.0, 30.0, 5.86)] {
-        assert!(near(&hit(&laser, 1, &a, &on(dt, dr), &cell, body.clone(), 0.99), v), "DT {dt} DR {dr}");
+    // The guns' shots, from what the same shot took with neither: the 10mm Pistol's 16.06, and
+    // the Laser Rifle's 12.65, which DT 5 cut by 3.
+    let shot = |before: f32, dt: f32, dr: f32| {
+        let (left, floor) = damage::dr_then_dt(before, before, dt, dr, CombatTuning::default().dt_floor);
+        left.max(floor)
+    };
+    for (before, dt, dr, v) in [
+        (16.06, 5.0, 0.0, 11.06),
+        (16.06, 0.0, 30.0, 11.24),
+        (16.06, 5.0, 30.0, 6.24),
+        (16.06, 5.0, 40.0, 4.64),
+        (16.06, 10.0, 40.0, 3.21), // the floor
+        (12.65, 3.0, 0.0, 9.65),
+        (12.65, 0.0, 30.0, 8.86),
+        (12.65, 3.0, 30.0, 5.86),
+    ] {
+        assert!((shot(before, dt, dr) - v).abs() < 0.01, "{before} on DT {dt} DR {dr}");
     }
-    assert!((hit(&laser, 1, &a, &on(5.0, 30.0), &cell, head, 0.99).dealt - 11.71).abs() < 0.011);
+    // Through `hit`, a made-up gun: the head's x2 comes after armour, and the armour's wear
+    // reads the damage through it, the same on the head. Ammunition that takes 2 off DT.
+    let two_off = [effect("DT Mod", "Subtract", 2.0)];
+    let two_off: Vec<&AmmoEffect> = two_off.iter().collect();
+    let both = hit(&gun(20), 1, &skilled(), &on(5.0, 30.0), &[], body.clone(), 0.99);
+    let on_head = hit(&gun(20), 1, &skilled(), &on(5.0, 30.0), &[], head, 0.99);
+    assert!(near(&both, 9.0) && both.armour_penetrated && near(&on_head, 18.0), "{both:?} {on_head:?}");
+    assert!(close(on_head.through_armour(), both.through_armour()), "{on_head:?}");
+    assert!(near(&hit(&gun(20), 1, &skilled(), &on(5.0, 30.0), &two_off, body, 0.99), 11.0));
 }
 
 /// Armour can stop a hit with DT and DR together that neither stops alone: it is the
