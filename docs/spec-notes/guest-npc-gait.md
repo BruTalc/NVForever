@@ -35,12 +35,18 @@ Drawing closes the batch even if the clock stops. Only retime poses in
 the current batch. If two poses arrive just 20 ms
 after the last one, give them 10 ms each. Moving the earlier poses back
 to make room would change the step the guest is already drawing. Use
-37.5 ms spacing when there is no earlier pose.
+37.5 ms spacing when there is no earlier pose. If the first pose after
+a pause is a same-space placement of more than 64 units, keep it more
+than `NPC_GAP` past the previous receipt. A smaller move keeps the
+usual batch spacing.
 
 [design] A short interval can fit two late poses on the drawing clock.
 For prediction beyond the last pose use at least one host round (50 ms
 at 20 Hz) for a step. Otherwise 3 units squeezed into 10 ms predict
 300 units/s until the next pose, even on a steady 60 units/s walk.
+Check the speed limit on that same prediction interval. For moves over
+64 units, also reject jumps on the drawing clock. As before, skip
+prediction when the two stamps are at most 1 ms apart.
 
 [observed: coop.rs, NpcTrack::carried_on and pose] At 60 units/s, 0.1 s
 behind, a guest projects the walker 12 units past its last pose after
@@ -54,9 +60,11 @@ reports have no frame trace to establish which transition the guests saw.
 threshold in clip units if either end of the drawn interval reports
 movement. This covers scale and pace, including the interval into a stop
 and catch-up after the last pose. A frame can cross the stop and finish
-between two copies of it. Look back over unchanged horizontal positions
-within that frame to find the step into the stop. A placement or a push
-between standing poses gets no boost, even during a walk fade.
+between two copies of it. Keep the sample at or before the earlier end
+of the frame, subject to the history cap. Look back over unchanged
+horizontal positions within that frame to find the step into the stop.
+A placement or a push between standing poses gets no boost, even during
+a walk fade.
 
 [observed: locomotion.rs, drive_one and attack_anims.rs, CombatPose::layers]
 A creature's attack can use a head-only clip while moving. At four times

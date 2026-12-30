@@ -1174,25 +1174,37 @@ impl NpcTrack {
             // the step already being drawn. Use the whole wait for a walker
             // carried on past the previous receipt so it does not go back.
             let spacing = NPC_SPACING / nvf_coop::repl::FIGHT_HZ;
-            let step = match self.samples.iter().rev().nth(self.batch_len - 1) {
-                Some((at, was)) if self.batch_len < NPC_HISTORY => {
-                    let room = (now - at) / self.batch_len as f32;
-                    if was.has(npc_flag::MOVING) && now - at <= NPC_GAP { room } else { room.min(spacing) }
+            let mut earliest = f32::NEG_INFINITY;
+            let step = match self.samples.len().checked_sub(self.batch_len) {
+                Some(i) if self.batch_len < NPC_HISTORY => {
+                    let (at, was) = &self.samples[i];
+                    let first = &self.samples[i + 1].1;
+                    let wait = now - at;
+                    let room = wait / self.batch_len as f32;
+                    if wait > NPC_GAP && was.space == first.space
+                        && Vec3::from_array(was.feet).distance(Vec3::from_array(first.feet)) > NPC_JUMP
+                    {
+                        // The older NPC stream keeps both sides of a placement.
+                        // Rounding the first stamp down to NPC_GAP would blend it.
+                        earliest = (*at + NPC_GAP).next_up().min(now);
+                        ((now - earliest) / (self.batch_len - 1) as f32).min(spacing)
+                    } else if was.has(npc_flag::MOVING) && wait <= NPC_GAP {
+                        room
+                    } else {
+                        room.min(spacing)
+                    }
                 }
                 _ => spacing,
             };
             for (i, (at, _)) in self.samples.iter_mut().rev().take(self.batch_len - 1).enumerate() {
-                *at = now - (i + 1) as f32 * step;
+                *at = (now - (i + 1) as f32 * step).max(earliest);
             }
         }
         self.acts.counted(n.attacks, now);
         self.samples.push_back((now, n));
-        // Coming near, eight poses at 20 Hz can span less than the delay
-        // still easing down. Without the earlier end of the interval the
-        // copy stands between packets and moves for just one frame (#9588).
-        // Keep the previous receipt while this batch is still growing too.
-        let keep = NPC_RATE_SAMPLES.max(self.batch_len + 1);
-        while self.samples.len() > NPC_HISTORY || (self.samples.len() > keep && self.samples[1].0 <= now - self.delay) {
+        // Keep the previous receipt while this batch grows. Only drawing
+        // knows which part of the history this frame will cross.
+        while self.samples.len() > NPC_HISTORY {
             self.samples.pop_front();
         }
     }
@@ -1202,7 +1214,14 @@ impl NpcTrack {
         self.batch_len = 0;
         self.draw_from = now - dt - self.delay;
         self.delay = eased_npc_delay(self.delay, self.spacing(), dt, self.fighting(now));
-        self.pose(now - self.delay, top)
+        // Eight poses at 20 Hz may not cover the delay on approach.
+        // Keep the step into a repeated stop for walking_span too.
+        let t = now - self.delay;
+        let from = self.draw_from.min(t);
+        while self.samples.len() > NPC_RATE_SAMPLES && self.samples[1].0 <= from {
+            self.samples.pop_front();
+        }
+        self.pose(t, top)
     }
 
     /// [design] Either end of the drawn interval reports a walk. After
@@ -1242,13 +1261,16 @@ impl NpcTrack {
         let ((ta, a), (tb, b)) = (*self.samples.get(n.checked_sub(2)?)?, *self.samples.back()?);
         let span = tb - ta;
         let gap = (0..3).map(|k| (b.feet[k] - a.feet[k]).powi(2)).sum::<f32>().sqrt();
-        if !b.has(npc_flag::MOVING) || a.space != b.space || span <= 1e-3 || span > NPC_GAP || gap / span > top {
+        if !b.has(npc_flag::MOVING) || a.space != b.space || span <= 1e-3 || span > NPC_GAP {
             return None;
         }
-        // [design, #9588] Two late poses can be drawn only 10 ms apart.
-        // Do not project that compressed interval past the last pose.
-        let round = 1.0 / nvf_coop::repl::FIGHT_HZ;
-        let k = (t - tb).clamp(0.0, NPC_CARRY_ON) / span.max(round);
+        // Two late poses can be drawn only 10 ms apart. Limit the speed
+        // we predict, while still rejecting jumps on the drawing clock.
+        let prediction_span = span.max(1.0 / nvf_coop::repl::FIGHT_HZ);
+        if gap / prediction_span > top || (gap > NPC_JUMP && gap / span > top) {
+            return None;
+        }
+        let k = (t - tb).clamp(0.0, NPC_CARRY_ON) / prediction_span;
         Some((std::array::from_fn(|i| b.feet[i] + (b.feet[i] - a.feet[i]) * k), b.heading, true))
     }
 
@@ -8449,6 +8471,35 @@ mod tests {
     }
 
     #[test]
+    fn guest_npc_keeps_the_step_into_a_stop_when_trimming_history() {
+        // After quiet keepalives, a fighter stops one round into a walk.
+        let mut track = NpcTrack { delay: NPC_DELAY_MAX, ..Default::default() };
+        for i in 0..7 {
+            track.heard(i as f32, ede_state([0.0; 3], 0));
+        }
+        track.heard(7.0, ede_state([0.0; 3], npc_flag::MOVING | npc_flag::AIMING));
+        let stop = ede_state([2.5, 0.0, 0.0], npc_flag::AIMING);
+        let dt = 0.05;
+        for i in 1..=7 {
+            let now = 7.0 + i as f32 * dt;
+            track.heard(now, stop);
+            track.draw_pose(now, dt, 400.0).unwrap();
+        }
+        track.heard(7.4, stop);
+        let before = track.draw_pose(7.4, dt, 400.0).unwrap().0[0];
+        track.heard(7.45, stop);
+        let (feet, heading, moving) = track.draw_pose(7.45, dt, 400.0).unwrap();
+        let pose = RemotePose { feet, heading, moving, furniture: None, space: 7, in_air: false };
+        let step = feet[0] - before;
+        assert!(pose.walks(step, dt));
+        assert!(step / dt / 4.0 < fnv_actor::locomotion::STAND_SPEED);
+        assert!(track.walking_span(7.45 - track.delay));
+        track.heard(7.5, stop);
+        assert_eq!(track.draw_pose(7.5, dt, 400.0).unwrap().0, feet);
+        assert!(!track.walking_span(7.5 - track.delay));
+    }
+
+    #[test]
     fn guest_npc_follows_again_after_leaving_view_without_walking_the_placement() {
         let mut track = NpcTrack::default();
         track.heard(0.0, ede_state([0.0; 3], npc_flag::MOVING));
@@ -8961,6 +9012,12 @@ mod tests {
             }
             assert!((track.samples[6].0 - 0.26).abs() < 1e-6);
             assert_eq!(track.samples[7].0, now);
+            // The next packet is late. The two 10 ms stamps still
+            // represent 25.8 units per host round.
+            let (feet, _, moving) = track.draw_pose(0.41, dt, top).unwrap();
+            assert!(moving);
+            assert!((feet[0] - (state(7).feet[0] + run * 0.04)).abs() < 1e-4);
+            assert!(track.carried_on(0.31, run * 0.9).is_none());
         }
     }
 
@@ -8978,6 +9035,12 @@ mod tests {
         let after = track.draw_pose(0.22, 0.01, 400.0).unwrap().0[0];
         assert!((before - 11.4).abs() < 1e-4, "predicted {before}");
         assert!((after - before - 0.6).abs() < 1e-4, "{before} to {after}");
+        // A full round would allow this 70-unit placement at 1500 units/s.
+        track.heard(0.23, state(88.0));
+        assert!(track.carried_on(0.25, 1500.0).is_none());
+        // Nearly coincident stamps still give no prediction.
+        track.heard(0.2305, state(89.0));
+        assert!(track.carried_on(0.25, 400.0).is_none());
     }
 
     #[test]
@@ -9034,6 +9097,37 @@ mod tests {
         assert_eq!(track.pose(resume, 400.0).unwrap().0[0], 217.0);
     }
 
+    #[test]
+    fn guest_npc_batch_after_a_pause_keeps_the_placement() {
+        for (now, room) in [(0.7, true), (NPC_GAP.next_up(), false)] {
+            let mut track = NpcTrack::default();
+            track.heard(0.0, ede_state([0.0; 3], 0));
+            track.heard(now, ede_state([100.0, 0.0, 0.0], 0));
+            track.heard(now, ede_state([103.0, 0.0, 0.0], npc_flag::MOVING));
+            assert_eq!(track.pose(0.6, 400.0).unwrap().0[0], 0.0);
+            assert!(track.samples[1].0 > NPC_GAP);
+            assert_eq!(track.samples[1].0 < now, room);
+            assert_eq!(track.pose(now, 400.0).unwrap().0[0], 103.0);
+            // With only one representable tick to spare, dividing it
+            // three ways can round the first stamp back onto the gap.
+            track.heard(now, ede_state([106.0, 0.0, 0.0], npc_flag::MOVING));
+            assert_eq!(track.pose(0.6, 400.0).unwrap().0[0], 0.0);
+            assert_eq!(track.pose(now, 400.0).unwrap().0[0], 106.0);
+        }
+    }
+
+    #[test]
+    fn guest_npc_small_move_after_a_pause_keeps_the_next_step_blended() {
+        let mut track = NpcTrack::default();
+        track.heard(0.0, ede_state([0.0; 3], 0));
+        track.heard(0.7, ede_state([3.0, 0.0, 0.0], npc_flag::MOVING));
+        track.heard(0.7, ede_state([69.0, 0.0, 0.0], npc_flag::MOVING));
+        // At 37.5 ms, 66 units is below the speed limit. Squeezing
+        // this step into the time after NPC_GAP would make it a jump.
+        let x = track.pose(0.68, NPC_JUMP_SPEED).unwrap().0[0];
+        assert!((x - 33.8).abs() < 1e-3, "blended to {x}");
+    }
+
     /// #9588: the guest turns towards a walker as it comes within 1400 units
     /// (3 Hz to 20 Hz). The guest draws at 20, 100 or 240 fps.
     /// A step only on packet frames never gets past the start of the walk fade.
@@ -9055,8 +9149,7 @@ mod tests {
             if frame.is_multiple_of(interval) {
                 track.heard(now, ede_state([60.0 * now, 10.0, 0.0], npc_flag::MOVING));
             }
-            track.delay = eased_npc_delay(track.delay, track.spacing(), dt, false);
-            let (feet, heading, moving) = track.pose(now - track.delay, 400.0).unwrap();
+            let (feet, heading, moving) = track.draw_pose(now, dt, 400.0).unwrap();
             if frame > near {
                 let pose = RemotePose { feet, heading, moving, furniture: None, space: 7, in_air: false };
                 let step = feet[0] - last;
@@ -9083,8 +9176,7 @@ mod tests {
             } else if frame > 300 && frame % 5 == 0 {
                 track.heard(now, ede_state([60.0 * (now - 3.0), 10.0, 0.0], npc_flag::MOVING));
             }
-            track.delay = eased_npc_delay(track.delay, track.spacing(), dt, false);
-            let x = track.pose(now - track.delay, 400.0).unwrap().0[0];
+            let x = track.draw_pose(now, dt, 400.0).unwrap().0[0];
             if last > 0.0 {
                 assert!(x > last, "stopped again at {now}");
             }
@@ -9110,8 +9202,7 @@ mod tests {
                 ticks += 1;
                 next_sent += if ticks % 2 == 0 { 0.30 } else { 0.35 };
             }
-            t.delay = eased_delay(t.delay, t.spacing(), 1.0 / 60.0);
-            let x = t.pose(now - t.delay, top).unwrap().0[0];
+            let x = t.draw_pose(now, 1.0 / 60.0, top).unwrap().0[0];
             if let (Some(l), true) = (last, now > 1.5) {
                 let step = x - l;
                 assert!(step < 48.0, "put {step:.0} units on at {now:.2} s (delay {:.2})", t.delay);
@@ -9140,8 +9231,7 @@ mod tests {
                 t.heard(now, state(now * run));
                 next_sent += if now < 3.0 { 0.1 } else { 0.35 };
             }
-            t.delay = eased_delay(t.delay, t.spacing(), 1.0 / 60.0);
-            let x = t.pose(now - t.delay, run * NPC_RUN_ROOM).unwrap().0[0];
+            let x = t.draw_pose(now, 1.0 / 60.0, run * NPC_RUN_ROOM).unwrap().0[0];
             if let (Some(l), true) = (last, now > 0.5) {
                 biggest = biggest.max((x - l).abs());
                 assert!(x - l > -1.0, "went back {:.0} units at {now:.2} s", l - x);

@@ -1957,7 +1957,8 @@ mod tests {
         let mut crouch = set();
         Arc::make_mut(&mut crouch).clips.retain(|m, _| !m.is_moving());
         lo.sneak = Some(crouch);
-        lo.velocity = [0.0, 60.0];
+        lo.velocity = [0.0, 18.0 / 4.0];
+        lo.remote_walk = true;
         let actor = app.world_mut().spawn((rig, crate::coop::Remote, lo)).id();
         app.update();
         {
