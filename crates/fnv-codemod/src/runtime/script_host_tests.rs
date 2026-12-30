@@ -473,6 +473,31 @@ end
 }
 
 #[test]
+fn luau_radial_impulse_preserves_unsigned_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = forms_package(
+        dir.path(),
+        "0.2",
+        r#""physics.write", "save""#,
+        r#"
+function on_init()
+    local count, err = physics.apply_radial_impulse({0, 0, 0}, 1, 1)
+    assert(count == 4294967295, err and err.message or tostring(count))
+    storage.set("done", "1")
+end
+"#,
+    );
+    let physics = crate::phase2b::RecordingPhase2bHost::default();
+    physics.set_radial_count(u32::MAX);
+    let world = WorldFixture::combat();
+    let mut h = host();
+    h.set_phase2b_host(Arc::new(physics)).unwrap();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut world.game())
+        .unwrap();
+    assert_eq!(h.snapshot()["forms-ui"].storage["done"], b"1");
+}
+
+#[test]
 fn js_manifests_are_rejected() {
     let js_runtime = r#"
 id = "hello-js"
