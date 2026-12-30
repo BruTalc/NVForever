@@ -1605,6 +1605,7 @@ impl Session {
         // feature must never leave a hole in another peer's reliable stream.
         let radio = crate::action::is_audio(&item);
         let spawn = crate::progress::is_spawn(&item);
+        let loan = crate::progress::is_loan(&item);
         if self.is_host() {
             // A guest that did not agree to award numbers gets the reward without one.
             let plain = crate::progress::reward_without_award(&item);
@@ -1618,6 +1619,9 @@ impl Session {
                 if spawn && !p.agreed.as_ref().is_some_and(|a| a.has(features::GUEST_PLACE)) {
                     continue;
                 }
+                if loan && !p.agreed.as_ref().is_some_and(|a| a.has(features::QUEST_LOANS)) {
+                    continue;
+                }
                 let numbered = p.agreed.as_ref().is_some_and(|a| a.has(features::REWARD_EARLY));
                 let turned = p.agreed.as_ref().is_some_and(|a| a.has(features::BLAST_TURN));
                 let item = plain.as_ref().filter(|_| !numbered).or(unturned.as_ref().filter(|_| !turned)).unwrap_or(&item);
@@ -1627,7 +1631,7 @@ impl Session {
         } else if radio && !self.radio_sync() {
             true
         } else {
-            !spawn && self.rel.push(item)
+            !spawn && !loan && self.rel.push(item)
         }
     }
 
@@ -3284,6 +3288,9 @@ impl Session {
                         continue;
                     }
                     if crate::progress::names_award(&item) && !self.supports(from, features::REWARD_EARLY) {
+                        continue;
+                    }
+                    if crate::progress::is_loan(&item) && !self.supports(from, features::QUEST_LOANS) {
                         continue;
                     }
                     self.push_event(Event::Reliable { id: 0, item });

@@ -1848,6 +1848,13 @@ pub struct PlayerState {
     /// What this character was paid of its hosts' awards (`crate::coop_rewards::CoopAwards`).
     #[serde(skip_serializing_if = "crate::coop_rewards::CoopAwards::is_empty", default)]
     pub coop_awards: crate::coop_rewards::CoopAwards,
+    /// What co-op quests lent this character (`crate::coop_loans`).
+    #[serde(skip_serializing_if = "crate::coop_loans::CoopLoans::is_empty", default)]
+    pub coop_loans: crate::coop_loans::CoopLoans,
+    /// What the quests of this world lent the other players while it was a co-op host's
+    /// (`crate::coop_loans`): the world's, not the character's.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub coop_lent: Vec<crate::coop_loans::Loan>,
     /// SetPCCanUsePowerArmor.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub power_armor: bool,
@@ -5643,6 +5650,12 @@ impl<'a> Game<'a> {
             Some((item, count)) if self.coop_rewards.on => self.coop_rewards.hand_out(item, count),
             _ => {}
         }
+        // What a guest's talk gives is lent to that guest (`crate::coop_loans`).
+        if let (Some(guest), true, EventKind::ItemAdded { to: FormId::PLAYER_REF, item, count, .. }) = (self.party.acting, self.coop_rewards.on, &kind) {
+            if *item != crate::coop_rewards::CAPS {
+                self.coop_rewards.hand_out_to(*item, *count, Some(guest));
+            }
+        }
         // JohnnyGuitar's failed-quest and reputation handlers (`crate::nvse_jg8`).
         let jg8 = self.jg8_from_event(&kind);
         // The soft-lock watchdog's count of the events that say a scene goes on.
@@ -6392,6 +6405,7 @@ impl<'a> Game<'a> {
         if self.coop_rewards.on && before.is_none() {
             let bought = caps(self) < caps_before;
             self.coop_rewards.handed_out(bought);
+            self.coop_settle_run();
         }
         self.coop_rewards.paying(before);
     }
@@ -8337,6 +8351,7 @@ impl<'a> Game<'a> {
                 _ => {}
             }
             self.coop_rewards.close_script();
+            self.coop_settle_run();
         }
         self.other.jip14.item_running = before;
         ran
