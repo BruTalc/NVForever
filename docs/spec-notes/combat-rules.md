@@ -2270,13 +2270,15 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
     damage-armour.md §2, JIP LN's patches not stated) and **1.50** body
     condition in 29 of 29 plain hits; head hits took 13.27 Health and 1.50 off the
     helmet; a larger hit (19.84 Health) took 2.116. So DR lowers the wear, and with DR
-    the larger hit was not held to a ceiling of 0.35 × DT as in o41. The rule is not
-    found. Ruled out against these figures: 0.35 × min(D, DT) (1.75), 0.35 × D (2.32),
+    the larger hit was not held to a ceiling of 0.35 × DT as in o41. The run
+    did not give the rule; one was measured on 2026-12-29, for the plain game and for JIP
+    LN's defaults, whose figures these are (#6157, comment of that day; not built). Ruled
+    out against these figures: 0.35 × min(D, DT) (1.75), 0.35 × D (2.32),
     0.35 × min(D before DR, DT) (1.75), 0.35 × min(D, DT) × (1 − DR) (1.05); and any
     rule capped at 0.35 × DT, which the 2.116 exceeds. Ours took 1.75, and since #10893
     takes 1.62 (0.35 × (16.06 × 0.6 − 5)), as DR now comes off first. The same hit wore 1.50
     again with JIP LN's defaults, and 2.75 with its patches off [observed 2026-12-29,
-    damage-armour.md's second capture], so this figure probably isn't the plain game's.
+    damage-armour.md's second capture].
   - **Open: blasts** [observed: batch o44, same run; `player.PlaceAtMe` of an explosion
     on the player, Health raised by 3000 and healed between]. Body condition lost; the
     helmet lost nothing in any blast (ours shares a blast's wear between head and body,
