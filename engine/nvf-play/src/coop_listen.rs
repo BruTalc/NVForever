@@ -1225,8 +1225,9 @@ fn listed(g: &fnv_game::Game, choices: &[RemoteChoice]) -> String {
         .join("; ")
 }
 
-fn report(mut exit: MessageReader<AppExit>, st: Res<Listen>) {
-    if exit.read().next().is_some() && st.listened > 0 {
+fn report(mut exit: MessageReader<AppExit>, st: Res<Listen>, mut told: Local<bool>) {
+    // The exit is asked for again on every frame until the program ends.
+    if exit.read().next().is_some() && st.listened > 0 && !std::mem::replace(&mut *told, true) {
         info!("co-op listen: other players listened to this player's conversations {} time(s)", st.listened);
     }
 }
