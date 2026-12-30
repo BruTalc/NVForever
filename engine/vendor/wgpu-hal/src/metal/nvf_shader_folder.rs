@@ -33,7 +33,7 @@ use alloc::{
 };
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     process::Command,
     sync::{mpsc, Mutex, OnceLock},
@@ -55,8 +55,15 @@ type Device = Retained<ProtocolObject<dyn MTLDevice>>;
 
 /// The most archive files opened; the oldest beyond it are removed.
 const MAX_ARCHIVES: usize = 16;
-/// The worker writes this run's archive once nothing was added for this long.
-const QUIET: Duration = Duration::from_secs(5);
+/// The worker starts once no shader was asked for this long, so it does not compete with a
+/// loading screen's compiles for the processor and Apple's compiler service [observed
+/// 2026-12-30, a cold start: 42 s with it working at once, 30 s without].
+const QUIET: Duration = Duration::from_secs(3);
+/// It does not wait longer than this for a quiet moment.
+const LONGEST_WAIT: Duration = Duration::from_secs(90);
+/// While there is work left this run's archive is written this often, so a short session
+/// keeps what it made.
+const SAVE_EVERY: Duration = Duration::from_secs(30);
 
 /// A Metal object moved to, or read from, another thread. Metal devices and archives opened
 /// for lookups may be used from any thread; a descriptor is handed over after its last change.
@@ -439,14 +446,46 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
     let (mut unsaved, mut saves, mut libraries) = (0_u32, 0_u32, 0_u32);
     let mut compiler = None;
     let mut made_libraries = MadeLibraries::new();
-    loop {
-        let job = if unsaved > 0 || libraries > 0 {
-            jobs.recv_timeout(QUIET)
-        } else {
-            jobs.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
-        };
+    let mut waiting: VecDeque<Job> = VecDeque::new();
+    let mut open = true;
+    // When the last job came, when the oldest waiting one did, and the last save.
+    let (mut came, mut since, mut saved) = (Instant::now(), Instant::now(), Instant::now());
+    while open || !waiting.is_empty() {
+        if waiting.is_empty() && unsaved == 0 && libraries == 0 {
+            match jobs.recv() {
+                Ok(job) => waiting.push_back(job),
+                Err(_) => return,
+            }
+            (came, since) = (Instant::now(), Instant::now());
+        }
+        loop {
+            match jobs.try_recv() {
+                Ok(job) => {
+                    waiting.push_back(job);
+                    came = Instant::now();
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    open = false;
+                    break;
+                }
+            }
+        }
+        if !waiting.is_empty() && open && came.elapsed() < QUIET && since.elapsed() < LONGEST_WAIT {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        }
+        let job = waiting.pop_front();
+        if job.is_none() || saved.elapsed() > SAVE_EVERY {
+            if let Some(archive) = archive.as_ref().filter(|_| unsaved > 0) {
+                save(archive, dir, &format!("{prefix}{run}-{saves}"), unsaved);
+                saves += 1;
+                unsaved = 0;
+            }
+            saved = Instant::now();
+        }
         match job {
-            Ok(Job::Pipeline(Shared(made))) => {
+            Some(Job::Pipeline(Shared(made))) => {
                 let Some(archive) = &archive else { continue };
                 // Its libraries were queued before it, so they are made by now.
                 autoreleasepool(|_| use_offline(&made, &made_libraries));
@@ -459,7 +498,7 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
                     Err(e) => log::warn!(target: "nvf_metal_shaders", "metal shaders: a pipeline not archived ({e:?})"),
                 }
             }
-            Ok(Job::Library { key, std, min_os, source }) => {
+            Some(Job::Library { key, std, min_os, source }) => {
                 if !*compiler.get_or_insert_with(has_compiler) {
                     continue;
                 }
@@ -470,19 +509,12 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
                     made_libraries.extend(library.map(|l| (key, l)));
                 }
             }
-            Err(end) => {
-                if let Some(archive) = archive.as_ref().filter(|_| unsaved > 0) {
-                    save(archive, dir, &format!("{prefix}{run}-{saves}"), unsaved);
-                    saves += 1;
-                }
+            None => {
                 if libraries > 0 {
                     log::info!(target: "nvf_metal_shaders", "metal shaders: {libraries} libraries kept for the next launch");
+                    libraries = 0;
                 }
                 report();
-                (unsaved, libraries) = (0, 0);
-                if matches!(end, mpsc::RecvTimeoutError::Disconnected) {
-                    return;
-                }
             }
         }
     }
