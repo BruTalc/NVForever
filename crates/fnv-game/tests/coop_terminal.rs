@@ -123,7 +123,8 @@ fn plugin_bytes() -> Vec<u8> {
     };
     let terms = [record(b"TERM", 0, TERM, &main), record(b"TERM", 0, SUB, &[menu("TestSub"), story].concat()), record(b"TERM", 0, OTHER, &menu("TestOther"))].concat();
     let notes = [record(b"NOTE", 0, NOTE, &[sub(b"EDID", z("TestNote"))]), record(b"NOTE", 0, WORD, &[sub(b"EDID", z("TestWord"))])].concat();
-    let refs = [placed(R_TERM, "TestTerminalRef", TERM), placed(R_DOOR, "TestDoorRef", DOOR), placed(R_DOOR2, "TestDoor2Ref", DOOR)].concat();
+    // Another source makes the gift ordinary loot, not a quest unique.
+    let refs = [placed(R_TERM, "TestTerminalRef", TERM), placed(R_DOOR, "TestDoorRef", DOOR), placed(R_DOOR2, "TestDoor2Ref", DOOR), placed(0xB03, "LooseGift", GIFT)].concat();
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell"))]);
     let cells = [cell, group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &refs))].concat();
     [
@@ -131,6 +132,7 @@ fn plugin_bytes() -> Vec<u8> {
         top(b"MISC", &[(CAPS, "Caps001"), (PASS, "TestPass"), (GIFT, "TestGift")].map(|(id, edid)| record(b"MISC", 0, id, &[sub(b"EDID", z(edid))])).concat()),
         top(b"REPU", &record(b"REPU", 0, REP, &[sub(b"EDID", z("TestRep")), sub(b"DATA", 20f32.to_le_bytes().to_vec())])),
         top(b"NOTE", &notes),
+        top(b"CONT", &record(b"CONT", 0, 0x401, &[sub(b"EDID", z("TestLocker")), sub(b"DATA", vec![0; 5])])),
         top(b"DOOR", &record(b"DOOR", 0, DOOR, &[sub(b"EDID", z("TestDoor"))])),
         top(b"TERM", &terms),
         top(b"QUST", &record(b"QUST", 0, QUEST, &quest)),
@@ -594,20 +596,21 @@ fn take(g: &mut Game, rewards: &[QuestReward]) {
 }
 
 #[test]
-fn host_restore_starts_a_fresh_award_sequence() {
+fn host_restore_discards_pending_terminal_rewards_before_seeding() {
     let f = fixture();
     let mut h = game(&f, 100.0);
     h.coop_rewards.on = true;
     h.coop_terminal_choose(1, None, &BTreeMap::new(), pick(SUB, 1)).unwrap();
+    assert_ne!(h.coop_rewards.last_award, 0);
+    assert_eq!(h.coop_rewards.early(h.frame).len(), 1);
+    assert_eq!(h.coop_rewards.gifts.len(), 1);
     let save = h.snapshot();
     let world = World::restore(&f.forms, &f.refs, &save.sim).unwrap();
     let mut loaded = Game::restore(&f.data, world, GameConfig::default(), &save).unwrap();
-    loaded.coop_rewards.on = true;
-    loaded.coop_rewards.last_award = 900;
-    loaded.coop_rewards.gain(1, 40.0, 0);
-    let due = loaded.coop_rewards.due(1 + AFTER);
-    assert_eq!(due.len(), 1);
-    assert_eq!((due[0].quest, due[0].award, due[0].xp), (SCRIPT_XP, 901, 40.0));
+    assert!(!loaded.coop_rewards.on);
+    assert_eq!(loaded.coop_rewards.last_award, 0);
+    assert!(loaded.coop_rewards.due(loaded.frame + AFTER).is_empty());
+    assert!(loaded.coop_rewards.gifts.is_empty());
 }
 
 #[test]
@@ -710,6 +713,31 @@ fn a_second_chooser_cannot_spend_the_same_stage_caps_twice() {
 }
 
 #[test]
+fn a_stage_transfer_cannot_cancel_the_hosts_cap_grant() {
+    use fnv_script::vm::{ArgValue, Value};
+
+    let f = fixture();
+    for opcode in [0x10AD, 0x1249] {
+        let mut g = guest(&f);
+        let locker = g.world.place(FormId(0x401), Some(FormId(CELL)), [0.0; 3], [0.0; 3], 1).unwrap();
+        g.world.add_item(locker, FormId(CAPS), 10).unwrap();
+        g.coop_rewards.choice.unit = Some("choice".into());
+        g.coop_rewards.stage = Some((FormId(QUEST), 10));
+        let ctx = fnv_game::functions::Ctx {
+            unit: "stage".into(), opcode, on: Some(locker), self_ref: None,
+            action_ref: None, quest: Some(FormId(QUEST)), inst: None, in_condition: false,
+        };
+        g.call_function(&ctx, &[ArgValue::Value(Value::Ref(PLAYER))]);
+        g.coop_rewards.choice.unit = None;
+        g.coop_rewards.stage = None;
+        assert_eq!(count(&mut g, CAPS), 10);
+        assert!(!g.coop_rewards.choice.pays(g.frame, FormId(QUEST)));
+        assert_eq!(g.take_coop_award(FormId(QUEST), 9, 0.0, 25).unwrap(), Some((0.0, 25)));
+        assert_eq!(count(&mut g, CAPS), 35);
+    }
+}
+
+#[test]
 fn a_terminal_stage_inside_another_completion_gets_only_the_hosts_caps() {
     let f = fixture();
     let mut g = guest(&f);
@@ -748,6 +776,105 @@ fn a_guest_is_paid_once_for_the_stage_it_set() {
     // The next pay is whole again.
     g.take_coop_quest_reward(SCRIPT_XP, 15.0, 0).unwrap();
     assert_eq!(g.player.xp, xp + 55.0);
+}
+
+#[test]
+fn a_claimed_terminal_stage_keeps_one_gift_and_one_karma_gain_in_either_order() {
+    use fnv_game::coop_joint::StageOffer;
+
+    let f = fixture();
+    let mut h = game(&f, 100.0);
+    h.coop_rewards.on = true;
+    h.coop_terminal_choose(1, None, &BTreeMap::new(), pick(SUB, 1)).unwrap();
+    let gift = h.coop_rewards.gifts[0];
+    let offer = StageOffer { quest: FormId(QUEST), stage: 10, line: None, prior: vec![], to: vec![] };
+    for host_first in [false, true] {
+        let mut g = guest(&f);
+        g.player.quest_sync.on = Some(true);
+        let own = g.snapshot();
+        let before = karma(&mut g);
+        assert!(g.coop_uniques().quest_of(FormId(GIFT)).is_none());
+        if !host_first {
+            choose_stage(&mut g);
+        }
+        g.take_joint_offer(&own.quests, &offer).unwrap();
+        assert_eq!(g.take_coop_gift(&gift, &mut None).unwrap(), i32::from(host_first));
+        if host_first {
+            choose_stage(&mut g);
+        }
+        assert_eq!(count(&mut g, GIFT), 1);
+        assert_eq!(karma(&mut g), before + 15.0);
+        let mut current = g.snapshot();
+        g.coop_story_to_undo().undo_on(&mut current);
+        let mut saved = own.with_character_of(&current);
+        saved.player = serde_json::from_str(&serde_json::to_string(&saved.player).unwrap()).unwrap();
+        let world = World::restore(&f.forms, &f.refs, &saved.sim).unwrap();
+        let mut back = Game::restore(&f.data, world, GameConfig::default(), &saved).unwrap();
+        assert!(!back.replay_claims().is_empty());
+        assert!(back.player.claims.claimed(FormId(QUEST), 10));
+        assert_eq!(count(&mut back, GIFT), 1);
+        assert_eq!(karma(&mut back), before + 15.0);
+    }
+}
+
+#[test]
+fn one_earlier_gift_covers_only_one_of_two_local_grants() {
+    use fnv_game::coop_rewards::Gift;
+    use fnv_script::vm::{ArgValue, Value};
+
+    let f = fixture();
+    let mut g = guest(&f);
+    let quest = FormId(QUEST);
+    let gift = Gift { batch: 1, item: FormId(GIFT), count: 1, quest: Some(quest), stage: Some(10) };
+    assert_eq!(g.take_coop_gift(&gift, &mut None), Ok(1));
+    g.coop_rewards.choice.unit = Some("choice".into());
+    g.coop_rewards.stage = Some((quest, 10));
+    let ctx = fnv_game::functions::Ctx {
+        unit: "stage".into(), opcode: ADD_ITEM, on: Some(FormId::PLAYER_REF), self_ref: None,
+        action_ref: None, quest: Some(quest), inst: None, in_condition: false,
+    };
+    for expected in [1, 2] {
+        g.call_function(&ctx, &[ArgValue::Value(Value::Ref(GIFT)), ArgValue::Value(Value::Num(1.0))]);
+        assert_eq!(count(&mut g, GIFT), expected);
+    }
+}
+
+#[test]
+fn an_unclaimed_conditioned_grant_leaves_the_guests_original_copy() {
+    use fnv_script::vm::{ArgValue, Value};
+
+    let f = fixture();
+    let mut g = guest(&f);
+    let player = FormId::PLAYER_REF;
+    g.world.add_item(player, FormId(GIFT), 1).unwrap();
+    g.coop_rewards.choice.unit = Some("choice".into());
+    g.coop_rewards.stage = Some((FormId(QUEST), 10));
+    let ctx = fnv_game::functions::Ctx {
+        unit: "stage".into(), opcode: 0x11BC, on: Some(player), self_ref: None,
+        action_ref: None, quest: Some(FormId(QUEST)), inst: None, in_condition: false,
+    };
+    g.call_function(&ctx, &[ArgValue::Value(Value::Ref(GIFT)), ArgValue::Value(Value::Num(1.0)), ArgValue::Value(Value::Num(0.5))]);
+    assert_eq!(count(&mut g, GIFT), 2);
+    let mut save = g.snapshot();
+    g.coop_story_to_undo().undo_on(&mut save);
+    let inv = save.sim.refs[&player].inventory.as_ref().unwrap();
+    assert_eq!(inv.count(FormId(GIFT)), 1);
+    assert!(inv.groups().any(|(i, e, _)| i == FormId(GIFT) && e.condition.is_none()));
+}
+
+#[test]
+fn a_repeatable_stage_keeps_its_own_karma_and_any_pending_party_receipt() {
+    use fnv_game::coop_joint::Source;
+
+    let mut f = fixture();
+    f.data.quests.get_mut(&FormId(QUEST)).unwrap().flags |= fnv_game::quest::ALLOW_REPEATED_STAGES;
+    let mut g = guest(&f);
+    let source = Source::Stage { quest: FormId(QUEST), stage: 10 };
+    assert!(g.player.claims.replay_karma(source));
+    let before = karma(&mut g);
+    choose_stage(&mut g);
+    assert_eq!(karma(&mut g), before + 15.0);
+    assert!(!g.player.claims.karma_arrived(source));
 }
 
 #[test]

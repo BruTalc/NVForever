@@ -197,8 +197,8 @@ pub struct CoopProgress {
     pub returns: Returns,
     /// A guest: the quests it was told the host went on without it in.
     pub unshared_told: std::collections::BTreeSet<u32>,
-    /// A guest: the host's stage offers heard before this game was kept as its own
-    /// (`save::SoloBase`, right after joining, when a catch-up comes), and since when.
+    /// A guest: stage offers and their gifts heard before the guest's own
+    /// game was kept (`save::SoloBase`), and since when.
     /// Taken in order once it is kept, at most [`HOLD_FOR`] later (design:
     /// a returning guest's catch-up stages were lost this way).
     pub held: Vec<Shared>,
@@ -212,18 +212,29 @@ impl CoopProgress {
         self.inbox.retain(|(from, item)| *from != id || !matches!(item, Shared::JointChoice { .. }));
         self.returns.keep_copy(id, None);
         self.keep_unsent(id);
+        self.returns.waiting.remove(&id);
+        // Credits are for an actor in the old run. A replacement must
+        // neither receive them nor claim the old slot's pending offers.
+        self.outbox.retain_mut(|w| match w {
+            Shared::KillCredit { to, .. } | Shared::HitCredit { to, .. } => *to != id,
+            Shared::Stage { to, .. } if id < 8 => {
+                *to &= !(1 << id);
+                *to != 0
+            }
+            _ => true,
+        });
         self.joint_peers.remove(&id);
         self.joint_sat_out.remove(&id);
     }
 
-    /// The link can lose a guest between collecting rewards and sending them.
-    /// Keep its live award and put any undelivered catch-up back in order.
+    /// Preserve addressed offers, broadcast progress and undelivered
+    /// catch-up in collection order if the link drops before dispatch.
     fn keep_unsent(&mut self, id: u8) {
         let Some(&join) = self.joint_peers.get(&id) else {
             self.outbox.retain(|w| !matches!(w, Shared::For { to, .. } if *to == id));
             return;
         };
-        // Already away at collection means Returns::record kept the live award.
+        // If already away, Returns::record kept the broadcasts at collection.
         let just_left = !self.returns.away.contains_key(&join.0);
         let left = [(id, join)].into();
         self.returns.track(&left, &default(), &self.peer_names, std::time::Instant::now());
@@ -232,7 +243,8 @@ impl CoopProgress {
         self.outbox.retain(|item| {
             let (copy, live) = match item {
                 Shared::For { to, what } if *to == id => (what.as_ref(), false),
-                Shared::Reward { .. } if just_left => (item, true),
+                Shared::Stage { to, .. } if just_left && id < 8 && *to & (1 << id) != 0 => (item, true),
+                Shared::Reward { .. } | Shared::Gift { .. } | Shared::QuestEnded { .. } if just_left => (item, true),
                 _ => return true,
             };
             if away.backlog.len() < Returns::KEEP_MAX {
@@ -242,9 +254,60 @@ impl CoopProgress {
         });
     }
 
+    /// A fresh character has no earlier offers. Send just the broadcasts
+    /// held during its introduction, without announcing a return. For a
+    /// returning character, track discards these in favour of the backlog.
+    pub fn take_waiting(&mut self) -> Vec<(u8, Shared)> {
+        let mut ready = Vec::new();
+        for &id in &self.connected {
+            let Some((character, _)) = self.joint_peers.get(&id) else { continue };
+            if self.returns.away.contains_key(character) {
+                continue;
+            }
+            if let Some(items) = self.returns.waiting.remove(&id) {
+                ready.extend(items.into_iter().map(|w| (id, w)));
+            }
+        }
+        ready
+    }
+
+    /// Restrict live delivery while a catch-up overlaps this broadcast.
+    /// A lost stream may resume without resetting its reliable queue.
+    /// A returning character needs the stage before its gift, even if
+    /// the slot connects before its JointChoice arrives.
+    pub fn live_recipients(&mut self, item: &Shared) -> Option<Vec<u8>> {
+        if self.role != Role::Host || (self.returns.away.is_empty() && self.returns.waiting.is_empty())
+            || !matches!(item, Shared::Stage { .. } | Shared::Gift { .. } | Shared::QuestEnded { .. })
+        {
+            return None;
+        }
+        let mut ids = Vec::new();
+        for &id in &self.connected {
+            if let Shared::Stage { to, .. } = item {
+                if id < 8 && *to & (1 << id) != 0 {
+                    ids.push(id);
+                }
+            } else if let Some((character, _)) = self.joint_peers.get(&id) {
+                if !self.returns.away.contains_key(character) {
+                    ids.push(id);
+                }
+            } else if self.returns.away.is_empty() && !self.returns.waiting.contains_key(&id) {
+                ids.push(id);
+            } else {
+                let waiting = self.returns.waiting.entry(id).or_default();
+                if waiting.len() < Returns::KEEP_MAX {
+                    waiting.push(item.clone());
+                }
+            }
+        }
+        Some(ids)
+    }
+
     /// Drain after refreshing the connected slots for this frame.
     pub fn take_outbox(&mut self) -> Vec<Shared> {
-        if self.role == Role::Host && self.outbox.iter().any(|w| matches!(w, Shared::Reward { .. } | Shared::For { .. })) {
+        if self.role == Role::Host && self.outbox.iter().any(|w| matches!(w,
+            Shared::Reward { .. } | Shared::Gift { .. } | Shared::Stage { .. } | Shared::QuestEnded { .. } | Shared::For { .. }
+        )) {
             let lost: Vec<_> = self.joint_peers.keys().copied().filter(|id| !self.connected.contains(id)).collect();
             for id in lost {
                 self.keep_unsent(id);
@@ -286,6 +349,9 @@ pub const HOLD_FOR: std::time::Duration = std::time::Duration::from_secs(120);
 #[derive(Debug, Default)]
 pub struct Returns {
     away: std::collections::BTreeMap<u64, Away>,
+    // While a backlog exists a new slot may be its owner. Hold live
+    // gifts and endings until JointChoice tells us which stream to use.
+    waiting: std::collections::BTreeMap<u8, Vec<Shared>>,
 }
 
 #[derive(Debug)]
@@ -350,7 +416,8 @@ impl Returns {
             if here(ch).is_none() && !self.away.contains_key(&ch) {
                 let name = names.get(id).cloned().unwrap_or_else(|| trf("Player {n}", &[("n", &(id + 1))]));
                 gone.push(name.clone());
-                self.away.insert(ch, Away { name, on, sat_out: false, since: now, backlog: Vec::new(), warned: Default::default() });
+                let backlog = self.waiting.remove(id).unwrap_or_default().into_iter().map(|w| (w, 0)).collect();
+                self.away.insert(ch, Away { name, on, sat_out: false, since: now, backlog, warned: Default::default() });
             }
         }
         let mut back = Vec::new();
@@ -358,6 +425,7 @@ impl Returns {
         for ch in chars {
             let Some((id, on)) = here(ch) else { continue };
             let Some(a) = self.away.remove(&ch) else { continue };
+            self.waiting.remove(&id);
             let items = a
                 .backlog
                 .into_iter()
@@ -730,7 +798,7 @@ fn take_inbox(
         p.held.clear();
         p.held_since = None;
     } else if kept && !p.held.is_empty() {
-        info!("co-op: {} held stage offers taken now this game is kept as its own", p.held.len());
+        info!("co-op: {} held offers and gifts taken now this game is kept as its own", p.held.len());
         let mut all: Vec<(u8, Shared)> = std::mem::take(&mut p.held).into_iter().map(|w| (0, w)).collect();
         all.append(&mut inbox);
         inbox = all;
@@ -824,6 +892,15 @@ fn take_inbox(
                         say(&mut corner, reward_line(&host, shown.as_deref(), gained, rem_caps.max(0) as u32))
                     }
                     Err(e) => warn!("co-op: the reward for {name} could not be given: {e}"),
+                }
+            }
+            // A quest unique can only be accepted after its offer. If the
+            // guest is still loading, keep that order across frames too.
+            gift @ Shared::Gift { quest, .. } if role == Role::Guest && id == 0
+                && p.held.iter().any(|w| matches!(w, Shared::Stage { quest: q, .. } if *q == quest)) =>
+            {
+                if p.held.len() < Returns::KEEP_MAX && p.held_since.is_some_and(|t| now.saturating_duration_since(t) < HOLD_FOR) {
+                    p.held.push(gift);
                 }
             }
             Shared::Gift { batch, item, count, quest, stage } if p.role == Role::Guest && id == 0 => {
@@ -1384,6 +1461,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         }
         // Players that left: their entries go (their character waits in `returns`).
         let present = p.present.clone();
+        p.returns.waiting.retain(|id, _| present.contains(id));
         p.joint_peers.retain(|id, _| present.contains(id));
         p.joint_sat_out.retain(|id, _| present.contains(id));
     }
@@ -1660,6 +1738,68 @@ mod tests {
         }
         app.update();
         assert_eq!(progress(&mut app).joint_peers, [(2, (81, true))].into());
+    }
+
+    #[test]
+    fn a_disconnect_before_dispatch_keeps_the_stage_and_loot_in_order() {
+        let now = std::time::Instant::now();
+        let stage = |to| Shared::Stage { quest: 7, stage: 10, line: 0, line_end: false, prior: vec![], to };
+        let gift = Shared::Gift { batch: 1, item: 11, count: 4, quest: 7, stage: 10 };
+        let ended = Shared::QuestEnded { quest: 7, failed: false };
+        for replaced in [false, true] {
+            let mut p = CoopProgress {
+                role: Role::Host, connected: [2].into(), joint_peers: [(1, (81, true)), (2, (82, true))].into(), ..default()
+            };
+            p.outbox = vec![stage(6), gift.clone(), ended.clone()];
+            if replaced {
+                p.outbox.push(Shared::HitCredit { to: 1, target: 7, weapon: 8, part: 0, dealt: 5, critical: false, crippled: false });
+                p.outbox.push(Shared::KillCredit { to: 1, target: 7, target_base: 8, npc: true, xp: 4, karma: 0, killer: true, infamy: vec![] });
+                p.forget_join(1);
+                p.connected.insert(1);
+            }
+            let live = p.take_outbox();
+            assert_eq!(live, [stage(if replaced { 4 } else { 6 }), gift.clone(), ended.clone()]);
+            let (_, back) = p.returns.track(&[(3, (81, true))].into(), &[3].into(), &default(), now);
+            assert_eq!(back[0].items, [stage(8), gift.clone(), ended.clone()].map(|what| Shared::For { to: 3, what: Box::new(what) }));
+        }
+    }
+
+    #[test]
+    fn a_returning_character_gets_the_offer_before_both_stacks_and_a_new_join_only_gets_live_loot() {
+        let now = std::time::Instant::now();
+        let mut p = CoopProgress { role: Role::Host, connected: [2, 3, 4, 5].into(), ..default() };
+        p.joint_peers.insert(1, (81, true));
+        p.forget_join(1);
+        let stage = |to| Shared::Stage { quest: 7, stage: 10, line: 0, line_end: false, prior: vec![], to };
+        let gift = Shared::Gift { batch: 1, item: 11, count: 4, quest: 7, stage: 10 };
+        p.joint_peers.insert(5, (85, true));
+        p.returns.record(&stage(0), |_| None, now);
+        assert_eq!(p.live_recipients(&stage(34)), Some(vec![5]));
+        for _ in 0..2 {
+            p.returns.record(&gift, |_| None, now);
+            assert_eq!(p.live_recipients(&gift), Some(vec![5]));
+        }
+        p.forget_join(4);
+        p.joint_peers = [(2, (81, true)), (3, (83, true)), (4, (84, true))].into();
+        let (_, back) = p.returns.track(&p.joint_peers, &p.connected, &default(), now);
+        assert_eq!(back.len(), 1);
+        let to = |id, what| Shared::For { to: id, what: Box::new(what) };
+        assert_eq!(back[0].items, [to(2, stage(4)), to(2, gift.clone()), to(2, gift.clone())]);
+        assert_eq!(p.take_waiting(), [(3, gift.clone()), (3, gift)]);
+        assert!(p.take_waiting().is_empty());
+    }
+
+    #[test]
+    fn a_gift_waits_for_its_offer_while_the_guests_own_save_is_loading() {
+        let stage = Shared::Stage { quest: 7, stage: 10, line: 0, line_end: false, prior: vec![], to: 2 };
+        let gift = Shared::Gift { batch: 1, item: 11, count: 1, quest: 7, stage: 10 };
+        let p = CoopProgress {
+            role: Role::Guest, my_id: Some(1), joint_on: Some(true), inbox: vec![(0, stage.clone()), (0, gift.clone())], ..default()
+        };
+        let mut app = App::new();
+        app.insert_resource(p).add_message::<LoadRequest>().add_systems(Update, take_inbox);
+        app.update();
+        assert_eq!(progress(&mut app).held, [stage, gift]);
     }
 
     #[test]

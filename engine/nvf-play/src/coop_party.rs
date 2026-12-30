@@ -671,8 +671,17 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
         // shows as written, as before #8621.
         let vars_ok = tables.box_vars_peers.contains(&from);
         let menu_reply = |seq: u32, reply: MenuReply| Msg::MenuReply { seq, reply: for_guest(reply, vars_ok) }.encode();
+        // The report belongs to one request. A dialogue or menu request
+        // has spent it even when that request was refused.
+        if matches!(msg, Msg::Open { .. } | Msg::Pick { .. } | Msg::Leave { .. } | Msg::Activate { .. } | Msg::Button { .. } | Msg::Terminal { .. }) {
+            held.terminal_stats.remove(&from);
+        }
         match msg {
             Msg::Items { seq, last, entries } => {
+                // One report covers one uninterrupted list, through its last chunk.
+                if held.items.get(&from).is_some_and(|(s, _, whole)| *s != seq || *whole) {
+                    held.terminal_stats.remove(&from);
+                }
                 if let Some(snapshot) = held.terminal_stats.get_mut(&from) {
                     snapshot.get_or_insert(seq);
                 }
@@ -686,6 +695,8 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             }
             Msg::Stats { stats, perks, reps } => {
                 if tables.terminal_peers.contains(&from) {
+                    // Do not append a new report to an abandoned list with the same sequence.
+                    held.items.remove(&from);
                     held.terminal_stats.insert(from, None);
                 }
                 let perks = perks.into_iter().map(|(p, r)| (FormId(p), r)).collect();
@@ -1373,6 +1384,34 @@ mod tests {
         host.party_resets.insert(1);
         host_talks(&mut g, &mut host, false, &mut held);
         assert!(held.terminals.is_empty(), "a replacement cannot inherit the choice");
+    }
+
+    #[test]
+    fn a_terminal_cannot_reuse_a_party_request_or_an_abandoned_item_list() {
+        let mut script = ScriptState::over_no_plugins();
+        let g = &mut script.rt.as_mut().unwrap().game;
+        let mut tables = Tables { on: true, host: true, terminal_peers: vec![1], ..default() };
+        tables.names.insert(1, String::new());
+        let mut held = Held::default();
+        let stats = Msg::Stats { stats: vec![], perks: vec![], reps: vec![] };
+        let items = Msg::Items { seq: 1, last: true, entries: vec![] };
+        let pick = Msg::TerminalChoice { seq: 1, reference: 1, menu: 2, item: 0, password: false };
+        for msg in [stats.clone(), items.clone(), Msg::Pick { seq: 1, index: 0, info: 42 }, pick.clone()] {
+            tables.actions_in.push((1, 0, game::PARTY, msg.encode()));
+        }
+        host_talks(g, &mut tables, false, &mut held);
+        assert!(held.terminals.is_empty());
+        for msg in [stats.clone(), items.clone(), Msg::Items { seq: 2, last: true, entries: vec![] }, items.clone(), pick.clone()] {
+            tables.actions_in.push((1, 0, game::PARTY, msg.encode()));
+        }
+        host_talks(g, &mut tables, false, &mut held);
+        assert!(held.terminals.is_empty());
+        for msg in [stats.clone(), Msg::Items { seq: 1, last: false, entries: vec![(7, 1)] }, stats, items, pick] {
+            tables.actions_in.push((1, 0, game::PARTY, msg.encode()));
+        }
+        host_talks(g, &mut tables, false, &mut held);
+        assert_eq!(held.terminals.len(), 1);
+        assert!(held.terminals[0].items.is_empty());
     }
 
     #[test]

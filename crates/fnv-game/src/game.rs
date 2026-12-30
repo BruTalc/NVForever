@@ -5333,7 +5333,11 @@ impl<'a> Game<'a> {
         }
         if self.code_mod_events.is_some() {
             use crate::code_mod::Event as ModEvent;
+            // The host is borrowing a guest's inventory. A code mod must
+            // never see those temporary changes as the host player's.
+            let borrowed = self.party.terminal_unit.is_some() || self.party.terminal_staging;
             let event = match kind {
+                EventKind::ItemAdded { to: FormId::PLAYER_REF, .. } | EventKind::ItemRemoved { from: FormId::PLAYER_REF, .. } if borrowed => None,
                 EventKind::ItemAdded { to, item, count, .. } if count > 0 =>
                     Some(ModEvent::Item { holder: to, item, count, from: None }),
                 EventKind::ItemRemoved { from, item, count, .. } if count > 0 =>
@@ -6085,8 +6089,14 @@ impl<'a> Game<'a> {
         // What it gives the player is its quest's co-op reward (`crate::coop_rewards`).
         let before = self.coop_rewards.paying(ctx.quest);
         let caps = |g: &Self| g.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map_or(0, |i| i.count(crate::coop_rewards::CAPS));
-        let caps_before = if self.coop_rewards.on { caps(self) } else { 0 };
+        let guest_stage = self.coop_rewards.choice.unit.is_some() && self.coop_rewards.stage.is_some() && before.is_none();
+        let grants = self.coop_story.terminal_grants.len();
+        let caps_before = if self.coop_rewards.on || guest_stage { caps(self) } else { 0 };
         self.exec(c, &c.program.top, Locals::Temp(BTreeMap::new()), ctx);
+        if guest_stage && caps(self) < caps_before {
+            // A purchase is not a hand-out. Undo both sides of the exchange.
+            self.coop_story.terminal_grants.truncate(grants);
+        }
         if self.coop_rewards.on && before.is_none() {
             let bought = caps(self) < caps_before;
             self.coop_rewards.handed_out(bought);

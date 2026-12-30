@@ -486,6 +486,14 @@ quest) is not told a second time:
    choice. The guest takes them with the early or full award, even if it picks
    the item after payment. Caps without a host completion stay unpaid. The
    item's own calls, transfers and quest notices keep their existing rules.
+   [design] A container return cannot offset a stage's cap grant. For a
+   one-time stage's direct item grant, the chooser counts units already
+   received from the host and keeps the local grant on claiming the stage.
+   Replay skips karma the stage gave locally. The host's code mods see no
+   player item events from the temporary inventory. A drop before dispatch
+   preserves addressed offers, gifts and endings in the bounded catch-up.
+   During catch-up a joining slot's gifts and endings wait for its character
+   ID so a return can receive the stage first.
 
 [design] Optional feature 9684 revision 3 uses the short choice. Missing or
 unmatched revisions leave choices local in either direction. With 8652, live

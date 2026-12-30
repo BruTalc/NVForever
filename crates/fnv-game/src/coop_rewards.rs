@@ -206,6 +206,10 @@ pub struct ChoicePay {
     /// The terminal item's own script while it runs (its unit's key): the host pays nothing for
     /// its own calls.
     pub unit: Option<std::sync::Arc<str>>,
+    /// Quantities already delivered by the host, consumed during one local choice.
+    pub(crate) prior_gifts: BTreeMap<(FormId, i32, FormId), i32>,
+    /// A transfer excluded from the host's reward ledger.
+    pub(crate) transferring: bool,
     /// (frame, the quest whose stage paid, caps).
     paid: Vec<(u64, FormId, i32)>,
     /// (frame, quest, failed).
@@ -743,7 +747,7 @@ impl Game<'_> {
     pub(crate) fn coop_choice_caps(&mut self, caps: i32) {
         let Some((q, stage)) = self.coop_rewards.stage else { return };
         let choice = &mut self.coop_rewards.choice;
-        if caps <= 0 || choice.unit.is_none() {
+        if caps <= 0 || choice.unit.is_none() || choice.transferring {
             return;
         }
         let done = !self.data.quests.get(&q).is_some_and(|d| d.repeated_stages())

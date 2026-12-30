@@ -246,6 +246,11 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
     let Some(link) = coop.link.as_ref() else { return };
     let is_host = link.is_host();
     if is_host {
+        for (id, item) in p.take_waiting() {
+            if !link.send_reliable(Some(id), net_of(item).encode()) {
+                warn!("co-op: a deferred broadcast was not sent: the stream to player {} is full", id + 1);
+            }
+        }
         for r in early {
             let to: Vec<u8> = coop.peers.keys().copied().filter(|id| link.supports_peer(*id, nvf_coop::net::REWARD_EARLY_FEATURE)).collect();
             let sent = link.send_reward_early(r);
@@ -272,6 +277,7 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
             }
             continue;
         }
+        let recipients = p.live_recipients(&item);
         let what = net_of(item);
         // A guest sends only its own kinds; the host's are its alone.
         if !is_host && what.host_only() {
@@ -279,6 +285,15 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
         }
         if let Some((to, quest, stage)) = offers(&what).filter(|_| is_host) {
             coop.progress.checks.offered(to, quest, stage);
+        }
+        if let Some(ids) = recipients {
+            let bytes = what.encode();
+            for id in ids {
+                if !link.send_reliable(Some(id), bytes.clone()) {
+                    warn!("co-op: a progress item was not sent: the stream to player {} is full", id + 1);
+                }
+            }
+            continue;
         }
         let to = if is_host { addressee(&what) } else { None };
         if !link.send_reliable(to, what.encode()) {

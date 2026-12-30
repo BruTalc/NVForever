@@ -314,7 +314,8 @@ pub fn items(g: &mut Game, reference: FormId, base: FormId) -> Vec<usize> {
 pub(crate) fn listed(g: &mut Game, reference: FormId, base: FormId, i: usize, any_notes: bool) -> bool {
     const GET_HAS_NOTE: u16 = 0x117E;
     let Some(item) = item(g, base, i) else { return false };
-    let conds = match slots(g, base).get(i).copied().flatten() {
+    let slot = g.other.jg9.terminal_slots.get(&base).map_or(Some(i), |s| s.get(i).copied().flatten());
+    let conds = match slot {
         Some(k) => g.condition_list(crate::ext_state::nvse_one111::ListKey::Two(base, k as i32), &item.conditions),
         None => std::borrow::Cow::Borrowed(item.conditions.as_slice()),
     };
@@ -330,6 +331,8 @@ pub(crate) fn listed(g: &mut Game, reference: FormId, base: FormId, i: usize, an
 /// item by its index, or `None` for an item a script added (AddTerminalMenuItem,
 /// `crate::nvse_jg9`). Without a script's change, the record's items in order.
 pub fn slots(g: &Game, base: FormId) -> Vec<Option<usize>> {
+    #[cfg(test)]
+    tests::SLOT_COPIES.set(tests::SLOT_COPIES.get() + 1);
     match g.other.jg9.terminal_slots.get(&base) {
         Some(s) => s.clone(),
         None => (0..g.data.terminals.get(&base).map_or(0, |t| t.items.len())).map(Some).collect(),
@@ -407,6 +410,7 @@ pub fn choose(g: &mut Game, reference: FormId, base: FormId, item: usize) -> Opt
         // A local choice must stay local even if a link opens before the queue drains.
         let shared = g.coop_guest && g.party.terminals_shared && u8::try_from(item).is_ok();
         let previous = g.coop_rewards.choice.unit.take();
+        let prior_gifts = std::mem::take(&mut g.coop_rewards.choice.prior_gifts);
         if shared {
             g.coop_ask_terminal(reference, base, item);
             g.coop_rewards.choice.unit = Some(data.unit(u).shared_key().clone());
@@ -414,6 +418,7 @@ pub fn choose(g: &mut Game, reference: FormId, base: FormId, item: usize) -> Opt
         g.emit(EventKind::ResultScript { unit: data.unit(u).key(), on: Some(reference) });
         g.run_result(u, RunCtx { self_ref: Some(reference), action_ref: Some(FormId::PLAYER_REF), quest: None });
         g.coop_rewards.choice.unit = previous;
+        g.coop_rewards.choice.prior_gifts = prior_gifts;
     }
     if it.flags & 1 != 0 {
         if let Some(n) = it.note {
@@ -434,6 +439,25 @@ pub fn server_text(server: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static SLOT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn listing_items_does_not_copy_the_menu_per_row() {
+        let mut f = crate::combat_style_session_tests::fixture();
+        let base = FormId(0x921);
+        f.data.terminals.insert(base, crate::data::TerminalDef {
+            items: vec![crate::data::TerminalItem::default(); 64], ..Default::default()
+        });
+        let mut g = crate::combat_style_session_tests::game(&f);
+        SLOT_COPIES.set(0);
+        assert_eq!(items(&mut g, FormId(0x922), base).len(), 64);
+        g.other.jg9.terminal_slots.insert(base, vec![Some(20), None, Some(1)]);
+        assert_eq!(items(&mut g, FormId(0x922), base), [0, 1, 2]);
+        assert!(SLOT_COPIES.get() <= 2);
+    }
 
     #[test]
     fn servers_count_from_one() {
