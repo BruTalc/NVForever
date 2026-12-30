@@ -128,8 +128,8 @@ pub fn add_item(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     story_items(g, ctx, |g| add_item_now(g, ctx, a))
 }
 
-// Only the host pays direct stage caps. For ordinary one-time grants
-// either game can be first. Match units already received, once per choice,
+// Only the host pays direct stage caps. For ordinary grants either game
+// can be first. Match units already received, once per occurrence,
 // even if the player has since spent them or the script gives more later.
 fn stage_grant(g: &mut Game, ctx: &Ctx, to: FormId, item: FormId, count: i32) -> (i32, Option<crate::coop_story::HandOut>) {
     use crate::coop_story::{HandOut, HandOutKind};
@@ -141,20 +141,13 @@ fn stage_grant(g: &mut Game, ctx: &Ctx, to: FormId, item: FormId, count: i32) ->
         return (0, None);
     }
     if ctx.quest != Some(q) || g.coop_rewards.choice.transferring || !g.story_counts(ctx)
-        || g.data.quests.get(&q).is_some_and(|d| d.repeated_stages()) || g.world.forms.leveled(item).is_some()
+        || g.world.forms.leveled(item).is_some()
         || g.world.forms.item(item).is_some_and(|f| matches!(f.kind, ItemKind::Note | ItemKind::CaravanCard))
         || g.data.caravan_cards.contains_key(&item)
     {
         return (count, None);
     }
-    let gifts = &g.coop_story.hand_outs;
-    let left = g.coop_rewards.choice.prior_gifts.entry((q, stage, item)).or_insert_with(|| {
-        gifts.iter().filter(|h| h.quest == Some(q) && h.stage == Some(stage) && h.item == item)
-            .fold(0_i32, |n, h| n.saturating_add(h.count))
-    });
-    let received = count.min(*left);
-    *left -= received;
-    let count = count - received;
+    let count = g.coop_rewards.choice.local_count((q, stage), item, count);
     (count, Some(HandOut { item, count, kind: HandOutKind::Item, quest: Some(q), stage: Some(stage) }))
 }
 
@@ -183,6 +176,7 @@ fn add_item_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         }
         .map_err(|e| e.to_string())?;
         if let Some(h) = grant {
+            g.coop_rewards.choice.granted(&h);
             g.coop_story.terminal_grants.push((h, Extra { condition, ..Extra::default() }));
         }
         for (i, n) in added {
@@ -756,6 +750,7 @@ fn add_item_health_percent_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Valu
     let extra = Extra { condition: (health < 1.0).then_some(health), ..Extra::default() };
     g.world.add_item_extra(to, item, count, extra).map_err(|e| e.to_string())?;
     if let Some(h) = grant {
+        g.coop_rewards.choice.granted(&h);
         g.coop_story.terminal_grants.push((h, extra));
     }
     g.emit(EventKind::ItemAdded { to, item, count, silent: hide_flag(a, 3) });

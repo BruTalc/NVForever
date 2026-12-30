@@ -40,7 +40,8 @@
 //! [`Game::take_coop_gift`]:
 //! - nothing of a batch whose quest its own game has completed, or whose stage its own
 //!   game has done (a guest whose save finished the story gets none of
-//!   the items it already received there, and nothing stacks twice) [design];
+//!   the items it already received there, and nothing stacks twice). For a stage
+//!   first run here by a shared terminal choice, match actual grants instead [design];
 //! - otherwise ammo, aid and chips always (a gun's rounds come with the gun);
 //! - Caravan cards only if it had none when the batch began (one deck), into its Caravan
 //!   cards as AddCardToPlayer puts them, not its inventory (the card's own script takes the
@@ -206,8 +207,8 @@ pub struct ChoicePay {
     /// The terminal item's own script while it runs (its unit's key): the host pays nothing for
     /// its own calls.
     pub unit: Option<std::sync::Arc<str>>,
-    /// Quantities already delivered by the host, consumed during one local choice.
-    pub(crate) prior_gifts: BTreeMap<(FormId, i32, FormId), i32>,
+    /// Stage runs and actual grants this session, cleared on leaving the host.
+    grants: BTreeMap<(FormId, i32), StageGrants>,
     /// A transfer excluded from the host's reward ledger.
     pub(crate) transferring: bool,
     /// (frame, the quest whose stage paid, caps).
@@ -216,7 +217,45 @@ pub struct ChoicePay {
     ended: Vec<(u64, FormId, bool)>,
 }
 
+/// Match a repeated stage's runs to the host's successive gift batches [design].
+/// A positive balance was given here first, a negative one by the host.
+#[derive(Debug, Clone, Default)]
+struct StageGrants {
+    local: usize,
+    remote: usize,
+    batch: Option<u32>,
+    balance: BTreeMap<(usize, FormId), i32>,
+}
+
 impl ChoicePay {
+    pub(crate) fn start_stage(&mut self, key: (FormId, i32), already_done: bool) {
+        if self.unit.is_none() {
+            return;
+        }
+        let grants = self.grants.entry(key).or_default();
+        // A stage already done in this character's own game stays protected.
+        if !already_done || grants.local != 0 {
+            grants.local += 1;
+        }
+    }
+
+    /// Spend earlier deliveries once, even across successive choices.
+    pub(crate) fn local_count(&mut self, key: (FormId, i32), item: FormId, count: i32) -> i32 {
+        let Some(g) = self.grants.get_mut(&key) else { return count };
+        let Some(balance) = g.balance.get_mut(&(g.local.max(1), item)) else { return count };
+        let matched = count.min(balance.saturating_neg().max(0));
+        *balance += matched;
+        count - matched
+    }
+
+    pub(crate) fn granted(&mut self, grant: &crate::coop_story::HandOut) {
+        let (Some(q), Some(s)) = (grant.quest, grant.stage) else { return };
+        if let Some(g) = self.grants.get_mut(&(q, s)) {
+            let balance = g.balance.entry((g.local.max(1), grant.item)).or_default();
+            *balance = balance.saturating_add(grant.count);
+        }
+    }
+
     fn expire(&mut self, frame: u64) {
         self.paid.retain(|p| frame.saturating_sub(p.0) <= CHOICE_KEPT);
         self.ended.retain(|e| frame.saturating_sub(e.0) <= CHOICE_KEPT);
@@ -723,7 +762,8 @@ impl Game<'_> {
 
     /// Settle local stage caps only when the reward succeeds.
     fn take_coop_reward_less_choice(&mut self, quest: FormId, xp: f64, caps: i32, carry: f64) -> Result<(f64, i32), String> {
-        let before = self.coop_rewards.choice.clone();
+        let choice = &self.coop_rewards.choice;
+        let before = (choice.paid.clone(), choice.ended.clone());
         let offered = caps;
         let caps = self.coop_rewards.choice.caps_left(self.frame, quest, caps);
         match self.take_coop_reward_part(xp, caps, carry) {
@@ -737,7 +777,8 @@ impl Game<'_> {
                 Ok((gained, caps))
             }
             Err(e) => {
-                self.coop_rewards.choice = before;
+                let choice = &mut self.coop_rewards.choice;
+                (choice.paid, choice.ended) = before;
                 Err(e)
             }
         }
@@ -796,8 +837,15 @@ impl Game<'_> {
     /// Whether this player's own game has done what gave the host `gift` already: its
     /// quest completed, or its stage done (module notes).
     pub fn coop_gift_done_here(&self, gift: &Gift) -> bool {
+        if self.choice_stage(gift) {
+            return false;
+        }
         let Some(q) = gift.quest.and_then(|q| self.quests.get(&q)) else { return false };
         q.completed || gift.stage.is_some_and(|s| q.stages_done.contains(&s))
+    }
+
+    fn choice_stage(&self, gift: &Gift) -> bool {
+        gift.quest.zip(gift.stage).and_then(|key| self.coop_rewards.choice.grants.get(&key)).is_some_and(|g| g.local != 0)
     }
 
     /// A co-op guest takes a hand-out of the host's scripts (module notes): `gift.batch`
@@ -852,7 +900,29 @@ impl Game<'_> {
             *last = Some((batch, had));
             had
         });
-        let give = gift_given(kind, had, has, self.player.notes.contains(&item), every);
+        // A failed local stage condition counts as zero. A matching local
+        // stack, even if spent, covers only that many units of this gift.
+        let choice = self.choice_stage(gift) && !card && kind != Some(ItemKind::Note);
+        let delivery = gift.quest.zip(gift.stage).filter(|_| !card && kind != Some(ItemKind::Note)
+            && (choice || (self.coop_guest && self.party.terminals_shared)));
+        let mut count = count;
+        if let Some(key) = delivery {
+            let repeated = self.data.quests.get(&key.0).is_some_and(|d| d.repeated_stages());
+            let g = self.coop_rewards.choice.grants.entry(key).or_default();
+            if g.batch.is_none() || (repeated && g.batch != Some(batch)) {
+                g.batch = Some(batch);
+                g.remote += 1;
+            }
+            if let Some(balance) = g.balance.get_mut(&(g.remote, item)) {
+                let matched = count.max(0).min((*balance).max(0));
+                *balance -= matched;
+                count -= matched;
+                if count == 0 {
+                    return Ok(0);
+                }
+            }
+        }
+        let give = gift_given(kind, had, has, self.player.notes.contains(&item), every || choice);
         // Lent by the host's story (`Game::follow_story_gear`: Sunny's script equips the
         // varmint rifle on the host): handed out too, it is this player's to keep.
         // An add-on checkpoint's gear stays that checkpoint's until the way out: what the
@@ -893,6 +963,11 @@ impl Game<'_> {
         // player has none) were 1 [design: a found bug]. A weapon or an armour piece is one.
         let n = if matches!(kind, Some(ItemKind::Weapon | ItemKind::Armor)) { 1 } else { count.max(1) };
         let added = self.world.add_item(FormId::PLAYER_REF, item, n).map_err(|e| e.to_string())?;
+        if let Some(key) = delivery {
+            let g = self.coop_rewards.choice.grants.get_mut(&key).unwrap();
+            let balance = g.balance.entry((g.remote, item)).or_default();
+            *balance = balance.saturating_sub(n);
+        }
         for (item, count) in added {
             record(&mut self.coop_story, item, count, crate::coop_story::HandOutKind::Item);
             self.emit(crate::trace::EventKind::ItemAdded { to: FormId::PLAYER_REF, item, count, silent: false });

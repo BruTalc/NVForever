@@ -453,9 +453,11 @@ quest) is not told a second time:
 
 1. **The guest runs the item as before** (its items, notes, messages, the menu) and tells the host
    its choice (`Msg::TerminalChoice`, `T_TERMINAL_CHOICE = 14`, action game 41): the terminal, the menu (its own
-   form or a sub menu), the item's index and whether it holds the terminal's password note. Its
-   character and items as they were before the script ran go first (`Msg::Stats`, `Msg::Items`).
-   The choice carries no XP amount and has no separate reply.
+   form or a sub menu), the original TERM slot and whether it holds the terminal's password note.
+   The host looks up that slot in its current menu and refuses a removed slot.
+   The guest sends its character and items as they were before the script ran first
+   (`Msg::Stats`, `Msg::Items`). A slot outside the byte range or more than 800 item kinds
+   leaves the choice local. The choice carries no XP amount and has no separate reply.
 2. **The host runs that item's script in its own world** (`Game::coop_terminal_choose`,
    `crates/fnv-game/src/coop_terminal.rs`) when the reference is a terminal that is there and within
    400 units of the guest, is open (unlocked, hacked, or the guest says it holds its password note and
@@ -470,8 +472,9 @@ quest) is not told a second time:
    reputation [observed: FalloutNV.esm, QUST stage scripts, read with `fnvtool script decode`]); the items such a
    stage gives go to the guests as hand-outs, and the host's own items never change.
 4. **Once** [design]. Check the sequence per guest, require a fresh character report and consume
-   only the matching item list. Keep at most four choices per guest while loading. Drop them
-   on departure, restart or loss of a usable pose. Check reach again at execution. A hidden
+   only the matching item list. Run ready choices in Party stream order. While loading or
+   waiting for the reward seed, keep at most four per guest and drain them before new requests.
+   Drop them on departure, restart or loss of a usable pose. Check reach again at execution. A hidden
    link does not grant entry just because it has a script. A script that spends the key can
    still open its child for the same guest at that terminal. A refused pick or another action
    there without a new link keeps the entry. Leaving reach, a reset or a lost link clears it.
@@ -486,17 +489,23 @@ quest) is not told a second time:
    choice. The guest takes them with the early or full award, even if it picks
    the item after payment. Caps without a host completion stay unpaid. The
    item's own calls, transfers and quest notices keep their existing rules.
-   [design] A container return cannot offset a stage's cap grant. For a
-   one-time stage's direct item grant, the chooser counts units already
-   received from the host and keeps the local grant on claiming the stage.
+   [design] A container return cannot offset a stage's cap grant. For an ordinary
+   item from a stage first run through a shared choice, match actual units in
+   either order. A failed local condition pays zero. Claiming the stage keeps
+   the local grant in the save. For repeatable stages, pair successive runs
+   with successive gift batches for that stage. Earlier saves keep their
+   protection against hand-outs for stages already done.
    Replay skips karma the stage gave locally. The host's code mods see no
    player item events from the temporary inventory. A drop before dispatch
    preserves addressed offers, gifts and endings in the bounded catch-up.
    During catch-up a joining slot's gifts and endings wait for its character
-   ID so a return can receive the stage first.
+   ID so a return can receive the stage first. A full reliable stream leaves
+   the unsent part of a deferred or returning character's queue in order for retry.
 
-[design] Optional feature 9684 revision 3 uses the short choice. Missing or
-unmatched revisions leave choices local in either direction. With 8652, live
+[design] Optional feature 9684 revision 4 uses the original slot in the existing
+item byte. Missing or unmatched revisions leave choices local in either direction.
+Queue the snapshot and choice together only on the established stream that
+agreed to them. A replacement stream cannot inherit them. With 8652, live
 and catch-up copies have the same award number and amount. The saved receipt
 deducts only what arrived early. Without 8652 the usual unnumbered reward
 rules apply, including no replay protection for loose XP. A guest who leaves

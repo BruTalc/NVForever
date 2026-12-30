@@ -274,7 +274,8 @@ words (§8) are NVForever's own and are shown in the chosen language (`lang/READ
   from a sub menu to its parent, else out [hypothesis].
 - In co-op the item a guest chooses also runs in the host's world [design,
   `docs/design/coop-quest-sync.md` §9].
-  [design] With terminal choices revision 3, the guest keeps the item's own XP.
+  [design] With terminal choices revision 4, the guest sends the original TERM slot.
+  Removing other rows leaves that slot unchanged. The guest keeps the item's own XP.
   Only the host awards positive script XP from stages and other nested runs.
   A refused choice earns no shared XP.
 - Scripts see menu 1055 while hacking and 1057 in the menu [documented: GECK wiki

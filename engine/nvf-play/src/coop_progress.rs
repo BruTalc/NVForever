@@ -254,21 +254,39 @@ impl CoopProgress {
         });
     }
 
-    /// A fresh character has no earlier offers. Send just the broadcasts
-    /// held during its introduction, without announcing a return. For a
-    /// returning character, track discards these in favour of the backlog.
-    pub fn take_waiting(&mut self) -> Vec<(u8, Shared)> {
-        let mut ready = Vec::new();
+    /// Both a new character's deferred broadcasts and a return's addressed
+    /// catch-up stay queued until that stream accepts them. A full stream
+    /// holds only its own suffix, ahead of later live progress.
+    pub fn send_waiting(&mut self, mut send: impl FnMut(u8, &Shared) -> bool) {
         for &id in &self.connected {
             let Some((character, _)) = self.joint_peers.get(&id) else { continue };
             if self.returns.away.contains_key(character) {
                 continue;
             }
-            if let Some(items) = self.returns.waiting.remove(&id) {
-                ready.extend(items.into_iter().map(|w| (id, w)));
+            if let Some(items) = self.returns.waiting.get_mut(&id) {
+                let accepted = items.iter().take_while(|w| send(id, w)).count();
+                items.drain(..accepted);
+                if items.is_empty() {
+                    self.returns.waiting.remove(&id);
+                }
             }
         }
-        ready
+    }
+
+    /// Append behind an identified player's blocked prefix, if any.
+    pub fn defer_if_blocked(&mut self, id: u8, item: &Shared) -> bool {
+        if !self.joint_peers.contains_key(&id) {
+            return false;
+        }
+        let Some(waiting) = self.returns.waiting.get_mut(&id) else { return false };
+        if waiting.len() < Returns::KEEP_MAX {
+            waiting.push(item.clone());
+        }
+        true
+    }
+
+    pub fn has_waiting(&self) -> bool {
+        !self.returns.waiting.is_empty()
     }
 
     /// Restrict live delivery while a catch-up overlaps this broadcast.
@@ -282,11 +300,12 @@ impl CoopProgress {
             return None;
         }
         let mut ids = Vec::new();
-        for &id in &self.connected {
-            if let Shared::Stage { to, .. } = item {
-                if id < 8 && *to & (1 << id) != 0 {
-                    ids.push(id);
-                }
+        for id in self.connected.clone() {
+            if matches!(item, Shared::Stage { to, .. } if id >= 8 || *to & (1 << id) == 0) || self.defer_if_blocked(id, item) {
+                continue;
+            }
+            if matches!(item, Shared::Stage { .. }) {
+                ids.push(id);
             } else if let Some((character, _)) = self.joint_peers.get(&id) {
                 if !self.returns.away.contains_key(character) {
                     ids.push(id);
@@ -323,6 +342,15 @@ impl CoopProgress {
                     }
                 }
             }
+        }
+        // A returned character's backlog joins the same retry path as
+        // deferred gifts. keep_unsent above first removes any lost slots.
+        if self.role == Role::Host {
+            self.outbox.retain(|w| {
+                let Shared::For { to, .. } = w else { return true };
+                self.returns.waiting.entry(*to).or_default().push(w.clone());
+                false
+            });
         }
         std::mem::take(&mut self.outbox)
     }
@@ -416,7 +444,12 @@ impl Returns {
             if here(ch).is_none() && !self.away.contains_key(&ch) {
                 let name = names.get(id).cloned().unwrap_or_else(|| trf("Player {n}", &[("n", &(id + 1))]));
                 gone.push(name.clone());
-                let backlog = self.waiting.remove(id).unwrap_or_default().into_iter().map(|w| (w, 0)).collect();
+                // A retry belongs to the character. Strip the old slot before
+                // the next return addresses it, possibly to a different id.
+                let backlog = self.waiting.remove(id).unwrap_or_default().into_iter().map(|w| match w {
+                    Shared::For { what, .. } => (*what, 0),
+                    w => (w, 0),
+                }).collect();
                 self.away.insert(ch, Away { name, on, sat_out: false, since: now, backlog, warned: Default::default() });
             }
         }
@@ -1008,6 +1041,9 @@ fn take_inbox(
                         continue;
                     }
                     p.forget_join(other);
+                }
+                if p.joint_peers.get(&id).is_some_and(|&(old, _)| old != character) {
+                    p.forget_join(id);
                 }
                 p.joint_peers.insert(id, (character, on));
                 p.joint_sat_out.insert(id, sat_out);
@@ -1785,8 +1821,63 @@ mod tests {
         assert_eq!(back.len(), 1);
         let to = |id, what| Shared::For { to: id, what: Box::new(what) };
         assert_eq!(back[0].items, [to(2, stage(4)), to(2, gift.clone()), to(2, gift.clone())]);
-        assert_eq!(p.take_waiting(), [(3, gift.clone()), (3, gift)]);
-        assert!(p.take_waiting().is_empty());
+        let mut sent = Vec::new();
+        p.send_waiting(|id, w| { sent.push((id, w.clone())); true });
+        assert_eq!(sent, [(3, gift.clone()), (3, gift)]);
+        p.send_waiting(|_, _| panic!("already delivered"));
+    }
+
+    #[test]
+    fn a_full_stream_retains_only_the_unsent_suffix_for_the_same_character() {
+        use nvf_coop::rel::{Reliable, MAX_UNACKED};
+
+        let now = std::time::Instant::now();
+        let stage = Shared::Stage { quest: 7, stage: 10, line: 0, line_end: false, prior: vec![], to: 0 };
+        let gift = |batch| Shared::Gift { batch, item: 11, count: 4, quest: 7, stage: 10 };
+        let ended = Shared::QuestEnded { quest: 7, failed: false };
+        let to = |id, what| Shared::For { to: id, what: Box::new(what) };
+        let mut p = CoopProgress { role: Role::Host, connected: [2, 3].into(), ..default() };
+        p.joint_peers.insert(1, (81, true));
+        p.forget_join(1);
+        p.returns.record(&stage, |_| None, now);
+        for g in [gift(1), gift(2)] {
+            p.returns.record(&g, |_| None, now);
+            assert_eq!(p.live_recipients(&g), Some(vec![]));
+        }
+        p.joint_peers = [(2, (81, true)), (3, (83, true))].into();
+        let (_, back) = p.returns.track(&p.joint_peers, &p.connected, &default(), now);
+        p.outbox.extend(back.into_iter().flat_map(|b| b.items));
+        assert!(p.take_outbox().is_empty());
+        // One free slot each. The return gets its offer, the new player its first gift.
+        let mut streams = [Reliable::new(), Reliable::new()];
+        for stream in &mut streams {
+            for _ in 1..MAX_UNACKED {
+                assert!(stream.push(vec![1]));
+            }
+        }
+        let mut sent = Vec::new();
+        p.send_waiting(|id, w| {
+            if !streams[usize::from(id - 2)].push(vec![2]) {
+                return false;
+            }
+            sent.push((id, w.clone()));
+            true
+        });
+        assert!(matches!(&sent[0], (2, Shared::For { what, .. }) if matches!(**what, Shared::Stage { to: 4, .. })));
+        assert_eq!(&sent[1..], &[(3, gift(1))]);
+        assert_eq!(p.live_recipients(&ended), Some(vec![]));
+        // Slot 2 changes hands before a retry. Only the old character gets its suffix.
+        p.forget_join(2);
+        p.connected.insert(4);
+        p.joint_peers.insert(2, (82, true));
+        p.joint_peers.insert(4, (81, true));
+        let (_, back) = p.returns.track(&p.joint_peers, &p.connected, &default(), now);
+        p.outbox.extend(back.into_iter().flat_map(|b| b.items));
+        assert!(p.take_outbox().is_empty());
+        sent.clear();
+        p.send_waiting(|id, w| { sent.push((id, w.clone())); true });
+        assert_eq!(sent, [(3, gift(2)), (3, ended.clone()), (4, to(4, gift(1))), (4, to(4, gift(2))), (4, to(4, ended))]);
+        assert!(!p.has_waiting());
     }
 
     #[test]

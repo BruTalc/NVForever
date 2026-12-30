@@ -5905,6 +5905,7 @@ impl<'a> Game<'a> {
         }
         let qst = self.quest(q);
         let repeated = !qst.stages_done.insert(stage);
+        let already_done = repeated || qst.completed;
         let running = qst.running;
         if let Some(cur) = qst.current_stage {
             if stage >= qst.stages_done.iter().next_back().copied().unwrap_or(stage) {
@@ -5919,6 +5920,8 @@ impl<'a> Game<'a> {
         {
             self.coop_replay_hold.insert(q);
         }
+        // Record a shared local run even when no entry passes its conditions.
+        self.coop_rewards.choice.start_stage((q, stage), already_done);
         // Joint progression: the guests here claim it (`crate::coop_joint`).
         self.coop_joint_stage(q, stage);
         self.party_line_set_stage();

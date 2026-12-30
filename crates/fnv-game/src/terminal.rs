@@ -314,7 +314,7 @@ pub fn items(g: &mut Game, reference: FormId, base: FormId) -> Vec<usize> {
 pub(crate) fn listed(g: &mut Game, reference: FormId, base: FormId, i: usize, any_notes: bool) -> bool {
     const GET_HAS_NOTE: u16 = 0x117E;
     let Some(item) = item(g, base, i) else { return false };
-    let slot = g.other.jg9.terminal_slots.get(&base).map_or(Some(i), |s| s.get(i).copied().flatten());
+    let slot = original_slot(g, base, i);
     let conds = match slot {
         Some(k) => g.condition_list(crate::ext_state::nvse_one111::ListKey::Two(base, k as i32), &item.conditions),
         None => std::borrow::Cow::Borrowed(item.conditions.as_slice()),
@@ -325,6 +325,11 @@ pub(crate) fn listed(g: &mut Game, reference: FormId, base: FormId, i: usize, an
         r.passed |= any_notes && c.opcode() == GET_HAS_NOTE;
     }
     crate::cond::combine_results(&results)
+}
+
+/// Original record slot of a current row, if it came from the record.
+pub(crate) fn original_slot(g: &Game, base: FormId, row: usize) -> Option<usize> {
+    g.other.jg9.terminal_slots.get(&base).map_or(Some(row), |s| s.get(row).copied().flatten())
 }
 
 /// What stands at each menu position of terminal `base` for the session: the record's
@@ -408,17 +413,14 @@ pub fn choose(g: &mut Game, reference: FormId, base: FormId, item: usize) -> Opt
     let asked = it.unit.and_then(|u| g.party_ask_terminal(reference, base, item, u));
     if let Some(u) = it.unit.filter(|_| asked.is_none()) {
         // A local choice must stay local even if a link opens before the queue drains.
-        let shared = g.coop_guest && g.party.terminals_shared && u8::try_from(item).is_ok();
+        let shared = g.coop_guest && g.party.terminals_shared && g.coop_ask_terminal(reference, base, item);
         let previous = g.coop_rewards.choice.unit.take();
-        let prior_gifts = std::mem::take(&mut g.coop_rewards.choice.prior_gifts);
         if shared {
-            g.coop_ask_terminal(reference, base, item);
             g.coop_rewards.choice.unit = Some(data.unit(u).shared_key().clone());
         }
         g.emit(EventKind::ResultScript { unit: data.unit(u).key(), on: Some(reference) });
         g.run_result(u, RunCtx { self_ref: Some(reference), action_ref: Some(FormId::PLAYER_REF), quest: None });
         g.coop_rewards.choice.unit = previous;
-        g.coop_rewards.choice.prior_gifts = prior_gifts;
     }
     if it.flags & 1 != 0 {
         if let Some(n) = it.note {

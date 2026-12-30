@@ -45,6 +45,9 @@ use fnv_script::vm::ArgValue;
 use fnv_sim::FormId;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Eight inventory chunks of 100 kinds on the Party stream [design].
+pub const ITEMS_MAX: usize = 800;
+
 /// A guest's choice in a terminal, as the host is told of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalPick {
@@ -52,6 +55,7 @@ pub struct TerminalPick {
     pub reference: FormId,
     /// The menu the item is in: the terminal's own form, or a sub menu's.
     pub menu: FormId,
+    /// Original TERM slot, independent of rows removed during play.
     pub item: usize,
     /// The guest holds the terminal's password note: the host cannot see the guest's notes, so
     /// the guest's word stands, for a terminal that has such a note.
@@ -76,7 +80,15 @@ pub(crate) struct HostSelf {
 /// AddReputationExact, RewardKarma, ShowMap, ShowMessage, PlaySound, Autosave,
 /// IncrementScriptedChallenge, DisablePlayerControls, EnablePlayerControls, ShowBarterMenu,
 /// ShowCaravanMenu and ForceTerminalBack (`crate::functions`).
-const USERS_OWN: [u16; 20] = [
+/// Also implicit player mutations (see the handlers in `crate::functions`):
+/// ResetXP, SetPlayerTagSkill, SetHardcore, EnableFastTravel, UnlockChallenge,
+/// RemoveRecurringFromChallenge, SetInCharGen, SetPCCanUsePowerArmor,
+/// ShowAllMapMarkers, WakeUpPC, SetPCSleepHours, SetPCYoung, SetPCToddler,
+/// SetNoActivationSound, AddCardToPlayer, AddTopic, SetPCEnemyOfFaction
+/// and ClearFactionPlayerEnemyFlag.
+const USERS_OWN: &[u16] = &[
+    0x126D, 0x11CD, 0x124B, 0x1111, 0x125E, 0x126C, 0x10E7, 0x1229, 0x11F8, 0x10AE, 0x10BD,
+    0x11E6, 0x1202, 0x11FC, 0x125B, 0x1058, 0x10C6, 0x11C9,
     0x1177, 0x117C, 0x117D, 0x114A, 0x1137, 0x1238, 0x1239, 0x123A, 0x123B, 0x1204, 0x1055, 0x1059, 0x1026, 0x115E, 0x1275, 0x1061, 0x1060, 0x1173, 0x125A, 0x1223,
 ];
 const START_CONVERSATION: u16 = 0x1056;
@@ -87,15 +99,24 @@ const ON_PLAYER_RUNS: [&str; 5] = ["get", "is", "has", "additem", "removeitem"];
 impl Game<'_> {
     // ---- the guest -----------------------------------------------------------------
 
-    /// This guest chose item `item` of `menu` at terminal `reference`: the host is told, with
+    /// This guest chose row `row` of `menu` at terminal `reference`: the host is told, with
     /// the items and the character as they are now, before the item's script runs here.
-    pub(crate) fn coop_ask_terminal(&mut self, reference: FormId, menu: FormId, item: usize) {
+    pub(crate) fn coop_ask_terminal(&mut self, reference: FormId, menu: FormId, row: usize) -> bool {
+        let Some(item) = terminal::original_slot(self, menu, row) else { return false };
+        if u8::try_from(item).is_err() {
+            return false;
+        }
         let mut items: Vec<(FormId, i32)> =
             self.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map(|i| i.iter().filter(|(_, n)| *n > 0).collect()).unwrap_or_default();
+        if items.len() > ITEMS_MAX {
+            tracing::info!("co-op terminal: {} item kinds exceed the snapshot limit of {ITEMS_MAX}, keeping the choice local", items.len());
+            return false;
+        }
         items.sort_by_key(|(i, _)| i.0);
         let told = self.party_my_traits();
         let password = crate::functions::base_of(self, reference).is_some_and(|b| terminal::has_password(self, b));
         self.party.out.push(Request::TerminalChoice { pick: TerminalPick { reference, menu, item, password }, items, told });
+        true
     }
 
     // ---- the host ------------------------------------------------------------------
@@ -121,6 +142,10 @@ impl Game<'_> {
         if !self.present(reference) || !open {
             return Err(Refusal::NotAvailable);
         }
+        let item = match self.other.jg9.terminal_slots.get(&menu) {
+            Some(slots) => slots.iter().position(|&slot| slot == Some(item)).ok_or(Refusal::NotAvailable)?,
+            None => item,
+        };
         let selected = terminal::item(self, menu, item).ok_or(Refusal::NotAvailable)?;
         let unit = selected.unit.ok_or(Refusal::NotAvailable)?;
         let key = self.data.unit(unit).shared_key().clone();

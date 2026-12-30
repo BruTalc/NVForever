@@ -261,11 +261,16 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
     let Some(link) = coop.link.as_ref() else { return };
     let is_host = link.is_host();
     if is_host {
-        for (id, item) in p.take_waiting() {
-            if !link.send_reliable(Some(id), net_of(item).encode()) {
-                warn!("co-op: a deferred broadcast was not sent: the stream to player {} is full", id + 1);
+        p.send_waiting(|id, item| {
+            let what = net_of(item.clone());
+            if !link.send_reliable(Some(id), what.encode()) {
+                return false;
             }
-        }
+            if let Some((_, quest, stage)) = offers(&what) {
+                coop.progress.checks.offered(1 << id, quest, stage);
+            }
+            true
+        });
         for r in early {
             let to: Vec<u8> = coop.peers.keys().copied().filter(|id| link.supports_peer(*id, nvf_coop::net::REWARD_EARLY_FEATURE)).collect();
             let sent = link.send_reward_early(r);
@@ -276,13 +281,13 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
         // Lost peers have a catch-up instead. In particular an unnumbered
         // loose reward must not also wait on their live stream.
         let live = match &item {
-            Out::Reward { award, .. } if is_host && (p.returns.away() != 0 || coop.peers.values().any(|peer| peer.lost)) => Some(*award),
+            Out::Reward { award, .. } if is_host && (p.has_waiting() || p.returns.away() != 0 || coop.peers.values().any(|peer| peer.lost)) => Some(*award),
             _ => None,
         };
         if let Some(award) = live {
-            let bytes = net_of(item).encode();
-            for &id in &p.connected {
-                let queued = link.send_reliable(Some(id), bytes.clone());
+            let bytes = net_of(item.clone()).encode();
+            for id in p.connected.clone() {
+                let queued = p.defer_if_blocked(id, &item) || link.send_reliable(Some(id), bytes.clone());
                 if !queued || link.supports_peer(id, nvf_coop::net::REWARD_EARLY_FEATURE) {
                     p.returns.keep_copy(id, Some(award));
                 }

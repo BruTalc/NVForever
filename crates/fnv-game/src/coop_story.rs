@@ -147,9 +147,8 @@ impl CoopStory {
     pub fn with_hand_outs_settled(&self, earned: impl Fn(&HandOut) -> bool) -> CoopStory {
         let mut s = self.clone();
         s.hand_outs.clear();
-        // A local AddItem can run before the host's Gift, which is then
-        // ignored because this game has done the stage. Keep only the
-        // claimed part of a positive net change. Never create a refund.
+        // A local AddItem can cover some or all of the host's Gift.
+        // Keep only the claimed part of a positive net change. Never create a refund.
         for (h, extra) in std::mem::take(&mut s.terminal_grants) {
             if !earned(&h) {
                 continue;

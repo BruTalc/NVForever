@@ -1278,6 +1278,8 @@ pub struct Session {
     /// A guest's reliable stream with the host, and the host's number for it once heard.
     rel: Reliable,
     host_epoch: Option<u16>,
+    /// Local identity, fresh even if a replacement host reuses the same epoch.
+    stream_id: u64,
     /// The host's number for the stream before a Welcome, until the new stream is heard.
     host_epoch_before: Option<u16>,
     /// Bytes sent to and heard from each address (the perf lines), at most
@@ -1369,6 +1371,7 @@ impl Session {
             events_dropped: 0,
             rel: Reliable::new(),
             host_epoch: None,
+            stream_id: 0,
             host_epoch_before: None,
             sent: RefCell::new(HashMap::new()),
             heard: HashMap::new(),
@@ -1592,6 +1595,9 @@ impl Session {
     pub fn send_reliable(&mut self, to: Option<u8>, item: Vec<u8>) -> bool {
         // Filter before numbering items, including targeted relays. Skipping a
         // feature must never leave a hole in another peer's reliable stream.
+        if crate::action::is_terminal_choice(&item) && self.terminal_stream().is_none() {
+            return true;
+        }
         let radio = crate::action::is_audio(&item);
         let spawn = crate::progress::is_spawn(&item);
         if self.is_host() {
@@ -1618,6 +1624,21 @@ impl Session {
         } else {
             !spawn && self.rel.push(item)
         }
+    }
+
+    fn terminal_stream(&self) -> Option<u64> {
+        (self.host_epoch.is_some() && self.supports_peer(0, features::TERMINAL_CHOICE)).then_some(self.stream_id)
+    }
+
+    // The snapshot and choice share the same lock, agreement and stream capacity.
+    fn send_terminal(&mut self, stream: u64, items: Vec<Vec<u8>>) -> bool {
+        if self.terminal_stream() != Some(stream) {
+            return true;
+        }
+        if items.len() > crate::rel::MAX_UNACKED - self.rel.pending() {
+            return false;
+        }
+        items.into_iter().all(|item| self.send_reliable(None, item))
     }
 
     fn radio_sync(&self) -> bool {
@@ -2762,6 +2783,9 @@ impl Session {
                     if crate::action::is_audio(&item) && !self.supports(from, features::RADIO_SYNC) {
                         continue;
                     }
+                    if crate::action::is_terminal_choice(&item) && !self.supports(from, features::TERMINAL_CHOICE) {
+                        continue;
+                    }
                     // Each item passes the host's rules for its kind before the game has it.
                     match self.guard.admit_item(id, &item, now) {
                         Verdict::Accept => self.push_event(Event::Reliable { id, item }),
@@ -3226,6 +3250,7 @@ impl Session {
                         let before = was.or(self.host_epoch_before);
                         self.host_epoch_before = None;
                         self.host_epoch = Some(epoch);
+                        self.stream_id = new_token();
                         if before.is_some_and(|b| new_host_run(b, epoch)) {
                             self.push_event(Event::HostNewRun);
                         }
@@ -3592,6 +3617,17 @@ impl Link {
 
     pub fn is_host(&self) -> bool {
         self.with(|s| s.is_host())
+    }
+
+    /// A guest's established stream with terminal support. Local to this process.
+    pub fn terminal_stream(&self) -> Option<u64> {
+        self.with(|s| s.terminal_stream())
+    }
+
+    /// Discard a replaced stream's choice, or enqueue the whole request on that stream.
+    #[must_use = "a full stream refuses the request"]
+    pub fn send_terminal(&self, stream: u64, items: Vec<Vec<u8>>) -> bool {
+        self.with(|s| s.send_terminal(stream, items))
     }
 
     /// Hosts publish their timeline. Guests follow only an agreed radio stream.

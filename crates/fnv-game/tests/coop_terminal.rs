@@ -82,7 +82,8 @@ fn plugin_bytes() -> Vec<u8> {
         st(REWARD_XP, &[le16(1), vec![b'n'], 50i32.to_le_bytes().to_vec()].concat()),
     ]
     .concat();
-    let open2 = on(1, st(UNLOCK, &le16(0)));
+    // Unqualified ResetXP acts on the user even with a terminal as self.
+    let open2 = [st(0x126D, &le16(0)), on(1, st(UNLOCK, &le16(0)))].concat();
     // Item 0: needs a pass. Item 1: the sub menu, no script. Item 2: needs a note.
     let main = [
         vec![sub(b"EDID", z("TestTerminal")), sub(b"DNAM", vec![1, 0, 0, 0]), sub(b"PNAM", u32b(WORD))],
@@ -207,6 +208,39 @@ fn the_host_runs_the_items_script_and_leaves_its_own_player_alone() {
     terminal::choose(&mut g, FormId(R_TERM), FormId(TERM), 0).unwrap();
     assert!(g.player.notes.contains(&FormId(NOTE)) && g.player.xp > xp);
     assert!(g.party.out.is_empty(), "a host tells nobody");
+}
+
+#[test]
+fn an_implicit_xp_reset_is_only_for_the_terminal_user() {
+    let f = fixture();
+    let mut g = guest(&f);
+    let mut h = game(&f, 100.0);
+    g.player.xp = 135.0;
+    h.player.xp = 246.0;
+    terminal::choose(&mut g, FormId(R_TERM), FormId(SUB), 0).unwrap();
+    assert_eq!(g.player.xp, 0.0);
+    h.coop_terminal_choose(1, None, &BTreeMap::new(), pick(SUB, 0)).unwrap();
+    assert!(!locked(&h, R_DOOR2));
+    assert_eq!(h.player.xp, 246.0);
+}
+
+#[test]
+fn a_shifted_terminal_row_names_the_original_slot_or_is_refused() {
+    let f = fixture();
+    let mut g = guest(&f);
+    g.other.jg9.terminal_slots.insert(FormId(TERM), vec![Some(2)]);
+    terminal::choose(&mut g, FormId(R_TERM), FormId(TERM), 0).unwrap();
+    let [Request::TerminalChoice { pick, .. }] = g.party.out.as_slice() else { panic!() };
+    assert_eq!(pick.item, 2);
+    for slots in [vec![Some(0), Some(1), Some(2)], vec![Some(0), Some(2)], vec![Some(0)]] {
+        let mut h = game(&f, 100.0);
+        let missing = slots.len() == 1;
+        h.other.jg9.terminal_slots.insert(FormId(TERM), slots);
+        let ran = h.coop_terminal_choose(1, None, &with_pass(), *pick);
+        assert_eq!(ran, if missing { Err(Refusal::NotAvailable) } else { Ok(()) });
+        assert!(locked(&h, R_DOOR));
+        assert_eq!(locked(&h, R_DOOR2), missing);
+    }
 }
 
 #[test]
@@ -392,6 +426,31 @@ fn guest(f: &Fixture) -> Game<'_> {
 
 fn choose_stage(g: &mut Game) {
     terminal::choose(g, FormId(R_TERM), FormId(STAGE_ITEM.0), STAGE_ITEM.1).unwrap();
+}
+
+#[test]
+fn an_oversized_snapshot_keeps_the_whole_choice_local() {
+    use fnv_game::coop_terminal::ITEMS_MAX;
+
+    let f = fixture();
+    for extra in [0, 1] {
+        let mut g = guest(&f);
+        let inv = g.world.inventory_mut(FormId::PLAYER_REF).unwrap();
+        let initial = inv.iter().filter(|(_, n)| *n > 0).count();
+        for i in initial..ITEMS_MAX + extra {
+            inv.add(FormId(0x8000 + i as u32), 1);
+        }
+        let xp = g.player.xp;
+        choose_stage(&mut g);
+        if extra == 0 {
+            let [Request::TerminalChoice { items, .. }] = g.party.out.as_slice() else { panic!() };
+            assert_eq!(items.len(), ITEMS_MAX);
+            assert_eq!((g.player.xp, count(&mut g, CAPS)), (xp, 0));
+        } else {
+            assert!(g.party.out.is_empty());
+            assert_eq!((g.player.xp, count(&mut g, CAPS)), (xp + 40.0, 25));
+        }
+    }
 }
 
 #[test]
@@ -636,6 +695,39 @@ fn a_terminal_stage_checks_the_hosts_radiation() {
     let before = h.player.xp;
     assert_eq!(h.coop_terminal_choose(1, None, &BTreeMap::new(), pick(STAGE_ITEM.0, STAGE_ITEM.1)), Ok(()));
     assert_eq!(h.player.xp, before + 40.0);
+    let gift = h.coop_rewards.gifts[0];
+    let mut g = guest(&f);
+    g.player.quest_sync.on = Some(true);
+    assert!(!g.party.remote);
+    let own = g.snapshot();
+    fnv_game::functions::set_actor_value_current(&mut g, FormId::PLAYER_REF, RAD_LEVEL, 500.0).unwrap();
+    choose_stage(&mut g);
+    assert!(g.quests[&FormId(QUEST)].stages_done.contains(&10));
+    assert_eq!(count(&mut g, GIFT), 0);
+    let offer = fnv_game::coop_joint::StageOffer { quest: FormId(QUEST), stage: 10, line: None, prior: vec![], to: vec![] };
+    g.take_joint_offer(&own.quests, &offer).unwrap();
+    assert!(g.coop_takes_quest(gift.quest));
+    assert_eq!(g.take_coop_gift(&gift, &mut None), Ok(1));
+    assert_eq!(count(&mut g, GIFT), 1);
+}
+
+#[test]
+fn only_units_actually_granted_by_a_new_shared_stage_offset_a_gift() {
+    let f = fixture();
+    let gift = fnv_game::coop_rewards::Gift { batch: 1, item: FormId(GIFT), count: 3, quest: Some(FormId(QUEST)), stage: Some(10) };
+    let mut g = guest(&f);
+    choose_stage(&mut g);
+    assert_eq!(g.take_coop_gift(&gift, &mut None), Ok(2));
+    assert_eq!(count(&mut g, GIFT), 3);
+
+    let mut done = game(&f, 100.0);
+    done.set_stage(FormId(QUEST), 10);
+    done.world.remove_item(FormId::PLAYER_REF, FormId(GIFT), 1).unwrap();
+    done.coop_guest = true;
+    done.party.terminals_shared = true;
+    choose_stage(&mut done);
+    assert_eq!(done.take_coop_gift(&gift, &mut None), Ok(0));
+    assert_eq!(count(&mut done, GIFT), 0);
 }
 
 #[test]
@@ -860,6 +952,50 @@ fn an_unclaimed_conditioned_grant_leaves_the_guests_original_copy() {
     let inv = save.sim.refs[&player].inventory.as_ref().unwrap();
     assert_eq!(inv.count(FormId(GIFT)), 1);
     assert!(inv.groups().any(|(i, e, _)| i == FormId(GIFT) && e.condition.is_none()));
+}
+
+#[test]
+fn a_repeatable_stages_first_claim_survives_reload_and_each_run_matches_once() {
+    let mut f = fixture();
+    f.data.quests.get_mut(&FormId(QUEST)).unwrap().flags |= fnv_game::quest::ALLOW_REPEATED_STAGES;
+    let mut h = game(&f, 100.0);
+    h.coop_rewards.on = true;
+    for _ in 0..2 {
+        h.coop_terminal_choose(1, None, &BTreeMap::new(), pick(SUB, 1)).unwrap();
+    }
+    let gifts = &h.coop_rewards.gifts;
+    assert_eq!(gifts.len(), 2);
+    let offer = fnv_game::coop_joint::StageOffer { quest: FormId(QUEST), stage: 10, line: None, prior: vec![], to: vec![] };
+    for host_first in [false, true] {
+        let mut g = guest(&f);
+        g.player.quest_sync.on = Some(true);
+        let own = g.snapshot();
+        assert!(g.coop_uniques().quest_of(FormId(GIFT)).is_none());
+        if !host_first {
+            choose_stage(&mut g);
+        }
+        g.take_joint_offer(&own.quests, &offer).unwrap();
+        assert_eq!(g.take_coop_gift(&gifts[0], &mut None), Ok(i32::from(host_first)));
+        if host_first {
+            choose_stage(&mut g);
+        }
+        assert_eq!(count(&mut g, GIFT), 1);
+        let mut current = g.snapshot();
+        g.coop_story_to_undo().undo_on(&mut current);
+        let saved = own.with_character_of(&current);
+        let world = World::restore(&f.forms, &f.refs, &saved.sim).unwrap();
+        let mut back = Game::restore(&f.data, world, GameConfig::default(), &saved).unwrap();
+        assert!(!back.replay_claims().is_empty());
+        assert!(back.player.claims.claimed(FormId(QUEST), 10));
+        assert_eq!(count(&mut back, GIFT), 1);
+
+        // The second batch must neither pay for the first nor offset a third run.
+        assert_eq!(g.take_coop_gift(&gifts[1], &mut None), Ok(1));
+        choose_stage(&mut g);
+        assert_eq!(count(&mut g, GIFT), 2);
+        choose_stage(&mut g);
+        assert_eq!(count(&mut g, GIFT), 3);
+    }
 }
 
 #[test]

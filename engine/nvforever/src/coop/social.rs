@@ -664,9 +664,10 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     };
     let chat_peers = agreed(chat, nvf_coop::net::CHAT_FEATURE);
     let listen_peers = agreed(listen, nvf_coop::net::LISTEN_FEATURE);
-    let terminals = on && !host && link.supports_peer(0, nvf_coop::net::TERMINAL_CHOICE_FEATURE);
-    if tables.terminals != terminals {
-        tables.terminals = terminals;
+    let queued_stream = tables.terminal_stream;
+    let stream = if on && !host { link.terminal_stream() } else { None };
+    if queued_stream != stream {
+        tables.terminal_stream = stream;
     }
     // The last place seen before a loading screen or a lost link is no proof of reach.
     let mut terminal_peers: Vec<u8> = coop.peers.iter().filter_map(|(&id, peer)| {
@@ -719,7 +720,25 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     }
     // The host's own drinking contest messages, noted for its checks before they go.
     super::drink::note_own(&tables);
-    for (table, g, blob) in std::mem::take(&mut tables.actions_out) {
+    let mut actions = std::mem::take(&mut tables.actions_out).into_iter();
+    while !actions.as_slice().is_empty() {
+        if let Some(n) = nvf_play::coop_party::terminal_batch_len(actions.as_slice()) {
+            let batch = actions.by_ref().take(n);
+            if let Some(stream) = queued_stream.filter(|s| Some(*s) == stream) {
+                let items: Option<Vec<_>> = batch.map(|(table, game, blob)| Action { game, from: ANYONE, table, blob }.encode()).collect();
+                if !items.is_some_and(|items| link.send_terminal(stream, items)) {
+                    warn!("co-op terminal: could not queue the complete choice");
+                }
+            } else {
+                batch.for_each(drop);
+            }
+            continue;
+        }
+        let Some((table, g, blob)) = actions.next() else { break };
+        // A choice without its snapshot cannot be attached to a new stream.
+        if g == game::PARTY && blob.first() == Some(&action::TERMINAL_CHOICE) {
+            continue;
+        }
         // A guest's sender byte is never read: the host stamps it.
         let from = if host { me.unwrap_or(0) } else { ANYONE };
         // The host's own invitations open a duel or trade its checks know of.
@@ -1794,7 +1813,7 @@ mod tests {
         g_app.update();
         let tables = g_app.world().resource::<Tables>();
         assert!(!tables.chat && !tables.listen);
-        assert!(!tables.terminals, "no terminal choices to a host that has not agreed");
+        assert!(tables.terminal_stream.is_none(), "no terminal choices to a host that has not agreed");
         assert!(tables.chat_peers.is_empty() && tables.listen_peers.is_empty());
         assert!(tables.actions_in.is_empty());
     }

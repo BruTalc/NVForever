@@ -232,7 +232,7 @@ impl Offer {
 
     pub(crate) fn terminal_revision(&mut self, revision: u16) {
         let terminal = self.features.iter_mut().find(|f| f.id == TERMINAL_CHOICE).unwrap();
-        assert_eq!((terminal.id, terminal.revision, terminal.required), (9684, 3, false));
+        assert_eq!((terminal.id, terminal.revision, terminal.required), (9684, 4, false));
         terminal.revision = revision;
     }
 
