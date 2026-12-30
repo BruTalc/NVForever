@@ -268,14 +268,25 @@ See [the choice handler](../../engine/nvf-play/src/codemod_p2c.rs#L2312-L2364).
 
 ## Holding the activation prompt and pause key
 
-[design] With `input.bind`, register an action once with
-`input.register_action("dismiss", "Escape")` (`"Esc"` also works). In the gameplay tick:
+[design] Give the Luau mod `input.bind` and `events` in both `permissions` and
+`script-permissions`. Register the action and subscribe once in `on_init`.
+`"Esc"` also works. In gameplay, `Escape` follows the pause key, including
+controller Start. A separate `PadStart` action can see the same press.
+Here `menu_open` is the mod's own flag, set when it opens its menu.
 
 ```luau
-if menu_open and input.just_pressed("dismiss") then menu_open = false end
-if menu_open then
-    input.consume_control("prompt")
-    input.consume_control("pause")
+function on_init()
+    input.register_action("dismiss", "Escape")
+    events.subscribe("tick")
+end
+
+function on_event(kind, data)
+    if kind ~= "tick" then return end
+    if menu_open and input.just_pressed("dismiss") then menu_open = false end
+    if menu_open then
+        input.consume_control("prompt")
+        input.consume_control("pause")
+    end
 end
 ```
 

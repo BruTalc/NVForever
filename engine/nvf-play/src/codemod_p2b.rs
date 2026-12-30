@@ -507,6 +507,17 @@ impl DynamicInputRegistry {
         axes: AxisSnapshot,
         mut sample_bind: impl FnMut(DynamicBind) -> bool,
     ) {
+        self.snapshot_edges(allowed, axes, |bind, _| (sample_bind(bind), None));
+    }
+
+    // Sample a bind with its previous level. An explicit press edge takes
+    // precedence over level changes, so a tap can end before the snapshot.
+    fn snapshot_edges(
+        &mut self,
+        allowed: bool,
+        axes: AxisSnapshot,
+        mut sample_bind: impl FnMut(DynamicBind, bool) -> (bool, Option<bool>),
+    ) {
         self.events.clear();
         let focused = self.window_focused();
         let active = allowed && focused;
@@ -514,24 +525,34 @@ impl DynamicInputRegistry {
 
         let mut pending_events = Vec::new();
         for (key, action) in &mut self.actions {
-            let now_pressed = active && sample_bind(action.active_bind);
-            action.just_pressed = now_pressed && (!action.pressed || action.active_bind.wheel != 0);
-            action.just_released = !now_pressed && action.pressed;
+            let (now_pressed, edge) = if active {
+                sample_bind(action.active_bind, action.pressed)
+            } else {
+                (false, None)
+            };
+            let repressed = action.pressed && edge == Some(true);
+            action.just_pressed = edge.unwrap_or(now_pressed && (!action.pressed || action.active_bind.wheel != 0));
+            let released = !now_pressed && (action.pressed || action.just_pressed);
+            action.just_released = repressed || released;
             action.pressed = now_pressed;
+
+            let mut emit = |edge| {
+                pending_events.push(DynamicInputEvent {
+                    owner: action.owner.clone(),
+                    name: action.name.clone(),
+                    namespaced_id: key.clone(),
+                    edge,
+                });
+            };
+            // Release the previous press first. A completed tap also needs a final release.
+            if repressed {
+                emit(InputEdge::Released);
+            }
             if action.just_pressed {
-                pending_events.push(DynamicInputEvent {
-                    owner: action.owner.clone(),
-                    name: action.name.clone(),
-                    namespaced_id: key.clone(),
-                    edge: InputEdge::Pressed,
-                });
-            } else if action.just_released {
-                pending_events.push(DynamicInputEvent {
-                    owner: action.owner.clone(),
-                    name: action.name.clone(),
-                    namespaced_id: key.clone(),
-                    edge: InputEdge::Released,
-                });
+                emit(InputEdge::Pressed);
+            }
+            if released {
+                emit(InputEdge::Released);
             }
         }
         for ev in pending_events {
@@ -605,7 +626,16 @@ fn snapshot_dynamic_input(
     };
     let is_pad = bindings.device == InputDevice::Controller;
     let allow_keys = !is_pad || crate::bindings::keys_with_pad();
-    registry.snapshot_with(allowed, axes, |bind| {
+    registry.snapshot_edges(allowed, axes, |bind, was_pressed| {
+        // Start also produces Escape in pad::menu_keys. Use pause::open's
+        // filtered view, including the edge of a tap that has already ended.
+        if bind == DynamicBind::key(KeyCode::Escape) {
+            let keys = &control_input.keys;
+            return (
+                keys.pressed(KeyCode::Escape),
+                Some(keys.just_pressed(KeyCode::Escape)),
+            );
+        }
         let km = allow_keys
             && (bind.key.is_some_and(|k| keys.pressed(k))
                 || bind.mouse.is_some_and(|m| mouse.pressed(m))
@@ -617,7 +647,12 @@ fn snapshot_dynamic_input(
                     .iter()
                     .any(|g| d.amount(g.left_stick()) >= crate::pad::STICK_PRESS),
             });
-        km || pad_hit
+        // PadStart is one action across all controllers. Preserve its level
+        // transitions, including a held Start when input becomes active.
+        let tap = is_pad && !was_pressed && !pad_hit
+            && bind == DynamicBind::pad(PadInput::Button(GamepadButton::Start))
+            && pads.iter().any(|g| g.just_pressed(GamepadButton::Start));
+        (km || pad_hit, tap.then_some(true))
     });
     let samples = match raw_pad {
         Some(mut r) => raw_sticks.read(r.read()),
@@ -4678,6 +4713,172 @@ mod tests {
         // Frame 1 before any consumption; frames 2-3 consumed: the game's walking
         // sees nothing, the mod's axis still sees the key.
         assert_eq!(app.world().resource::<Seen>().0, vec![(true, true), (false, true), (false, true)]);
+    }
+
+    fn dismissal_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(State::new(PlayState::Playing))
+            .init_resource::<Bindings>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<MoveIntent>()
+            .init_resource::<crate::pad::MenuKeys>()
+            .add_message::<WindowFocused>()
+            .init_resource::<DynamicInputRegistry>()
+            .add_systems(PreUpdate, crate::pad::menu_keys)
+            .add_systems(Update, snapshot_dynamic_input);
+        app
+    }
+
+    #[test]
+    fn luau_menu_takes_the_dismissal_press_and_releases_the_next_frame() {
+        use bevy::ecs::system::RunSystemOnce;
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("codemod.toml"), r#"
+id = "dismiss-test"
+name = "Dismiss test"
+version = "1.0.0"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "Menu input"
+function-prefix = "Dismiss_"
+permissions = ["events", "input.bind"]
+script-permissions = ["events", "input.bind"]
+"#).unwrap();
+        fs::write(dir.path().join("main.luau"), r#"
+local menu_open = true
+function on_init()
+    assert(input.register_action("dismiss", "Esc"))
+    events.subscribe("tick")
+end
+function on_event(kind, data)
+    if kind ~= "tick" then return end
+    if input.just_pressed("dismiss") then menu_open = false end
+    if menu_open then
+        assert(input.consume_control("prompt"))
+        assert(input.consume_control("pause"))
+    end
+end
+"#).unwrap();
+        let package = fnv_codemod::Package::open(dir.path()).unwrap();
+        let mut script = crate::script::ScriptState::over_no_plugins();
+        let game = &mut script.rt.as_mut().unwrap().game;
+        let mut host = fnv_codemod::Host::new(None, 42, std::time::Duration::ZERO).unwrap();
+        let bridge = Phase2bBridge::default();
+        host.set_phase2b_host(Arc::new(bridge.clone())).unwrap();
+        host.load_package_in_game(&package, dir.path(), None, game).unwrap();
+
+        let mut app = dismissal_app();
+        app.insert_resource(bridge)
+            .init_resource::<ControlConsumeState>()
+            .init_resource::<Phase2bPlayRuntime>()
+            .init_resource::<Phase2bEventQueue>()
+            .init_resource::<CameraLayerState>()
+            .init_resource::<TimeScaleLayerState>()
+            .add_systems(Update, (
+                sync_phase2b_inputs_and_events.after(snapshot_dynamic_input),
+                clear_consumed_controls,
+            ).chain());
+        app.world_mut().run_system_once(drive_phase2b_play).unwrap();
+        let mut tick = |app: &mut App| {
+            app.update();
+            game.frame += 1;
+            host.gameplay_stage(game, Some(0.016));
+            app.world_mut().run_system_once(drive_phase2b_play).unwrap();
+        };
+        tick(&mut app);
+        assert!(app.world().resource::<ControlConsumeState>().holds_prompt_off());
+        assert!(!app.world_mut().resource_mut::<ControlConsumeState>().takes_pause_press(0.0));
+
+        // Both edges arrived before input. Pause still sees just_pressed.
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::Escape);
+            keys.release(KeyCode::Escape);
+        }
+        tick(&mut app);
+        let input = app.world().resource::<DynamicInputRegistry>();
+        assert!(input.just_pressed("dismiss-test", "dismiss"));
+        assert!(input.just_released("dismiss-test", "dismiss"));
+        assert!(!input.is_pressed("dismiss-test", "dismiss"));
+        {
+            let mut held = app.world_mut().resource_mut::<ControlConsumeState>();
+            assert!(!held.holds_prompt_off() && held.takes_pause_press(1.0));
+        }
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        tick(&mut app);
+        let mut held = app.world_mut().resource_mut::<ControlConsumeState>();
+        assert!(!held.holds_prompt_off() && !held.takes_pause_press(1.1));
+    }
+
+    #[test]
+    fn start_tap_reaches_escape_and_pad_start_preserves_aggregate_edges() {
+        let mut app = dismissal_app();
+        let mut bindings = Bindings::game_defaults();
+        bindings.device = InputDevice::Controller;
+        let mut input = app.world_mut().resource_mut::<DynamicInputRegistry>();
+        for (name, bind) in [("dismiss", "Escape"), ("start", "PadStart")] {
+            input.register_action("menu", name, parse_dynamic_bind(bind).unwrap(), &bindings).unwrap();
+        }
+        app.insert_resource(bindings);
+        let mut pad = Gamepad::default();
+        pad.digital_mut().press(GamepadButton::Start);
+        pad.digital_mut().release(GamepadButton::Start);
+        let first = app.world_mut().spawn(pad).id();
+        app.update();
+        let input = app.world().resource::<DynamicInputRegistry>();
+        assert!(input.just_pressed("menu", "dismiss"));
+        assert!(input.just_pressed("menu", "start") && input.just_released("menu", "start"));
+        assert!(!input.is_pressed("menu", "start"));
+        let edges: Vec<_> = input.peek_events().iter()
+            .filter(|e| e.name == "start").map(|e| e.edge).collect();
+        assert_eq!(edges, [InputEdge::Pressed, InputEdge::Released]);
+
+        // The first pad is already held at sampling time, with no fresh edge.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        {
+            let mut pad = app.world_mut().get_mut::<Gamepad>(first).unwrap();
+            pad.digital_mut().press(GamepadButton::Start);
+            pad.digital_mut().clear();
+        }
+        app.update();
+        assert!(app.world().resource::<DynamicInputRegistry>().just_pressed("menu", "start"));
+        let mut second = Gamepad::default();
+        second.digital_mut().press(GamepadButton::Start);
+        app.world_mut().spawn(second);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.update();
+        let input = app.world().resource::<DynamicInputRegistry>();
+        assert!(input.is_pressed("menu", "start") && !input.just_pressed("menu", "start"));
+    }
+
+    #[test]
+    fn escape_repressed_between_snapshots_releases_before_the_new_press() {
+        let mut app = dismissal_app();
+        app.world_mut().resource_mut::<DynamicInputRegistry>()
+            .register_action("menu", "dismiss", DynamicBind::key(KeyCode::Escape), &Bindings::game_defaults())
+            .unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            keys.release(KeyCode::Escape);
+            keys.press(KeyCode::Escape);
+        }
+        app.update();
+        let input = app.world().resource::<DynamicInputRegistry>();
+        assert!(input.is_pressed("menu", "dismiss"));
+        assert!(input.just_pressed("menu", "dismiss") && input.just_released("menu", "dismiss"));
+        let edges: Vec<_> = input.peek_events().iter().map(|e| e.edge).collect();
+        assert_eq!(edges, [InputEdge::Released, InputEdge::Pressed]);
     }
 
     #[test]
