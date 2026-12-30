@@ -1174,8 +1174,8 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
 ### 10.1 People's power attacks (NPCs)
 
 NPCs fighting with a melee weapon or their fists (`nvforever::npc_combat`, `Arm::Melee`).
-Creatures' power attacks are older and unchanged (the radscorpion's sting; npc_combat
-module notes); their pace and damage in the original: §10.2.
+Creatures' power attacks (the radscorpion's sting): §10.2.2; their pace and damage in the
+original: §10.2.
 
 - **Whether.** "If an actor decides to do an attack, the Melee Decision will also decide
   whether to do a Power Attack or a normal left or right attack" [documented: GECK wiki
@@ -1331,15 +1331,23 @@ spot every frame in some cases ("held in reach").
   styles come out much too slow (below). A mole rat with an attack chance of 0
   (VCSUnaggressive) stood in combat 110 units from the player and struck no blow in 20 s.
 
-**The rule** [hypothesis]: at the key, in reach, the creature attacks with its style's attack
-chance. Otherwise, and after a power attack, it waits one Hold Timer, then attacks; an attack
-chance of 0 is never. It was chosen after job `pin` and tested on job `chance`, whose
-prediction for the style with a chance of 0 (that it would attack) failed and was corrected.
+- **Back in reach, it decides at once.** After a blow that pushed the player out of reach, the next one began
+  either in the moment the player was back in reach or about one Hold Timer of the style later: the mole rat (0.5 to 2 s)
+  5 of 11 at once and the rest after 0.64 to 1.69 s, the giant rat 8 of 16, the gecko (0.1 to 0.35 s) 20 of 34 and all but
+  one of the rest after 0.12 to 0.34 s; with the spore carrier's style (attack chance 100, no hold) 55 of 57 at once
+  ([counts/arrive.txt](../../tools/capture/creature_pace/counts/arrive.txt)). A few holds are longer than the style's.
+
+**The rule** [hypothesis]: from the key on, the creature decides as soon as its target is in reach, with its style's
+attack chance. When it decides against it, and after a power attack that ends with the target in reach, it waits one
+Hold Timer, then attacks; an attack chance of 0 is never. It was chosen after job `pin` and tested on job `chance`, whose
+prediction for the style with a chance of 0 (that it would attack) failed and was corrected; the decision on
+the way back was added after a first build with the hold counted from the key (below).
 Over the 18 cases held in reach with blows (`rule.py`,
-[counts/rule.txt](../../tools/capture/creature_pace/counts/rule.txt)) the mean gap is off by 0.21 s
-(root mean square) with the chance of the [GECK wiki](https://geckwiki.com), 0.16 s without its
-hand-to-hand bonus and skill modifier, and 0.32 s when the chance is rolled again after every hold.
-The rule keeps the documented chance [design].
+[counts/rule.txt](../../tools/capture/creature_pace/counts/rule.txt)) the mean gap is off by 0.19 s
+(root mean square) with the chance of the [GECK wiki](https://geckwiki.com), 0.11 s without its
+hand-to-hand bonus and skill modifier, and 0.26 s when the chance is rolled again after every hold.
+The rule keeps the documented chance [design]: at a chance of 40 to 60 the share of blows at the key fits it better, at 90
+the plain one.
 
 **Not explained.** The share of blows at the key follows the attack chance only loosely: 56 % at
 40, 71 to 73 % at 90. About one power attack in five was followed at once, without a hold. A few
@@ -1349,6 +1357,31 @@ between blows (backing off, lunging from 450 units) were not looked into.
 **Not measured:** a player who moves or fights back, companions and creatures fighting each other,
 several at once, other difficulties, creatures of the DLCs other than Honest Hearts' green
 gecko. The spore carrier did not wake when free. The super mutant fights with a weapon and is not covered.
+
+#### 10.2.2 Which power attack a creature makes
+
+[observed unless tagged otherwise: the same captures as §10.2.1, 35 cases of a creature and a style, read with
+`powers.py`, printed in [counts/powers.txt](../../tools/capture/creature_pace/counts/powers.txt)]
+
+- **Within reach, never the forward one.** The two bodies whose forward clip can be told from the others by its length
+  made it only from far off: the radscorpion's sting (1.267 s) from 414 to 532 units, its other attacks within 206; the
+  deathclaw's leap (1.5 s) from 462 to 560, the others within 304.
+- **A style whose shares name no other clip the creature has: never a power attack within reach.** 0 of 523 attacks in ten
+  cases, though the style's Power Attack % Chance is 25 to 50 in eight of them: a green gecko (all five shares 0), a
+  gecko with the deathclaw's style (left and right only, and the gecko has no such clip), a deathclaw with the mole rat's
+  (normal and back), a night stalker, and a mole rat with the night stalker's. The other two have a chance of 0.
+- **Otherwise the whole chance**, not the share of it that the clips it has would get: 55 % of the deathclaw's attacks
+  in reach at a chance of 50, 34 % of a mole rat's with the radroach's style (25, five shares of 20, of which it has the
+  normal and the forward clip). The Power Attack Fatigue Modifier's base of 5 is counted with it [as §10.1].
+
+**The rule** [hypothesis: chosen after these captures, not tested on others]: within reach, with the style's chance, one
+of the power attacks the creature has a clip for, the forward one left out, by the style's shares; an ordinary blow when
+they are all 0. The forward one only as a lunge from beyond its reach, and only when the style gives it a share. Which way a
+style picks ("Choose Attack using % Chance" or by movement) made no difference in the cases measured.
+
+It reaches every creature with its own attack [observed: fnvtool esm decode]. Of FalloutNV.esm's 1,030, 145 have a power
+chance of 0 and 38 a forward share of 0 (35 with CSNVNightStalker); of HonestHearts.esm's 79, 66 have a style with a power chance and
+five shares of 0, so they make no power attack at all. Only the green gecko of those 66 was measured.
 
 ## 11. Explosives and destructible objects (step C7)
 

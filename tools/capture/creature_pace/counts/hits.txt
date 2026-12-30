@@ -1,0 +1,33 @@
+== creaturepace-original-swap-creaturepace.log
+Gecko                                 27 of  27 hit (100%)  gap 2.36 +- 0.04 s  damage   761 a minute
+Gecko, deathclaw style                24 of  24 hit (100%)  gap 2.78 +- 0.15 s  damage   729 a minute
+Gecko, spore carrier style            26 of  26 hit (100%)  gap 2.49 +- 0.08 s  damage   749 a minute
+Green Gecko                           49 of  55 hit ( 89%)  gap 1.23 +- 0.11 s  damage  3459 a minute
+Green Gecko, gecko style              15 of  20 hit ( 75%)  gap 1.63 +- 0.17 s  damage  2485 a minute
+Deathclaw                             39 of  39 hit (100%)  gap 1.69 +- 0.05 s  damage  5135 a minute
+Deathclaw, spore carrier style        46 of  48 hit ( 96%)  gap 1.40 +- 0.05 s  damage  5810 a minute
+Deathclaw, mole rat style             25 of  26 hit ( 96%)  gap 2.53 +- 0.24 s  damage  3078 a minute
+Giant Radscorpion                     24 of  27 hit ( 89%)  gap 2.49 +- 0.11 s  damage  1390 a minute
+Giant Radscorpion, damage 1           23 of  26 hit ( 88%)  gap 2.55 +- 0.12 s  damage  1247 a minute
+Gecko, damage 1                       27 of  27 hit (100%)  gap 2.47 +- 0.05 s  damage   730 a minute
+== creaturepace-original-rest-creaturepace.log
+Mole Rat                              17 of  17 hit (100%)  gap 3.64 +- 0.17 s  damage   494 a minute
+Mole Rat, spore carrier style         20 of  20 hit (100%)  gap 3.25 +- 0.09 s  damage   581 a minute
+Giant Rat                             23 of  23 hit (100%)  gap 2.69 +- 0.19 s  damage   334 a minute
+Cazador                               30 of  30 hit (100%)  gap 1.68 +- 0.05 s  damage  1841 a minute
+Cazador, spore carrier style          38 of  38 hit (100%)  gap 1.71 +- 0.03 s  damage  1844 a minute
+Night Stalker                         23 of  24 hit ( 96%)  gap 2.24 +- 0.10 s  damage  1953 a minute
+Fire Gecko                            37 of  41 hit ( 90%)  gap 1.63 +- 0.11 s  damage  2272 a minute
+Super Mutant, sledge                  30 of  31 hit ( 97%)  gap 2.08 +- 0.09 s  damage  1647 a minute
+== creaturepace-original-pin-creaturepace.log
+Gecko, pinned                         66 of  66 hit (100%)  gap 0.99 +- 0.09 s  damage  1864 a minute
+Green Gecko, pinned                   75 of  75 hit (100%)  gap 0.88 +- 0.07 s  damage  5580 a minute
+Deathclaw, pinned                     50 of  50 hit (100%)  gap 1.34 +- 0.05 s  damage  5911 a minute
+Deathclaw, mole rat style, pinned     33 of  35 hit ( 94%)  gap 1.88 +- 0.20 s  damage  4219 a minute
+Giant Radscorpion, pinned             26 of  29 hit ( 90%)  gap 2.20 +- 0.11 s  damage  1639 a minute
+Cazador, pinned                       52 of  52 hit (100%)  gap 1.29 +- 0.06 s  damage  2556 a minute
+Mole Rat, pinned                      45 of  45 hit (100%)  gap 1.47 +- 0.13 s  damage  1277 a minute
+Mole Rat, spore carrier style, pinned  69 of  69 hit (100%)  gap 0.93 +- 0.02 s  damage  2014 a minute
+Giant Rat, pinned                     32 of  32 hit (100%)  gap 2.05 +- 0.24 s  damage   438 a minute
+Night Stalker, pinned                 35 of  35 hit (100%)  gap 1.85 +- 0.09 s  damage  2331 a minute
+Spore Carrier, pinned                 57 of  57 hit (100%)  gap 1.10 +- 0.02 s  damage  2834 a minute

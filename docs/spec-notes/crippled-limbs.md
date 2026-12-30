@@ -164,10 +164,10 @@ them.
   known.
 - **Limp** (already there): actors.md §8.11. One crippled leg is enough, for the player
   and NPCs (owner 2026-10-16). The notes say two legs for the player.
-- **No leaps** (built, `npc_combat::no_leaps`): a creature with a crippled leg makes no
+- **No leaps** (built, `npc_combat::lunges`): a creature with a crippled leg makes no
   forward power attack, its leap (a deathclaw's) [observed: HelpCrippling "cannot
   perform leaping or charging attacks"; hypothesis: the forward power attack is the
-  leap]. The rolls are made as before, so other fights' random sequences do not shift.
+  leap].
 - **No directional power attacks** (built): with both legs crippled, the player's power
   attack is the standing one whatever the movement keys say [hypothesis: owner
   notes].

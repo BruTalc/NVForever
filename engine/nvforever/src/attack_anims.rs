@@ -176,7 +176,8 @@ pub struct PlayAttack {
 /// weapon's stance prefix, and the attack group an unarmed attack effect may name (EAMT
 /// "AttackPower", "AttackForwardPower") [observed: the radscorpion's clips, the `_male`
 /// power clips; documented: the groups, schema gameplay.json 92 and 93]. People have all
-/// five (docs/spec-notes/combat-rules.md §10.1); creatures' are looked for in the first two.
+/// five (docs/spec-notes/combat-rules.md §10.1), a creature the ones its folder has (the
+/// deathclaw's forward, left and right).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Power {
     Normal,
@@ -187,8 +188,6 @@ pub enum Power {
 }
 
 impl Power {
-    /// The ones a creature's clips are looked for.
-    pub const CREATURE: [Power; 2] = [Power::Normal, Power::Forward];
     /// All, in the order of a combat style's shares (normal, forward, back, left, right).
     pub const ALL: [Power; 5] = [Power::Normal, Power::Forward, Power::Back, Power::Left, Power::Right];
 
@@ -1139,7 +1138,7 @@ pub(crate) fn start(
         // A creature's power attacks, once (module notes).
         let creature_rig = hold.is_none() && facts.creature;
         if creature_rig && !times.powers.contains_key(&id) {
-            let found: Vec<(Power, f32)> = Power::CREATURE
+            let found: Vec<(Power, f32)> = Power::ALL
                 .into_iter()
                 .filter_map(|p| clips.bind(&mut ctx, id, &rig.skeleton, &skel, &format!("{folder}\\{}", p.clip())).map(|c| (p, hit_time(&c, keys.keys(id, &c.clip)).unwrap_or(DEFAULT_HIT).min(c.clip.length().max(0.05)))))
                 .collect();

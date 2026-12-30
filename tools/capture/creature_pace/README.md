@@ -1,7 +1,7 @@
 # How often creatures attack
 
 What sets the pause between a creature's blows in the original (#9452). What came out is in
-[combat-rules.md](../../../docs/spec-notes/combat-rules.md) §10.2.1; the rule built from it in
+[combat-rules.md](../../../docs/spec-notes/combat-rules.md) §10.2.1 and §10.2.2; the rule built from it in
 [combat-ai.md](../../../docs/design/combat-ai.md) §15.2.
 
 | File | What it is |
@@ -10,11 +10,17 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `fights.py` | per case and attack clip: the gaps, the swing's length, where the player is when it ends |
 | `pinned.py` | the same for a player held in reach: which blows came at the `a:` key, which later |
 | `threshold.py` | the distance that best splits walking back from running back |
+| `arrive.py` | after a push out of reach: which attacks began as the player was back in reach, which a hold later |
+| `powers.py` | the share of power attacks within reach beside the rule, and from where the others began |
+| `hits.py` | how many attacks hit, and the damage per minute of game clock |
 | `rule.py` | the rule beside the measured gaps, and two other readings of it |
 | `counts/free.txt` | `fights.py` on jobs `swap` and `rest`, 2026-12-29 |
 | `counts/free-before-the-fix.txt` | `fights.py` on NVForever 5fff421f6, jobs `swap` (without its last case) and `rest`, 2026-12-29 and 2026-12-30 |
 | `counts/pinned-before-the-fix.txt` | `pinned.py` on NVForever 5fff421f6, job `pin`, 2026-12-30 |
 | `counts/pinned.txt`, `counts/chance.txt` | `pinned.py` on job `pin`, 2026-12-29, and `chance`, 2026-12-30 |
+| `counts/arrive.txt` | `arrive.py` on `swap` and `rest` |
+| `counts/powers.txt` | `powers.py` on `swap`, `rest`, `pin` and `chance` |
+| `counts/hits.txt`, `counts/hits-before-the-fix.txt` | `hits.py` on `swap`, `rest` and `pin`, the original and NVForever 5fff421f6 |
 | `counts/walk-or-run.txt` | `threshold.py` on `swap` and `rest` |
 | `counts/rule.txt` | `rule.py --again` on `pin` and `chance` |
 

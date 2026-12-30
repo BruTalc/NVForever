@@ -15,6 +15,6 @@ Night Stalker, Liberty Prime style, pinned: 73 gaps, mean 1.71, median 1.42, dis
    (1,) 21 of 30 without a break, gaps [1.41, 1.41, 1.41]..[1.45, 1.45, 1.45] ; swing 1.70, then waits [0.42, 0.57, 0.7, 0.79, 0.79, 0.8, 0.94, 1.07, 1.26]
    (2,) 30 of 43 without a break, gaps [1.38, 1.38, 1.38]..[1.39, 1.39, 1.39] ; swing 1.68, then waits [0.23, 0.3, 0.41, 0.42, 0.43, 0.59, 0.64, 0.69, 0.72, 0.76, 0.82, 0.94, 1.19]
 Night Stalker, radroach style, pinned: 45 gaps, mean 2.71, median 1.45, dist 92
-   (1,) 8 of 8 without a break, gaps [1.41, 1.41, 1.42]..[1.45, 1.45, 1.45] 
+   (1,) 8 of 8 without a break, gaps [1.41, 1.41, 1.42]..[1.45, 1.45, 1.45]
    (2,) 15 of 20 without a break, gaps [1.38, 1.38, 1.38]..[1.39, 1.39, 1.39] ; swing 1.79, then waits [1.18, 1.51, 1.56, 1.91, 2.04]
    (23,) 1 of 17 without a break, gaps [2.22]..[2.22] ; swing 2.22, then waits [1.41, 1.53, 1.7, 1.81, 1.82, 1.83, 1.91, 2.19, 2.33, 2.41, 2.42, 2.67, 2.68, 2.7, 2.7, 2.84]

@@ -103,8 +103,10 @@
 //!   [`FALLBACK_POWER_CHANCE`] where it has no style [design: owner 2026-10-16, random
 //!   power attacks where the rule is not found]; a style's 0 % is never (#7371: fire
 //!   ants, Protectrons, Mister Gutsies, turrets); which one by the
-//!   style's normal and forward shares, evenly where both are 0 [design], among those it
-//!   has clips for ([`AttackTimes::powers`]). It lands at its own clip's `Hit` key, deals
+//!   style's shares among those it has clips for ([`AttackTimes::powers`]), the forward one
+//!   only from beyond its reach ([`powers_in_reach`], [`lunges`]); where they all have a
+//!   share of 0, an ordinary blow [hypothesis: fits 25 pairs of creature and style measured
+//!   in the original, combat-rules.md §10.2.2]. It lands at its own clip's `Hit` key, deals
 //!   the creature's usual damage [design: no power damage rule is sourced] and carries
 //!   its attack group to the hit, for an unarmed attack effect that names it
 //!   (`nvf_play::combat::hit_effects::applies`). Rolled on their own sequence.
@@ -141,8 +143,8 @@
 //!   a blow decided in its clip's `a:` window goes on the combo without one [design: a
 //!   style whose Attack % reaches 100 otherwise struck every 1.2 s while in reach].
 //! - **A creature's pace** (docs/design/combat-ai.md §15.2, #9452): one with its own
-//!   attack rolls at its clip's `a:` key while its target is in reach; otherwise, and after
-//!   a power attack, it waits one Hold Timer from there and attacks without a roll. It
+//!   attack rolls once its target is in reach, from its clip's `a:` key on; when the roll
+//!   fails, and after a power attack in reach, it waits one Hold Timer and attacks. It
 //!   stands until the key, then walks back to a target its blow pushed a short way
 //!   [hypothesis: fitted to captures of nine kinds, combat-rules.md §10.2.1].
 //!
@@ -242,7 +244,7 @@ use fnv_game::awareness::State;
 use fnv_game::combat_style::{melee_attack_chance, melee_block_chance, Opponent};
 use fnv_sim::FormId;
 use nvf_play::blocking::{ActorBlocks, Block};
-use nvf_play::combat::{ActorFire, ActorStrike, BlockedBlow, Combat, CombatStats};
+use nvf_play::combat::{ActorFire, ActorStrike, BlockedBlow, Combat, CombatStats, Knockback};
 use nvf_play::control::PlayerControl;
 use nvf_play::phys::PhysState;
 use nvf_play::player::{Player, EYE_HEIGHT};
@@ -278,9 +280,6 @@ const CREATURE_SETTLE: f32 = 0.2;
 /// 83 % of 424 gaps measured in the original, chosen after they were measured;
 /// combat-rules.md §10.2.1].
 const WALK_BACK_MAX: f32 = 85.0;
-/// Seconds after its blow landed in which a target moving away counts as pushed, not as
-/// walking away [design: as long as a hit's push lasts, combat-rules.md §9].
-const PUSH_SECONDS: f32 = 1.0;
 /// The hold and the recovery of a fighter without a combat style, seconds [design].
 const DEFAULT_HOLD: (f32, f32) = (0.5, 1.5);
 
@@ -303,12 +302,13 @@ fn owes_recovery(recover: bool, swing: Option<&NpcSwing>) -> bool {
 }
 
 /// Whether a creature's next blow first waits its style's Hold Timer, without a roll
-/// (docs/design/combat-ai.md §15.2): after a power attack or a clip without an `a:` key,
-/// or when the target is out of its reach as the key comes. In reach at the key it rolls
-/// its attack chance [hypothesis: fits the pace of 18 pairs of creature and style measured
-/// in the original, combat-rules.md §10.2.1].
+/// (docs/design/combat-ai.md §15.2): after a power attack or a clip without an `a:` key
+/// that ends with its target in reach. After any other blow it rolls its attack chance as
+/// soon as its target is in reach, from the key on: one it pushed away it rolls for on
+/// getting back [hypothesis: fits 25 pairs of creature and style measured in the original,
+/// combat-rules.md §10.2.1].
 fn creature_holds(recover: bool, swing: Option<&NpcSwing>, in_reach: bool) -> bool {
-    recover && !(in_reach && in_combo_window(swing))
+    recover && in_reach && swing.is_some_and(|s| s.power || s.clip.is_none_or(|c| c.chain.is_none()))
 }
 
 /// Whether a creature attacks now: by its attack chance, or without a roll once it has
@@ -776,8 +776,6 @@ struct Fighter {
     /// A creature has waited its Hold Timer since its last blow: it attacks without a roll
     /// ([`creature_attacks`]).
     held: bool,
-    /// When (clock) its last blow landed ([`PUSH_SECONDS`]).
-    hit_at: Option<f32>,
     /// Coming back to a target its blow pushed away, and whether at a run ([`comes_back`]).
     back: Option<bool>,
     /// When (clock) its last melee blow began, for the pace summary.
@@ -1082,6 +1080,9 @@ pub struct Fighters {
     /// Creatures that go for their own attack first, by `body_weapons`' rule (#9836, #9851),
     /// and the body gun each may take up at a target out of its reach.
     melee_first: HashMap<u32, FormId>,
+    /// The last blow's push on each actor and when (clock) it began: how it moves by itself
+    /// is what it moves beside it ([`own_retreat`]).
+    pushed: HashMap<u32, (Knockback, f32)>,
     /// When each gunman may next throw a grenade, and at whom that wait was rolled
     /// (`npc_grenades`): kept over a change of fighter, rolled again for a new target.
     grenade_at: HashMap<u32, (FormId, f32)>,
@@ -1442,7 +1443,9 @@ fn pick_power(style: Option<&fnv_game::data::CombatStyleDef>, opp: Opponent, hav
     let share = |p: Power| style.map_or(0.0, |s| s.power_attack_dirs[p.index()].max(0.0));
     let total: f32 = have.iter().map(|h| share(h.0)).sum();
     if total <= 0.0 {
-        return (Some(have[((v * have.len() as f32) as usize).min(have.len() - 1)]), own.is_none());
+        // A style that gives none of them a share makes an ordinary blow.
+        let any = style.is_none().then(|| have[((v * have.len() as f32) as usize).min(have.len() - 1)]);
+        return (any, own.is_none());
     }
     let mut x = v * total;
     for &h in have {
@@ -1528,11 +1531,20 @@ fn pick_people_power(style: Option<&fnv_game::data::CombatStyleDef>, opp: Oppone
     }
 }
 
-/// The power attacks a creature can make: with a crippled leg, none forward, the leap
-/// (a deathclaw's) [observed: FalloutNV.esm MESG `HelpCrippling`, "Legs: … Enemies cannot
-/// perform leaping or charging attacks"; hypothesis: the forward power attack is the leap].
-fn no_leaps(have: &[(Power, f32)], lame: bool) -> Vec<(Power, f32)> {
-    have.iter().copied().filter(|(p, _)| !(lame && *p == Power::Forward)).collect()
+/// The power attacks a creature makes at a target within its reach: all but the forward
+/// one, which is its lunge from farther off [observed: a radscorpion's and a deathclaw's
+/// began 411 to 560 units away, every other attack within 206 and 304; hypothesis: for
+/// every creature; combat-rules.md §10.2.2].
+fn powers_in_reach(have: &[(Power, f32)]) -> Vec<(Power, f32)> {
+    have.iter().copied().filter(|(p, _)| *p != Power::Forward).collect()
+}
+
+/// Whether a creature lunges at all: not with a crippled leg [observed: FalloutNV.esm MESG
+/// `HelpCrippling`, "Legs: … Enemies cannot perform leaping or charging attacks";
+/// hypothesis: the forward power attack is the leap], nor with a style that gives the
+/// forward power attack no share [hypothesis: as within reach, combat-rules.md §10.2.2].
+fn lunges(style: Option<&fnv_game::data::CombatStyleDef>, lame: bool) -> bool {
+    !lame && style.is_none_or(|s| s.power_attack_dirs[Power::Forward.index()] > 0.0)
 }
 
 /// A creature closing in at least this fast (units/s, towards its target) may begin a
@@ -1676,6 +1688,13 @@ pub fn lunge_reaches(retreat: f32, hit: f32, room: f32) -> bool {
 pub fn target_away(target: [f32; 2], to: [f32; 2]) -> f32 {
     let len = to[0].hypot(to[1]).max(1e-3);
     (target[0] * to[0] + target[1] * to[1]) / len
+}
+
+/// How fast a target moves away by itself ([`target_away`]): its movement less that of a
+/// blow's push on it (`push`: the knockback and the seconds since it began).
+fn own_retreat(target: [f32; 2], push: Option<(&Knockback, f32)>, to: [f32; 2]) -> f32 {
+    let by = push.map_or([0.0; 2], |(k, since)| k.dir.map(|d| d * k.speed_at(k.secs - since)));
+    target_away([target[0] - by[0], target[1] - by[1]], to)
 }
 
 /// Where a creature chasing a target that backs away from it stops closing in.
@@ -2450,7 +2469,7 @@ pub(crate) fn fight(
     actors: Query<Fought>,
     (held, body, body_melee, body_away): Drawn,
     (muzzles, nodes, staged): (Query<(&Muzzle, &GlobalTransform)>, Query<&GlobalTransform>, crate::world::StagedHold),
-    (mut fire, mut strike, mut anims): (MessageWriter<ActorFire>, MessageWriter<ActorStrike>, MessageWriter<PlayAttack>),
+    (mut fire, mut strike, mut anims, pushes): (MessageWriter<ActorFire>, MessageWriter<ActorStrike>, MessageWriter<PlayAttack>, Option<MessageReader<Knockback>>),
     (mut times, shooters, door): (ResMut<AttackTimes>, Option<Res<crate::use_weapon::Shooters>>, Option<Res<nvf_play::seamless::Staged>>),
     (cstats, control, mut grenade_probe): (Option<Res<CombatStats>>, Option<Res<PlayerControl>>, ResMut<nvf_play::combat::held_grenade_probe::Probe>),
 ) {
@@ -2538,6 +2557,9 @@ pub(crate) fn fight(
     // Live grenades, to get away from (§17.7).
     let grenades = c.live_grenades();
     let clock = time.elapsed_secs();
+    // Blows' pushes, each kept until it has run out.
+    f.pushed.retain(|_, (k, at)| (0.0..k.secs).contains(&(clock - *at)));
+    f.pushed.extend(pushes.into_iter().flat_map(|mut p| p.read().map(|k| (k.form_id, (*k, clock))).collect::<Vec<_>>()));
     let space = location.as_deref().map(|l| l.interior.map_or(Space::World(l.world), Space::Interior));
     let nav = nav.as_deref().map(|n| n.graph.as_ref());
     let mut still: Vec<u32> = Vec::new();
@@ -2838,7 +2860,6 @@ pub(crate) fn fight(
                         swing: None,
                         recover: false,
                         held: false,
-                        hit_at: None,
                         back: None,
                         last_blow_at: None,
                         walk_feet: None,
@@ -3060,9 +3081,8 @@ pub(crate) fn fight(
                     let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
                     let chase = chase(stop, bodies, ahead);
                     keep_off = Some(chase.keep_off);
-                    // (Not one its own blow is pushing back: that one it walks back to.)
-                    let pushed = fighter.hit_at.is_some_and(|at| (0.0..PUSH_SECONDS).contains(&(clock - at)));
-                    let backs = backs_away(target_away(fighter.target_velocity, to)) && !pushed;
+                    // (By itself: one a blow is pushing back it walks back to.)
+                    let backs = backs_away(own_retreat(fighter.target_velocity, f.pushed.get(&target.0).map(|(k, at)| (k, clock - at)), to));
                     fighter.back = comes_back(fighter.back, away - strike, backs || fleeing);
                     // The chase over, it steps back to its usual distance, once.
                     if backs || fleeing || !g.fighter_sees(me, target) {
@@ -4365,7 +4385,6 @@ pub(crate) fn fight(
                     fighter.blows = wait;
                     for (_, b) in due {
                         if near {
-                            fighter.hit_at = Some(clock);
                             strike.write(ActorStrike { point: tchest, ..b });
                         } else {
                             f.stats.missed += 1;
@@ -4386,8 +4405,7 @@ pub(crate) fn fight(
                         let (rest, held) = (swing_rest(fighter.swing.as_ref()), hold_seconds(style.map_or(DEFAULT_HOLD, |s| s.hold_timer), next_unit(&mut f.rng)));
                         fighter.strike_in = rest + held;
                         fighter.recover = false;
-                        fighter.held = creature;
-                        fighter.swing = fighter.swing.filter(|_| creature);
+                        fighter.swing = None;
                         f.stats.recoveries += 1;
                         info!("npc combat: {me_name} recovers from its blows for {held:.2} s after its swing's last {rest:.2} s (its target out of reach)");
                     }
@@ -4418,9 +4436,6 @@ pub(crate) fn fight(
                     // (the lunges it may make, whether only a lunge goes)
                     let opponent = Opponent { attacking: under_attack, recoiling: opp_recoiling, blocking: opp_blocking, unconscious: g.is_out_cold(target) };
                     let mut early: Option<(Vec<(Power, f32)>, bool)> = None;
-                    // Whether a lunge would still find the target within reach at its
-                    // `Hit` key (`lunge_reaches`); within reach as on the run.
-                    let mut lunge_lands = true;
                     if let Arm::Creature(..) = &arm {
                         let (stop_at, strike_at) = creature_spacing(gap.map(|gap| away - gap), reach);
                         let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
@@ -4436,11 +4451,7 @@ pub(crate) fn fight(
                             .powers
                             .get(&id)
                             .and_then(|have| have.iter().copied().find(|p| p.0 == Power::Forward))
-                            .filter(|_| !lame)
-                            .filter(|p| {
-                                lunge_lands = lunge_reaches(retreat, p.1, strike_at - contact);
-                                lunge_lands
-                            });
+                            .filter(|p| lunges(style, lame) && lunge_reaches(retreat, p.1, strike_at - contact));
                         let band_normal = lunge_band(closing, hit_normal);
                         let band_forward = forward.map_or(0.0, |p| lunge_band(closing, p.1));
                         let band = band_normal.max(band_forward);
@@ -4615,9 +4626,7 @@ pub(crate) fn fight(
                             Arm::Gun(_) => unreachable!(),
                         };
                         // A creature's power attack (module notes).
-                        // With a crippled leg it does not leap: no forward power attack
-                        // (crippled-limbs.md §4).
-                        let lame = g.is_crippled(me, fnv_game::combat::LEFT_MOBILITY) || g.is_crippled(me, fnv_game::combat::RIGHT_MOBILITY);
+                        // Within reach it makes no forward one (`powers_in_reach`).
                         // A person's blow on a combo is never a power attack (`in_combo_window`).
                         let combo = early.is_none() && in_combo_window(fighter.swing.as_ref());
                         let power = match (&arm, times.powers.get(&id)) {
@@ -4628,7 +4637,7 @@ pub(crate) fn fight(
                                 let (p, fallback) = match &early {
                                     Some((lunge, true)) => (lunge.first().copied(), false),
                                     Some((lunge, false)) => pick_power(style, opponent, lunge, fatigue, u, v),
-                                    None => pick_power(style, opponent, &no_leaps(have, lame || !lunge_lands), fatigue, u, v),
+                                    None => pick_power(style, opponent, &powers_in_reach(have), fatigue, u, v),
                                 };
                                 if p.is_some_and(|p| p.0 == Power::Forward) && early.is_some() {
                                     f.stats.lunges += 1;
@@ -4672,9 +4681,9 @@ pub(crate) fn fight(
                         let delay = power.map(|p| p.1).or(times.hit.get(&id).copied()).unwrap_or(DEFAULT_HIT);
                         let anim = power.map(|p| p.0.group());
                         fighter.blows.push((delay, ActorStrike { attacker: me, target, weapon, creature_damage, point: tchest, dir, anim }));
-                        // Going on a combo, or the first swing of one (module notes); a power attack
-                        // plays its own clip and starts a new run [design].
-                        let next = fighter.swing.filter(|s| power.is_none() && (creature || s.run < MAX_COMBO_BLOWS)).and_then(|s| s.next());
+                        // Going on a combo, or the first swing of one (module notes); a person's
+                        // power attack plays its own clip and starts a new run [design].
+                        let next = fighter.swing.filter(|s| creature || (power.is_none() && s.run < MAX_COMBO_BLOWS)).and_then(|s| s.next());
                         let run = next.map_or(1, |_| fighter.swing.map_or(0, |s| s.run) + 1);
                         if let Some(n) = next {
                             f.stats.chained += 1;
@@ -5439,7 +5448,7 @@ mod tests {
         let s = fnv_game::data::CombatStyleDef { power_attack_chance: 50.0, power_attack_dirs: [0.0, 100.0, 0.0, 0.0, 0.0], ..Default::default() };
         assert_eq!(pick_power(Some(&s), Opponent::default(), &both, 0.0, 0.45, 0.1), (Some((Power::Forward, 0.6)), false));
         assert_eq!(pick_power(Some(&s), Opponent::default(), &both, 0.0, 0.55, 0.1).0, None);
-        assert_eq!(pick_power(Some(&s), Opponent::default(), &both[..1], 0.0, 0.1, 0.9).0, Some((Power::Normal, 0.4)));
+        assert_eq!(pick_power(Some(&s), Opponent::default(), &both[..1], 0.0, 0.1, 0.9).0, None, "no share for the one it has");
         // #7371: a style's 0 % is never, not the fallback (fire ants, Protectrons, turrets),
         // even with a fatigue modifier and bonuses (made-up values; §17.3 [hypothesis]).
         let never = fnv_game::data::CombatStyleDef { power_attack_chance: 0.0, ..Default::default() };
@@ -5451,7 +5460,7 @@ mod tests {
             assert_eq!(pick_power(Some(&modded), opp, &both, 0.0, 0.0, 0.1), (None, false), "{opp:?}");
         }
         // A style above 0 takes the opponent's bonuses as people do.
-        let bonus = fnv_game::data::CombatStyleDef { power_attack_chance: 1.0, recoil_stagger_power_bonus: 40.0, unconscious_power_bonus: 60.0, ..Default::default() };
+        let bonus = fnv_game::data::CombatStyleDef { power_attack_chance: 1.0, power_attack_dirs: [100.0, 0.0, 0.0, 0.0, 0.0], recoil_stagger_power_bonus: 40.0, unconscious_power_bonus: 60.0, ..Default::default() };
         assert_eq!(pick_power(Some(&bonus), Opponent::default(), &both, 0.0, 0.1, 0.1).0, None);
         assert!(pick_power(Some(&bonus), recoiling, &both, 0.0, 0.35, 0.1).0.is_some());
         assert_eq!(pick_power(Some(&bonus), recoiling, &both, 0.0, 0.45, 0.1).0, None);
@@ -5517,12 +5526,30 @@ mod tests {
     }
 
     #[test]
-    fn a_crippled_leg_stops_the_leap() {
-        let both = [(Power::Normal, 0.4), (Power::Forward, 0.6)];
-        assert_eq!(no_leaps(&both, false), both.to_vec());
-        assert_eq!(no_leaps(&both, true), vec![(Power::Normal, 0.4)]);
-        // A creature whose only power attack is the leap makes a plain blow.
-        assert_eq!(pick_power(None, Opponent::default(), &no_leaps(&both[1..], true), 0.0, 0.0, 0.0).0, None);
+    fn a_crippled_leg_or_a_share_of_nothing_stops_the_leap() {
+        let style = |forward| fnv_game::data::CombatStyleDef { power_attack_dirs: [30.0, forward, 0.0, 0.0, 0.0], ..Default::default() };
+        assert!(lunges(None, false) && lunges(Some(&style(40.0)), false));
+        assert!(!lunges(None, true) && !lunges(Some(&style(40.0)), true));
+        assert!(!lunges(Some(&style(0.0)), false));
+    }
+
+    /// #9452: within reach no forward power attack, and an ordinary blow where the style
+    /// gives the others the creature has no share: the bodies and styles measured
+    /// [observed: combat-rules.md §10.2.2].
+    #[test]
+    fn a_creatures_power_attacks_within_reach() {
+        let style = |dirs| fnv_game::data::CombatStyleDef { power_attack_chance: 50.0, power_attack_dirs: dirs, ..Default::default() };
+        let (deathclaw, gecko) = ([(Power::Forward, 0.6), (Power::Left, 0.5), (Power::Right, 0.5)], [(Power::Normal, 0.4), (Power::Forward, 0.6)]);
+        let pick = |have: &[(Power, f32)], dirs, v| pick_power(Some(&style(dirs)), Opponent::default(), &powers_in_reach(have), 0.0, 0.1, v).0.map(|p| p.0);
+        let (claws, green, mole_rat, scorpion) = ([0.0, 40.0, 0.0, 30.0, 30.0], [0.0; 5], [30.0, 40.0, 30.0, 0.0, 0.0], [30.0, 70.0, 0.0, 0.0, 0.0]);
+        assert_eq!(pick(&deathclaw, claws, 0.2), Some(Power::Left));
+        assert_eq!(pick(&deathclaw, claws, 0.8), Some(Power::Right));
+        for v in [0.0, 0.5, 0.99] {
+            assert_eq!(pick(&gecko, claws, v), None, "it has no left or right one");
+            assert_eq!(pick(&gecko, green, v), None);
+            assert_eq!(pick(&deathclaw, mole_rat, v), None);
+            assert_eq!(pick(&gecko, scorpion, v), Some(Power::Normal), "the chance is not shared with the forward one");
+        }
     }
 
     #[test]
@@ -5667,17 +5694,18 @@ mod tests {
         NpcSwing { t, clip: Some(clip), run: 7, power, speed: 1.0, creature: true }
     }
 
-    /// #9452: at its key a creature rolls for its next blow when its target is in reach;
-    /// out of reach, after a power attack or a keyless clip, it holds first.
+    /// #9452: from its key on a creature rolls for its next blow once its target is in
+    /// reach; after a power attack or a keyless clip in reach it holds first.
     #[test]
-    fn a_creature_strikes_again_at_its_key_only_in_reach() {
+    fn a_creature_rolls_for_its_next_blow_once_in_reach() {
         let key = gecko_swing(0.54, false);
         assert!(!creature_holds(true, Some(&key), true), "in reach at the key: it rolls, however long its run");
-        assert!(creature_holds(true, Some(&key), false), "pushed out of reach");
+        assert!(!creature_holds(true, Some(&key), false), "pushed out of reach: nothing is decided yet");
+        assert!(!creature_holds(true, Some(&gecko_swing(1.1, false)), true) && !creature_holds(true, None, true), "back in reach: it rolls");
         assert!(creature_holds(true, Some(&gecko_swing(1.0, true)), true), "after a power attack");
+        assert!(!creature_holds(true, Some(&gecko_swing(1.0, true)), false), "that pushed its target away");
         let keyless = NpcSwing { clip: Some(crate::attack_anims::SwingClip { chain: None, ..key.clip.unwrap() }), ..key };
         assert!(creature_holds(true, Some(&keyless), true));
-        assert!(creature_holds(true, None, true), "its swing over");
         // Nothing struck since its last hold.
         assert!(!creature_holds(false, None, true) && !creature_holds(false, Some(&key), false));
     }
@@ -5709,6 +5737,19 @@ mod tests {
         let person = NpcSwing { creature: false, ..gecko_swing(0.1, false) };
         assert!(!person.plants() && !NpcSwing { t: 1.1, ..person }.settles());
         assert_eq!(person.gone_at(), person.ends_at());
+    }
+
+    /// #9452: a blow's push is no backing away; walking off during it is.
+    #[test]
+    fn a_pushed_target_does_not_back_away_by_itself() {
+        let push = Knockback::of(0x14, [1.0, 0.0, 0.0], 170.0, 1.0).unwrap();
+        let to = [80.0, 0.0];
+        assert!(!backs_away(own_retreat([170.0, 0.0], Some((&push, 0.0)), to)));
+        assert!(!backs_away(own_retreat([85.0, 0.0], Some((&push, 0.5)), to)));
+        assert!(backs_away(own_retreat([85.0 + 69.0, 0.0], Some((&push, 0.5)), to)), "it walks off as well");
+        assert!(backs_away(own_retreat([69.0, 0.0], Some((&push, 1.5)), to)), "the push over");
+        assert!(backs_away(own_retreat([69.0, 0.0], None, to)));
+        assert!(!backs_away(own_retreat([0.0, 0.0], Some((&push, 0.0)), to)), "a wall held it");
     }
 
     /// #9452: a short way back is walked, a long one run to its end; a target that leaves by
@@ -6508,7 +6549,6 @@ mod tests {
             swing: None,
             recover: false,
             held: false,
-            hit_at: None,
             back: None,
             last_blow_at: None,
             walk_feet: None,

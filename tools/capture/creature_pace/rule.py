@@ -1,26 +1,28 @@
 """The pace NVForever gives a creature whose target stays within reach (docs/design/combat-ai.md §15.2), beside what was measured.
-At the clip's "a:" key it attacks with its style's chance. If it doesn't, or after a power attack, it waits one Hold Timer (from the key, or the power
+At the clip's "a:" key it attacks with its style's chance, by powers.py's rule with a power attack. If it doesn't, or after a power attack, it waits one Hold Timer (from the key, or the power
 attack's end), then attacks without a roll; an attack chance of 0 is never. No blow begins between the clip's end and the end of the swing.
 --again also prints the same rule with a new roll after every hold, and with the plain attack
 chance, without the hand-to-hand bonus and the skill modifier. Usage: python rule.py [--again] LOG [...]     (jobs pin and chance)"""
 import random, statistics as st, sys
 from fights import load
-# body: ordinary clips (key, end), power clips (end), combat skill, seconds of swing after a power attack's clip [Fallout - Meshes.bsa, FalloutNV.esm]
-GECKO = ([(.53, 1.)], [1.5, 1.7])
-BODY = {"Gecko": (*GECKO, 40, .2), "Green Gecko": (*GECKO, 100, .2), "Deathclaw": ([(.97, 1.)], [1.5, 1.333, 1.333], 85, .2),
-        "Giant Radscorpion": ([(1.27, 1.5), (1.3, 1.5)], [1.267, 1.267, 1.667], 65, .2), "Cazador": ([(.87, 1.167), (1., 1.2)], [1.7, 1.833], 80, .2),
+from powers import rule as power_chance, split
+# body: ordinary clips (key, end), power clips but the forward one (end), combat skill, seconds of swing after a power attack's clip [Fallout - Meshes.bsa, FalloutNV.esm]
+GECKO = ([(.53, 1.)], [1.5])
+BODY = {"Gecko": (*GECKO, 40, .2), "Green Gecko": (*GECKO, 100, .2), "Deathclaw": ([(.97, 1.)], [1.333], 85, .2),
+        "Giant Radscorpion": ([(1.27, 1.5), (1.3, 1.5)], [1.667], 65, .2), "Cazador": ([(.87, 1.167), (1., 1.2)], [1.7], 80, .2),
         "Mole Rat": ([(.8, 1.)], [1.], 40, .12), "Giant Rat": ([(.83, 1.), (.93, 1.)], [1.], 40, .12), "Night Stalker": ([(1.41, 1.567), (1.37, 1.467)], [2.], 65, .2),
         "Spore Carrier": ([(.97, 1.)], [1.], 80, .2)}
-# style: attack chance, power attack chance, Hold Timer (CSTY)
-STYLE = {"Gecko": (60, 25, .1, .35), "Green Gecko": (70, 0, .5, 1.5), "Deathclaw": (100, 50, .2, .4), "Giant Radscorpion": (70, 50, .5, 1.5), "Cazador": (90, 25, .1, .7),
-         "Mole Rat": (40, 25, .5, 2.), "Giant Rat": (40, 25, .5, 2.), "Night Stalker": (40, 25, .5, 1.5), "Spore Carrier": (100, 35, 0, 0),
-         "Unaggressive": (0, 0, .5, 1.5), "Liberty Prime": (50, 0, .5, 1.5), "Radroach": (70, 25, 1.5, 3.)}
+# style: attack chance, Hold Timer (CSTY)
+STYLE = {"Gecko": (60, .1, .35), "Green Gecko": (70, .5, 1.5), "Deathclaw": (100, .2, .4), "Giant Radscorpion": (70, .5, 1.5), "Cazador": (90, .1, .7),
+         "Mole Rat": (40, .5, 2.), "Giant Rat": (40, .5, 2.), "Night Stalker": (40, .5, 1.5), "Spore Carrier": (100, 0, 0),
+         "Unaggressive": (0, .5, 1.5), "Liberty Prime": (50, .5, 1.5), "Radroach": (70, 1.5, 3.)}
 
 
 def gaps(body, style, again=False, plain=False, n=20000):
-    (clips, powers, skill, settle), (attack, power, lo, hi) = BODY[body], STYLE[style]
+    (clips, powers, skill, settle), (attack, lo, hi) = BODY[body], STYLE[style]
     if attack == 0:
         return []
+    power = power_chance(body, style)
     r, out, p = random.Random(1), [], attack + (0 if plain else 5 + 20 * skill / 100)   # with the hand-to-hand bonus and the skill modifier
     for _ in range(n):
         rolls = True
@@ -44,8 +46,7 @@ if __name__ == "__main__":
     for path in (x for x in sys.argv[1:] if x[0] != "-"):
         names, blows, _, _, stops = load(path)
         for c, name in names.items():
-            body, *rest = name.removesuffix(", pinned").split(", ")
-            style = rest[0].removesuffix(" style").title() if rest else body
+            body, style = split(name)
             if not name.endswith("pinned"):
                 continue
             w = blows.get(c, [])

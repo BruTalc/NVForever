@@ -1,0 +1,17 @@
+Gecko                          within  85 units, attack chance  60, Hold Timer 0.1 to 0.35 s: 11 of 14 on arrival, the rest after 0.19 0.22 0.32
+Gecko, deathclaw style         within  85 units, attack chance 100, Hold Timer 0.2 to 0.4 s: 18 of 24 on arrival, the rest after 0.25 0.36 1.44 1.51 1.59 1.82
+Gecko, spore carrier style     within  85 units, attack chance 100, Hold Timer 0 to 0 s: 16 of 18 on arrival, the rest after 0.42 1.64
+Green Gecko                    within 286 units, attack chance  70, Hold Timer 0.5 to 1.5 s: 20 of 28 on arrival, the rest after 0.08 0.81 0.82 0.92 0.93 1.02 1.15 2.09
+Green Gecko, gecko style       within 276 units, attack chance  60, Hold Timer 0.1 to 0.35 s:  7 of  7 on arrival, the rest after -
+Deathclaw                      within 304 units, attack chance 100, Hold Timer 0.2 to 0.4 s:  8 of 12 on arrival, the rest after 0.35 0.37 0.38 0.55
+Deathclaw, spore carrier style within 293 units, attack chance 100, Hold Timer 0 to 0 s: 12 of 12 on arrival, the rest after -
+Deathclaw, mole rat style      within 304 units, attack chance  40, Hold Timer 0.5 to 2.0 s: 10 of 16 on arrival, the rest after 0.93 1.18 1.48 1.91 1.95 2.93
+Giant Radscorpion              within 202 units, attack chance  70, Hold Timer 0.5 to 1.5 s:  7 of 10 on arrival, the rest after 1.39 1.46 1.50
+Giant Radscorpion, damage 1    within 203 units, attack chance  70, Hold Timer 0.5 to 1.5 s:  7 of  9 on arrival, the rest after 1.29 1.38
+Gecko, damage 1                within  85 units, attack chance  60, Hold Timer 0.1 to 0.35 s:  9 of 20 on arrival, the rest after 0.12 0.12 0.21 0.22 0.22 0.23 0.25 0.26 0.33 0.34 0.59
+Mole Rat                       within 113 units, attack chance  40, Hold Timer 0.5 to 2.0 s:  5 of 11 on arrival, the rest after 0.64 0.73 1.13 1.46 1.63 1.69
+Mole Rat, spore carrier style  within 113 units, attack chance 100, Hold Timer 0 to 0 s: 12 of 12 on arrival, the rest after -
+Giant Rat                      within  90 units, attack chance  40, Hold Timer 0.5 to 2.0 s:  8 of 16 on arrival, the rest after 0.58 0.76 0.79 1.18 1.50 2.12 2.37 2.86
+Cazador                        within 170 units, attack chance  90, Hold Timer 0.1 to 0.7 s: 14 of 16 on arrival, the rest after 0.11 0.22
+Cazador, spore carrier style   within 174 units, attack chance 100, Hold Timer 0 to 0 s: 15 of 15 on arrival, the rest after -
+Night Stalker                  within 132 units, attack chance  40, Hold Timer 0.5 to 1.5 s: 13 of 21 on arrival, the rest after 0.58 0.64 0.79 0.84 1.11 1.11 1.41 1.44

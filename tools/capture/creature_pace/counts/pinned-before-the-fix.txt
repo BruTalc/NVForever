@@ -30,7 +30,7 @@ Mole Rat, pinned: 21 gaps, mean 2.15, median 2.23, dist 77
    (2,) 6 of 13 without a break, gaps [0.8, 0.8, 0.8]..[0.81, 0.81, 0.81] ; swing 1.00, then waits [0.78, 1.86, 2.1, 2.12, 2.19, 2.36, 3.92]
    (23,) 0 of 3 ; swing 1.00, then waits [1.07, 1.23, 2.1]
 Mole Rat, spore carrier style, pinned: 49 gaps, mean 1.01, median 0.81, dist 74
-   (1,) 7 of 7 without a break, gaps [0.73, 0.73, 0.73]..[0.74, 0.74, 0.74] 
+   (1,) 7 of 7 without a break, gaps [0.73, 0.73, 0.73]..[0.74, 0.74, 0.74]
    (2,) 21 of 35 without a break, gaps [0.8, 0.8, 0.8]..[0.81, 0.81, 0.81] ; swing 0.99, then waits [0.3, 0.3, 0.3, 0.3, 0.3, 0.31, 0.31, 0.31, 0.31, 0.31, 0.31, 0.31, 0.31, 0.31]
    (23,) 0 of 7 ; swing 1.00, then waits [0.31, 0.31, 0.31, 0.31, 0.31, 0.32, 0.32]
 Giant Rat, pinned: 8 gaps, mean 3.04, median 2.23, dist 79

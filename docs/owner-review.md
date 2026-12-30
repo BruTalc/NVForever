@@ -42,11 +42,12 @@ the bullet and note the ruling in the spec it links to.
   nine kinds; design where the original's rule is not known] A creature with its own attack
   stands until its clip's `a:` key instead of running after you from its hit on, walks back when its
   blow pushed you a short way, and waits one Hold Timer after a power attack or a failed attack roll
-  before it attacks. Main's gecko struck every 0.98 s, the original's every 2.36 s; the green gecko
+  before it attacks. Within reach it makes no forward power attack, and none at all where its style gives
+  the ones it has no share: most of Honest Hearts' creatures (66 of 79) make none. Main's gecko struck every 0.98 s, the original's every 2.36 s; the green gecko
   gets faster (1.91 s, the original's 1.23 s). You ruled only on the super mutant's pace, and that is
   unchanged. If you want creatures more aggressive than the original, one value does most of
   it: `WALK_BACK_MAX` at 0 has them run back every time
-  ([combat rules](spec-notes/combat-rules.md) §10.2.1, [combat AI](design/combat-ai.md) §15.2).
+  ([combat rules](spec-notes/combat-rules.md) §10.2.1 and §10.2.2, [combat AI](design/combat-ai.md) §15.2).
 - **Should hits on a foe already fighting you stop being sneak criticals for 10 s after it
   last detected you (#9215)?** Your rule of 2026-10-25, "all unseen hits from a sneaking
   player are criticals", stands and nothing about it changed: a foe that turns its back in

@@ -1,0 +1,38 @@
+case                                     reach  power attacks in reach   rule   power attacks from beyond it
+Gecko                                       84          13 of  29 ( 45%)    30 %   none
+Gecko, deathclaw style                      84           0 of  25 (  0%)     0 %   none
+Gecko, spore carrier style                  84           9 of  27 ( 33%)    40 %   none
+Green Gecko                                287           0 of  56 (  0%)     0 %   none
+Green Gecko, gecko style                   286           5 of  15 ( 33%)    30 %   6, 320 to 372 units
+Deathclaw                                  304          20 of  36 ( 56%)    55 %   4, 462 to 522 units
+Deathclaw, spore carrier style             302          19 of  48 ( 40%)    40 %   1, 487 to 487 units
+Deathclaw, mole rat style                  303           0 of  18 (  0%)     0 %   9, 482 to 560 units
+Giant Radscorpion                          206          11 of  21 ( 52%)    55 %   7, 414 to 532 units
+Giant Radscorpion, damage 1                211          11 of  20 ( 55%)    55 %   7, 417 to 507 units
+Gecko, damage 1                             84           7 of  27 ( 26%)    30 %   none
+Mole Rat                                   112           6 of  19 ( 32%)    30 %   none
+Mole Rat, spore carrier style              112           8 of  20 ( 40%)    40 %   none
+Giant Rat                                   90           7 of  24 ( 29%)    30 %   none
+Cazador                                    182           7 of  23 ( 30%)    30 %   8, 187 to 230 units
+Cazador, spore carrier style               182          24 of  39 ( 62%)    40 %   none
+Night Stalker                              134           0 of  25 (  0%)     0 %   none
+Fire Gecko                                 241          23 of  42 ( 55%)    55 %   none
+Gecko, pinned                               70          21 of  68 ( 31%)    30 %   none
+Green Gecko, pinned                         91           0 of  76 (  0%)     0 %   none
+Deathclaw, pinned                          247          28 of  51 ( 55%)    55 %   none
+Deathclaw, mole rat style, pinned          303           0 of  33 (  0%)     0 %   3, 464 to 466 units
+Giant Radscorpion, pinned                  206           7 of  20 ( 35%)    55 %   10, 422 to 498 units
+Cazador, pinned                            179           9 of  52 ( 17%)    30 %   1, 225 to 225 units
+Mole Rat, pinned                           112           8 of  46 ( 17%)    30 %   none
+Mole Rat, spore carrier style, pinned      108          25 of  70 ( 36%)    40 %   none
+Giant Rat, pinned                           90           9 of  33 ( 27%)    30 %   none
+Night Stalker, pinned                      112           0 of  36 (  0%)     0 %   none
+Spore Carrier, pinned                      180          25 of  58 ( 43%)    40 %   none
+Mole Rat, Liberty Prime style, pinned      113           0 of  92 (  0%)     0 %   none
+Mole Rat, night stalker style, pinned      112           0 of  88 (  0%)     0 %   none
+Mole Rat, radroach style, pinned           112          21 of  61 ( 34%)    30 %   none
+Mole Rat, gecko style, pinned              104          43 of 118 ( 36%)    30 %   none
+Mole Rat, cazador style, pinned            107          35 of 113 ( 31%)    30 %   1, 117 to 117 units
+Night Stalker, Liberty Prime style, pinned    83           0 of  74 (  0%)     0 %   none
+Night Stalker, radroach style, pinned       93          17 of  46 ( 37%)    30 %   none
+where the rule says never: 0 power attacks

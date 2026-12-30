@@ -187,10 +187,9 @@ Owner request 2026-10-11: "add attack animations so NPCs aim, fire and bite visi
 - **Creatures**: their own `h2hattack….kf` clips in the skeleton's folder, power and
   forward attacks left out, taken in turn [design]. A blow is a power attack by the
   combat style's Power Attack % Chance [documented: GECK wiki Combat Style], else 25 %
-  [design: owner 2026-10-16, random power attacks where the rule is not found]; normal
-  or forward by the style's shares (evenly where both are 0), among the power clips the
-  creature has (`h2hattackpower.kf`, `h2hattackforwardpower.kf`: the radscorpion's
-  sting). It lands at its own clip's `Hit` key with the creature's usual damage, and an
+  [design: owner 2026-10-16, random power attacks where the rule is not found]; which one
+  by the style's shares among the power clips the creature has, the forward one (the
+  radscorpion's sting) only from beyond its reach (§15.2). It lands at its own clip's `Hit` key with the creature's usual damage, and an
   unarmed attack effect naming its group goes with it (hit-effects.md §1). The dog has `h2hattackleft`,
   `h2hattackleft_midbite`, `h2hattackright`, `h2hattackright__midbite`; the radscorpion
   `h2hattackleft_mid`, `_high`, `_low` … [observed: the base meshes archive].
@@ -1844,19 +1843,22 @@ For a creature that fights with its own attack (`Arm::Creature`: 1,030 of Fallou
 CREA records have a damage of their own, 79 of HonestHearts.esm's 96; those that carry a weapon use it
 and keep §15.1). What was measured is in [combat-rules.md](../spec-notes/combat-rules.md) §10.2.1.
 
-1. **At its clip's `a:` key**, its target in reach, it makes the melee decision with its style's
-   attack chance (§10.4). A blow that follows cuts the clip short, may be a power attack, and
-   the run has no longest length (`in_combo_window`).
-2. **Otherwise it holds** for one Hold Timer: when the roll fails, when its target is out of reach at the key,
-   and always after a power attack or a clip without a key (`creature_holds`). The hold runs from the key, or
-   from the clip's end.
+1. **From its clip's `a:` key on**, once its target is in reach, it makes the melee decision with its style's
+   attack chance (§10.4). Out of reach nothing is decided. A blow that follows before the clip's end cuts it short, may be
+   a power attack, and the run has no longest length (`in_combo_window`).
+2. **It holds** for one Hold Timer when the roll fails, and after a power attack or a clip without a key that ends with its
+   target in reach (`creature_holds`).
 3. **After the hold it attacks** once in reach, without a roll. A style whose attack chance is 0 never does
    (`creature_attacks`).
 4. **No blow begins** between its clip's end and 0.2 s after it (`CREATURE_SETTLE`).
 5. **It stands until the key** (or the clip's end), then comes back to a target its blow pushed away: at its
    walk up to 85 units beyond its strike distance, at its run from farther (`NpcSwing::plants`, `comes_back`,
-   `Awareness::walking_back`) [hypothesis]. For 1 s after a blow landed, a target moving away counts as
-   pushed [design: as long as the push lasts]; after that a target that walks off is chased as before (§14.4, #6101).
+   `Awareness::walking_back`) [hypothesis]. A target that walks off by itself is chased as before (§14.4, #6101): what
+   counts is its movement less that of the blow's push on it (`own_retreat`) [design].
+6. **Its power attacks**: the forward one only as a lunge from beyond its reach (§18.3, `powers_in_reach`, `lunges`), the
+   others by its style's shares among the clips it has; an ordinary blow when it has none of them
+   ([combat-rules.md](../spec-notes/combat-rules.md) §10.2.2). The deathclaw's, ghoul's and spore carrier's left, right and
+   back clips are used now.
 
 Before, a creature ran after its target from its `Hit` key on and was back in reach by the `a:` key.
 On main 5fff421f6 the gecko struck every 0.98 s in the mean against 2.36 s in the original, with nearly the same
@@ -2274,7 +2276,7 @@ its blows), `crippled-torso-arms` (the player is held).
   speed and at 200 units); where it has a forward power attack clip
   (`h2hattackforwardpower.kf`: ghoul, radscorpion's sting, gecko, deathclaw …) the
   forward power attack's own hit time gives a longer band, a lunge, rolled by its style's
-  power attack chance; the ordinary blow goes without the attack-chance roll (a creature
+  power attack chance where the style gives the forward one a share (§15.2); the ordinary blow goes without the attack-chance roll (a creature
   running in means to strike). Rolled once an approach. The blow lands only
   if the target is within reach at the `Hit` key, as every blow. Before, a creature
   attacked only once it stood within reach, and a failed attack roll made it hold for the
