@@ -2005,7 +2005,57 @@ impl Phase2bHost for Phase2bBridge {
 pub struct Phase2bPlayRuntime {
     tethers: BTreeMap<(OwnerScope, HandleToken), (u32, f32, f32, fnv_phys::TetherMode)>,
     grabs: BTreeMap<(OwnerScope, HandleToken), u64>,
-    actions: BTreeMap<(OwnerScope, HandleToken), String>,
+    // Registration order across tiers. The last live entry for a mod and name wins.
+    actions: Vec<LiveAction>,
+}
+
+struct LiveAction {
+    owner: OwnerScope,
+    token: HandleToken,
+    name: String,
+    default_bind: String,
+}
+
+impl LiveAction {
+    fn register(&self, input: &mut DynamicInputRegistry, bindings: &Bindings) -> bool {
+        let id = &self.owner.mod_id;
+        if let Some(control) = followed_control(&self.default_bind) {
+            return input.register_following(id, &self.name, control, bindings).is_ok();
+        }
+        parse_dynamic_bind(&self.default_bind)
+            .is_some_and(|bind| input.register_action(id, &self.name, bind, bindings).is_ok())
+    }
+}
+
+impl Phase2bPlayRuntime {
+    fn release_actions(
+        &mut self,
+        owner: &OwnerScope,
+        token: Option<HandleToken>,
+        input: &mut DynamicInputRegistry,
+        bindings: Option<&Bindings>,
+    ) {
+        // Remove oldest first so retiring a tier never restores another entry being retired.
+        let released = |a: &LiveAction| &a.owner == owner && token.is_none_or(|t| a.token == t);
+        while let Some(index) = self.actions.iter().position(released) {
+            let removed = self.actions.remove(index);
+            let (older, newer) = self.actions.split_at(index);
+            let same_action = |a: &LiveAction| a.owner.mod_id == owner.mod_id && a.name == removed.name;
+            if newer.iter().any(same_action) {
+                continue;
+            }
+            let Some(survivor) = older.iter().rfind(|a| same_action(a)) else {
+                input.unregister_action(&owner.mod_id, &removed.name);
+                continue;
+            };
+            // Re-resolve a followed control and keep the action's override and edge state.
+            let restored = match bindings {
+                Some(b) => survivor.register(input, b),
+                None => survivor.register(input, &Bindings::default()),
+            };
+            debug_assert!(restored, "a live action was already validated");
+        }
+    }
 }
 
 fn sync_phase2b_inputs_and_events(
@@ -2394,26 +2444,15 @@ fn drive_phase2b_play(
                     name,
                     default_bind,
                 } => {
-                    let registered = bindings.as_deref().is_some_and(|vanilla| {
-                        if let Some(control) = followed_control(&default_bind) {
-                            return input
-                                .register_following(&owner.mod_id, &name, control, vanilla)
-                                .is_ok();
-                        }
-                        parse_dynamic_bind(&default_bind).is_some_and(|bind| {
-                            input
-                                .register_action(&owner.mod_id, &name, bind, vanilla)
-                                .is_ok()
-                        })
-                    });
-                    if registered {
-                        runtime.actions.insert((owner, token), name);
+                    let action = LiveAction { owner, token, name, default_bind };
+                    if bindings.as_deref().is_some_and(|b| action.register(&mut input, b)) {
+                        runtime.actions.push(action);
                     } else {
-                        bridge.report_finished_handle(owner, token);
+                        bridge.report_finished_handle(action.owner, token);
                     }
                 }
                 Phase2bCommand::ConsumeAction { owner, name, consumed } => {
-                    if runtime.actions.iter().any(|((o, _), n)| *o == owner && *n == name) {
+                    if runtime.actions.iter().any(|a| a.owner == owner && a.name == name) {
                         if let Some(action) = input.actions.get_mut(&namespaced_action_key(&owner.mod_id, &name)) {
                             action.consumed = consumed;
                         }
@@ -2500,16 +2539,7 @@ fn drive_phase2b_play(
                                 }
                             }
                             HandleKind::InputBinding => {
-                                if let Some(name) = runtime.actions.remove(&(owner.clone(), token))
-                                {
-                                    let still_owned_by_other_tier = runtime
-                                        .actions
-                                        .iter()
-                                        .any(|((o, _), n)| o.mod_id == owner.mod_id && n == &name);
-                                    if !still_owned_by_other_tier {
-                                        input.unregister_action(&owner.mod_id, &name);
-                                    }
-                                }
+                                runtime.release_actions(&owner, Some(token), &mut input, bindings.as_deref());
                             }
                             _ => {}
                         }
@@ -2519,24 +2549,7 @@ fn drive_phase2b_play(
                     let okey = owner_scope_key(&owner);
                     runtime.tethers.retain(|(o, _), _| o != &owner);
                     runtime.grabs.retain(|(o, _), _| o != &owner);
-                    let mut removed_actions = Vec::new();
-                    runtime.actions.retain(|(o, _), name| {
-                        if o == &owner {
-                            removed_actions.push(name.clone());
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    for name in removed_actions {
-                        let still_owned_by_other_tier = runtime
-                            .actions
-                            .iter()
-                            .any(|((o, _), n)| o.mod_id == owner.mod_id && n == &name);
-                        if !still_owned_by_other_tier {
-                            input.unregister_action(&owner.mod_id, &name);
-                        }
-                    }
+                    runtime.release_actions(&owner, None, &mut input, bindings.as_deref());
                     consumed.retire_owner(&okey);
                     camera.retire_owner(&okey);
                     time_scale.retire_owner(&okey);
@@ -2719,6 +2732,7 @@ mod tests {
     #[test]
     fn consumed_followed_action_targets_the_named_control_on_shared_keys() {
         use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+        use fnv_codemod::owned_handles::OwnedResource;
 
         let mut vanilla = Bindings::game_defaults();
         vanilla.allow_duplicates = true;
@@ -2777,9 +2791,47 @@ mod tests {
         app.update();
         assert!(app.world().resource::<Phase2bBridge>().just_pressed(&owner, "hop"));
         let mut controls = bevy::ecs::system::SystemState::<ControlInput>::new(app.world_mut());
-        let input = controls.get(app.world()).unwrap();
-        assert!(!input.just_pressed(Control::Jump));
-        assert!(input.pressed(Control::Forward));
+        {
+            let input = controls.get(app.world()).unwrap();
+            assert!(!input.just_pressed(Control::Jump));
+            assert!(input.pressed(Control::Forward));
+        }
+
+        // The older KeyG registration now overlaps Activate. Releasing the newer
+        // handle must move consumption back to that key, even while W is held.
+        assert!(app.world_mut().resource_mut::<Bindings>()
+            .rebind(Control::Activate, Input::Key(KeyCode::KeyG)).is_empty());
+        let release = |id| Phase2bAction::Scope(ScopeEvent::HandlesReleased {
+            owner: owner.clone(),
+            released: vec![(
+                HandleToken::new(id).unwrap(),
+                OwnedResource::new(HandleKind::InputBinding, id),
+            )],
+        });
+        app.world().resource::<Phase2bBridge>().apply_action(release(2));
+        app.update();
+        let consumed = app.world().resource::<ControlConsumeState>();
+        assert!(!consumed.is_consumed(Control::Jump));
+        assert!(consumed.is_consumed(Control::Activate));
+
+        assert!(app.world_mut().resource_mut::<Bindings>()
+            .rebind(Control::Jump, Input::Key(KeyCode::KeyJ)).is_empty());
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyJ);
+        app.update();
+        let bridge = app.world().resource::<Phase2bBridge>();
+        assert!(bridge.just_released(&owner, "hop"));
+        assert!(!bridge.is_action_pressed(&owner, "hop"));
+        assert!(controls.get(app.world()).unwrap().just_pressed(Control::Jump));
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyG);
+        app.update();
+        let bridge = app.world().resource::<Phase2bBridge>();
+        assert!(bridge.just_pressed(&owner, "hop"));
+        assert!(!controls.get(app.world()).unwrap().pressed(Control::Activate));
+        bridge.apply_action(release(1));
+        app.update();
+        assert!(app.world().resource::<DynamicInputRegistry>().is_empty());
+        assert!(!app.world().resource::<ControlConsumeState>().is_consumed(Control::Activate));
     }
 
     #[test]
@@ -3406,6 +3458,13 @@ mod tests {
                 name: "toggle_visor".to_string(),
                 default_bind: "KeyH".to_string(),
             }));
+            // The visual tier also shadows a gameplay action with a followed control.
+            bridge.apply_action(Phase2bAction::Command(Phase2bCommand::RegisterAction {
+                owner: visual.clone(),
+                token: HandleToken::new(6).unwrap(),
+                name: "shoot_web".into(),
+                default_bind: "control:Jump".into(),
+            }));
             // Unloaded targets / invalid bind must report finished handles immediately.
             bridge.apply_action(Phase2bAction::Command(Phase2bCommand::AttachTether {
                 owner: gameplay.clone(),
@@ -3448,9 +3507,10 @@ mod tests {
             let reg = app.world().resource::<DynamicInputRegistry>();
             assert!(reg.snapshot_action_states().contains_key("dual_mod:shoot_web"));
             assert!(reg.snapshot_action_states().contains_key("dual_mod:toggle_visor"));
+            assert_eq!(reg.followed["dual_mod:shoot_web"], Control::Jump);
         }
 
-        // Retiring Visual tier must remove ONLY `toggle_visor` and keep `shoot_web` alive!
+        // Retiring Visual removes its own action and restores Gameplay's binding.
         app.world().resource::<Phase2bBridge>().apply_action(Phase2bAction::Scope(
             ScopeEvent::OwnerRetired {
                 owner: visual.clone(),
@@ -3466,6 +3526,8 @@ mod tests {
                 reg.snapshot_action_states().contains_key("dual_mod:shoot_web"),
                 "retiring Visual tier must preserve Gameplay tier's dynamic input actions"
             );
+            assert_eq!(reg.actions["dual_mod:shoot_web"].active_bind, DynamicBind::key(KeyCode::KeyG));
+            assert!(!reg.followed.contains_key("dual_mod:shoot_web"));
             assert!(
                 !reg.snapshot_action_states().contains_key("dual_mod:toggle_visor"),
                 "retiring Visual tier must remove Visual tier's own actions"
