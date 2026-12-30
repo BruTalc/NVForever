@@ -14,7 +14,7 @@
 //! **What the layer is.** Every Bevy UI pipeline blends with `BlendState::ALPHA_BLENDING`
 //! (colour `src.rgb * src.a + dst.rgb * (1 - src.a)`, alpha `src.a + dst.a * (1 - src.a)`)
 //! [documented: bevy_ui_render 0.20.1 `pipeline.rs`, `box_shadow.rs`, `gradient.rs`,
-//! `ui_material_pipeline.rs`, `ui_texture_slice_pipeline.rs`; NVForever's two `UiMaterial`s keep
+//! `ui_material_pipeline.rs`, `ui_texture_slice_pipeline.rs`; NVForever's `UiMaterial`s keep
 //! the default]. Drawn over transparent black, that leaves the UI premultiplied by its
 //! coverage: `frame = layer.rgb + (1 - layer.a) * frame_without_ui`, the same frame `ui_pass`
 //! draws (up to rounding), which is DLSS-G's UI colour-and-alpha contract [documented:

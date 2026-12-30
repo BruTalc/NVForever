@@ -10,44 +10,40 @@
 //! capture job `fx_screen_splatter_look` (screen-splatter.md §5, 2026-10-18):
 //!
 //! - count: that many splats; 100 darkened the screen about seven times as much as 10, so
-//!   `iBloodSplatterMaxCount` (25) does not cap a call [observed]; what that setting
-//!   bounds is not known. At most [`MAX_SPLATS`] here [engineering choice];
-//! - size: between `fBloodSplatterMinSize` (0.12) and `fBloodSplatterMaxSize` (0.18)
-//!   times the call's size factor, as a share of the screen's **width** (a square): the
-//!   original's splats are about a quarter of the screen height across at factor 1
-//!   [observed]; the darkening grew about as the square of the size factor [observed];
+//!   `iBloodSplatterMaxCount` (25) does not cap a call [observed]. At most [`MAX_SPLATS`]
+//!   here [engineering choice];
+//! - size: a square, its side [`SIDE`] (2) times `fBloodSplatterMinSize` (0.12) to
+//!   `fBloodSplatterMaxSize` (0.18) of the screen's **height**, times the call's size
+//!   factor [observed at 4:3; at 16:9 fitted to §5's table, screen-splatter.md §6];
 //! - opacity: between `fBloodSplatterMinOpacity` (0.5) and `fBloodSplatterMaxOpacity`
 //!   (1.0), or with the chance `fBloodSplatterOpacityChance` (0.3) between
-//!   `fBloodSplatterMinOpacity2` (0.3) and `fBloodSplatterMaxOpacity2` (0.6)
-//!   [hypothesis], times the call's opacity factor with no cap at 1: factor 2 darkened
-//!   about two and a half times as much as 1 [observed]. A texel's alpha is the shape's
-//!   alpha times the opacity, at most 1, so a strong splat's soft edge spreads;
-//! - time: the call's duration (else `fBloodSplatterDuration`, 20 s); the splat fades
-//!   from its start to nothing at its end: stage 50's call (100 20 2 2) darkened the
-//!   screen less at 5.5, 10.5 and 15.5 s and not at all at 21 s [observed]. Whether
-//!   SetScreenSplatterFade changes that cannot be seen, since the call quits the original
-//!   (§5); its share and switch are used as [hypothesis], and `fBloodSplatterFadeStart`
-//!   (0.4) is not used (the pictures show fading before 40 % of the time).
+//!   `fBloodSplatterMinOpacity2` (0.3) and `fBloodSplatterMaxOpacity2` (0.6), times the
+//!   call's opacity factor with no cap at 1 (§6). A texel's alpha is the shape's alpha
+//!   times the opacity, at most 1, so a strong splat's soft edge spreads;
+//! - strength: a splat leaves `(1 - alpha)²` of the shown picture's brightness, and a dark
+//!   red (`screen_splatter/splat.wesl`) [observed, §6];
+//! - time: the call's duration (else `fBloodSplatterDuration`, 20 s); the splat stays as it
+//!   is for `fBloodSplatterFadeStart` (0.4) of it, then fades evenly to nothing at its end
+//!   [observed, §6]. Whether SetScreenSplatterFade changes that cannot be seen, since the
+//!   call quits the original (§5); its share and switch are used as [hypothesis].
 //!
 //! The picture is the game's own textures: the shape is the alpha of a cell of
 //! `textures\gore\screenbloodalpha01opt.dds`, the colour the same cell of
 //! `textures\gore\screenbloodcolor01opt.dds` (both 2×2 atlases of four splats) [observed:
-//! Fallout - Textures2.bsa; hypothesis: the atlas pair, not the single-splat
-//! `screenbloodalpha01`–`03` / `screenbloodcolor01`, is the one New Vegas draws]: dark
-//! soft blobs with a red core, as the original's [observed]. The splats lie over the
+//! Fallout - Textures2.bsa], turned by half a turn [observed: the four shapes fitted to
+//! the original's splats, §6]. The splats lie over the
 //! world and under every menu and the HUD.
 //!
-//! **Blood when the player is hurt** (screen-splatter.md §4) [hypothesis throughout: the
-//! wiki says only that the original puts blood on the screen "after taking damage"]:
-//! each hit that takes Health from the player (`crate::combat::HitFeedback::player_hurt`;
-//! not DamageActorValue, which put none there [observed], not god mode) adds
-//! `ceil(lost / maximum × iBloodSplatterMaxCount)` splats, at least one, at the call
-//! factors 1 and the setting's duration, while the screen holds fewer than
-//! `iBloodSplatterMaxCount` (25) splats: the setting's use here.
+//! **Blood when the player is hurt** (screen-splatter.md §6): each hit that takes Health
+//! from the player (`crate::combat::HitFeedback::player_hurt`: a blow, a shot, an
+//! explosion; not a fall, not DamageActorValue [observed]; not god mode) adds
+//! `2 + lost / 10` splats, rounded up, whatever the maximum Health, at the call factors 1
+//! and the setting's duration, while the screen holds fewer than `iBloodSplatterMaxCount`
+//! (25) splats [observed].
 //!
 //! **The flare** (§4): each splat carries a small glint, `textures\gore\screenblooddot02.dds`
 //! (a red glow on black [observed]) drawn as a lightening over the splat,
-//! `fBloodSplatterFlareSize` (0.065) of the screen's width times the call's size factor
+//! `fBloodSplatterFlareSize` (0.065), in the splats' unit, times the call's size factor
 //! across, off the splat's centre by up to `fBloodSplatterFlareOffsetScale` (0.45) of its
 //! half-side, as strong as the splat's opacity now beyond `fBloodSplatterFlareMult`
 //! (0.95) [hypothesis, fitted: the original showed glints at the cores only with the
@@ -66,9 +62,10 @@
 use crate::sim::SimState;
 use crate::PlaySet;
 use bevy::asset::RenderAssetUsages;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
+use bevy::shader::ShaderRef;
+use bevy::ui_render::prelude::{MaterialNode, UiMaterial};
 use bevy::window::PrimaryWindow;
 use fnv_game::functions::ui::SplatterTrigger;
 use nvf_assets::GameData;
@@ -86,8 +83,21 @@ pub const FLARE_DOT: &str = "textures\\gore\\screenblooddot02.dds";
 pub const MAX_SPLATS: usize = 1000;
 /// Cells per side of the atlases (2×2) [observed: four splats in each].
 const ATLAS_SIDE: usize = 2;
-/// Steps of the alpha gain baked into a strong splat's picture (a quarter).
-const GAIN_STEPS: f32 = 4.0;
+/// A splat's side in the size settings' unit, as shares of the screen's height: the
+/// original's 53 splats measured 0.250 to 0.369 of it, the settings 0.12 to 0.18
+/// [observed, screen-splatter.md §6].
+const SIDE: f32 = 2.0;
+/// A hit's splats: this many, and one more for each `HURT_STEP` Health lost, rounded up
+/// [observed, screen-splatter.md §6].
+const HURT_BASE: f32 = 2.0;
+const HURT_STEP: f32 = 10.0;
+/// The power of `1 - alpha` a splat leaves of the light under it. The original leaves the
+/// square of the shown (sRGB) value [observed]; the interface is blended in linear light,
+/// where that is the square to the 2.2 [engineering choice].
+const LEAVES: f32 = 2.0 * 2.2;
+/// The red a splat leaves, in linear light [observed: 0.004 to 0.009 at one place].
+const RED: f32 = 0.006;
+const SHADER: &str = "embedded://nvf_play/screen_splatter/splat.wesl";
 
 /// The game settings that shape the splats, with the values FalloutNV.esm gives them
 /// [observed 2026-10-18] as defaults.
@@ -101,9 +111,11 @@ pub struct SplatterSettings {
     pub max_opacity2: f32,
     pub opacity_chance: f32,
     pub duration: f32,
+    /// `fBloodSplatterFadeStart`: the share of its time a splat stays as it is.
+    pub fade_start: f32,
     /// `iBloodSplatterMaxCount`: the most splats a hurt adds up to (hurt splats).
     pub max_count: f32,
-    /// The flare: side (share of the width), strength threshold, offset (share of the
+    /// The flare: side (the splats' unit), strength threshold, offset (share of the
     /// splat's half-side).
     pub flare_size: f32,
     pub flare_mult: f32,
@@ -112,7 +124,7 @@ pub struct SplatterSettings {
 
 impl Default for SplatterSettings {
     fn default() -> Self {
-        SplatterSettings { min_size: 0.12, max_size: 0.18, min_opacity: 0.5, max_opacity: 1.0, min_opacity2: 0.3, max_opacity2: 0.6, opacity_chance: 0.3, duration: 20.0, max_count: 25.0, flare_size: 0.065, flare_mult: 0.95, flare_offset_scale: 0.45 }
+        SplatterSettings { min_size: 0.12, max_size: 0.18, min_opacity: 0.5, max_opacity: 1.0, min_opacity2: 0.3, max_opacity2: 0.6, opacity_chance: 0.3, duration: 20.0, fade_start: 0.4, max_count: 25.0, flare_size: 0.065, flare_mult: 0.95, flare_offset_scale: 0.45 }
     }
 }
 
@@ -130,6 +142,7 @@ impl SplatterSettings {
             max_opacity2: f("fBloodSplatterMaxOpacity2", d.max_opacity2),
             opacity_chance: f("fBloodSplatterOpacityChance", d.opacity_chance),
             duration: f("fBloodSplatterDuration", d.duration),
+            fade_start: f("fBloodSplatterFadeStart", d.fade_start),
             max_count: f("iBloodSplatterMaxCount", d.max_count),
             flare_size: f("fBloodSplatterFlareSize", d.flare_size),
             flare_mult: f("fBloodSplatterFlareMult", d.flare_mult),
@@ -143,7 +156,7 @@ impl SplatterSettings {
 pub struct Splat {
     /// Its centre, as shares of the screen's width and height from the top left.
     pub center: Vec2,
-    /// Its side, as a share of the screen's width.
+    /// Its side, as a share of the screen's height.
     pub size: f32,
     /// Its opacity; above 1 its soft edge spreads.
     pub opacity: f32,
@@ -153,7 +166,7 @@ pub struct Splat {
     pub cell: usize,
     /// Its flare's centre off the splat's, as shares of the splat's side.
     pub flare_offset: Vec2,
-    /// Its flare's side, as a share of the screen's width.
+    /// Its flare's side, as a share of the screen's height.
     pub flare_side: f32,
 }
 
@@ -179,16 +192,6 @@ pub fn flare_strength(alpha: f32, flare_mult: f32) -> f32 {
     (alpha - flare_mult).clamp(0.0, 1.0)
 }
 
-/// How a splat of opacity `alpha` is drawn: the gain baked into its picture's alpha (in
-/// quarters, 4 = none) and the opacity left for the picture as a whole (at most 1).
-pub fn gain_and_rest(alpha: f32) -> (u16, f32) {
-    if alpha <= 1.0 {
-        return (GAIN_STEPS as u16, alpha.max(0.0));
-    }
-    let q = (alpha * GAIN_STEPS).ceil().min(f32::from(u16::MAX));
-    (q as u16, alpha * GAIN_STEPS / q)
-}
-
 /// A uniform number in [0, 1).
 fn unit(rng: &mut ChaCha8Rng) -> f32 {
     (rng.next_u32() >> 8) as f32 / (1u32 << 24) as f32
@@ -202,28 +205,27 @@ pub fn splats_for(t: &SplatterTrigger, s: &SplatterSettings, rng: &mut ChaCha8Rn
         .map(|_| {
             let lerp = |a: f32, b: f32, x: f32| a + (b - a) * x;
             let center = Vec2::new(unit(rng), unit(rng));
-            let size = lerp(s.min_size, s.max_size, unit(rng)) * t.size;
+            let size = lerp(s.min_size, s.max_size, unit(rng)) * SIDE * t.size;
             let second = unit(rng) < s.opacity_chance;
             let base = if second { lerp(s.min_opacity2, s.max_opacity2, unit(rng)) } else { lerp(s.min_opacity, s.max_opacity, unit(rng)) };
             let cell = (rng.next_u32() as usize) % (ATLAS_SIDE * ATLAS_SIDE);
             let (turn, reach) = (unit(rng) * std::f32::consts::TAU, unit(rng) * s.flare_offset_scale * 0.5);
             let flare_offset = Vec2::new(turn.cos(), turn.sin()) * reach;
-            Splat { center, size, opacity: (base * t.opacity).max(0.0), duration, age: 0.0, cell, flare_offset, flare_side: s.flare_size * t.size }
+            Splat { center, size, opacity: (base * t.opacity).max(0.0), duration, age: 0.0, cell, flare_offset, flare_side: s.flare_size * SIDE * t.size }
         })
         .collect()
 }
 
-/// The splats a hit that took `lost` of the player's `max` Health adds, with `on` splats
-/// already on the screen: `ceil(lost / max × iBloodSplatterMaxCount)`, at least one,
-/// while the screen holds fewer than that setting; factors 1, the setting's duration
-/// [hypothesis].
-pub fn hurt_splats(lost: f32, max: f32, on: usize, s: &SplatterSettings, rng: &mut ChaCha8Rng) -> Vec<Splat> {
+/// The splats a hit that took `lost` Health from the player adds, with `on` splats already
+/// on the screen: `2 + lost / 10`, rounded up, while the screen holds fewer than
+/// `iBloodSplatterMaxCount`; factors 1, the setting's duration [observed,
+/// screen-splatter.md §6].
+pub fn hurt_splats(lost: f32, on: usize, s: &SplatterSettings, rng: &mut ChaCha8Rng) -> Vec<Splat> {
     let cap = s.max_count.clamp(0.0, MAX_SPLATS as f32) as usize;
     if lost.is_nan() || lost <= 0.0 || on >= cap {
         return Vec::new();
     }
-    let share = if max > 0.0 { (lost / max).min(1.0) } else { 1.0 };
-    let n = ((share * s.max_count).ceil() as usize).max(1).min(cap - on);
+    let n = ((HURT_BASE + lost / HURT_STEP).ceil() as usize).min(cap - on);
     splats_for(&SplatterTrigger { count: n as u32, duration: None, size: 1.0, opacity: 1.0 }, s, rng)
 }
 
@@ -253,15 +255,6 @@ pub fn compose(alpha: &[u8], color: &[u8], side: usize) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// A picture's alpha times `gain` quarters, at most 255.
-pub fn with_gain(px: &[u8], gain: u16) -> Vec<u8> {
-    let mut out = px.to_vec();
-    for a in out.iter_mut().skip(3).step_by(4) {
-        *a = (u32::from(*a) * u32::from(gain) / GAIN_STEPS as u32).min(255) as u8;
-    }
-    out
-}
-
 /// The flare's picture from the dot's colours: its red-glow colour at full strength,
 /// with the glow (its brightest channel) as alpha, so that over the dark splat the
 /// blend adds about the glow (RGBA8).
@@ -276,27 +269,26 @@ pub fn flare_picture(dot: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The splat pictures: the composed cells, and the images made of them per gain; the
-/// flare's, if its texture could be read.
+/// The splats' pictures, one for each atlas cell; the flare's, if its texture could be read.
 struct Pictures {
-    cells: Vec<Vec<u8>>,
-    side: u32,
-    images: HashMap<(usize, u16), Handle<Image>>,
+    cells: Vec<Handle<Image>>,
     flare: Option<Handle<Image>>,
 }
 
-impl Pictures {
-    fn image(&mut self, cell: usize, gain: u16, images: &mut Assets<Image>) -> Handle<Image> {
-        let cell = cell % self.cells.len();
-        let side = self.side;
-        let px = &self.cells[cell];
-        self.images
-            .entry((cell, gain))
-            .or_insert_with(|| {
-                let px = if gain == GAIN_STEPS as u16 { px.clone() } else { with_gain(px, gain) };
-                images.add(Image::new(Extent3d { width: side, height: side, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD))
-            })
-            .clone()
+/// One splat's look (`screen_splatter/splat.wesl`).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct SplatMaterial {
+    /// Its opacity now, [`LEAVES`], [`RED`].
+    #[uniform(0)]
+    look: Vec4,
+    #[texture(1)]
+    #[sampler(2)]
+    picture: Handle<Image>,
+}
+
+impl UiMaterial for SplatMaterial {
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
     }
 }
 
@@ -332,14 +324,14 @@ impl ScreenSplatter {
     }
 }
 
-/// The share of a splat's time after which it fades, or none: from its start unless
-/// SetScreenSplatterFade said otherwise [observed: the original's fade; hypothesis: the
-/// call's meaning].
-pub fn fade_share(fade: Option<(f32, bool)>) -> Option<f32> {
+/// The share of a splat's time after which it fades, or none: the setting's (`start`)
+/// [observed, screen-splatter.md §6] unless SetScreenSplatterFade said otherwise
+/// [hypothesis: the call's meaning].
+pub fn fade_share(fade: Option<(f32, bool)>, start: f32) -> Option<f32> {
     match fade {
         Some((share, true)) => Some(share),
         Some((_, false)) => None,
-        None => Some(0.0),
+        None => Some(start),
     }
 }
 
@@ -354,7 +346,13 @@ pub struct ScreenSplatterPlugin;
 
 impl Plugin for ScreenSplatterPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ScreenSplatter>().add_systems(Update, (take_requests, take_hurts, age, draw).chain().in_set(PlaySet::Ui));
+        app.init_resource::<ScreenSplatter>().add_systems(Update, (take_requests, take_hurts, age).chain().in_set(PlaySet::Ui));
+        // Drawn only where assets are served (not in headless tests).
+        if app.world().contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>() {
+            bevy::asset::embedded_asset!(app, "screen_splatter/splat.wesl");
+            app.add_plugins(bevy::ui_render::UiMaterialPlugin::<SplatMaterial>::default());
+            app.add_systems(Update, draw.after(age).in_set(PlaySet::Ui));
+        }
     }
 }
 
@@ -395,7 +393,11 @@ fn read_pictures(data: &GameData, images: &mut Assets<Image>) -> Result<Pictures
             None
         }
     };
-    Ok(Pictures { cells: compose(&alpha, &color, side), side: (side / ATLAS_SIDE) as u32, images: HashMap::default(), flare })
+    let cell = (side / ATLAS_SIDE) as u32;
+    let size = Extent3d { width: cell, height: cell, depth_or_array_layers: 1 };
+    let usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
+    let cells = compose(&alpha, &color, side).into_iter().map(|px| images.add(Image::new(size, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, usage))).collect();
+    Ok(Pictures { cells, flare })
 }
 
 /// The splats hits on the player add (`HitFeedback::player_hurt`).
@@ -419,7 +421,7 @@ fn take_hurts(mut splatter: ResMut<ScreenSplatter>, feedback: Option<ResMut<crat
         if lost < least {
             continue;
         }
-        let new = hurt_splats(lost, max, sp.splats.len(), &settings, &mut sp.rng);
+        let new = hurt_splats(lost, sp.splats.len(), &settings, &mut sp.rng);
         if new.is_empty() {
             continue;
         }
@@ -486,7 +488,8 @@ fn draw(
     data: Option<Res<GameData>>,
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut pictures: Query<(&SplatPicture, &mut Node, &mut ImageNode), Without<FlarePicture>>,
+    mut materials: ResMut<Assets<SplatMaterial>>,
+    mut pictures: Query<(&SplatPicture, &mut Node, &MaterialNode<SplatMaterial>), Without<FlarePicture>>,
     mut flares: Query<(&FlarePicture, &mut Node, &mut ImageNode), Without<SplatPicture>>,
 ) {
     let sp = &mut *splatter;
@@ -507,21 +510,22 @@ fn draw(
     };
     let Ok(w) = windows.single() else { return };
     let (width, height) = (w.width(), w.height());
-    let fade = fade_share(sp.fade);
     let settings = sp.settings.unwrap_or_default();
+    let fade = fade_share(sp.fade, settings.fade_start);
     // The pictures follow the splats: rebuilt when their number changed.
     let count = pictures.iter().count();
     if sp.root.is_none() || count != sp.splats.len() {
         if let Some(root) = sp.root.take() {
             commands.entity(root).despawn();
         }
-        let laid: Vec<(Node, ImageNode)> = sp.splats.iter().map(|s| layout(s, pics, &mut images, fade, width, height)).collect();
+        let laid: Vec<(Node, MaterialNode<SplatMaterial>)> =
+            sp.splats.iter().map(|s| (layout(s, width, height), MaterialNode(materials.add(SplatMaterial { look: look(s, fade), picture: pics.cells[s.cell % pics.cells.len()].clone() })))).collect();
         let flared: Vec<(Node, ImageNode)> = pics.flare.as_ref().map_or_else(Vec::new, |f| sp.splats.iter().map(|s| flare_layout(s, f, &settings, fade, width, height)).collect());
         let root = commands
             .spawn((SplatRoot, Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, GlobalZIndex(-1), Pickable::IGNORE))
             .with_children(|r| {
-                for (i, (node, image)) in laid.into_iter().enumerate() {
-                    r.spawn((SplatPicture(i), image, node, Pickable::IGNORE));
+                for (i, (node, material)) in laid.into_iter().enumerate() {
+                    r.spawn((SplatPicture(i), material, node, Pickable::IGNORE));
                 }
                 // The flares over every splat (later children draw on top).
                 for (i, (node, image)) in flared.into_iter().enumerate() {
@@ -531,9 +535,16 @@ fn draw(
             .id();
         sp.root = Some(root);
     }
-    for (pic, mut node, mut image) in &mut pictures {
+    for (pic, mut node, material) in &mut pictures {
         let Some(s) = sp.splats.get(pic.0) else { continue };
-        (*node, *image) = layout(s, pics, &mut images, fade, width, height);
+        node.set_if_neq(layout(s, width, height));
+        // A splat that went made way for the next: its picture can have changed too.
+        let (now, picture) = (look(s, fade), &pics.cells[s.cell % pics.cells.len()]);
+        if materials.get(&material.0).is_some_and(|m| m.look != now || m.picture != *picture) {
+            if let Some(mut m) = materials.get_mut(&material.0) {
+                (m.look, m.picture) = (now, picture.clone());
+            }
+        }
     }
     if let Some(f) = pics.flare.as_ref() {
         for (pic, mut node, mut image) in &mut flares {
@@ -545,21 +556,23 @@ fn draw(
 
 /// A splat's flare: place, size and strength.
 fn flare_layout(s: &Splat, flare: &Handle<Image>, settings: &SplatterSettings, fade: Option<f32>, width: f32, height: f32) -> (Node, ImageNode) {
-    let side = s.flare_side * width;
-    let splat_side = s.size * width;
+    let side = s.flare_side * height;
+    let splat_side = s.size * height;
     let (x, y) = (s.center.x * width + s.flare_offset.x * splat_side, s.center.y * height + s.flare_offset.y * splat_side);
     let node = Node { position_type: PositionType::Absolute, width: Val::Px(side), height: Val::Px(side), left: Val::Px(x - side / 2.0), top: Val::Px(y - side / 2.0), ..default() };
     let strength = flare_strength(s.alpha(fade), settings.flare_mult);
     (node, ImageNode { image_mode: NodeImageMode::Stretch, color: Color::srgba(1.0, 1.0, 1.0, strength), ..ImageNode::new(flare.clone()) })
 }
 
-/// A splat's place, size and picture on a window of `width` × `height`.
-fn layout(s: &Splat, pics: &mut Pictures, images: &mut Assets<Image>, fade: Option<f32>, width: f32, height: f32) -> (Node, ImageNode) {
-    let side = s.size * width;
-    let node = Node { position_type: PositionType::Absolute, width: Val::Px(side), height: Val::Px(side), left: Val::Px(s.center.x * width - side / 2.0), top: Val::Px(s.center.y * height - side / 2.0), ..default() };
-    let (gain, rest) = gain_and_rest(s.alpha(fade));
-    let image = ImageNode { image_mode: NodeImageMode::Stretch, color: Color::srgba(1.0, 1.0, 1.0, rest), ..ImageNode::new(pics.image(s.cell, gain, images)) };
-    (node, image)
+/// A splat's place and size on a window of `width` × `height`.
+fn layout(s: &Splat, width: f32, height: f32) -> Node {
+    let side = s.size * height;
+    Node { position_type: PositionType::Absolute, width: Val::Px(side), height: Val::Px(side), left: Val::Px(s.center.x * width - side / 2.0), top: Val::Px(s.center.y * height - side / 2.0), ..default() }
+}
+
+/// The shader's numbers for a splat now.
+fn look(s: &Splat, fade: Option<f32>) -> Vec4 {
+    Vec4::new(s.alpha(fade), LEAVES, RED, 0.0)
 }
 
 #[cfg(test)]
@@ -577,7 +590,7 @@ mod tests {
         let splats = splats_for(&trigger(12, Some(25.0), 2.0, 1.0), &s, &mut rng);
         assert_eq!(splats.len(), 12);
         for p in &splats {
-            assert!(p.size >= s.min_size * 2.0 && p.size <= s.max_size * 2.0, "{p:?}");
+            assert!(p.size >= s.min_size * SIDE * 2.0 && p.size <= s.max_size * SIDE * 2.0, "{p:?}");
             assert!(p.opacity >= s.min_opacity2 && p.opacity <= s.max_opacity, "{p:?}");
             assert!((0.0..1.0).contains(&p.center.x) && (0.0..1.0).contains(&p.center.y));
             assert_eq!(p.duration, 25.0);
@@ -607,16 +620,14 @@ mod tests {
     fn a_hurt_adds_splats_by_the_health_lost_up_to_the_max_count() {
         let s = SplatterSettings::default();
         let mut rng = ChaCha8Rng::seed_from_u64(3);
-        // A tenth of the health: 2.5 of 25, so 3 splats at the call factors 1.
-        let new = hurt_splats(10.0, 100.0, 0, &s, &mut rng);
-        assert_eq!(new.len(), 3);
-        assert!(new.iter().all(|p| p.duration == s.duration && p.size <= s.max_size && p.opacity <= s.max_opacity));
-        assert_eq!(hurt_splats(0.1, 100.0, 0, &s, &mut rng).len(), 1, "any hurt leaves a splat");
-        assert_eq!(hurt_splats(80.0, 100.0, 0, &s, &mut rng).len(), 20);
-        assert_eq!(hurt_splats(80.0, 100.0, 20, &s, &mut rng).len(), 5, "up to iBloodSplatterMaxCount on the screen");
-        assert!(hurt_splats(80.0, 100.0, 25, &s, &mut rng).is_empty());
-        assert!(hurt_splats(0.0, 100.0, 0, &s, &mut rng).is_empty() && hurt_splats(f32::NAN, 100.0, 0, &s, &mut rng).is_empty());
-        assert_eq!(hurt_splats(500.0, 100.0, 0, &s, &mut rng).len(), 25, "more than the maximum counts as all of it");
+        // The original's highest counts for these losses (screen-splatter.md §6).
+        for (lost, n) in [(6.0, 3), (12.0, 4), (16.06, 4), (30.0, 5), (60.0, 8), (125.0, 15), (250.0, 25), (5000.0, 25)] {
+            assert_eq!(hurt_splats(lost, 0, &s, &mut rng).len(), n, "{lost} Health lost");
+        }
+        assert!(hurt_splats(30.0, 0, &s, &mut rng).iter().all(|p| p.duration == s.duration && p.size <= s.max_size * SIDE && p.opacity <= s.max_opacity));
+        assert_eq!(hurt_splats(125.0, 15, &s, &mut rng).len(), 10, "up to iBloodSplatterMaxCount on the screen");
+        assert!(hurt_splats(125.0, 25, &s, &mut rng).is_empty());
+        assert!(hurt_splats(0.0, 0, &s, &mut rng).is_empty() && hurt_splats(f32::NAN, 0, &s, &mut rng).is_empty());
     }
 
     #[test]
@@ -628,7 +639,7 @@ mod tests {
         assert_eq!(flare_strength(3.0, s.flare_mult), 1.0);
         let mut rng = ChaCha8Rng::seed_from_u64(4);
         for p in splats_for(&trigger(40, None, 2.0, 2.0), &s, &mut rng) {
-            assert!((p.flare_side - 0.13).abs() < 1e-6, "FlareSize x the size factor");
+            assert!((p.flare_side - 0.26).abs() < 1e-6, "FlareSize x the size factor");
             assert!(p.flare_offset.length() <= s.flare_offset_scale * 0.5 + 1e-6, "{p:?}");
         }
         // The dot's red glow on black: full red, its glow as alpha.
@@ -636,32 +647,28 @@ mod tests {
     }
 
     #[test]
-    fn splats_fade_from_their_start_unless_told_otherwise() {
-        let mut p = Splat { center: Vec2::splat(0.5), size: 0.2, opacity: 0.8, duration: 10.0, age: 0.0, cell: 0, flare_offset: Vec2::ZERO, flare_side: 0.065 };
-        let default = fade_share(None);
-        assert_eq!(p.alpha(default), 0.8);
-        p.age = 5.0;
-        assert!((p.alpha(default) - 0.4).abs() < 1e-6, "half way, half the opacity");
-        assert_eq!(p.alpha(fade_share(Some((0.5, true)))), 0.8, "SetScreenSplatterFade's share");
-        p.age = 7.5;
-        assert!((p.alpha(fade_share(Some((0.5, true)))) - 0.4).abs() < 1e-6);
-        assert_eq!(p.alpha(fade_share(Some((0.5, false)))), 0.8, "fade off: full to the end");
+    fn splats_stay_for_the_settings_share_of_their_time_then_fade() {
+        let mut p = Splat { center: Vec2::splat(0.5), size: 0.2, opacity: 0.8, duration: 20.0, age: 0.0, cell: 0, flare_offset: Vec2::ZERO, flare_side: 0.065 };
+        let default = fade_share(None, SplatterSettings::default().fade_start);
+        for (age, alpha) in [(0.0, 0.8), (8.0, 0.8), (14.0, 0.4), (17.0, 0.2), (20.0, 0.0)] {
+            p.age = age;
+            assert!((p.alpha(default) - alpha).abs() < 1e-6, "at {age} s");
+        }
         p.age = 10.0;
+        assert_eq!(p.alpha(fade_share(Some((0.5, true)), 0.4)), 0.8, "SetScreenSplatterFade's share");
+        p.age = 15.0;
+        assert!((p.alpha(fade_share(Some((0.5, true)), 0.4)) - 0.4).abs() < 1e-6);
+        assert_eq!(p.alpha(fade_share(Some((0.5, false)), 0.4)), 0.8, "fade off: full to the end");
+        p.age = 20.0;
         assert_eq!(p.alpha(None), 0.0);
     }
 
     #[test]
-    fn a_strong_splat_bakes_its_gain_and_keeps_the_rest_under_one() {
-        assert_eq!(gain_and_rest(0.7), (4, 0.7));
-        assert_eq!(gain_and_rest(1.0), (4, 1.0));
-        let (g, r) = gain_and_rest(1.6);
-        assert_eq!(g, 7);
-        assert!((r - 1.6 * 4.0 / 7.0).abs() < 1e-6 && r <= 1.0);
-        let (g, r) = gain_and_rest(2.0);
-        assert_eq!((g, r), (8, 1.0));
-        // Twice the gain doubles a texel's alpha, at most 255.
-        let px = [10, 20, 30, 100, 1, 2, 3, 200];
-        assert_eq!(with_gain(&px, 8), vec![10, 20, 30, 200, 1, 2, 3, 255]);
+    fn a_splat_is_a_square_of_the_screens_height() {
+        let p = Splat { center: Vec2::new(0.5, 0.25), size: 0.3, opacity: 0.8, duration: 20.0, age: 0.0, cell: 0, flare_offset: Vec2::ZERO, flare_side: 0.13 };
+        let n = layout(&p, 1600.0, 900.0);
+        assert_eq!((n.width, n.height, n.left, n.top), (Val::Px(270.0), Val::Px(270.0), Val::Px(665.0), Val::Px(90.0)));
+        assert_eq!(layout(&p, 1200.0, 900.0).width, n.width, "a wider screen has no larger splats");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 # Screen splatter (TriggerScreenSplatter, SetScreenSplatterFade, ClearScreenSplatter)
 
 Built 2026-10-18 (branch claude/screen-video; outstanding.md §1 row 18); the hurt
-blood and the flare 2026-10-20 (queue item 16, branch claude/q16-hurt-splatter, §4). Code:
+blood and the flare 2026-10-20 (queue item 16, branch claude/q16-hurt-splatter, §4); the hurt
+blood's amount and every splat's size, strength and fade set to the original's 2026-12-30 (§6). Code:
 `crates/fnv-game/src/functions/misc.rs`, `functions/ui.rs` (`SplatterRequests`),
 `engine/nvf-play/src/screen_splatter.rs`.
 
@@ -35,19 +36,20 @@ factor and with the opacity factor.
 SetScreenSplatterFade's `0.5 1`: the share of a splat's time after which it fades, and
 the fade switch [hypothesis: from the setting `fBloodSplatterFadeStart` = 0.4 and the Ex
 variant's int `fade`]. Its real effect cannot be observed: the call quits the original
-(§5). Without a call, splats fade from their start (§5) [observed].
+(§5). Without a call, splats stay as they are for `fBloodSplatterFadeStart` of their time (§6)
+[observed].
 
 ## 3. Game data [observed: FalloutNV.esm GMST, Fallout - Textures2.bsa, Fallout_default.ini]
 
 | Setting | Value | Use here |
 |---|---|---|
-| fBloodSplatterMinSize / MaxSize | 0.12 / 0.18 | splat side, share of the screen **width**, × size factor [fitted, §5] |
-| fBloodSplatterMinOpacity / MaxOpacity | 0.5 / 1.0 | opacity range, × opacity factor with no cap at 1 [hypothesis; the factor fitted, §5] |
-| fBloodSplatterOpacityChance | 0.3 | chance of the second range [hypothesis] |
-| fBloodSplatterMinOpacity2 / MaxOpacity2 | 0.3 / 0.6 | the second opacity range [hypothesis] |
-| fBloodSplatterDuration | 20 | seconds, when the call gives none [hypothesis; a call's own duration observed, §5] |
-| fBloodSplatterFadeStart | 0.4 | not used: the original's splats fade from their start [observed, §5] |
-| iBloodSplatterMaxCount | 25 | not a cap on a call: 100 darkens far more than 25 would [observed, §5]; here the hurt blood's count and cap (§4) [hypothesis] |
+| fBloodSplatterMinSize / MaxSize | 0.12 / 0.18 | twice this is a splat's side as a share of the screen **height**, × size factor [observed at 4:3, §6; fitted at 16:9] |
+| fBloodSplatterMinOpacity / MaxOpacity | 0.5 / 1.0 | opacity range [observed, §6], × opacity factor with no cap at 1 [fitted, §5] |
+| fBloodSplatterOpacityChance | 0.3 | chance of the second range [hypothesis; the opacities seen fit it, §6] |
+| fBloodSplatterMinOpacity2 / MaxOpacity2 | 0.3 / 0.6 | the second opacity range [hypothesis; as above] |
+| fBloodSplatterDuration | 20 | seconds of the game's clock: the hurt blood's time [observed, §6]; when a call gives none [hypothesis]; a call's own duration [observed, §5] |
+| fBloodSplatterFadeStart | 0.4 | the share of its time a splat stays as it is before it fades [observed, §6] |
+| iBloodSplatterMaxCount | 25 | not a cap on a call: 100 darkens far more than 25 would [observed, §5]; the most splats hits put on the screen [observed, §6] |
 | fBloodSplatterFlareSize / FlareMult / FlareOffsetScale | 0.065 / 0.95 / 0.45 | the flare's side, strength threshold and offset (§4) [hypothesis] |
 
 `[ScreenSplatter] bScreenSplatterEnabled=1` is the INI's only splatter key.
@@ -57,9 +59,10 @@ shapes in its alpha, 2×2) and `screenbloodcolor01opt.dds` (256², DXT1, four re
 2×2); single-splat versions `screenbloodalpha01`–`03.dds` and `screenbloodcolor01.dds`
 (128²); `screenblooddot01.dds` (DXT5) and `screenblooddot02.dds` (DXT1), single round
 dots, perhaps the flare. A splat here is one atlas cell: the colour cell's RGB with the
-shape cell's alpha [hypothesis: the "opt" atlases are the ones drawn].
+shape cell's alpha, turned by half a turn [observed for the "opt" shape atlas, §6; hypothesis
+for the color atlas].
 
-Placement: uniform over the screen; no rotation [hypothesis]. The splats lie under the
+Placement: uniform over the screen [hypothesis]; no rotation but the half turn [observed, §6]. The splats lie under the
 HUD and every menu [hypothesis].
 
 ## 4. Blood when the player is hurt, and the flare (built 2026-10-20, queue item 16)
@@ -73,25 +76,22 @@ actual blood effect". No game setting names the hurt blood: the masters' setting
 `blood` or `splat` in their names are the `fBloodSplatter*`/`iBloodSplatterMaxCount` of
 §3 and `sBloodParticleDefault` (an impact model) [observed: GMST dump of the ten
 masters 2026-10-20]; the INI has only `bScreenSplatterEnabled` (and `bUseThreadedBlood`).
-So the hurt blood is taken to be the same splats [hypothesis], and `player.DamageActorValue
-Health 40` putting none there [observed, §5] makes it a hit's, not a Health loss's.
+So the hurt blood was taken to be the same splats, and `player.DamageActorValue Health 40`
+putting none there [observed, §5] made it a hit's, not a Health loss's. §6 confirms both.
 
-The rule built [hypothesis throughout; nothing captured]:
+The rule, measured in §6 (until 2026-12-30: `ceil(lost / maximum Health ×
+iBloodSplatterMaxCount)` splats, a guess):
 
-- **When**: a hit that takes Health from the player (a weapon's, a blow's, an explosion's,
-  the hit test aid's: everything `combat::hit_player` sees), not DamageActorValue, not
-  falls, not god mode (no Health lost).
-- **How much**: `ceil(lost / maximum Health × iBloodSplatterMaxCount)` splats, at least
-  one, counting a loss beyond the maximum as all of it: a tenth of the health is 3
-  splats, a near-kill most of 25. The splats are a call's with the factors 1 (size
-  0.12–0.18 of the width, opacity from the two ranges) and the duration
-  `fBloodSplatterDuration` (20 s), fading from their start as the scripts' do.
-- **Cap**: a hurt adds splats only while the screen holds fewer than
-  `iBloodSplatterMaxCount` (25), up to it. That is the setting's use here: §5 showed it
-  does not cap a script's call. The scripts' calls are not capped by it.
-- ClearScreenSplatter clears them too (they are the same splats). ClearScreenBlood and
-  TriggerScreenBlood are not in the function table: no opcode is known for either, and
-  no shipped script calls them [observed: the catalogue has no opcode or calls].
+- **When**: a hit that takes Health from the player: a creature's blow, a shot, an explosion,
+  in third person too [observed]; not DamageActorValue, not falls [observed]; not god mode
+  (no Health lost) [design].
+- **How much**: `2 + lost / 10` splats, rounded up; the maximum Health does not matter
+  [observed]. They are a call's with the factors 1 and the duration `fBloodSplatterDuration`.
+- **Cap**: hits add splats only while the screen holds fewer than `iBloodSplatterMaxCount`
+  (25), up to it [observed]. The scripts' calls are not capped by it (§5); whether their
+  splats count toward it is not known: here they do [design].
+- ClearScreenBlood and TriggerScreenBlood have no opcode in the function table and no shipped
+  script calls them [observed: the catalogue has no opcode or calls].
 
 **The flare** [hypothesis, fitted where said]: the JohnnyGuitar page's flare texture is
 "the lens flare when vision is blocked/blurred by the splatter" (§2), and the original's
@@ -100,8 +100,8 @@ splats showed bright red-white glints at their cores only with the opacity facto
 (128², DXT1: a red glow peaking at its centre on black [observed]; the other dot,
 `screenblooddot01`, a dark red with soft alpha, is not a glow);
 
-- side `fBloodSplatterFlareSize` (0.065) of the screen's width times the call's size
-  factor;
+- side `fBloodSplatterFlareSize` (0.065) in the splats' unit (§6: twice it, of the screen's
+  height) times the call's size factor;
 - centre off the splat's by a random direction and a random length up to
   `fBloodSplatterFlareOffsetScale` (0.45) of the splat's half-side (near the core);
 - strength the splat's opacity now beyond `fBloodSplatterFlareMult` (0.95), at most 1:
@@ -115,10 +115,13 @@ Log: `screen splatter: <n> splats on the screen (hurt: <lost> of <max> health)`.
 `screen-splatter-hurt`: the hit aid hurts the player for 30 and 8 of the starting 105
 (or whatever the save has) Health.
 
-### Not built
+### Not built or not checked
 
-- A hurt splat's real look and count: no weapon hit on the player has been captured
-  (no capture job has an NPC shoot the player).
+- The short blur of the picture at a hit (seen in the trial run; perhaps the modifier `GetHit`,
+  IMAD 0x00000162 [hypothesis]).
+- Blood on the screen from other actors bleeding close by: three geckos blown apart 80 units
+  away left none that could be told from the gore in the world, but the kill camera had moved
+  the view.
 
 ## 5. Checks
 
@@ -155,10 +158,8 @@ times as much, with overlap taken out as −ln(1 − darkening), where a cap of 
 give 2.5), so iBloodSplatterMaxCount does not cap it; the size factor works about as
 its square (3 → 12.7× the darkening of 1) and the opacity factor about linearly with
 no cap at 1 (2 → 2.5–3.6×), so a texel's alpha is the shape's alpha times the opacity,
-at most 1; the splat side fits a share of the screen's width better than of its height
-(the blobs are about a quarter of the height across at factor 1); splats fade from
-their start, all gone at their duration (the 0.4 setting would leave 5.5 s as dark as
-0.5 s). ClearScreenSplatter leaves the screen clean.
+at most 1. The splat's side and the fade were first read wrongly from these pictures (a share
+of the width; a fade from the start): §6's model gives this table's numbers without either. ClearScreenSplatter leaves the screen clean.
 
 **SetScreenSplatterFade quits the original** [observed, three runs]: the first run ended
 inside a step that began with `SetScreenSplatterFade 0.5 1`; twice more the split job's
@@ -174,3 +175,96 @@ Our SetScreenSplatterFade only records its two values and is safe with any input
 Bounds here [engineering choice]: count at least 0 and at most iBloodSplatterMaxCount
 on the screen (that setting itself at most 1,000), duration at most an hour, the size
 and opacity factors 0 to 10, a value that is not a number taken as missing.
+
+## 6. The original's hurt blood, measured (2026-12-30)
+
+**How.** The unmodified Steam `FalloutNV.exe` with xNVSE 6.4.8 and JIP LN NVSE 57.30 (every
+JIP game patch off), only the game's own masters loaded, 800×600, a new game. The scripts of
+`tools/capture/hurt_blood/make_scripts.py` take the player to the Searchlight Airport runway
+(WastelandNV 37000, -117160) at 9:00 in clear weather, looking up into empty sky with the HUD
+hidden, put a creature (or another cause) beside the player, log each Health loss, and a tool
+outside the game takes the window's picture at set times after it. Each picture is compared
+with the last one before the hit (`measure.py`, `fit_splats.py`; printed outputs in
+`tools/capture/hurt_blood/counts/`). Splats on top of each other or with their middle off the
+screen are missed, so a count can be too low, not too high.
+
+**How many** [observed]. Counts 0.5 s after the hit, four hits each:
+
+| Health lost | Maximum Health | Counts | 2 + lost / 10, rounded up |
+|---|---|---|---|
+| 6 (gecko, DT 29) | 300 | 1, 1, 3, 3 | 3 |
+| 12 (radscorpion, DT 50) | 300 | 3, 3, 4, 3 | 4 |
+| 30 (gecko) | 300 | 4, 4, 5, 4 | 5 |
+| 30 (gecko) | 50,000 | 4, 4, 4, 4 | 5 |
+| 30 (deathclaw, DT 95) | 300 | 5, 4, 4, 4 | 5 |
+| 60 (radscorpion) | 300 | 8, 7, 7, 8 | 8 |
+| 60 (radscorpion) | 1,500 | 7, 8, 7, 8 | 8 |
+| 60 (deathclaw, DT 65) | 300 | 8, 8, 8, 8 | 8 |
+| 125 (deathclaw) | 300 | 12, 12, 18, 13 | 15 |
+| 125 (deathclaw) | 50,000 | 14, 13, 15, 13 | 15 |
+| 250 (deathclaw, critical) | 1,500 | 24, 23, 23, 21 | 25 (the cap) |
+
+(The 18 has the sun in the view at 0.5 s; the same hit's picture at 0.11 s gives 12.) So the
+number follows the Health lost, after DT, and not its share of the maximum.
+
+**The cap** [observed]. A deathclaw striking for 40 s (125 a blow): the first blow gives 14 or
+15, the second brings the screen to 23 or 24 counted, and further blows add nothing until the
+first splats are gone. That fits `iBloodSplatterMaxCount` (25).
+
+**Causes** [observed, three times each]. 10mm pistol (16.06 lost: 3, 3, 3), fragmentation
+explosion (125: 13 to 14 once its smoke is gone) and a blow in third person give blood; a fall
+(573 lost) and `DamageAV Health 100` give none.
+
+**Size, shape, opacity** [observed]. 62 splats stood alone in the amount job's pictures. 53 of
+them fit one of the four shapes of `screenbloodalpha01opt.dds`, turned by half a turn (never
+as stored or mirrored), with an error under 0.8% of the brightness: sides 0.250 to 0.369 of the
+picture's height, opacities 0.33 to 0.96, all four shapes about equally often. The settings
+give 2 × (0.12 to 0.18) = 0.24 to 0.36 and 0.3 to 1.0. The other 9 lie on a missed splat.
+
+**Strength** [observed at this place]. A splat leaves `(1 - alpha)²` of the shown green and blue
+value, not `1 - alpha`; of the red, a little more (about 6 to 12 of 255 where the splat is
+strongest). Why the square is not known. The interface here blends in linear light, so the
+shader raises `1 - alpha` to 4.4 and leaves a dark red of 0.006 (linear), which gives about the
+same picture [engineering choice]; the original adds slightly more red over a bright background.
+
+**Fade** [observed]. Steady for 8 s, then evenly down to nothing at 20 s **of the game's clock**,
+for a hit's blood and for `TriggerScreenSplatter 10 20 1 1` alike:
+
+| Case | Frames a second | Game's clock to real time | Still full | Gone |
+|---|---|---|---|---|
+| TriggerScreenSplatter | 103 | 1.42 | 7.1 s | 21.3 s (0.05 left at 19.9 s) |
+| TriggerScreenSplatter | 60 | 1.01 | 8.0 s | 20.2 s |
+| radscorpion, 60 lost | 60 | 1.01 | 8.1 s | 20.3 s |
+| TriggerScreenSplatter | 30 | 0.99 | 8.0 s | 19.9 s |
+
+(Pictures a second apart.) At about 100 frames a second the original's game clock runs fast, so
+the blood is gone after about 15 s of real time there; at 60 and 30 it is 20 s.
+
+**Check on other pictures** (`darkening.py`). The same model, put on a 16:9 screen, against §5's
+table, which was made at 1920×1080 in another place and was not used for it:
+
+| Call | Seen | Model, side from the height | Side from the width |
+|---|---|---|---|
+| 10 20 1 1 | 0.02 | 0.02 | 0.04 |
+| 100 1 1 1 | 0.13 | 0.22 | 0.36 |
+| 10 20 3 1 | 0.23 | 0.19 | 0.29 |
+| 10 20 1 2 | 0.07 | 0.05 | 0.08 |
+| 10 20 2 2 | 0.19 | 0.17 | 0.25 |
+| 50 25 2 2 | 0.61 | 0.60 | 0.78 |
+| 100 20 2 2 | 0.87 | 0.83 | 0.94 |
+
+| 100 20 2 2 after | Seen | Model, steady for 8 s | Model, fading from the start |
+|---|---|---|---|
+| 5.5 s | 0.82 | 0.82 | 0.74 |
+| 10.5 s | 0.72 | 0.78 | 0.61 |
+| 15.5 s | 0.49 | 0.52 | 0.35 |
+| 21 s | 0.06 | 0.00 | 0.00 |
+
+A side taken from the width instead (1.5 × the setting, the same thing at 4:3) darkens too much
+in most rows, and a fade from the start is too light at 5.5 to 15.5 s. 100 splats at the factors 1
+darken more in the model than in the original's picture (0.22 against 0.13), which is not
+explained; that picture's call lasted 1 s only.
+
+**Not measured**: other resolutions of this build of the scripts (the 16:9 size rests on the
+table above), night or indoor backgrounds, the opacity factor 2 with splats that stand alone,
+the flare, co-op (each player's own game draws its own screen).
