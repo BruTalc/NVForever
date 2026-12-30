@@ -2573,6 +2573,12 @@ Budget-eligible heap filtering for Vulkan `CpuToGpu` staging ([design,
 `VK_EXT_memory_budget` headroom so full device-local heaps do not reject staging
 allocations when host-coherent system RAM still has budget headroom.
 
+**Metal: compiled shaders in the game's own folders (2026-12-30, macOS)**: new
+`src/metal/nvf_shader_folder.rs`, called from `src/metal/device.rs` (`load_shader_library`, the
+render and compute pipeline creates), with `NSArray`, `NSURL` and `MTLBinaryArchive` added in
+Cargo.toml. Module notes there. After a first version by AustinGoodnight. Drop it if wgpu gains
+a Metal pipeline cache that also keeps libraries.
+
 Source: crates.io `wgpu-hal` 30.0.1, archive SHA-256
 `b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58`.
 

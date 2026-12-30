@@ -393,6 +393,20 @@ impl Plugin for PipelineDiskCachePlugin {
         if let (_, _, left @ 1..) = prepared {
             warn!("pipeline cache: {left} files could not be removed (another instance holding them?): read as they are, cleared again next start");
         }
+        // macOS: the vendored wgpu-hal keeps compiled Metal shaders in folders of the game's own
+        // (`metal/nvf_shader_folder.rs`). This player's is a subfolder here: [`prepare_dir`] removes
+        // files only, and each is named by its source, so an update reuses every shader it did not
+        // change. A set shipped beside the program needs no compiler on the player's Mac.
+        #[cfg(target_os = "macos")]
+        if kept.driver {
+            if std::env::var_os("NVF_METAL_SHADERS").is_none() {
+                std::env::set_var("NVF_METAL_SHADERS", dir.join("metal-shaders"));
+            }
+            let shipped = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("metal-shaders")));
+            if let Some(shipped) = shipped.filter(|_| std::env::var_os("NVF_METAL_SHADERS_SHIPPED").is_none()) {
+                std::env::set_var("NVF_METAL_SHADERS_SHIPPED", shipped);
+            }
+        }
         if app.get_sub_app(RenderApp).is_some() {
             app.insert_resource(StartupCache { kept, dir, reads: Mutex::default() });
         }
