@@ -680,11 +680,14 @@ fn on_plates(t: &mut Triggers, game: &fnv_game::Game, phys: &mut PhysState) -> V
     let mut on = t.lying.entering(&traps, &t.inside, on, crossed, |o| events.arrived.contains(&o.0));
     t.far.retain(|&(trap, o), at| {
         let there = game.world.peek(o).is_some_and(|s| dist(s.pos, *at) <= FAR_STILL);
-        traps.contains(&trap) && game.present(o) && there && !phys.world.ref_has_body(o.0)
+        traps.contains(&trap) && game.present(o) && there && same_space(game, trap, o) && !phys.world.ref_has_body(o.0)
     });
     for f in fell_far {
         let o = FormId(f.pose.form_id);
         for trap in fnv_phys::trap_zones::zones_around(phys.world.params, &f.pose, &f.objects, &zones) {
+            if !same_space(game, FormId(trap), o) {
+                continue; // two places can share coordinates
+            }
             bevy::log::info!("script: {} came to rest on trigger {} far from this game's player", game.data.name(o), game.data.name(FormId(trap)));
             t.far.insert((FormId(trap), o), f.pose.position);
         }
@@ -1801,20 +1804,23 @@ mod tests {
 
         /// #10933: a co-op guest's drop on a trap where the host has no collision enters it
         /// once, stays in it when its body comes as the host does, and leaves it when it is
-        /// taken away. One beside the trap, and a prop of layer 10, enter nothing.
+        /// taken away. One beside the trap, a prop of layer 10, and one at the same
+        /// coordinates in another interior enter nothing.
         #[test]
         fn a_guests_drop_far_from_the_host_enters_the_trap_it_lies_on() {
-            for (off, layer, on) in [(0.0, 4, true), (400.0, 4, false), (0.0, 10, false)] {
+            for (off, layer, cell, on) in [(0.0, 4, CELL_A, true), (400.0, 4, CELL_A, false), (0.0, 10, CELL_A, false), (0.0, 4, CELL_B, false)] {
                 let (mut state, mut sim, play, mut phys) = build_harness();
                 let rt = state.rt.as_mut().unwrap();
                 assert_eq!(frame(rt, &mut sim, &play, &phys), (0, 0), "the volumes are built");
+                with_world(rt, &mut sim, |rt| rt.game.set_coop_cells(BTreeSet::from([CELL_B])));
                 rt.triggers.from_model.insert(TRIG_REF);
                 let mut look = |rt: &mut Runtime, phys: &mut PhysState, at: Option<[f32; 3]>| {
                     let (e, l) = (rt.triggers.entered, rt.triggers.left);
                     let away = Capsule { feet: [TRIG_AT[0] + 900.0, TRIG_AT[1], TRIG_AT[2]], ..still_player() };
                     with_world(rt, &mut sim, |rt| {
                         if let Some(at) = at {
-                            rt.game.world.get(PLAIN_REFR).unwrap().pos = at;
+                            let item = rt.game.world.get(PLAIN_REFR).unwrap();
+                            (item.pos, item.cell) = (at, Some(cell));
                         }
                         let objects = objects_on_traps(&mut rt.triggers, &rt.game, phys);
                         update(rt, &play, phys, None, Some(away), false, &objects);
@@ -1826,7 +1832,7 @@ mod tests {
                 let item = fnv_collide::CollisionObject { layer, ..far_item() };
                 let pose = fnv_phys::RefPose { form_id: PLAIN_REFR.0, position: at, rotation: fnv_collide::Iso::IDENTITY.rotation, scale: 1.0 };
                 phys.fell_far.push(crate::phys::FellFar { pose, objects: std::sync::Arc::new(vec![item.clone()]) });
-                assert_eq!(look(rt, &mut phys, None), (on as u64, 0), "off {off}, layer {layer}");
+                assert_eq!(look(rt, &mut phys, None), (on as u64, 0), "off {off}, layer {layer}, cell {cell}");
                 assert_eq!(look(rt, &mut phys, None), (0, 0), "once");
                 if !on {
                     continue;
