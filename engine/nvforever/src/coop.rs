@@ -6004,7 +6004,7 @@ fn conversation_line(g: &fnv_game::Game) -> Option<fnv_game::game::Speech> {
     // The host already sends the dying speaker's cry in world speech. Older guests
     // would alternate it with this line every frame, and start the line over after
     // the cry (#10854).
-    if c.through.is_none() && g.is_dead(c.actor) {
+    if c.through.is_none() && g.is_dead(c.actor) && !g.killed_by_own_line(c.actor) {
         return None;
     }
     g.data.infos.get(&line.info)?;
