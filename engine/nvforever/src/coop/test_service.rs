@@ -118,8 +118,9 @@ pub(super) fn drop_wanted() -> bool {
 pub(super) fn find_drop_place(sim: Res<nvf_play::sim::SimState>) {
     let Some((_, _, reference, _)) = *drop_env() else { return };
     let Some(placed) = sim.world.placed.get(fnv_sim::FormId(reference)) else { return };
-    let place = sim.world.placed.world_of(placed.cell).map_or(Place::Interior(placed.cell.0), |w| Place::Exterior(w.0));
-    let _ = DROP_ON.set((place, placed.cell.0, placed.pos));
+    let Some(cell) = placed.cell else { return };
+    let place = sim.world.placed.world_of(cell).map_or(Place::Interior(cell.0), |w| Place::Exterior(w.0));
+    let _ = DROP_ON.set((place, cell.0, placed.pos));
 }
 
 /// `NVF_COOP_TEST_PICKUP`: which reference this game's player picks up, and when.
