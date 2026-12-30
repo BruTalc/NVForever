@@ -2330,11 +2330,12 @@ impl MenuModel {
     /// The barter lists: each side's own rows less what it put up, and what the other
     /// side put up; prices; the caps on each side and the trade's balance.
     fn refresh_trade<'w>(&mut self, world: &mut World<'w>, mut quote: Option<&mut BarterQuote<'_, 'w>>) -> Result<(), SimError> {
-        let both_sides = self.vendor_lists_both;
+        let rules = self.barter_terms();
+        let both_sides = rules.keeps_to_list;
         let hide_equipped = self.hide_equipped_barter;
         let hotkeyed: Vec<FormId> = if self.hide_hotkeyed_barter { self.hotkeyed.clone() } else { Vec::new() };
-        let free_price = self.free_item_price;
-        let kind_mults = self.barter_kind_mults;
+        let free_price = rules.free_price;
+        let kind_mults = rules.kinds.map(BarterKindMults::from);
         let Some(t) = self.trade.as_mut() else { return Ok(()) };
         let mut own: [Vec<Row>; 2] = [Vec::new(), Vec::new()];
         let mut weights = [0.0; 2];
@@ -3105,6 +3106,7 @@ impl MenuModel {
                     return Ok(live_refusal(&r.name));
                 }
                 let want = self.want(matches!(cmd, Command::One | Command::OneSingle), &r);
+                let no_selling = self.barter_terms().no_selling;
                 let Some(t) = self.trade.as_mut() else { return Ok(String::new()) };
                 out.changed = true;
                 if r.bartered {
@@ -3119,7 +3121,7 @@ impl MenuModel {
                     return Ok(format!("Took back {} x{want}", name(&r)));
                 }
                 // The player's tweak: nothing of the player's is sold [design: docs/design/tweaks.md].
-                if self.focus == Side::Player && self.no_selling {
+                if self.focus == Side::Player && no_selling {
                     return Ok("You cannot sell here.".into());
                 }
                 *t.offered[self.focus as usize].entry(r.units()).or_insert(0) += want;
@@ -3368,6 +3370,18 @@ pub struct BarterKindMults {
     pub buy: [f32; 6],
     /// Purified water keeps its price (multiplier 1).
     pub water_unscaled: bool,
+}
+
+impl From<nvf_coop::vendor::KindMults> for BarterKindMults {
+    fn from(k: nvf_coop::vendor::KindMults) -> Self {
+        Self { sell: k.sell, buy: k.buy, water_unscaled: k.water_unscaled }
+    }
+}
+
+impl From<BarterKindMults> for nvf_coop::vendor::KindMults {
+    fn from(k: BarterKindMults) -> Self {
+        Self { sell: k.sell, buy: k.buy, water_unscaled: k.water_unscaled }
+    }
 }
 
 impl BarterKindMults {

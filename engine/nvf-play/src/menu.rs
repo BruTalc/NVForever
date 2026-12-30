@@ -1551,8 +1551,10 @@ fn apply_jip_barter_overrides(
     rt: &mut crate::script::Runtime,
     sim: &mut SimState,
 ) {
-    let Some(t) = active.0.as_ref().and_then(|m| m.trade.as_ref()) else { return };
-    let set = rt.game.barter_price_mults();
+    let Some(m) = active.0.as_ref() else { return };
+    let Some(t) = m.trade.as_ref() else { return };
+    // A co-op guest trades at the host's (#6396).
+    let set = m.vendor_terms().map_or_else(|| rt.game.barter_price_mults(), |v| v.script_mults);
     let hidden = rt.game.barter_hidden_for(t.merchant);
     let mult_changed = t.mult_set != set;
     let hidden_changed = t.hidden != hidden;

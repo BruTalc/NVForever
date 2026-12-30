@@ -804,7 +804,7 @@ fn shared_vendor_last_item_and_caps_are_decided_once_on_the_host() {
     let mut screen = barter(&mut guest);
     screen.wait_for_vendor();
     let (caps, rows) = barter(&mut host).vendor_stock();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     select(&mut screen, Side::Container, "anvil");
     screen.apply(&mut guest, Command::One);
@@ -823,7 +823,7 @@ fn shared_vendor_last_item_and_caps_are_decided_once_on_the_host() {
     let refused = Vendor { body: Body::Refused, ..order };
     screen.vendor_answer(&mut guest, &refused).unwrap();
     let (caps, rows) = barter(&mut host).vendor_stock();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     assert!(screen.list(Side::Container).rows.iter().all(|r| r.item != FormId(ANVIL)));
     assert_eq!(screen.trade.as_ref().unwrap().purse, [201, 5]);
@@ -852,6 +852,128 @@ fn shared_vendor_last_item_and_caps_are_decided_once_on_the_host() {
     assert_eq!((count(&mut host, 0x14, PISTOL), count(&mut host, 0x14, CAPS)), (1, 4));
 }
 
+/// A barter whose player has these settings on, else none of them.
+fn barter_under(w: &mut World<'_>, on: bool, tweak: fn(&mut MenuModel)) -> MenuModel {
+    let mut m = barter(w);
+    // This merchant deals in anything but weapons.
+    m.set_sells(w, Sells(std::sync::Arc::new(|item| (item == FormId(PISTOL)).then_some("Weapons")))).unwrap();
+    if on { tweak(&mut m); }
+    m.refresh(w).unwrap();
+    m
+}
+
+/// The guest's screen on the host's stock, with the host's settings when it sends them.
+fn guest_screen(host: &MenuModel, guest: &mut World<'_>, on: bool, tweak: fn(&mut MenuModel), sent: bool) -> MenuModel {
+    let mut screen = barter_under(guest, on, tweak);
+    screen.wait_for_vendor();
+    let (caps, rows) = host.vendor_stock();
+    screen.show_vendor(caps, &rows, sent.then(|| host.barter_terms()));
+    screen.refresh(guest).unwrap();
+    screen
+}
+
+/// #10692. Only one side has a price tweak on: the guest's menu shows the host's price,
+/// and the host settles both a sale and a purchase at it.
+#[test]
+fn shared_vendor_trades_at_the_hosts_prices_whoever_has_the_tweak() {
+    use nvf_coop::vendor::Body;
+    let kinds: fn(&mut MenuModel) = |m| m.barter_kind_mults = Some(BarterKindMults { sell: [1.0, 0.5, 1.0, 1.0, 1.0, 1.0], buy: [1.0, 1.0, 1.0, 1.0, 2.0, 1.0], water_unscaled: false });
+    // Kinds at nothing make both things worthless, which the second tweak then prices.
+    let worthless: fn(&mut MenuModel) = |m| {
+        m.barter_kind_mults = Some(BarterKindMults { sell: [0.0; 6], buy: [0.0; 6], water_unscaled: false });
+        m.free_item_price = 3.0;
+    };
+    let script: fn(&mut MenuModel) = |m| m.trade.as_mut().unwrap().mult_set = [Some(4.0), Some(0.25)];
+    let f = fixture();
+    // The pistol sells for 90 and a lid costs 2.2, by the rules alone.
+    for (tweak, sale, lid) in [(kinds, "45", "4"), (worthless, "3", "3"), (script, "25", "8")] {
+        for host_on in [true, false] {
+            let mut host = World::new(&f.forms, &f.refs, SimConfig::default());
+            let mut guest = World::new(&f.forms, &f.refs, SimConfig::default());
+            let shop = barter_under(&mut host, host_on, tweak);
+            let mut screen = guest_screen(&shop, &mut guest, !host_on, tweak, true);
+            let (sale, lid) = if host_on { (sale, lid) } else { ("90", "2") };
+            let shown = |side, name: &str| prices(screen.list(side)).into_iter().find(|r| r.0 == name).unwrap().2;
+            assert_eq!([shown(Side::Player, "Pistol"), shown(Side::Container, "tin lid")], [sale, lid], "host on: {host_on}");
+            for (side, name) in [(Side::Player, "Pistol"), (Side::Container, "tin lid")] {
+                select(&mut screen, side, name);
+                screen.apply(&mut guest, Command::One);
+                screen.apply(&mut guest, Command::Accept);
+                let order = screen.vendor_request().unwrap().clone();
+                let (goods, _) = barter_under(&mut host, host_on, tweak).settle_vendor(&mut host, &order, None).expect("the host agrees to the price shown");
+                let grant = nvf_coop::vendor::Vendor { body: Body::Granted(goods), ..order };
+                screen.vendor_answer(&mut guest, &grant).unwrap();
+                let shop = barter_under(&mut host, host_on, tweak);
+                let (caps, rows) = shop.vendor_stock();
+                screen.show_vendor(caps, &rows, Some(shop.barter_terms()));
+                screen.refresh(&mut guest).unwrap();
+            }
+            assert_eq!((count(&mut guest, 0x14, PISTOL), count(&mut guest, 0x14, CAN)), (0, 1));
+            assert_eq!(count(&mut guest, 0x14, CAPS) + count(&mut host, BOX_REF, CAPS), 205, "no caps are made or lost");
+        }
+    }
+}
+
+/// #10692. What the guest may sell is the host's to say, by either tweak: its menu offers
+/// no sale the host refuses, and its own tweak forbids none the host allows.
+#[test]
+fn shared_vendor_offers_the_sales_the_host_allows() {
+    let list: fn(&mut MenuModel) = |m| m.vendor_lists_both = true;
+    let never: fn(&mut MenuModel) = |m| m.no_selling = true;
+    let f = fixture();
+    for tweak in [list, never] {
+        // The order of a guest whose host has every sale on.
+        let mut host = World::new(&f.forms, &f.refs, SimConfig::default());
+        let mut guest = World::new(&f.forms, &f.refs, SimConfig::default());
+        let shop = barter_under(&mut host, false, tweak);
+        let mut screen = guest_screen(&shop, &mut guest, true, tweak, true);
+        select(&mut screen, Side::Player, "Pistol");
+        screen.apply(&mut guest, Command::One);
+        screen.apply(&mut guest, Command::Accept);
+        let order = screen.vendor_request().expect("the guest's own tweak does not hold").clone();
+        assert!(barter_under(&mut host, true, tweak).settle_vendor(&mut host, &order, None).is_none(), "a host with the tweak refuses it");
+        assert!(barter_under(&mut host, false, tweak).settle_vendor(&mut host, &order, None).is_some());
+
+        let mut guest = World::new(&f.forms, &f.refs, SimConfig::default());
+        let mut host = World::new(&f.forms, &f.refs, SimConfig::default());
+        let shop = barter_under(&mut host, true, tweak);
+        let mut screen = guest_screen(&shop, &mut guest, false, tweak, true);
+        if let Some(i) = screen.list(Side::Player).rows.iter().position(|r| r.item == FormId(PISTOL)) {
+            screen.focus = Side::Player;
+            screen.selected[Side::Player as usize] = i;
+            screen.apply(&mut guest, Command::One);
+        }
+        assert!(screen.trade.as_ref().unwrap().is_empty(), "no sale is put up that the host refuses");
+        // Buying goes on.
+        select(&mut screen, Side::Container, "anvil");
+        screen.apply(&mut guest, Command::One);
+        screen.apply(&mut guest, Command::Accept);
+        let order = screen.vendor_request().unwrap().clone();
+        assert!(barter_under(&mut host, true, tweak).settle_vendor(&mut host, &order, None).is_some());
+    }
+}
+
+/// #10692. An older host sends no settings: the guest's own price the rows, as before.
+/// Equal settings trade, and the host still refuses a price that is not its own.
+#[test]
+fn shared_vendor_without_the_hosts_settings_uses_the_guests() {
+    let kinds: fn(&mut MenuModel) = |m| m.barter_kind_mults = Some(BarterKindMults { sell: [0.5; 6], buy: [1.0; 6], water_unscaled: false });
+    let f = fixture();
+    for host_on in [true, false] {
+        let mut host = World::new(&f.forms, &f.refs, SimConfig::default());
+        let mut guest = World::new(&f.forms, &f.refs, SimConfig::default());
+        let shop = barter_under(&mut host, host_on, kinds);
+        let mut screen = guest_screen(&shop, &mut guest, true, kinds, false);
+        assert!(screen.vendor_terms().is_none());
+        select(&mut screen, Side::Player, "Pistol");
+        screen.apply(&mut guest, Command::One);
+        assert_eq!(screen.trade.as_ref().unwrap().paid(), 45);
+        screen.apply(&mut guest, Command::Accept);
+        let order = screen.vendor_request().unwrap().clone();
+        assert_eq!(barter_under(&mut host, host_on, kinds).settle_vendor(&mut host, &order, None).is_some(), host_on);
+    }
+}
+
 #[test]
 fn shared_vendor_scripts_cannot_take_a_reserved_sale() {
     use nvf_coop::vendor::{Body, Vendor};
@@ -860,7 +982,7 @@ fn shared_vendor_scripts_cannot_take_a_reserved_sale() {
     let mut screen = barter(&mut guest);
     let (caps, rows) = screen.vendor_stock();
     screen.wait_for_vendor();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     select(&mut screen, Side::Player, "Pistol");
     screen.apply(&mut guest, Command::One);
@@ -888,7 +1010,7 @@ fn shared_vendor_grant_leaves_a_new_plain_copy_and_sells_the_loaded_one() {
     let mut screen = barter(&mut guest);
     screen.wait_for_vendor();
     let (caps, rows) = barter(&mut host).vendor_stock();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     select(&mut screen, Side::Player, "Pistol");
     screen.apply(&mut guest, Command::One);
@@ -912,7 +1034,7 @@ fn shared_vendor_reserved_caps_survive_a_script_spending_the_balance() {
     let mut screen = barter(&mut guest);
     screen.wait_for_vendor();
     let (caps, rows) = barter(&mut host).vendor_stock();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     select(&mut screen, Side::Container, "anvil");
     screen.apply(&mut guest, Command::One);
@@ -935,7 +1057,7 @@ fn shared_vendor_rejects_the_wrong_delivery_without_charging() {
     let mut screen = barter(&mut guest);
     let (caps, rows) = screen.vendor_stock();
     screen.wait_for_vendor();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     select(&mut screen, Side::Container, "anvil");
     screen.apply(&mut guest, Command::One);
@@ -961,7 +1083,7 @@ fn shared_vendor_one_sale_event_per_row_even_with_two_owners() {
     let mut screen = barter(&mut guest);
     let (caps, rows) = screen.vendor_stock();
     screen.wait_for_vendor();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     select(&mut screen, Side::Player, "Pistol");
     screen.apply(&mut guest, Command::Stack);
@@ -989,7 +1111,7 @@ fn shared_vendor_does_not_erase_a_magazine_that_cannot_fit_on_the_wire() {
     let mut screen = barter(&mut guest);
     let (caps, rows) = screen.vendor_stock();
     screen.wait_for_vendor();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     select(&mut screen, Side::Player, "Pistol");
     screen.apply(&mut guest, Command::One);
@@ -1007,7 +1129,7 @@ fn shared_vendor_restart_discards_the_basket_and_ignores_the_old_grant() {
     let (caps, rows) = screen.vendor_stock();
     screen.wait_for_vendor();
     let old = screen.vendor_watch().unwrap();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     select(&mut screen, Side::Player, "Pistol");
     screen.apply(&mut guest, Command::One);
@@ -1031,7 +1153,7 @@ fn shared_vendor_refuses_a_stale_payout_without_taking_the_sale() {
     let mut screen = barter(&mut guest);
     screen.wait_for_vendor();
     let (caps, rows) = barter(&mut host).vendor_stock();
-    screen.show_vendor(caps, &rows);
+    screen.show_vendor(caps, &rows, None);
     screen.refresh(&mut guest).unwrap();
     select(&mut screen, Side::Player, "Pistol");
     screen.apply(&mut guest, Command::One);

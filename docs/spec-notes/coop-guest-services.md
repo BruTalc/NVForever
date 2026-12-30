@@ -177,6 +177,19 @@ offering a price. A refused repair asks for fresh terms under a new open
 number. The menu shows the new quote and requires fresh confirmation.
 It never retries a repair at a different price on its own.
 
+[design] Optional feature 10692 sends the host's barter settings with the stock:
+Barter Prices by Kind, Price for Worthless Things, a script's buying and selling
+multipliers (SetBarterPriceMult), Merchants Keep to Their Lists and No Selling.
+The host checks an order with these same settings. While the host's stock is on
+screen they replace the guest's own, on or off, so the guest sees the price the
+host will settle and can put up only what the host lets it sell. A change of the
+host's settings sends the stock again and clears the guest's basket. With an
+older host the guest's own settings price the rows. An older guest gets the
+stock without them. In both cases different settings still end in a refusal.
+Not sent: the load order's barter and condition settings, One111's value vectors,
+HideItemBarterEx's hidden items and the Code Mods `barter-price` hook. Each game
+reads its own.
+
 [design] Before sending an order the guest sets aside the exact offered groups,
 payment and repair units, out of reach of scripts. Each Repair All batch
 reserves its own units and payment before it goes out. A failed reservation
@@ -191,13 +204,22 @@ A split sale still fires OnSell once per menu row, before purchases.
 request number (little-endian u32) and a tag. Guests open (1), close (2), trade
 (4) or request repairs (5). The host sends stock (3), grants (6) or refuses (7).
 Open and stock each start their payload with a service byte (0 barter,
-1 repair). Repair stock carries the host's Repair skill, cost multiplier
+1 repair, and for stock 2, barter with the host's settings). Repair stock carries the host's Repair skill, cost multiplier
 and Barter discount percentage (little-endian finite f32, skill and discount
 0–100, multiplier nonnegative), then a byte for allowing any armour (0 or 1).
 The usual stock fields follow with zero caps, final chunk and no rows.
 This one reply needs no continuing watch. The guest applies its own Barter
 skill to the host's discount. The host checks the price and target again
 on receipt of the order.
+Stock with the settings (2) is the last part of a list only. After the service
+byte come a flags byte and the price of a worthless thing. Bit 0 says the
+multipliers by kind follow, bit 1 Purified Water Unscaled (only with bit 0), bit 2
+Merchants Keep to Their Lists, bit 3 No Selling, bits 4 and 5 a script's buying
+and selling multiplier. Any other bit is refused. The multipliers by kind are
+six for selling, then six for buying (armor, weapon, aid, ammo, misc, weapon
+mod), and the script's follow. Every number is a little-endian finite f32. The
+usual stock fields come next. `Session::send_reliable` turns this item into
+the plain one (0) for a guest without feature 10692.
 Positive trade counts buy, negative counts sell. Stock can span messages. A
 basket or repair order fits one message, up to 48 lines of at most 20 bytes each.
 Orders use shared loot's per-line count bound and total put bound for sales.

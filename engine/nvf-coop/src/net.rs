@@ -1598,6 +1598,8 @@ impl Session {
             let plain = crate::progress::reward_without_award(&item);
             // One that did not agree to a placed blast's angles gets the blast without them.
             let unturned = crate::repl::blast_without_turn(&item);
+            // One that did not agree to the host's barter settings gets the stock without them.
+            let bare = crate::vendor::stock_without_terms(&item);
             let mut all = true;
             for p in self.peers.iter_mut().filter(|p| to.is_none_or(|t| t == p.id)) {
                 if radio && !p.agreed.as_ref().is_some_and(|a| a.has(features::RADIO_SYNC)) {
@@ -1608,7 +1610,8 @@ impl Session {
                 }
                 let numbered = p.agreed.as_ref().is_some_and(|a| a.has(features::REWARD_EARLY));
                 let turned = p.agreed.as_ref().is_some_and(|a| a.has(features::BLAST_TURN));
-                let item = plain.as_ref().filter(|_| !numbered).or(unturned.as_ref().filter(|_| !turned)).unwrap_or(&item);
+                let priced = p.agreed.as_ref().is_some_and(|a| a.has(features::VENDOR_TERMS));
+                let item = plain.as_ref().filter(|_| !numbered).or(unturned.as_ref().filter(|_| !turned)).or(bare.as_ref().filter(|_| !priced)).unwrap_or(&item);
                 all &= p.rel.push(item.clone());
             }
             all
@@ -6614,6 +6617,32 @@ mod tests {
         let mut other = Session::join(&[addr], 0, secret(), "G0", token ^ 0x5555).unwrap();
         run(&mut [&mut host, &mut next, &mut other], &mut clock, step, |seen| welcomed(&seen[2]));
         assert_ne!(other.id(), Some(id));
+    }
+
+    /// The host's barter settings are an optional part of its stock (#10692): a guest
+    /// without them joins all the same and gets the stock an older build sends.
+    #[test]
+    fn an_older_guest_gets_the_vendor_stock_without_the_hosts_terms() {
+        use crate::vendor::{self, BarterTerms, Body, Vendor};
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut new = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(secret()), &[addr(1)], 0, "New", 1);
+        let mut old = Session::join_on(Box::new(hub.endpoint(addr(3))), Box::new(secret()), &[addr(1)], 0, "Old", 2);
+        old.offer.without_feature(features::VENDOR_TERMS);
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        run(&mut [&mut host, &mut new, &mut old], &mut clock, step, |seen| welcomed(&seen[1]) && welcomed(&seen[2]));
+        let stock = |barter| vendor::pack(&Vendor { merchant: 42, id: 7, body: Body::Stock { repair: None, barter, caps: 3, last: true, lines: vec![] } });
+        let priced = stock(Some(BarterTerms { no_selling: true, ..Default::default() }));
+        assert!(host.send_reliable(None, priced.clone()));
+        let seen = settle(&mut [&mut host, &mut new, &mut old], &mut clock, step);
+        for (g, want) in [(1, priced), (2, stock(None))] {
+            let got: Vec<_> = seen[g].iter().filter_map(|e| match e {
+                Event::Reliable { id: 0, item } if item.first() == Some(&crate::repl::kind::VENDOR) => Some(item.clone()),
+                _ => None,
+            }).collect();
+            assert_eq!(got, [want], "guest {g}");
+        }
     }
 
     #[test]

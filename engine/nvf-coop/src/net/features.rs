@@ -47,6 +47,10 @@ pub(super) const BLAST_TURN: u32 = 10059;
 /// the key's FormID on the lane, guest to host only. A host without it is sent the plain
 /// [`super::Msg::Unlock`], as before, which it refuses for a lock only its key opens.
 pub(super) const KEY_UNLOCK: u32 = 10433;
+/// The host's barter settings in the last part of a vendor's stock (#10692,
+/// [`crate::vendor::BarterTerms`]), host to guest only. A guest without it gets the stock
+/// alone and prices it by its own settings, as before.
+pub(super) const VENDOR_TERMS: u32 = 10692;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -99,6 +103,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         OUT_COLD => Some("Out-Cold Actors"),
         BLAST_TURN => Some("Placed Explosion Turn"),
         KEY_UNLOCK => Some("Key Unlocks"),
+        VENDOR_TERMS => Some("Vendor Price Settings"),
         LISTEN => Some("Listen to Conversation"),
         _ => None,
     }

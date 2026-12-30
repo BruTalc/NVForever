@@ -149,7 +149,7 @@ fn quote(app: &mut App, skill: f32) {
     let query = request(app);
     assert!(matches!(query.body, Body::Open { repair: true }));
     let offer = RepairTerms { skill, cost_mult: RepairSettings::default().cost_mult, discount: 0.0, any_armor: false };
-    let body = Body::Stock { repair: Some(offer), caps: 0, last: true, lines: vec![] };
+    let body = Body::Stock { repair: Some(offer), barter: None, caps: 0, last: true, lines: vec![] };
     answer(app, Vendor { body, ..query });
     app.update();
     app.update();
@@ -217,7 +217,7 @@ fn shared_vendor_changed_price_cannot_use_input_from_the_old_view() {
     answer(&mut app, Vendor { body: Body::Refused, ..old });
     let query = request(&app);
     let terms = RepairTerms { skill: 80.0, cost_mult: 1.25, discount: 0.0, any_armor: false };
-    let body = Body::Stock { repair: Some(terms), caps: 0, last: true, lines: vec![] };
+    let body = Body::Stock { repair: Some(terms), barter: None, caps: 0, last: true, lines: vec![] };
     answer(&mut app, Vendor { body, ..query });
     confirm(&mut app); // the reply arrived before this frame's input and draw
     let menu = app.world().resource::<RepairServices>();

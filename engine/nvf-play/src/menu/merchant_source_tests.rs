@@ -52,12 +52,39 @@ fn shared_vendor_an_owned_box_does_not_make_a_repairman_a_merchant() {
     let mut sim = SimState { forms, refs, world: std::mem::replace(&mut rt.game.world, fnv_sim::World::new(forms, refs, Default::default())) };
     let repairman = FormId(0x305);
     assert_eq!(crate::script::with_world(rt, &mut sim, |rt| rt.game.services(repairman)), fnv_game::services::REPAIR);
-    assert!(model::vendor::host_menu(&mut script, &mut sim, repairman).is_none());
+    assert!(model::vendor::host_menu(&mut script, &mut sim, repairman, None).is_none());
     sim.world.set_container_respawns(FormId(0x821), true);
     sim.world.lock(FormId(0x312), Some(50)).unwrap();
     assert_eq!(model::owned_shop(&sim.world, repairman), Some(FormId(0x312)));
-    assert!(model::vendor::host_menu(&mut script, &mut sim, repairman).is_none());
-    assert!(model::vendor::host_menu(&mut script, &mut sim, FormId(0x301)).is_some(), "explicit shop, no service bits");
+    assert!(model::vendor::host_menu(&mut script, &mut sim, repairman, None).is_none());
+    assert!(model::vendor::host_menu(&mut script, &mut sim, FormId(0x301), None).is_some(), "explicit shop, no service bits");
+}
+
+/// The settings the guest is told are the ones the host checks its order with.
+#[test]
+fn shared_vendor_tells_the_hosts_barter_tweaks_and_checks_orders_with_them() {
+    use nvf_coop::vendor::{Body, KindMults, Line, Vendor};
+    let bytes = fixture();
+    let plugins = [Plugin::parse(&bytes, "MerchantSource.esm".into()).unwrap()];
+    let mut script = crate::script::ScriptState::over_plugins(&plugins);
+    let rt = script.rt.as_mut().unwrap();
+    let forms = rt.game.world.forms;
+    let refs = rt.game.world.placed;
+    let mut sim = SimState { forms, refs, world: std::mem::replace(&mut rt.game.world, fnv_sim::World::new(forms, refs, Default::default())) };
+    let shop = FormId(0x301);
+    let mut tweaks = crate::tweaks::TweakSettings { no_selling: true, free_item_price: 3.0, barter_by_kind: true, barter_sell_misc: 0.5, barter_buy_aid: 2.0, ..Default::default() };
+    tweaks.game.vendor_lists_both = true;
+    let terms = model::vendor::host_menu(&mut script, &mut sim, shop, Some(&tweaks)).unwrap().barter_terms();
+    let kinds = KindMults { sell: [1.0, 1.0, 1.0, 1.0, 0.5, 1.0], buy: [1.0, 1.0, 2.0, 1.0, 1.0, 1.0], water_unscaled: false };
+    assert_eq!((terms.kinds, terms.free_price), (Some(kinds), 3.0));
+    assert!(terms.keeps_to_list && terms.no_selling);
+
+    // The till is empty, so the sale of the one item pays nothing and only the tweak decides it.
+    let sale = Vendor { merchant: shop.0, id: 1, body: Body::Trade { skill: 50.0, discount: 0, paid: 0, lines: vec![Line { base: 0x902, count: -1, data: Default::default() }] } };
+    assert!(model::vendor::host_trade(&mut script, &mut sim, &sale, Some(&tweaks)).is_none());
+    tweaks.no_selling = false;
+    tweaks.game.vendor_lists_both = false;
+    assert!(model::vendor::host_trade(&mut script, &mut sim, &sale, Some(&tweaks)).is_some());
 }
 
 fn source(app: &mut App, text: &str) {

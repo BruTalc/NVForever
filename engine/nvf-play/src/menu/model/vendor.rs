@@ -6,7 +6,7 @@ use crate::sim::SimState;
 use fnv_extender::traits::*;
 use fnv_sim::{inventory::Extra, Inventory};
 use nvf_coop::repl::ItemData;
-use nvf_coop::vendor::{self as wire, Body, Line, Vendor};
+use nvf_coop::vendor::{self as wire, BarterTerms, Body, Line, Vendor};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub(crate) fn next_id() -> u32 {
@@ -22,6 +22,8 @@ pub(super) struct Counter {
     id: u32,
     ready: bool,
     pending: Option<(Vendor, Reservation)>,
+    /// The host's barter settings, from a host that sends them (feature 10692).
+    terms: Option<BarterTerms>,
 }
 
 /// Kept outside the spendable inventory until the matching receipt. Return
@@ -132,7 +134,7 @@ impl Counter {
 
 impl MenuModel {
     pub(crate) fn wait_for_vendor(&mut self) {
-        self.counter = Some(Counter { side: Side::Container, items: Inventory::new(), caps: 0, id: next_id(), ready: false, pending: None });
+        self.counter = Some(Counter { side: Side::Container, items: Inventory::new(), caps: 0, id: next_id(), ready: false, pending: None, terms: None });
         self.status = Some("Waiting for the vendor's stock".into());
     }
 
@@ -161,6 +163,23 @@ impl MenuModel {
         self.counter.as_ref()?.pending.as_ref().map(|(request, _)| request)
     }
 
+    /// The host's barter settings, while its stock is on this guest's screen.
+    pub fn vendor_terms(&self) -> Option<BarterTerms> {
+        self.counter.as_ref()?.terms
+    }
+
+    /// The settings this barter prices its rows and allows sales by: the host's on a
+    /// guest's screen, else (or with an older host) this game's own.
+    pub fn barter_terms(&self) -> BarterTerms {
+        self.vendor_terms().unwrap_or_else(|| BarterTerms {
+            kinds: self.barter_kind_mults.map(Into::into),
+            free_price: self.free_item_price,
+            script_mults: self.trade.as_ref().map_or([None; 2], |t| t.mult_set),
+            keeps_to_list: self.vendor_lists_both,
+            no_selling: self.no_selling,
+        })
+    }
+
     pub fn vendor_stock(&self) -> (i32, Vec<Line>) {
         let caps = self.trade.as_ref().map_or(0, |t| t.purse[0]);
         (caps, self.list(Side::Container).rows.iter().map(|r| line(r.units(), r.count)).collect())
@@ -168,7 +187,7 @@ impl MenuModel {
 
     /// Replace the screen's remote column only. A script refresh or a category change
     /// must not put the local vendor's inventory back on screen.
-    pub fn show_vendor(&mut self, caps: i32, lines: &[Line]) {
+    pub fn show_vendor(&mut self, caps: i32, lines: &[Line], terms: Option<BarterTerms>) {
         let Some(c) = self.counter.as_mut() else { return };
         let mut items = Inventory::new();
         for l in lines {
@@ -180,6 +199,8 @@ impl MenuModel {
         c.ready = true;
         c.caps = caps;
         c.items = items;
+        c.terms = terms;
+        if let (Some(terms), Some(t)) = (terms, self.trade.as_mut()) { t.mult_set = terms.script_mults; }
         self.quantity = None;
         // Never silently accept a smaller basket after a competing purchase.
         if c.pending.is_none() && self.trade.as_ref().is_some_and(|t| !t.is_empty()) {
@@ -264,6 +285,7 @@ impl MenuModel {
     /// calculation has to retain every requested unit and agree on the actual payment.
     pub(super) fn settle_vendor<'w>(&mut self, world: &mut World<'w>, request: &Vendor, quote: Option<&mut BarterQuote<'_, 'w>>) -> Option<(Vec<Line>, Vec<FormId>)> {
         let Body::Trade { skill, discount, paid, lines } = &request.body else { return None };
+        if self.no_selling && lines.iter().any(|l| l.count < 0) { return None; }
         let t = self.trade.as_mut()?;
         if request.merchant != t.merchant.0 || t.stock == PLAYER || t.merchant == PLAYER { return None; }
         t.skill = *skill;
@@ -284,7 +306,7 @@ impl MenuModel {
             if *n > nvf_coop::loot::COUNT_MAX { return None; }
         }
         t.offered = offered.clone();
-        self.counter = Some(Counter { side: Side::Player, items: sales, caps: 0, id: 0, ready: false, pending: None });
+        self.counter = Some(Counter { side: Side::Player, items: sales, caps: 0, id: 0, ready: false, pending: None, terms: None });
         self.refresh_trade(world, quote).ok()?;
         let t = self.trade.as_ref()?;
         if t.offered != offered || t.paid() != i64::from(*paid) || t.is_empty() { return None; }
@@ -361,7 +383,9 @@ fn commit(world: &mut World<'_>, t: &Trade, lines: &[Line], paid: i32) -> Option
 }
 
 /// Resolve stock and filters here on the host, never by a guest-supplied container ID.
-pub fn host_menu(script: &mut ScriptState, sim: &mut SimState, merchant: FormId) -> Option<MenuModel> {
+/// The menu carries the host's barter tweaks: what an order is checked with is what
+/// [`MenuModel::barter_terms`] tells the guest.
+pub fn host_menu(script: &mut ScriptState, sim: &mut SimState, merchant: FormId, tweaks: Option<&crate::tweaks::TweakSettings>) -> Option<MenuModel> {
     let stock = super::super::merchant_stock(Some(script), sim, merchant);
     let rt = script.rt.as_mut()?;
     if stock == PLAYER || merchant == PLAYER { return None; }
@@ -370,29 +394,25 @@ pub fn host_menu(script: &mut ScriptState, sim: &mut SimState, merchant: FormId)
     })?;
     let data: &'static fnv_game::GameData = rt.game.data;
     let mut m = MenuModel::barter_screen(&mut sim.world, merchant, stock, CAPS, 0.0, 0).ok()?;
-    m.counter = Some(Counter { side: Side::Player, items: Inventory::new(), caps: 0, id: 0, ready: false, pending: None });
+    m.counter = Some(Counter { side: Side::Player, items: Inventory::new(), caps: 0, id: 0, ready: false, pending: None, terms: None });
     let t = m.trade.as_mut()?;
     t.sells = Some(Sells(std::sync::Arc::new(move |item| fnv_game::services::item_service(data, item).filter(|c| services & c == 0).map(fnv_game::services::name))));
     t.also_from = owned_stock(&sim.world, merchant, stock, &factions);
     t.hidden = rt.game.barter_hidden_for(merchant);
     t.mult_set = rt.game.barter_price_mults();
     t.value_vectors = rt.game.one111_vectors(fnv_extender::nvse_one111::vector::VALUE);
+    if let Some(t) = tweaks {
+        m.no_selling = t.no_selling;
+        m.vendor_lists_both = t.game.vendor_lists_both;
+        m.free_item_price = t.free_item_price;
+        m.barter_kind_mults = t.barter_kind_mults();
+    }
     m.refresh(&mut sim.world).ok()?;
     Some(m)
 }
 
 pub fn host_trade(script: &mut ScriptState, sim: &mut SimState, v: &Vendor, tweaks: Option<&crate::tweaks::TweakSettings>) -> Option<(Vec<Line>, Vec<FormId>)> {
-    let mut m = host_menu(script, sim, FormId(v.merchant))?;
-    if let Some(t) = tweaks {
-        if t.no_selling && matches!(&v.body, Body::Trade { lines, .. } if lines.iter().any(|l| l.count < 0)) { return None; }
-        m.vendor_lists_both = t.game.vendor_lists_both;
-        m.free_item_price = t.free_item_price;
-        m.barter_kind_mults = t.barter_by_kind.then_some(BarterKindMults {
-            sell: [t.barter_sell_armor, t.barter_sell_weapon, t.barter_sell_aid, t.barter_sell_ammo, t.barter_sell_misc, t.barter_sell_weapon_mod],
-            buy: [t.barter_buy_armor, t.barter_buy_weapon, t.barter_buy_aid, t.barter_buy_ammo, t.barter_buy_misc, t.barter_buy_weapon_mod],
-            water_unscaled: t.barter_water_unscaled,
-        });
-    }
+    let mut m = host_menu(script, sim, FormId(v.merchant), tweaks)?;
     let rt = script.rt.as_mut()?;
     let mut quote = |world: &mut World<'static>, vendor, item, buying, caps: f32| {
         std::mem::swap(&mut rt.game.world, world);
