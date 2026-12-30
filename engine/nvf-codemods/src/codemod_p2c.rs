@@ -3071,7 +3071,7 @@ mod tests {
 
     const SYNC_NPC_BASE: u32 = 0x200;
     const SYNC_BOONE_BASE: u32 = 0x201;
-    const SYNC_ITEM: u32 = 0x202;
+    const SYNC_ITEM: u32 = 0x20c;
     const SYNC_CREATURE: u32 = 0x203;
     const SYNC_FACE: u32 = 0x204;
     const SYNC_INHERITED: u32 = 0x205;
