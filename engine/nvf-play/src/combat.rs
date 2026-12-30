@@ -196,6 +196,13 @@ mod showoff_combat_tests;
 mod destruction_blast_tests;
 #[cfg(test)]
 mod idle_no_attacking_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../test-fixtures/remote_hit_records.rs"]
+mod remote_hit_records;
+#[cfg(any(test, feature = "test-support"))]
+mod remote_hit_fixture;
+#[cfg(feature = "test-support")]
+pub use remote_hit_fixture::check_guest_arm_shot;
 #[cfg(test)]
 mod remote_hit_tests;
 #[cfg(test)]
@@ -6774,16 +6781,22 @@ fn remote_hits(
                         })
                 };
                 let weapon = c.forms.weapons.get(&hit.weapon.or(c.fists)?)?;
+                let mut through = hit.dealt;
                 if let Some(body) = data.and_then(|id| c.forms.body_parts.get(&id)) {
                     let part = body.parts.iter().find(|p| {
                         p.location() == hit.location && p.actor_value.as_deref().and_then(fnv_game::combat::limb_condition) == Some(limb.condition)
                     })?;
                     limb.health_percent = f64::from(part.health_percent);
+                    // A shot's limb share excludes the part multiplier (Damage::through_armour).
+                    if hit.weapon.is_some() && AttackKind::of(weapon) == AttackKind::Gun {
+                        through /= part.hit_part().damage_mult;
+                    }
                 } else if player || limb.health_percent.fract() != 0.0 || !fnv_game::combat::LIMB_CONDITIONS.contains(&limb.condition) {
                     // Only an NPC can fall back to the whole percentage a body part supplies.
                     return None;
                 }
-                limb.damage = limb.damage.min(f64::from(hit.dealt * weapon.limb_dmg_mult.max(0.0)));
+                let cap = (through * weapon.limb_dmg_mult.max(0.0)).max(0.0);
+                limb.damage = limb.damage.min(f64::from(cap));
                 (limb.damage > 0.0 && limb.health_percent > 0.0).then_some(limb)
             });
         }

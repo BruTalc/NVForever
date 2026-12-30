@@ -7,64 +7,8 @@ use super::*;
 use fnv_combat::data::{AmmoEffect, AmmoStats, BodyPartData, ExplosionStats, ProjectileStats, WeaponStats};
 use fnv_game::game::RunCtx;
 use fnv_script::vm::XVal;
-use fnv_sim::{SimConfig, World};
-
-#[path = "../../../test-fixtures/remote_hit_records.rs"]
-mod records;
-use records::*;
-
-fn query(a: &mut App, body: &str) -> XVal {
-    a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
-        let mut sim = world.resource_mut::<SimState>();
-        with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
-            rt.game.run_query(&format!("Begin Function {{}}\n{body}\nEnd"), RunCtx::default()).unwrap_or_else(|e| panic!("source {body}: {e}"))
-        })
-    })
-}
-
-fn app() -> App {
-    let plugins = Box::leak(vec![plugin()].into_boxed_slice());
-    let script = ScriptState::over_plugins(plugins);
-    let game = &script.rt.as_ref().unwrap().game;
-    let (forms, refs) = (game.world.forms, game.world.placed);
-    let lo = Box::leak(Box::new(fnv_esm::LoadOrder::new(plugins).unwrap()));
-    let schema = Box::leak(Box::new(fnv_esm::Schema::load_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/fnv")).unwrap()));
-    let mut a = App::new();
-    a.insert_resource(script)
-        .insert_resource(SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) })
-        .insert_resource(PlayWorld(crate::PlayData {
-            lo,
-            schema,
-            index: Box::leak(Box::default()),
-            world: 0,
-            interior: None,
-            eye: [0.0; 3],
-            heading_deg: 0.0,
-            pitch_deg: 0.0,
-            auto_walk: 0.0,
-            start_at_cell_spot: false,
-            packages: false,
-        }))
-        .init_resource::<Time>()
-        .init_resource::<PhysState>()
-        .init_resource::<CombatStats>()
-        .init_resource::<HitFeedback>()
-        .add_message::<ActorHit>()
-        .add_message::<ActorPush>()
-        .add_message::<RemoteHit>()
-        .add_systems(Startup, init_combat)
-        .add_systems(Update, remote_hits);
-    a.update();
-    a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
-        let mut sim = world.resource_mut::<SimState>();
-        with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
-            rt.game.world.get(FormId::PLAYER_REF).unwrap().cell = Some(CELL);
-            rt.game.player_entered(Some(CELL));
-        });
-    });
-    query(&mut a, "ref target\nlet target := StringToRef \"00000B46\"\ntarget.SetAV Health 1000");
-    a
-}
+use super::remote_hit_fixture::{app, fire_shot, query};
+use super::remote_hit_records::*;
 
 /// The hit of `weapon` that `by`'s game decided on `TARGET` for 10, with `more`.
 fn send(a: &mut App, weapon: FormId, more: HitMore) -> Vec<ActorPush> {
@@ -476,7 +420,8 @@ fn guest_limbs_use_the_hosts_part_pool_and_weapon() {
     }
     send(&mut a, hit);
     let kept = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap().1.limb.unwrap();
-    assert_eq!((kept.damage, kept.health_percent), (5.0, 20.0));
+    // The head doubled health damage. The weapon caps limb damage at (10 / 2) × 0.5.
+    assert_eq!((kept.damage, kept.health_percent), (2.5, 20.0));
 
     {
         let mut c = a.world_mut().resource_mut::<Combat>();
@@ -492,19 +437,19 @@ fn guest_limbs_use_the_hosts_part_pool_and_weapon() {
     // The same hit on an NPC goes through Game::hit even before the host draws it.
     a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_actors.remove(&TARGET);
     let head = |a: &mut App| {
-        assert_eq!(guest_limb_damage(a, hit), 5.0);
+        assert_eq!(guest_limb_damage(a, hit), 2.5);
         a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
             let mut sim = world.resource_mut::<SimState>();
             with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| rt.game.limb_conditions(TARGET)[0])
         })
     };
-    assert_eq!(head(&mut a), 97.5, "5 off a 200-point head pool");
+    assert_eq!(head(&mut a), 98.75, "2.5 off a 200-point head pool");
     // A posed body need not match the human skeleton.
     a.world_mut().resource_mut::<Combat>().forms.body_parts.get_mut(&BODY).unwrap().model = None;
     let mut posed = ActorParts::default();
     posed.by_ref.insert(TARGET.0, crate::hitvol::PosedParts { data: BODY, segments: Vec::new(), weapon: None });
     a.insert_resource(posed);
-    assert_eq!(head(&mut a), 95.0);
+    assert_eq!(head(&mut a), 97.5);
 }
 
 fn guest_limb_damage(a: &mut App, hit: RelayedHit) -> f64 {
@@ -676,31 +621,8 @@ fn npc_protection_uses_the_round_weapon_and_named_resistance() {
 fn an_npc_shot_without_a_posed_part_leaves_fly_with_a_head_hit() {
     let mut a = app();
     guest_capsule(&mut a);
-    a.init_resource::<ActorParts>()
-        .init_resource::<ShotVisuals>()
-        .init_resource::<WeaponAnim>()
-        .init_resource::<crate::dismember::Dismemberment>()
-        .add_message::<PlaySound>()
-        .add_message::<ImpactFx>()
-        .add_message::<ExplosionFx>()
-        .add_message::<WeaponBroken>()
-        .add_message::<crate::world_sounds::ImpactPicked>()
-        .add_message::<crate::RefChanged>()
-        .add_systems(Update, fly);
-    {
-        let mut c = a.world_mut().resource_mut::<Combat>();
-        c.forms.weapons.get_mut(&GUN).unwrap().limb_dmg_mult = 1.0;
-        let by = By {
-            actor: SHOOTER, weapon: GUN, ammo: None, harmless: false, sure: None, vats: false,
-            sneaking: false, vats_crit_roll: None, vats_dismember_roll: None, vats_weakpoint: None, sound: None,
-        };
-        c.pending.push(Pending {
-            due: 0.0, actor: Some(TARGET.0 as ActorId), part: None, object: None,
-            point: [0.0, 80.0, 94.0], dir: [0.0, 1.0, 0.0], normal: [0.0, -1.0, 0.0],
-            material: None, projectiles: 1, force: 0.0, by, rref: None, since: 0.0, speed_mult: 1.0, flown: false,
-        });
-    }
-    a.update();
+    a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&GUN).unwrap().limb_dmg_mult = 1.0;
+    fire_shot(&mut a, SHOOTER, None);
     let (by, hit) = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
     let limb = hit.limb.unwrap();
     assert_eq!((by, hit.target, hit.location, limb.condition), (Some(SHOOTER), TARGET, 1, fnv_game::combat::HEAD));

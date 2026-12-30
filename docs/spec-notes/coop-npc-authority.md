@@ -30,7 +30,10 @@ when available. For an undrawn target, resolve leveled lists and the
 Model/Animation template as for the drawn creature. Look up that form's
 body data before falling back to the human skeleton. Players use human body data.
 Require a matching location and limb condition, use the host's pool and cap
-the share by the hit and the weapon's limb multiplier.
+the share by the hit and the weapon's limb multiplier. For a matched shot,
+divide health damage by the part's positive damage multiplier before applying
+the weapon cap, as in `Damage::through_armour` (`crates/fnv-combat/src/damage.rs`).
+For blows and missing or nonpositive multipliers use health damage as received.
 
 [design] If the host has no body record for an NPC, keep the reported
 whole pool percentage and require a limb condition. In either case require

@@ -9683,6 +9683,19 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_arm_shot_loses_the_same_condition_as_a_local_shot() {
+        nvf_play::combat::check_guest_arm_shot(|sim, combat, sent| {
+            let w = checks::SimWorld { sim, combat: Some(combat), phys: None };
+            let view = hit_view(&sent);
+            let cap = checks::limb_cap(&w, view.weapon, view.dealt);
+            assert_eq!(cap, f64::from(view.dealt));
+            let received = clamp_limb(relayed_hit(&view), cap);
+            assert_eq!(received.limb.unwrap().damage, sent.limb.unwrap().damage);
+            received
+        });
+    }
+
+    #[test]
     fn a_guests_limb_damage_is_taken_only_up_to_the_cap() {
         let hit = |damage: f64, points: bool| RelayedHit { target: FormId(1), dealt: 20.0, weapon: None, location: 1, critical: false, power: false, limb: Some(fnv_game::combat::LimbHit { condition: 25, health_percent: 10.0, damage, points }), more: HitMore::default() };
         let damage = |h: RelayedHit| h.limb.unwrap().damage;
