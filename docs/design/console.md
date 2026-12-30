@@ -251,7 +251,13 @@ Each is a function of the table, typed by name or alias, and prints its new stat
 (`Collision off`, `Grass on`, …) instead of a value. The game switches its own
 (`fnv_game::functions::toggles::Toggles`); the engine switches the rest
 (`console::replies`, nvforever's `console_toggles.rs`). They are not saved: a load
-starts with the game's toggles on [design].
+starts with the game's toggles on [design]. That holds for the toggles that are also rows
+of the settings page (`tgm`, `tg`, `ToggleLODLand`, `ToggleNavmesh`, `tlik`, `Con_TFIK`):
+changing another row writes every row to `NVForever.ini`, but such a row is written as it
+was before the console switched it, until the player changes it on the page
+(`settings::keep_saved`). One exception: `tgm` turning god mode off also takes a saved
+`god-mode=1` out of the file (`settings::save_off`), so a load does not bring it back
+[design].
 
 | Command | What it does |
 |---|---|

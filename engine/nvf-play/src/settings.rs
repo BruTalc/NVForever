@@ -1322,8 +1322,9 @@ pub struct StartStates(pub Vec<f32>);
 #[derive(Resource, Clone, Debug, Default)]
 pub struct StartChoices(pub Vec<(usize, String)>);
 
-/// The rows a test run kept at the command line's state over the INI's ([`apply_stored`]):
-/// (row, the INI's text for it). Until the player changes such a row on the page, the INI
+/// The rows whose state now is not the player's choice on the page, so not written: those a
+/// test run kept at the command line's state over the INI's ([`apply_stored`]) and those a
+/// console toggle changed ([`keep_saved`]): (row, the INI's text for it). Until the player changes such a row on the page, the INI
 /// keeps its text, not the command line's state: a run in the player's own home with
 /// `--log-frame-times 10 --msaa 8` does not write 8x over his stored 4x when he flips
 /// another row.
@@ -1334,6 +1335,40 @@ pub struct KeptRows(pub Vec<(usize, String)>);
 fn own(world: &mut World, i: usize) {
     if let Some(mut k) = world.get_resource_mut::<KeptRows>() {
         k.0.retain(|(r, _)| *r != i);
+    }
+}
+
+/// Switch row `key` was changed by something other than the settings page (a console
+/// toggle), and was `was` before it: until the player changes the row on the page, the INI
+/// keeps what it was, not the toggle's state ([`KeptRows`]) [design: a console toggle lasts
+/// for the run, docs/design/console.md]. Without this the next change of any other row
+/// wrote the toggle's state too, and every later start and load took it from there. Rows
+/// that are not switches, and keys not registered in this run, are left alone.
+pub fn keep_saved(world: &mut World, key: &str, was: bool) {
+    let Some(settings) = world.get_resource::<Settings>() else { return };
+    let Some(i) = settings.index(key) else { return };
+    let s = settings.list()[i];
+    if s.slider.is_some() || settings.choices(i).is_some() {
+        return;
+    }
+    let text = s.stored_text(f32::from(u8::from(was)));
+    let mut kept = world.get_resource_or_insert_with(KeptRows::default);
+    if !kept.0.iter().any(|(r, _)| *r == i) {
+        kept.0.push((i, text));
+    }
+}
+
+/// Switch row `key` was turned off outside the settings page and is to stay off: the row
+/// holds its own state again, and an INI that has it on is written at once. An INI that
+/// does not is not touched.
+pub fn save_off(world: &mut World, key: &str) {
+    let Some(i) = world.get_resource::<Settings>().and_then(|s| s.index(key)) else { return };
+    own(world, i);
+    let Some(path) = world.get_resource::<SettingsFile>().and_then(|f| f.0.clone()) else { return };
+    let saved = std::fs::read_to_string(&path).ok().and_then(|t| ini_get(&t, SECTION, key));
+    if saved.as_deref().and_then(parse_switch) == Some(true) {
+        info!("settings: {key} off");
+        store(world);
     }
 }
 
@@ -2005,6 +2040,69 @@ menu-scale=bad
         for (cmd, stored, win) in [(true, Some(false), false), (true, Some(false), true), (false, None, true)] {
             assert_eq!(switch_after_ini(cmd, stored, &given(win), note), after_ini(cmd, stored, &given(win), note));
         }
+    }
+
+    /// A console toggle is not written when another row changes; the row's own change is.
+    #[test]
+    fn a_console_toggle_is_not_saved_with_another_row() {
+        let dir = std::env::temp_dir().join(format!("nvf-settings-console-{}", std::process::id()));
+        let path = dir.join("NVForever.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        let start = |path: &Path| {
+            let mut app = App::new();
+            app.insert_resource(Lamp(false)).insert_resource(Reach(1.0));
+            app.insert_resource(SettingsFile(Some(path.to_path_buf())));
+            add_setting(&mut app, setting("lamp", "Test"));
+            add_setting(&mut app, slider("reach"));
+            app.add_systems(PostStartup, apply_stored);
+            app.update();
+            app
+        };
+        let saved = || ini_get(&std::fs::read_to_string(&path).unwrap(), SECTION, "lamp");
+        let toggle = |world: &mut World| {
+            let was = world.resource::<Lamp>().0;
+            world.resource_mut::<Lamp>().0 = !was;
+            keep_saved(world, "lamp", was);
+        };
+        let mut app = start(&path);
+        toggle(app.world_mut());
+        step_slider(app.world_mut(), 1, -1);
+        assert_eq!(saved().as_deref(), Some("0"), "on by the console: not saved");
+        assert!(!start(&path).world().resource::<Lamp>().0, "the next start (a load too) has it off");
+        // Off, on and off again by the console: what was saved first stays.
+        for _ in 0..3 {
+            toggle(app.world_mut());
+        }
+        step_slider(app.world_mut(), 1, -1);
+        assert_eq!(saved().as_deref(), Some("0"));
+        // The page's own change is saved, as before.
+        assert_eq!(flip(app.world_mut(), 0), Some(true));
+        assert_eq!(saved().as_deref(), Some("1"));
+        // A key this run does not have, and a slider, are left alone.
+        keep_saved(app.world_mut(), "no-such-row", true);
+        keep_saved(app.world_mut(), "reach", true);
+        assert!(app.world().resource::<KeptRows>().0.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Turned off for good outside the page: an INI that has the switch on is mended at once,
+    /// one that has not is not written.
+    #[test]
+    fn a_switch_saved_on_is_saved_off() {
+        let dir = std::env::temp_dir().join(format!("nvf-settings-save-off-{}", std::process::id()));
+        let path = dir.join("NVForever.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.insert_resource(Lamp(false));
+        app.insert_resource(SettingsFile(Some(path.clone())));
+        add_setting(&mut app, setting("lamp", "Test"));
+        save_off(app.world_mut(), "lamp");
+        assert!(!path.exists(), "nothing saved on: nothing written");
+        std::fs::write(&path, "[Settings]\nlamp=1\n").unwrap();
+        save_off(app.world_mut(), "lamp");
+        assert_eq!(ini_get(&std::fs::read_to_string(&path).unwrap(), SECTION, "lamp").as_deref(), Some("0"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

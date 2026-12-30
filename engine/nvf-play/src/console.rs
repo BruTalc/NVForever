@@ -2146,8 +2146,7 @@ fn typing(
             }
             // With scripts running, `tgm` is ToggleGodMode of the table (below).
             "tgm" if !script.as_deref().is_some_and(|s| s.rt.is_some()) => {
-                let on = !crate::combat::god_mode();
-                crate::combat::set_god_mode(on);
+                let on = switch_god_mode(&mut commands);
                 c.print(format!("God mode {}", if on { "on" } else { "off" }));
             }
             // ToggleCollisionGeometry: the collision view (`crate::collision_view`); with a
@@ -2268,6 +2267,26 @@ mod itr_console_tests;
 #[derive(Resource)]
 struct AidClicks(Vec<Vec2>, i32);
 
+/// `tgm`: god mode on or off; the new state. On lasts for this run and is not saved with
+/// the settings page's rows ([`crate::settings::keep_saved`]); off also takes a saved "on"
+/// out of the INI ([`crate::settings::save_off`]), or the next load would bring it back
+/// [design: docs/design/console.md].
+fn switch_god_mode(commands: &mut Commands) -> bool {
+    let on = !crate::combat::god_mode();
+    crate::combat::set_god_mode(on);
+    commands.queue(move |world: &mut World| god_mode_switched(world, on));
+    on
+}
+
+/// What [`switch_god_mode`] leaves in the INI for the switch now `on`.
+fn god_mode_switched(world: &mut World, on: bool) {
+    if on {
+        crate::settings::keep_saved(world, "god-mode", false);
+    } else {
+        crate::settings::save_off(world, "god-mode");
+    }
+}
+
 /// The script frame's answers, and what console-only commands asked of the engine.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn replies(
@@ -2304,8 +2323,7 @@ fn replies(
                     c.print(format!("Collision {}", state(noclip.0)));
                 }
                 Toggle::GodMode => {
-                    let on = !crate::combat::god_mode();
-                    crate::combat::set_god_mode(on);
+                    let on = switch_god_mode(&mut commands);
                     c.print(format!("God mode {}", state(!on)));
                 }
                 Toggle::ActorsAI => c.print(format!("Actors' AI {}", state(rt.game.toggles.actors_ai_off))),
@@ -3638,6 +3656,43 @@ pub fn report_progress_fixture(step: usize) -> Console {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `tgm` on is not saved when another settings row changes, so a load (the game starts
+    /// again and reads the INI) does not bring god mode back; `tgm` off mends an INI that has
+    /// it on. A stand-in for the process's switch: other tests set that one.
+    #[test]
+    fn god_mode_by_the_console_is_not_saved() {
+        use crate::settings::{add_setting, flip, Setting, Settings, SettingsFile, SECTION};
+        #[derive(Resource, Default)]
+        struct Rows(bool, bool);
+        let dir = std::env::temp_dir().join(format!("nvf-console-god-{}", std::process::id()));
+        let path = dir.join("NVForever.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new();
+        app.init_resource::<Rows>().insert_resource(SettingsFile(Some(path.clone())));
+        let row = |key, get, set| Setting { key, group: "Test", label: "Row", note: "On: a row.", switches: "", get, set, slider: None };
+        add_setting(&mut app, row("god-mode", |w| w.resource::<Rows>().0, |w, on| w.resource_mut::<Rows>().0 = on));
+        add_setting(&mut app, row("other", |w| w.resource::<Rows>().1, |w, on| w.resource_mut::<Rows>().1 = on));
+        let world = app.world_mut();
+        let tgm = |world: &mut World| {
+            let on = !world.resource::<Rows>().0;
+            world.resource_mut::<Rows>().0 = on;
+            god_mode_switched(world, on);
+        };
+        let saved = || fnv_install::ini_get(&std::fs::read_to_string(&path).unwrap(), SECTION, "god-mode");
+        let other = world.resource::<Settings>().index("other").unwrap();
+        tgm(world);
+        flip(world, other);
+        assert!(world.resource::<Rows>().0, "still on in this run");
+        assert_eq!(saved().as_deref(), Some("0"));
+        tgm(world);
+        // An INI from before: god mode saved on, then `tgm` off.
+        std::fs::write(&path, "[Settings]\ngod-mode=1\n").unwrap();
+        world.resource_mut::<Rows>().0 = true;
+        tgm(world);
+        assert_eq!(saved().as_deref(), Some("0"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_tweaks_count_repeats_and_stamp_lines() {
