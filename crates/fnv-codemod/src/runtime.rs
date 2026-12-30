@@ -3046,20 +3046,14 @@ impl Host {
                     id,
                     args: &args,
                     context: &context,
+                    returns: signature.returns,
                 },
             )
             .map_err(|err| GuestError::from(err.to_string()))?;
         let bridge::GuestOutput::Function(value) = returned else {
             unreachable!("function result");
         };
-        let value = bridge::from_wit(value.map_err(GuestError::from)?);
-        if !signature.returns.accepts(&value) {
-            return Err(GuestError::new(
-                types::ErrorCode::WrongType,
-                "code-mod return value does not match its signature",
-            ));
-        }
-        Ok(value)
+        value
     }
 
     fn purge_faulted_boxes(&mut self, game: Option<&mut Game<'_>>) {

@@ -209,9 +209,9 @@ fn luau_maps_every_import_of_the_v04_guest_world() {
 }
 
 #[test]
-fn existing_motion_component_needs_no_prompt_permission() {
+fn rebuilt_motion_fixture_needs_no_prompt_permission() {
     let tmp = tempdir().unwrap();
-    let pkg = write_m1_package(tmp.path(), "m1-legacy", "0.4", ALL_PERMS);
+    let pkg = write_m1_package(tmp.path(), "m1-no-prompt", "0.4", ALL_PERMS);
     let fixture = WorldFixture::new();
     let mut game = fixture.game();
     let mut host = Host::new(None, 7, Duration::ZERO).unwrap();

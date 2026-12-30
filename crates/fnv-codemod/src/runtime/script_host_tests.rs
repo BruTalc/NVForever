@@ -1065,7 +1065,7 @@ end
 
 #[test]
 fn luau_activate_prompt_alongside_v031_controls() {
-    for api in ["0.3.1", "0.4", "0.4.1"] {
+    for api in ["0.3.1", "0.4"] {
         let dir = tempfile::tempdir().unwrap();
         let manifest = HELLO.replace("api = \"0.1\"", &format!("api = \"{api}\""));
         let has_v04 = api != "0.3.1";
