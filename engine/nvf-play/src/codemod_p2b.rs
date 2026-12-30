@@ -84,6 +84,14 @@ impl DynamicBind {
         }
     }
 
+    // A shared key can match several controls. A followed default names the one to consume.
+    fn conflict(self, bindings: &Bindings, follows: Option<Control>) -> Option<Control> {
+        if self.is_empty() {
+            return None;
+        }
+        follows.or_else(|| vanilla_conflict(bindings, self))
+    }
+
     pub const fn key(key: KeyCode) -> Self {
         Self { wheel: 0, key: Some(key), mouse: None, pad: None }
     }
@@ -327,7 +335,7 @@ impl DynamicInputRegistry {
             Some(ov) if !ov.is_empty() => (ov, true),
             _ => (default_bind, false),
         };
-        let conflict = vanilla_conflict(vanilla_bindings, active_bind);
+        let conflict = active_bind.conflict(vanilla_bindings, follows.filter(|_| !used_user_override));
         let entry = self
             .actions
             .entry(key.clone())
@@ -364,14 +372,14 @@ impl DynamicInputRegistry {
             let Some(action) = self.actions.get_mut(key) else {
                 continue;
             };
-            let bind = DynamicBind::for_control(bindings, control);
-            if action.default_bind != bind {
-                action.default_bind = bind;
-                if !self.user_overrides.contains_key(key) {
-                    action.active_bind = bind;
-                    action.conflicts_with_vanilla = vanilla_conflict(bindings, bind);
-                }
+            action.default_bind = DynamicBind::for_control(bindings, control);
+            let overridden = self.user_overrides.contains_key(key);
+            if !overridden {
+                action.active_bind = action.default_bind;
             }
+            // Other controls can move onto or off the override even if the default did not change.
+            action.conflicts_with_vanilla = action.active_bind
+                .conflict(bindings, (!overridden).then_some(control));
         }
     }
 
@@ -400,8 +408,12 @@ impl DynamicInputRegistry {
         let key = namespaced_action_key(owner, name);
         let removed = self.user_overrides.remove(&key).is_some();
         if let Some(action) = self.actions.get_mut(&key) {
+            let follows = self.followed.get(&key).copied();
+            if let Some(control) = follows {
+                action.default_bind = DynamicBind::for_control(vanilla_bindings, control);
+            }
             action.active_bind = action.default_bind;
-            action.conflicts_with_vanilla = vanilla_conflict(vanilla_bindings, action.active_bind);
+            action.conflicts_with_vanilla = action.active_bind.conflict(vanilla_bindings, follows);
         }
         removed
     }
@@ -4051,6 +4063,59 @@ mod tests {
     use fnv_world::sky::RegionWeather;
 
     #[test]
+    fn dynamic_input_registration_edges_focus_loss_and_owner_cleanup() {
+        let vanilla = Bindings::game_defaults();
+        let mut reg = DynamicInputRegistry::new();
+
+        // Register a bind that overlaps vanilla Jump (Space) -> reported, vanilla untouched!
+        let jump_key = vanilla.get(Control::Jump).key.expect("vanilla jump has key");
+        let r = reg
+            .register_action("web_mod", "shoot_web", DynamicBind::key(jump_key), &vanilla)
+            .expect("register succeeds");
+        assert_eq!(r.conflicts_with_vanilla, Some(Control::Jump));
+        assert_eq!(vanilla.get(Control::Jump).key, Some(jump_key), "vanilla binding must never be stolen");
+
+        // Press -> hold -> focus loss -> synthetic release!
+        reg.snapshot_with(true, AxisSnapshot { move_x: 0.5, move_y: 1.0, look_x: 2.0, look_y: -1.0 }, |b| {
+            b.key == Some(jump_key)
+        });
+        assert!(reg.is_pressed("web_mod", "shoot_web"));
+        assert!(reg.just_pressed("web_mod", "shoot_web"));
+        assert!(!reg.just_released("web_mod", "shoot_web"));
+        assert_eq!(reg.axis(InputAxis::MoveY), 1.0);
+        assert_eq!(reg.peek_events().len(), 1);
+        assert_eq!(reg.peek_events()[0].edge, InputEdge::Pressed);
+
+        // Next frame still held -> no duplicate just_pressed event.
+        reg.snapshot_with(true, AxisSnapshot::default(), |b| b.key == Some(jump_key));
+        assert!(reg.is_pressed("web_mod", "shoot_web"));
+        assert!(!reg.just_pressed("web_mod", "shoot_web"));
+        assert!(reg.peek_events().is_empty());
+
+        // Focus loss releases held actions and zeros axes cleanly.
+        reg.set_window_focused(false);
+        reg.snapshot_with(true, AxisSnapshot { move_x: 1.0, move_y: 1.0, look_x: 3.0, look_y: 3.0 }, |b| {
+            b.key == Some(jump_key)
+        });
+        assert!(!reg.is_pressed("web_mod", "shoot_web"));
+        assert!(reg.just_released("web_mod", "shoot_web"));
+        assert_eq!(reg.axis(InputAxis::MoveX), 0.0);
+        assert_eq!(reg.peek_events().len(), 1);
+        assert_eq!(reg.peek_events()[0].edge, InputEdge::Released);
+
+        // User override survives mod retirement & reload!
+        reg.set_window_focused(true);
+        assert!(reg.set_user_override("web_mod", "shoot_web", DynamicBind::key(KeyCode::KeyG), &vanilla));
+        assert_eq!(reg.retire_owner("web_mod"), 1);
+        assert!(reg.is_empty());
+        let reloaded = reg
+            .register_action("web_mod", "shoot_web", DynamicBind::key(jump_key), &vanilla)
+            .unwrap();
+        assert!(reloaded.used_user_override);
+        assert_eq!(reloaded.active_bind, DynamicBind::key(KeyCode::KeyG));
+    }
+
+    #[test]
     fn an_action_on_a_control_follows_the_players_key() {
         assert_eq!(
             followed_control("control:Activate"),
@@ -4107,56 +4172,123 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_input_registration_edges_focus_loss_and_owner_cleanup() {
-        let vanilla = Bindings::game_defaults();
+    fn consumed_followed_action_targets_the_named_control_on_shared_keys() {
+        use crate::bindings::Input;
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+
+        let mut vanilla = Bindings::game_defaults();
+        vanilla.allow_duplicates = true;
+        assert!(vanilla.rebind(Control::Activate, Input::Key(KeyCode::Space)).is_empty());
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(PlayState::Playing)
+            .insert_resource(vanilla)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<MoveIntent>()
+            .init_resource::<Phase2bBridge>()
+            .init_resource::<Phase2bPlayRuntime>()
+            .init_resource::<DynamicInputRegistry>()
+            .init_resource::<ControlConsumeState>()
+            .init_resource::<CameraLayerState>()
+            .init_resource::<TimeScaleLayerState>()
+            .init_resource::<Phase2bEventQueue>()
+            .add_message::<WindowFocused>()
+            .add_systems(
+                Update,
+                (
+                    snapshot_dynamic_input,
+                    sync_phase2b_inputs_and_events,
+                    clear_consumed_controls,
+                    drive_phase2b_play,
+                )
+                    .chain(),
+            );
+
+        let owner = OwnerScope::new(SessionEpoch(1), "demo", InstanceGeneration(1), TierKind::Gameplay);
+        let bridge = app.world().resource::<Phase2bBridge>();
+        for (id, bind) in [(1, "KeyG"), (2, "control:Jump")] {
+            bridge.apply_action(Phase2bAction::Command(Phase2bCommand::RegisterAction {
+                owner: owner.clone(),
+                token: HandleToken::new(id).unwrap(),
+                name: "hop".into(),
+                default_bind: bind.into(),
+            }));
+        }
+        bridge.apply_action(Phase2bAction::Command(Phase2bCommand::ConsumeAction {
+            owner: owner.clone(),
+            name: "hop".into(),
+            consumed: true,
+        }));
+        app.update();
+        let consumed = app.world().resource::<ControlConsumeState>();
+        assert!(consumed.is_consumed(Control::Jump));
+        assert!(!consumed.is_consumed(Control::Activate));
+
+        // Move Jump onto another shared key. The mod still sees the new press.
+        assert!(app.world_mut().resource_mut::<Bindings>()
+            .rebind(Control::Jump, Input::Key(KeyCode::KeyW)).is_empty());
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
+        app.update();
+        assert!(app.world().resource::<Phase2bBridge>().just_pressed(&owner, "hop"));
+        let mut controls = bevy::ecs::system::SystemState::<ControlInput>::new(app.world_mut());
+        let input = controls.get(app.world()).unwrap();
+        assert!(!input.just_pressed(Control::Jump));
+        assert!(input.pressed(Control::Forward));
+    }
+
+    #[test]
+    fn followed_override_tracks_the_control_on_the_override_key() {
+        use crate::bindings::Input;
+
+        let mut vanilla = Bindings::game_defaults();
         let mut reg = DynamicInputRegistry::new();
+        reg.register_following("demo", "hop", Control::Jump, &vanilla).unwrap();
+        reg.actions.get_mut("demo:hop").unwrap().consumed = true;
+        let bind = DynamicBind::key(KeyCode::KeyS);
+        assert!(reg.set_user_override("demo", "hop", bind, &vanilla));
 
-        // Register a bind that overlaps vanilla Jump (Space) -> reported, vanilla untouched!
-        let jump_key = vanilla.get(Control::Jump).key.expect("vanilla jump has key");
-        let r = reg
-            .register_action("web_mod", "shoot_web", DynamicBind::key(jump_key), &vanilla)
-            .expect("register succeeds");
-        assert_eq!(r.conflicts_with_vanilla, Some(Control::Jump));
-        assert_eq!(vanilla.get(Control::Jump).key, Some(jump_key), "vanilla binding must never be stolen");
+        // Back and Slide Right swap keys while Jump itself stays unchanged.
+        assert_eq!(vanilla.rebind(Control::SlideRight, Input::Key(KeyCode::KeyS)), [Control::Back]);
+        reg.refresh_followed(&vanilla);
+        let mut consumed = ControlConsumeState::default();
+        publish_consumed(&reg, &mut consumed);
+        assert_eq!(reg.actions["demo:hop"].active_bind, bind);
+        assert!(consumed.is_consumed(Control::SlideRight));
+        assert!(!consumed.is_consumed(Control::Back));
+        assert!(!consumed.is_consumed(Control::Jump));
+    }
 
-        // Press -> hold -> focus loss -> synthetic release!
-        reg.snapshot_with(true, AxisSnapshot { move_x: 0.5, move_y: 1.0, look_x: 2.0, look_y: -1.0 }, |b| {
-            b.key == Some(jump_key)
-        });
-        assert!(reg.is_pressed("web_mod", "shoot_web"));
-        assert!(reg.just_pressed("web_mod", "shoot_web"));
-        assert!(!reg.just_released("web_mod", "shoot_web"));
-        assert_eq!(reg.axis(InputAxis::MoveY), 1.0);
-        assert_eq!(reg.peek_events().len(), 1);
-        assert_eq!(reg.peek_events()[0].edge, InputEdge::Pressed);
+    #[test]
+    fn clearing_a_followed_override_uses_the_current_binding_before_refresh() {
+        use crate::bindings::Input;
 
-        // Next frame still held -> no duplicate just_pressed event.
-        reg.snapshot_with(true, AxisSnapshot::default(), |b| b.key == Some(jump_key));
-        assert!(reg.is_pressed("web_mod", "shoot_web"));
-        assert!(!reg.just_pressed("web_mod", "shoot_web"));
-        assert!(reg.peek_events().is_empty());
+        let mut vanilla = Bindings::game_defaults();
+        let mut reg = DynamicInputRegistry::new();
+        let bind = DynamicBind::key(KeyCode::KeyS);
+        assert!(reg.set_user_override("demo", "hop", bind, &vanilla));
+        let registered = reg.register_following("demo", "hop", Control::Jump, &vanilla).unwrap();
+        assert_eq!(registered.conflicts_with_vanilla, Some(Control::Back));
+        reg.actions.get_mut("demo:hop").unwrap().consumed = true;
 
-        // Focus loss releases held actions and zeros axes cleanly.
-        reg.set_window_focused(false);
-        reg.snapshot_with(true, AxisSnapshot { move_x: 1.0, move_y: 1.0, look_x: 3.0, look_y: 3.0 }, |b| {
-            b.key == Some(jump_key)
-        });
-        assert!(!reg.is_pressed("web_mod", "shoot_web"));
-        assert!(reg.just_released("web_mod", "shoot_web"));
-        assert_eq!(reg.axis(InputAxis::MoveX), 0.0);
-        assert_eq!(reg.peek_events().len(), 1);
-        assert_eq!(reg.peek_events()[0].edge, InputEdge::Released);
+        // Add Use's mouse button to Jump, then clear before the next input snapshot.
+        vanilla.allow_duplicates = true;
+        assert!(vanilla.rebind(Control::Jump, Input::Mouse(MouseButton::Left)).is_empty());
+        assert!(reg.clear_user_override("demo", "hop", &vanilla));
+        let active = reg.actions["demo:hop"].active_bind;
+        assert_eq!(active.key, Some(KeyCode::Space));
+        assert_eq!(active.mouse, Some(MouseButton::Left));
+        let mut consumed = ControlConsumeState::default();
+        publish_consumed(&reg, &mut consumed);
+        assert!(consumed.is_consumed(Control::Jump));
+        assert!(!consumed.is_consumed(Control::Use));
 
-        // User override survives mod retirement & reload!
-        reg.set_window_focused(true);
-        assert!(reg.set_user_override("web_mod", "shoot_web", DynamicBind::key(KeyCode::KeyG), &vanilla));
-        assert_eq!(reg.retire_owner("web_mod"), 1);
-        assert!(reg.is_empty());
-        let reloaded = reg
-            .register_action("web_mod", "shoot_web", DynamicBind::key(jump_key), &vanilla)
-            .unwrap();
-        assert!(reloaded.used_user_override);
-        assert_eq!(reloaded.active_bind, DynamicBind::key(KeyCode::KeyG));
+        vanilla.set(Control::Jump, Binding::default());
+        reg.refresh_followed(&vanilla);
+        consumed.clear_frame();
+        publish_consumed(&reg, &mut consumed);
+        assert!(consumed.is_empty());
     }
 
     #[test]
