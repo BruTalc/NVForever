@@ -77,17 +77,27 @@ pub trait Admission: Send {
             Admit::No
         }
     }
+    /// The key proved on the current route. Save it when assigning a guest slot.
+    fn key_at(&self, _at: SocketAddr) -> Option<[u8; 32]> {
+        None
+    }
+    /// Apply a hold or ban to the admitted key even if the route has changed.
+    /// Returns true only for a lasting ban.
+    fn kick_key(&mut self, _key: [u8; 32], _ban: bool) -> bool {
+        false
+    }
     /// Host: the player at `at` is banned while the lobby lasts (Kick with Ban); false when
     /// this admission cannot tell players apart (a shared secret).
     fn ban(&mut self, at: SocketAddr) -> bool {
-        let _ = at;
-        false
+        self.key_at(at).is_some_and(|key| self.kick_key(key, true))
     }
     /// Host: the player at `at` was kicked without a ban: refused ([`Admit::Kicked`]) for a
     /// short while, so a game of theirs that was starting again when the kick went out, and
     /// never heard it, does not walk back in.
     fn kicked(&mut self, at: SocketAddr) {
-        let _ = at;
+        if let Some(key) = self.key_at(at) {
+            self.kick_key(key, false);
+        }
     }
     /// Take the admission of a network transport beside this one ([`TogetherAdmission`]).
     fn attach_network(&mut self, net: Box<dyn Admission>) -> Result<(), Box<dyn Admission>> {
@@ -216,6 +226,14 @@ impl Admission for TogetherAdmission {
             Admit::Yes if from.ip().is_loopback() => Admit::SplitScreen,
             other => other,
         }
+    }
+
+    fn key_at(&self, at: SocketAddr) -> Option<[u8; 32]> {
+        self.net.as_ref()?.key_at(at)
+    }
+
+    fn kick_key(&mut self, key: [u8; 32], ban: bool) -> bool {
+        self.net.as_mut().is_some_and(|net| net.kick_key(key, ban))
     }
 
     fn ban(&mut self, at: SocketAddr) -> bool {

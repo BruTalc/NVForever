@@ -948,6 +948,13 @@ impl Online {
         send
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_join_request(peer: PeerNo, key: [u8; 32]) -> Self {
+        let ask = Asking { name: "Guest".into(), key, candidates: Vec::new(), since: Instant::now() };
+        let side = Side::Host { client: Some(HostClient::new("s")), peers: HashMap::new(), asking: HashMap::from([(peer, ask)]), secret: None, code: None };
+        Self::new("", None, side, Vec::new())
+    }
+
     /// The host's answer to player `peer` asking to join.
     /// Returns the key of the player let in.
     pub fn admit(&mut self, peer: PeerNo, yes: bool) -> Option<[u8; 32]> {
