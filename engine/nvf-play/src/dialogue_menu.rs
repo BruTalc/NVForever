@@ -353,9 +353,49 @@ pub fn window(first: usize, selected: usize, heights: &[f32]) -> (usize, usize) 
 const LIST_WIDTH: f32 = BAND_WIDTH - LIST_LESS;
 const CHOICE_WIDTH: f32 = LIST_WIDTH - SCROLL_WIDTH - CHOICE_SHORT;
 
-/// Each choice's lines.
-fn choice_lines(view: &MenuView, body: &Font) -> Vec<Vec<Line>> {
-    view.choices.iter().map(|c| body.lines(c.label.trim(), Some(CHOICE_WIDTH - CHOICE_WRAP_LESS))).collect()
+/// The original band reaches past its brackets. The sharp box ends at its line.
+fn vote_beside(band_x: f32, sharp: bool) -> f32 {
+    band_x + if sharp { LIST_IN + BRACKET_IN + LIST_WIDTH + VOTE_GAP } else { BAND_WIDTH }
+}
+
+fn choice_lines(view: &MenuView, body: &Font, width: f32, sharp: bool) -> Vec<Vec<Line>> {
+    let beside = vote_beside((width - BAND_WIDTH) / 2.0, sharp);
+    wrap_choices(view, body, CHOICE_WIDTH, width - crop_x(width) - beside).collect()
+}
+
+/// [design] Allow all current votes to land on any one row. Moving a vote or scrolling
+/// its row out of view must not change the wrap. Native touch has no room at the side.
+pub(crate) fn wrap_choices<'a>(view: &'a MenuView, body: &'a Font, row_width: f32, side_room: f32) -> impl Iterator<Item = Vec<Line>> + 'a {
+    let count = view.choices.iter().map(|row| row.votes.len()).sum();
+    let strip = inside_strip(count, side_room, row_width);
+    let wrap = row_width - CHOICE_WRAP_LESS - strip;
+    view.choices.iter().map(move |row| {
+        let lines = body.lines(row.label.trim(), Some(wrap));
+        if strip == 0.0 || lines.iter().all(|l| l.width <= wrap) {
+            return lines;
+        }
+        // Font::lines leaves an overlong word whole. Break it at glyphs before the strip.
+        let mut out = Vec::new();
+        for line in lines {
+            if line.width <= wrap {
+                out.push(line);
+                continue;
+            }
+            let mut part = Line::default();
+            let mut start = 0.0;
+            for (i, glyph) in line.glyphs.iter().enumerate() {
+                let end = line.glyphs.get(i + 1).map_or(line.width, |next| next.x);
+                if end - start > wrap && !part.glyphs.is_empty() {
+                    out.push(std::mem::take(&mut part));
+                    start = glyph.x;
+                }
+                part.glyphs.push(fnv_font::Placed { x: glyph.x - start, ..*glyph });
+                part.width = end - start;
+            }
+            out.push(part);
+        }
+        out
+    })
 }
 
 /// Each choice's row height: its text's and the room under it.
@@ -452,7 +492,7 @@ pub fn original_layout(view: &MenuView, first: usize, selected: usize, width: f3
 
     let list_x = band_x + LIST_IN;
     let choice_x = list_x + SCROLL_WIDTH;
-    let lines = choice_lines(view, body);
+    let lines = choice_lines(view, body, width, false);
     let heights = choice_heights(&lines);
     let (first, end) = window(first, selected, &heights);
     let height = list_room(&heights).max(MIN_LIST);
@@ -543,7 +583,7 @@ fn sharp_layout_at(place: f32, scale: f32, view: &MenuView, first: usize, select
     let box_x = list_x + BRACKET_IN;
     // The choices in the middle of the box across, SHARP_GAP inside its lines on both sides.
     let choice_x = box_x + SHARP_LINE + SHARP_GAP;
-    let lines = choice_lines(view, body);
+    let lines = choice_lines(view, body, width, true);
     let heights = choice_heights(&lines);
     let (first, end) = window(first, selected, &heights);
     let room = list_room(&heights);
@@ -641,12 +681,28 @@ const VOTE_HEAD_EDGE: f32 = 10.0;
 /// The room between two voters, and at the ends of their backing.
 const VOTE_GAP: f32 = 12.0;
 
+fn head_strip(count: usize) -> f32 {
+    VOTE_GAP + (VOTE_HEAD + VOTE_GAP) * count as f32
+}
+
+/// [design] On a small touch screen a full party could take the entire row. Keep
+/// at least half the text width and scale the heads and gaps together to fit.
+fn inside_strip(count: usize, side_room: f32, row_width: f32) -> f32 {
+    let heads = head_strip(count);
+    if count == 0 || heads <= side_room {
+        0.0
+    } else {
+        heads.min((row_width - CHOICE_WRAP_LESS) * 0.5)
+    }
+}
+
 /// A row's voters: the left edge and width of their backing, whether their names are drawn,
-/// and each one's left edge.
+/// the size of a head and each one's left edge.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoteSpots {
     pub back: (f32, f32),
     pub names: bool,
+    pub head: f32,
     pub at: Vec<f32>,
 }
 
@@ -655,28 +711,30 @@ pub struct VoteSpots {
 /// of the choice's words, with their names if those fit, else the heads alone. On a screen
 /// too narrow for that they stand inside, ending at `inside`, the row's right end.
 pub fn vote_spots(beside: f32, edge: f32, inside: f32, name_widths: &[f32]) -> VoteSpots {
-    let wide = |names: bool| {
-        let each: f32 = name_widths.iter().map(|w| VOTE_HEAD + if names { w - VOTE_HEAD_EDGE } else { 0.0 }).sum();
-        each + VOTE_GAP * (name_widths.len() + 1) as f32
-    };
+    let count = name_widths.len();
+    let heads = head_strip(count);
+    let named = heads + name_widths.iter().map(|w| w - VOTE_HEAD_EDGE).sum::<f32>();
     let room = edge - beside;
-    let (left, names) = if wide(true) <= room {
-        (beside, true)
-    } else if wide(false) <= room {
-        (beside, false)
+    let strip = inside_strip(count, room, inside);
+    let (left, wide, names, scale) = if named <= room {
+        (beside, named, true, 1.0)
+    } else if strip == 0.0 {
+        (beside, heads, false, 1.0)
     } else {
-        (inside - wide(false), false)
+        (inside - strip, strip, false, strip / heads)
     };
-    let mut x = left + VOTE_GAP;
+    let head = VOTE_HEAD * scale;
+    let gap = VOTE_GAP * scale;
+    let mut x = left + gap;
     let at = name_widths
         .iter()
         .map(|w| {
             let here = x;
-            x += VOTE_HEAD + if names { w - VOTE_HEAD_EDGE } else { 0.0 } + VOTE_GAP;
+            x += head + if names { w - VOTE_HEAD_EDGE } else { 0.0 } + gap;
             here
         })
         .collect();
-    VoteSpots { back: (left, wide(names)), names, at }
+    VoteSpots { back: (left, wide), names, head, at }
 }
 
 #[derive(Clone)]
@@ -989,17 +1047,19 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
                     if !row.votes.is_empty() {
                         let names: Vec<Line> = row.votes.iter().map(|v| kit.voter.font.lines(v.name.trim(), None).into_iter().next().unwrap_or_default()).collect();
                         let widths: Vec<f32> = names.iter().map(|n| n.width).collect();
-                        // In the row's own units. The original's band reaches past its brackets;
-                        // the sharp box ends at its line.
-                        let beside = if sharp { bx + bw + VOTE_GAP } else { l.band.map_or(bx + bw, |b| b[0] + b[2]) } - x;
-                        let spots = vote_spots(beside, l.edge - x, cw, &widths);
+                        let spots = if touch {
+                            vote_spots(cw, 0.0, cw, &widths)
+                        } else {
+                            let beside = l.band.map_or(bx + bw, |b| vote_beside(b[0], sharp));
+                            vote_spots(beside - x, l.edge - x, cw, &widths)
+                        };
                         let (left, wide) = spots.back;
                         r.spawn((at(left, 0.0, wide, h), BackgroundColor(Color::srgba(0.0, 0.0, 0.0, SHADE))));
-                        let top = (h - VOTE_HEAD) / 2.0;
+                        let top = (h - spots.head) / 2.0;
                         let base = h / 2.0 + crate::interface::line_base(&kit.voter) / 2.0;
                         for ((vote, name), left) in row.votes.iter().zip(&names).zip(spots.at) {
                             if let Some(i) = image(heads.get(&vote.head).and_then(Option::as_ref), bright) {
-                                r.spawn((at(left, top, VOTE_HEAD, VOTE_HEAD), i));
+                                r.spawn((at(left, top, spots.head, spots.head), i));
                             }
                             if spots.names {
                                 set_line(r, &kit.voter, name, left + VOTE_HEAD - VOTE_HEAD_EDGE, base, bright);
@@ -1074,7 +1134,10 @@ fn draw(
     let kit = kit.get_or_make(|| load_kit(data.as_deref(), &mut images, bc_supported(formats.as_deref())));
     // Where the list starts follows the selection: the menu is rebuilt when it scrolls.
     let first = match &menu.view {
-        Some(v) if !v.choices.is_empty() => window(menu.first, selected, &choice_heights(&choice_lines(v, &kit.body.font))).0,
+        Some(v) if !v.choices.is_empty() => {
+            let lines = choice_lines(v, &kit.body.font, width, crate::vector_font::sharp());
+            window(menu.first, selected, &choice_heights(&lines)).0
+        }
         _ => 0,
     };
     if menu.first != first {
