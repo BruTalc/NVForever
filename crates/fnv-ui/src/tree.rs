@@ -3722,13 +3722,10 @@ fn integer_extra(kind: OpKind, acc: Value, arg: Value) -> Value {
 }
 
 /// What a trait's operators start from when the first is no `<copy>`: the trait's default
-/// on that tile, so `<brightness><mul>0.8</mul></brightness>` on a text is 204, not 0.
-/// The defaults are the observed ones of `Ui::read_trait` (`alpha` and `brightness` 255 on
-/// `<text>` and `<image>`); every other trait starts at 0 as before. That the operators
-/// start there is [hypothesis: Vanilla UI Plus writes its message text's brightness and
-/// other texts' alpha as a lone `<mul>`, and its own notes call the result dimmer or
-/// bolder, not black or unseen; no stock file starts either trait without a `<copy>`,
-/// menu-xml.md §4.2].
+/// on that tile, so `<brightness><mul>0.8</mul></brightness>` on a text is 204, not 0:
+/// 255 for `alpha` and `brightness` on `<text>` and `<image>`, 0 for every other trait and
+/// on a `<rect>` [observed: tools/capture/menu_text_probe.py, menu-xml.md §4.2; other tile
+/// kinds: hypothesis].
 fn start_value(kind: &str, name: &str) -> Value {
     let shown = kind.eq_ignore_ascii_case("text") || kind.eq_ignore_ascii_case("image");
     if shown && (name.eq_ignore_ascii_case("alpha") || name.eq_ignore_ascii_case("brightness")) {

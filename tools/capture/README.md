@@ -813,7 +813,8 @@ clips: [camera_recoil/README.md](camera_recoil/README.md).
 What the original does with a message box's `justify`, with a `brightness` or `alpha` whose
 operators begin without a `<copy>`, and with a text's `zoom`, with and without UIO. It puts
 texts of its own into a copy of the game, reads their traits with `GetUIFloat` and takes the
-files out again. How to run it is in its docstring.
+files out again. How to run it is in its docstring; `menu_text/original.txt` holds what it
+printed for the original on 2026-12-30.
 
 ## NVSE / extender black-box probe harness (`nvse/`)
 

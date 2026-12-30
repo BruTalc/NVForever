@@ -1119,13 +1119,18 @@ original-game captures or a measured installed-mod frame-rate result.
 **What the first operator works on.** Nearly every list starts with a `<copy>`. One that
 does not starts from 0, except `alpha` and `brightness` on a `<text>` or `<image>`, which
 start from their default there, 255 (above): `<brightness> <mul> 0.8 </mul> </brightness>`
-is 204. [hypothesis: Vanilla UI Plus (New Vegas) writes lone `<mul>`s on both traits in
-`message_menu.xml`, `item_mod_menu.xml`, `map_menu.xml`, `stats_menu.xml` and
-`texteditmenu.xml`, with notes such as "de-emphasized body text" and "emphasize the
-description"; from 0 those texts are black or unseen. Not checked in the original.] No
-stock menu file starts either trait without a `<copy>` [observed: a search of the XML
-files of `Fallout - Misc.bsa`]. A list nested in an operator starts from 0 whatever the
-trait.
+is 204. [observed: the original with xNVSE 6.4.8 and JIP LN 57.30, 2026-12-30, tiles of our
+own added to `hud_main_menu.xml` and read by `GetUIFloat`
+(`tools/capture/menu_text_probe.py`, tables `tools/capture/menu_text/original.txt`): on a
+`<text>`, `brightness` with a lone `<mul>` 0.8 read 204, 0.4 read 102 (as with a
+`<copy>` 255 first), a lone `<sub>` 55 read 200, `alpha` with a lone `<mul>` 0.4 read 102;
+an `<image>` read the same 204 and 102; on a `<rect>` a lone `<add>` 40 read 40 for both;
+a trait of our own read 0 for a lone `<mul>` 2 and 5 for a lone `<add>` 5. A list nested in
+an operator starts from 0: 10 and a nested `<add>` 5 read 15.] A nested list on `alpha` or
+`brightness` itself, and other tile kinds, were not measured [hypothesis: from 0]. Vanilla
+UI Plus dims its message box's text with a lone `<mul>` 0.8. No stock menu file starts
+either trait without a `<copy>` [observed: a search of the 121 menu XML files of
+`Fallout - Misc.bsa`, 473 such traits, 2026-12-30].
 
 ### 4.3 `onlyif`
 
