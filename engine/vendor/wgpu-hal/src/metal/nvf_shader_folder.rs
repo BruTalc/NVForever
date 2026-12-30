@@ -10,7 +10,8 @@
 //! - **Libraries** (`<source hash>-<file hash>.metallib`): looked up by the MSL source and language version, first
 //!   in `NVF_METAL_SHADERS_SHIPPED` (read only: a set delivered beside the game, so a player
 //!   needs no compiler), then in `NVF_METAL_SHADERS` (this player's own). They hold Apple's
-//!   GPU-independent code, so one set serves every Mac. One in neither is compiled from source
+//!   GPU-independent code, so one set should serve every Mac [hypothesis: only an M5 Pro
+//!   tried]. One in neither is compiled from source
 //!   as before and, when Apple's offline compiler is installed, also made on a worker thread
 //!   for the next launch. Metal has no public way to save a library compiled at run time.
 //! - **Archives** (`gpu-<key>-<run>-<n>-<file hash>.bin`): the GPU code of the pipelines this player made,

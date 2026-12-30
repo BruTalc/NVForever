@@ -67,18 +67,22 @@
 //! [observed 2026-11-19, `pipeline timing:` lines]. This needs wgpu's error scopes per
 //! thread (its `std` feature, vendored bevy_render's Cargo.toml).
 //!
-//! **On Metal** (macOS, 2026-12-03): pipelines compile on the render thread (a compile pool
-//! faulted the GPU there) and there is no list pool, so the list was never built ahead ("0
-//! built from it" at every screen) and each launch made every pipeline again the first time
-//! the game asked for it, during play for those first asked after a screen (a conversation,
-//! the weather, a new area). Metal has no pipeline cache wgpu can hand out (`the device has
-//! none`), but macOS keeps its own compiled-shader cache, so a pipeline made in an earlier
-//! launch of the same build takes about 0.2 ms instead of 50-600 ms. So while a start's or a
-//! travel's screen is up the render thread builds the list itself (vendored bevy_render
+//! **On Metal** (macOS): pipelines compile on the compile pool, as elsewhere, since #5899 gates
+//! GPU preprocessing on its whole pipeline chain (before it, that faulted the GPU);
+//! `NVF_ASYNC_PIPELINES=0` goes back to the render thread. There is no list pool, so the render
+//! thread builds the list: under a start's or a travel's screen (vendored bevy_render
 //! `nvf_build_list_inline`, one at a time in what is left of the screen's 50 ms a frame after
 //! the game's own pipelines, `nvf_set_loading_screen`), and the screen waits for it like for
 //! its own pipelines (`pipeline_gate::count`, within `PIPELINE_CAP_SECS`), for at most 3 s of
-//! the render thread's time a screen (`NVF_LIST_SCREEN_BUDGET`); the rest waits for later screens.
+//! the render thread's time a screen (`NVF_LIST_SCREEN_BUDGET`); and while the player idles in
+//! a menu ([`list_idle`]). The rest waits for later screens. The list outlives a build change
+//! ([`keeps_list_across_builds`]).
+//!
+//! Metal has no pipeline cache wgpu can hand out (`the device has none`). macOS keeps a
+//! compiled-shader cache of its own, but one the player's other programs may share and that
+//! does not last, so the vendored wgpu-hal also keeps the compiled libraries and GPU archives in
+//! folders of this cache (its `metal/nvf_shader_folder.rs`), and a set beside the program
+//! (libraries, list, compositions) serves a first launch where a release ships one.
 //!
 //! **Which home:** the cache folder of the home this run uses (`EngineHome::cache`). An
 //! unattended run without its own `NVFOREVER_HOME` reads and writes none, as it reads no
