@@ -2,7 +2,8 @@
 """How the original places, dims and scales menu text: a message box's `justify`, a `brightness`
 or `alpha` whose operators begin without a `<copy>`, and a text's `zoom` with and without UIO.
 
-Usage: python menu_text_probe.py COPY --stock DIR [JOB ...] [--uio DIR] [--mod DIR] [--device NAME] [--clean]
+Usage: python menu_text_probe.py COPY --stock DIR [JOB ...] [--uio DIR] [--mod DIR] [--message ID ...]
+                                 [--device NAME] [--clean]
        python menu_text_probe.py --write OUTDIR --stock DIR JOB [--uio DIR] [--mod DIR]
        python menu_text_probe.py --read LOG
 
@@ -13,6 +14,7 @@ JOB    stock  the game's own message box, and this probe's texts added to the HU
        uio    as bare, with the UIO plugin (--uio: its folder, with nvse and uio in it) and a file it includes
        mod    a mod's own Menus folder (--mod: the folder that holds Menus) with UIO; only the boxes are read
        Without a JOB: stock and bare, then uio and mod if their folders are given.
+--message  shows this message of FalloutNV.esm too, after the three boxes; ID is its FormID, such as 0011E661.
 --write    writes one job's files under OUTDIR\\Data, for NVForever's --mod-layer; its log is in <home>\\mods\\GameRoot.
 --clean    takes every file of the probe out of COPY again (a run that is cut off leaves them there).
 
@@ -49,6 +51,15 @@ QUIET = 120                   # seconds without a log after which a job is stopp
 BOXES = [("Hardcore question", ['ref rMsg = GetFormFromMod "FalloutNV.esm" "11E661"', "ShowMessage rMsg"]),
          ("script box without a title", ['MessageBoxEx "Probe text|Fine"']),
          ("script box with a title", ['MessageBoxEx "^Probe title^Probe text|Fine"'])]
+
+
+
+def add_message(form):
+    if not re.fullmatch(r"[0-9A-Fa-f]{1,8}", form):
+        raise argparse.ArgumentTypeError(f"{form} is no FormID")
+    BOXES.append((f"message {form.upper()}", [f'ref rMsg = GetFormFromMod "FalloutNV.esm" "{form.lstrip("0").upper()}"', "ShowMessage rMsg"]))
+    return form
+
 
 ZOOMS = (100, 75, 50, 200, 0.1)
 
@@ -354,6 +365,7 @@ def main(argv=None):
     ap.add_argument("jobs", nargs="*", metavar="JOB")
     for name in ("--stock", "--uio", "--mod", "--read"):
         ap.add_argument(name, type=Path)
+    ap.add_argument("--message", type=add_message, action="append")
     ap.add_argument("--device")
     ap.add_argument("--write", type=Path)
     ap.add_argument("--clean", action="store_true")

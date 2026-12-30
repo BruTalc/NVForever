@@ -1,4 +1,5 @@
 """Synthetic tests for tools/capture/menu_text_probe.py; no game data or runs."""
+import argparse
 from pathlib import Path
 import sys
 import tempfile
@@ -79,6 +80,15 @@ class MenuTextProbeTests(unittest.TestCase):
         probe.clean(game)
         self.assertEqual({p: p.read_bytes() for p in game.rglob("*") if p.is_file()}, before)
         self.assertFalse((game / "Data/menus").exists())
+
+    def test_a_message_named_by_its_form_id_is_one_more_box(self):
+        self.addCleanup(probe.BOXES.pop)
+        probe.add_message("0004A9BC")
+        files = self.files("stock")
+        self.assertIn(b'"FalloutNV.esm" "4A9BC"', files["NVSE/user_defined_functions/lk_show3.gek"])
+        self.assertIn(b"(b + 1) >= 4", files["NVSE/user_defined_functions/lk_loop.gek"])
+        with self.assertRaises(argparse.ArgumentTypeError):
+            probe.add_message("a name")
 
     def test_no_script_negates_a_bracket(self):
         # xNVSE 6.4.8 refused `!(a || b)` (2026-12-30), and the whole script with it.
