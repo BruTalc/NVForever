@@ -2758,10 +2758,10 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
         return false;
     }
     // A full digest repair sends these before the lock. Leave an untouched
-    // leveled chest's inventory unrolled when its flags and position already agree.
+    // locked chest's inventory unrolled when its flags and position already agree.
     if locks == LockRule::Own && matches!(c.value, Value::Enabled { .. } | Value::Place { .. })
         && w.peek(rf).is_none()
-        && w.placed.get(rf).is_some_and(|p| p.lock.is_some_and(|l| l.leveled) && w.forms.sig(p.base) == Some(*b"CONT"))
+        && w.placed.get(rf).is_some_and(|p| p.lock.is_some() && w.forms.sig(p.base) == Some(*b"CONT"))
         && is_authored(w, rf, &c.value, locks)
     {
         return false;
@@ -4625,12 +4625,15 @@ mod tests {
     const LEVELED_CHEST: FormId = FormId(0x814);
 
     fn lock_worlds() -> (nvf_play::sim::SimState, nvf_play::sim::SimState) {
-        use fnv_sim::forms::{BaseData, BaseForm, Container, Door};
+        use fnv_sim::forms::{BaseData, BaseForm, Container, Door, Entry, LeveledEntry, LeveledList};
         use fnv_sim::refs::{Lock, Teleport, FLAG_PERSISTENT};
         let mut forms = fnv_sim::FormStore::default();
+        let loot = FormId(0x33);
+        let entries = [FormId(0x34), FormId(0x35)].into_iter().map(|item| LeveledEntry { level: 1, item, count: 1, condition: None }).collect();
         for (id, sig, data) in [
             (FormId(0x30), *b"DOOR", BaseData::Door(Door { automatic: false, minimal_use: false })),
-            (FormId(0x31), *b"CONT", BaseData::Container(Container { respawns: false, entries: Vec::new() })),
+            (FormId(0x31), *b"CONT", BaseData::Container(Container { respawns: false, entries: vec![Entry::new(loot, 1)] })),
+            (loot, *b"LVLI", BaseData::LeveledItem(LeveledList { chance_none: 0, all_levels: false, each: false, use_all: false, global: None, entries })),
             (FormId(0x32), *b"ACTI", BaseData::Activator),
         ] {
             forms.sigs.insert(id, sig);
@@ -4725,6 +4728,38 @@ mod tests {
         assert!(apply_heard(&mut guest, &mut Repl::default(), &sent[0], None, &mut bevy.commands(), LockRule::Own));
         assert_eq!(guest.world.lock_of(NEAR_DOOR).unwrap().key, None);
         assert_eq!(world_values(&host.world, FAR_DOOR, false, LockRule::Own), world_values(&guest.world, FAR_DOOR, false, LockRule::Own));
+    }
+
+    #[test]
+    fn a_fixed_lock_level_change_and_repair_leave_guest_loot_unrolled() {
+        let (mut host, mut guest) = lock_worlds();
+        let mut control = fnv_sim::World::new(guest.forms, guest.refs, Default::default());
+        let mut bevy = World::new();
+        let mut repl = Repl::default();
+        let mut shadow = Shadow::default();
+        guest.world.fix_level(CHEST, 1).unwrap();
+        for (level, repair) in [(75, false), (50, true)] {
+            host.world.lock(CHEST, Some(level)).unwrap();
+            let sent = if repair {
+                let forced = BTreeSet::from([CHEST.0]);
+                world_changes(&host.world, &mut shadow, &[], &forced, &forced, false, LockRule::Own)
+            } else {
+                lock_changes(&host.world, &mut shadow, std::iter::once(CHEST), LockRule::Own)
+            };
+            for c in &sent {
+                apply_heard(&mut guest, &mut repl, c, None, &mut bevy.commands(), LockRule::Own);
+            }
+            assert_eq!(guest.world.own_lock(CHEST), host.world.own_lock(CHEST));
+            assert!(guest.world.peek(CHEST).is_none());
+            assert_eq!(guest.world.simulation_rng_state(), control.simulation_rng_state());
+            assert_eq!(sweep_refs(&guest.world, LockRule::Own, |r| r == CHEST), [CHEST]);
+        }
+
+        // Open another chest first. It must still get the first roll of the same list.
+        let before = control.simulation_rng_state();
+        assert_eq!(guest.world.get(LEVELED_CHEST).unwrap().inventory, control.get(LEVELED_CHEST).unwrap().inventory);
+        assert_ne!(control.simulation_rng_state(), before);
+        assert_eq!(guest.world.get(CHEST).unwrap().lock, host.world.own_lock(CHEST));
     }
 
     #[test]

@@ -3011,9 +3011,10 @@ impl<'a> World<'a> {
     pub fn unmaterialized_leveled_locks(&self) -> impl Iterator<Item = FormId> + '_ {
         let (states, placed, levels) = (&self.refs, &self.placed.refs, &self.ref_levels);
         let fixed = levels.keys().copied().filter(move |id| {
-            !states.contains_key(id) && placed.get(id).and_then(|p| p.lock).is_some_and(|l| l.leveled)
+            !states.contains_key(id) && placed.get(id).and_then(|p| p.lock).is_some_and(|l| l.leveled) && !self.guest_lock_levels.contains_key(id)
         });
-        fixed.chain(self.guest_lock_levels.keys().copied().filter(move |id| !levels.contains_key(id)))
+        // A deferred host level can also override a fixed lock, even after cell entry.
+        fixed.chain(self.guest_lock_levels.keys().copied())
     }
 
     /// Forget the previous host's levels when its stream ends or restarts.
@@ -3032,7 +3033,7 @@ impl<'a> World<'a> {
         }
         // A level alone must not roll the guest's loot or advance the simulation RNG.
         if let Some(l) = lock.filter(|l| {
-            l.locked && self.peek(id).is_none() && self.placed.get(id).and_then(|p| p.lock).is_some_and(|p| p.leveled && p.key == l.key)
+            l.locked && self.peek(id).is_none() && self.placed.get(id).and_then(|p| p.lock).is_some_and(|p| p.key == l.key)
         }) {
             self.guest_lock_levels.insert(id, l.level);
         } else {
