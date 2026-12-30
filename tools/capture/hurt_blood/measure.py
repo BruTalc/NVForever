@@ -1,10 +1,10 @@
-"""How much of the picture the blood covers, in the pictures taken at the PIC lines of a hurtblood log.
+"""Count the blood spots, and how dark they are, in the pictures taken at the PIC lines of a hurtblood log.
 
 Usage: python measure.py FOLDER [LEFT TOP RIGHT BOTTOM]
-FOLDER holds frames.csv (picture name, frame ms, line ms, log line) and the pictures beside it. Each case's picture before the hit is the clean one.
-The four numbers cut the window's frame off (pixels), default 12 50 12 12.
-Per picture: dark = mean over the screen of 1 - brightness / clean brightness; covered = share of the screen darker by more than 8 %;
-spots = separate covered patches above 0.1 % of the screen; color = mean change of red, green and blue where covered.
+FOLDER holds frames.csv (picture name, frame ms, line ms, log line) and the pictures beside it (BMP, PNG or JPG). Each case is compared with its own last picture before the hit.
+The four numbers cut the window's frame off (pixels), default 2 34 2 4.
+Per picture: spots = separate dark centers; dark = mean over the screen of 1 - brightness / clean brightness, in percent. A spot half off the screen
+counts when its center is on it or its edge is darkest at the border. Two spots closer than about a twentieth of the width count as one, so many spots are counted too low.
 """
 import csv
 import sys
@@ -13,58 +13,63 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+FAINT = 0.07    # a center darkens the clean picture by at least this share
+STANDS = 0.012  # and stands out from the ring around it by this
+
 
 def load(p, cut):
     a = np.asarray(Image.open(p).convert("RGB"), dtype=float)
     return a[cut[1]:a.shape[0] - cut[3], cut[0]:a.shape[1] - cut[2]]
 
 
-def spots(mask):
-    """Separate patches on a grid of 4x4 pixel blocks, largest first, as shares of the screen."""
-    h, w = (n // 4 for n in mask.shape)
-    grid = mask[:h * 4, :w * 4].reshape(h, 4, w, 4).mean((1, 3)) > 0.5
-    left, out = {tuple(x) for x in np.argwhere(grid)}, []
-    while left:
-        todo, n = [left.pop()], 0
-        while todo:
-            y, x = todo.pop()
-            n += 1
-            for q in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
-                if q in left:
-                    left.remove(q)
-                    todo.append(q)
-        out.append(n / (h * w))
-    return sorted((x for x in out if x > 0.001), reverse=True)
+def shrink(a, n=8):
+    h, w = a.shape[0] // n, a.shape[1] // n
+    return a[:h * n, :w * n].reshape(h, n, w, n, 3).mean((1, 3, 4))
 
 
-def compare(clean, now):
-    a, b = clean.mean(2) + 1, now.mean(2) + 1
-    dark = 1 - b / a
-    mask = dark > 0.08
-    color = (now - clean)[mask].mean(0) if mask.any() else np.zeros(3)
-    return dark.mean(), mask.mean(), spots(mask), color
+def darkness(clean, now):
+    return 1 - (shrink(now) + 1) / (shrink(clean) + 1)
+
+
+def centers(d, reach=3):
+    """Cells darker than all within REACH cells, and than the mean of the ring just outside."""
+    h, w = d.shape
+    pad = np.pad(d, reach + 1, constant_values=np.nan)
+    out = []
+    for y in range(h):
+        for x in range(w):
+            v = d[y, x]
+            if v < FAINT:
+                continue
+            box = pad[y + 1:y + 2 * reach + 2, x + 1:x + 2 * reach + 2]
+            ring = pad[y:y + 2 * reach + 3, x:x + 2 * reach + 3].copy()
+            ring[1:-1, 1:-1] = np.nan
+            if v >= np.nanmax(box) and v - np.nanmean(ring) > STANDS:
+                out.append((x, y, v))
+    return out
+
+
+def read(folder, cut):
+    """{(case, picture): (log fields, picture)}; of the frames kept around a line, the last one, and of repeated lines the last."""
+    lines = {}
+    for r in csv.DictReader(open(Path(folder) / "frames.csv")):
+        lines[r["name"].rsplit("_", 1)[0]] = r["line"].split("|")
+    out = {}
+    for name, f in sorted(lines.items()):
+        files = sorted(p for p in Path(folder).glob(name + "_*") if p.suffix.lower() in (".bmp", ".png", ".jpg"))
+        if files:
+            out[int(f[2]), int(f[3])] = (f, files[-1])
+    return {k: (f, load(p, cut)) for k, (f, p) in out.items()}
 
 
 def main(folder, *cut):
-    cut = [int(x) for x in cut] or [12, 50, 12, 12]
-    clean, seen = {}, set()
-    print("case picture since_hit health | dark covered spots color")
-    for r in csv.DictReader(open(Path(folder) / "frames.csv")):
-        _, _, b, k, since, health, _ = r["line"].split("|")
-        # Of the frames kept around a line, the last one: the line is written before its frame is drawn.
-        rows = r["name"].rsplit("_", 1)[0]
-        last = sorted(Path(folder).glob(rows + "_*.*"))[-1]
-        if last.name != r["name"] or (b, k) in seen:
+    pics = read(folder, [int(x) for x in cut] or [2, 34, 2, 4])
+    print("case picture seconds_since_hit health | spots dark% | game clock, s")
+    for (b, k), (f, a) in sorted(pics.items()):
+        if k < 0 or (b, -1) not in pics:
             continue
-        seen.add((b, k))
-        img = load(last, cut)
-        if k == "-1":
-            clean[b] = img
-        elif b in clean and clean[b].shape == img.shape:
-            dark, share, spot, color = compare(clean[b], img)
-            print(f"{b:>3} {k:>3} {float(since):7.3f} {health:>6} | {dark:6.3f} {share:6.3f} {len(spot):3d} " + " ".join(f"{x:+5.0f}" for x in color))
-        else:
-            print(f"{b:>3} {k:>3} no clean picture of the same size")
+        d = darkness(pics[b, -1][1], a)
+        print(f"{b:>3} {k:>3} {float(f[4]):7.3f} {f[5]:>6} | {len(centers(d)):3d} {100 * d.mean():6.2f} | {f[7] if len(f) > 7 else '-'}")
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ Log, fields split by "|":
   TRY|time|command      DID|time|command      before and after each command of BEFORE and AFTER and each step of a case; a crash leaves a TRY without its DID
   GO|time|case|try|interior|x|y|z|at the spot
   CASE|time|case|name|maximum Health|Health|DT|difficulty|game hour|time scale
-  PIC|time|case|picture|seconds since the hit (-1: before it)|Health|pitch
+  PIC|time|case|picture|seconds since the hit (-1: before it)|Health|pitch|game clock, s (it does not run as fast as real time)
   HIT|time|case|Health lost   (a MORE line before it: critical|hit location)
   ACT|time|case|what                     the clearing command
   NOHIT|time|case                        no Health lost within 25 s
@@ -35,8 +35,8 @@ FADE = [0.1, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24]
 QUICK = [0.1, 0.5, 1, 2]
 # name: source, form, maximum Health, DT, times of the pictures, clearing command (at 3 s), third person, pitch
 #   source: creature, gun, blast, fall, damageav, gib, trigger N
-def case(name, source="creature", form=RAD, health=300, dt=0, times=QUICK, clear="", third=0, pitch=-75):
-    return dict(name=name, source=source, form=form, health=health, dt=dt, times=times, clear=clear, third=third, pitch=pitch)
+def case(name, source="creature", form=RAD, health=300, dt=0, times=QUICK, clear="", third=0, pitch=-75, crit=0):
+    return dict(name=name, source=source, form=form, health=health, dt=dt, times=times, clear=clear, third=third, pitch=pitch, crit=crit)
 
 
 AFTER = [0.1, 0.5, 1, 2, 2.8, 3.3, 4, 6]
@@ -44,9 +44,10 @@ TRIAL = [case("radscorpion, fade", times=FADE), case("radscorpion, ClearScreenSp
          case("TriggerScreenSplatter 10 20 1 1", "trigger 10", times=QUICK), case("TriggerScreenSplatter 1 20 1 1", "trigger 1", times=QUICK)]
 VIEW = [case("radscorpion, fade", times=FADE), case("gecko 50000", form=GECKO, health=50000), case("deathclaw 300", form=CLAW), case("TriggerScreenSplatter 10 20 1 1, fade", "trigger 10", times=FADE),
         case("radscorpion again")]
-AMOUNT = [case(f"{n} {h} DT {d}", form=f, health=h, dt=d) for n, f, h, d in
-          [("gecko", GECKO, 300, 0), ("radscorpion", RAD, 300, 0), ("deathclaw", CLAW, 300, 0), ("radscorpion", RAD, 1500, 0), ("deathclaw", CLAW, 1500, 0),
-           ("gecko", GECKO, 50000, 0), ("deathclaw", CLAW, 50000, 0), ("radscorpion", RAD, 300, 200), ("deathclaw", CLAW, 300, 200)]] * 4
+# The Health a hit takes: gecko 30, radscorpion 60, deathclaw 125 (../creature_dt), less the DT, at least a fifth; a critical doubles it.
+AMOUNT = [case(f"{n} {h} DT {d}" + " critical" * c, form=f, health=h, dt=d, crit=100 * c) for n, f, h, d, c in
+          [("gecko", GECKO, 300, 0, 0), ("gecko", GECKO, 50000, 0, 0), ("radscorpion", RAD, 300, 0, 0), ("radscorpion", RAD, 1500, 0, 0), ("deathclaw", CLAW, 300, 0, 0), ("deathclaw", CLAW, 50000, 0, 0),
+           ("deathclaw", CLAW, 300, 65, 0), ("deathclaw", CLAW, 300, 95, 0), ("radscorpion", RAD, 300, 50, 0), ("gecko", GECKO, 300, 29, 0), ("deathclaw", CLAW, 1500, 0, 1)]] * 4
 KINDS = [case("10mm gun", "gun", TROOPER), case("frag explosion", "blast", FRAG, 1500), case("fall", "fall", health=1500), case("DamageActorValue 100", "damageav"),
          case("radscorpion, third person", third=1), case("actor blown apart 80 away", "gib", GECKO, pitch=0)] * 3
 STREAM = [case("deathclaw, 50000", form=CLAW, health=50000, times=list(range(0, 42))), case("deathclaw, 5000", form=CLAW, health=5000, times=list(range(0, 42)))]
@@ -145,7 +146,7 @@ def scripts(kind, option=""):
     # In a script of its own, last: if a version lacks the function, only the third person case is lost.
     view = [f"int b = {g('b')}", "int first = 1", *by_case(cases, lambda c: ["let first := 0"] if c["third"] else []), "ToggleFirstPerson first"]
     pic = [*head, f"int k = {g('k')}", f"float th = {g('th')}", "float since = -1", "if k >= 0", "  let since := t - th", "endif", "float now = Player.GetAV Health", "float up = Player.GetAngle X",
-           *log("PIC|%.3f|%g|%g|%.3f|%g|%.1f", "t", "b", "k", "since", "now", "up"), *tail]
+           "float gs = GetCurrentTime * 3600 / TimeScale", *log("PIC|%.3f|%g|%g|%.3f|%g|%.1f|%.2f", "t", "b", "k", "since", "now", "up", "gs"), *tail]
 
     def act(c):
         src = c["source"]
@@ -155,7 +156,7 @@ def scripts(kind, option=""):
             out = [form, f"let rC := Player.PlaceAtMe rBase 1 {away} 0", 'Player.AuxVarSetRef "*lk_c" rC']
             if src == "gun":
                 out += ['let rGun := GetFormFromMod "FalloutNV.esm" "434F"', 'let rAmm := GetFormFromMod "FalloutNV.esm" "4241"', "rC.RemoveAllItems", "rC.SetAV Confidence 4", "rC.AddItem rAmm 100 1", "rC.AddItem rGun 1 1", "rC.EquipItem rGun 0 1"]
-            return out + ([] if src == "gib" else ["rC.SetAV CritChance 0", "rC.SetAV Aggression 3", "rC.StartCombat Player"])
+            return out + ([] if src == "gib" else [f"rC.SetAV CritChance {c['crit']}", "rC.SetAV Aggression 3", "rC.StartCombat Player"])
         if src == "blast":
             return [form, "Player.PlaceAtMe rBase 1 0 0"]
         if src == "fall":
@@ -192,7 +193,7 @@ def write(outdir, kind="trial", first=""):
         p = Path(outdir) / "Data/NVSE" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(text.encode("ascii"))
-    limit = dict(view=300, trial=420, amount=900, kinds=900, stream=300)[kind]
+    limit = dict(view=300, trial=420, amount=1200, kinds=900, stream=300)[kind]
     (Path(outdir) / "run.json").write_text(json.dumps({"log": NAME + ".log", "max_seconds": limit, "fps_clamp": 0}))
 
 
