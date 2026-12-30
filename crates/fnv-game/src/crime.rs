@@ -764,8 +764,12 @@ impl Game<'_> {
 
     /// `actor`, which ignores crime, says `kind`'s NoCrime topic to the player.
     fn say_no_crime(&mut self, actor: FormId, kind: Kind) {
+        self.say_no_crime_to(actor, kind, FormId::PLAYER_REF);
+    }
+
+    fn say_no_crime_to(&mut self, actor: FormId, kind: Kind, perpetrator: FormId) {
         if let Some(topic) = kind.no_crime_topic() {
-            self.detection_bark(actor, Some(FormId::PLAYER_REF), topic);
+            self.detection_bark(actor, Some(perpetrator), topic);
         }
     }
 
@@ -791,11 +795,15 @@ impl Game<'_> {
     /// `actor` turns on the player for a crime: it becomes a crime enemy and says the
     /// crime's line.
     fn turn_on_player(&mut self, actor: FormId, kind: Kind) -> bool {
+        self.turn_on_player_for(actor, kind, FormId::PLAYER_REF)
+    }
+
+    fn turn_on_player_for(&mut self, actor: FormId, kind: Kind, perpetrator: FormId) -> bool {
         if !self.mark_crime_enemy(actor) {
             return false;
         }
         if let Some(topic) = kind.topic() {
-            self.detection_bark(actor, Some(FormId::PLAYER_REF), topic);
+            self.detection_bark(actor, Some(perpetrator), topic);
         }
         true
     }
@@ -991,7 +999,7 @@ impl Game<'_> {
         self.itr_witnessed(kind, Some(o.owner), &seen_by);
         self.crimes.notes.push(Note::Crime { kind, victim: Some(o.owner), seen_by, hostile });
         self.crimes.notes.extend(taking_back);
-        self.crime_infamy(kind, o.owner, seen);
+        let _ = self.crime_infamy(kind, o.owner, seen);
     }
 
     /// `witness` saw the player steal `count` of `item`: it starts trying to take the item
@@ -1051,10 +1059,12 @@ impl Game<'_> {
     }
 
     /// Infamy with the victim's reputations for a seen theft or kill, noted.
-    fn crime_infamy(&mut self, kind: Kind, victim: FormId, seen: bool) {
-        for (reputation, before, after) in crate::functions::crime_infamy(self, kind, victim, seen) {
+    fn crime_infamy(&mut self, kind: Kind, victim: FormId, seen: bool) -> Vec<(FormId, f64, f64)> {
+        let changes = crate::functions::crime_infamy(self, kind, victim, seen);
+        for &(reputation, before, after) in &changes {
             self.crimes.notes.push(Note::Infamy { reputation, before, after });
         }
+        changes
     }
 
     /// The player is about to kill `victim` (`Game::kill`, before it is dead): karma by
@@ -1062,14 +1072,14 @@ impl Game<'_> {
     /// player of its own accord (§3.4, §4). One that attacks the player on sight by its
     /// records (`Game::attacks_player_on_sight`) is never murdered [design, #9702].
     pub fn player_kills(&mut self, victim: FormId) {
-        self.player_kills_karma(victim, FormId::PLAYER_REF);
+        let _ = self.player_kills_karma(victim, FormId::PLAYER_REF);
     }
 
     /// The host judges the kill using sightings of the killer. A guest gets the
-    /// karma change through its kill credit (coop-shared-progress.md §4.2).
-    pub(crate) fn player_kills_karma(&mut self, victim: FormId, killer: FormId) -> f64 {
+    /// karma and this kill's infamy through its kill credit (coop-shared-progress.md §4.2).
+    pub(crate) fn player_kills_karma(&mut self, victim: FormId, killer: FormId) -> (f64, Vec<(FormId, f64, f64)>) {
         if victim == FormId::PLAYER_REF || self.is_dead(victim) {
-            return 0.0;
+            return (0.0, Vec::new());
         }
         let s = self.crime_settings();
         let alignment = self.alignment(victim);
@@ -1077,18 +1087,21 @@ impl Game<'_> {
         // Self-defence: it attacked the player by its records, a script or a crime of the
         // player's; a fight the player started (a grudge) is no defence.
         // One fighting the player without a grudge chose that fight (item 22) [design].
-        let grudge = self.provocations.holds(victim, FormId::PLAYER_REF);
-        let fights_player = self.awareness.get(victim).is_some_and(|a| a.state.in_combat() && a.targets.contains_key(&FormId::PLAYER_REF));
-        let forced = self.awareness.forced.contains(&(victim, FormId::PLAYER_REF));
-        let would_attack = self.would_attack(victim, FormId::PLAYER_REF);
-        let on_sight = self.on_sight_rule(victim);
+        // A guest can provoke its own fight and also inherits grudges against the party.
+        let grudge = self.provocations.grudges.get(&(victim, killer))
+            .or_else(|| self.provocations.grudges.get(&(victim, FormId::PLAYER_REF)))
+            .map(|g| g.why);
+        let fights_player = self.awareness.get(victim).is_some_and(|a| a.state.in_combat() && a.targets.contains_key(&killer));
+        let forced = self.ordered_against(victim, killer);
+        let would_attack = self.would_attack(victim, killer);
+        let on_sight = self.on_sight_rule(victim, killer);
         let crime_enemy = self.player.crime_enemies.contains(&victim);
         // One that attacks the player on sight by its records is the aggressor whatever
         // else holds: a grudge from a hit it took while knocked down (when it can attack
         // nobody, so `would_attack` is false), or a crime it saw and turned for (#9702).
         // Before, each made its kill a murder, and the allies that saw that murder
         // became crime enemies in turn, so every later kill of them cost karma too.
-        let aggressor = forced || on_sight.is_some() || (!grudge && (fights_player || would_attack));
+        let aggressor = forced || on_sight.is_some() || (grudge.is_none() && (fights_player || would_attack));
         let murder = npc && !alignment.evil() && (!aggressor || (crime_enemy && on_sight.is_none()));
         // The verdict in words, for the log (#9702).
         let verdict = if !npc {
@@ -1096,7 +1109,7 @@ impl Game<'_> {
         } else if alignment.evil() {
             Some(format!("no murder: it is {}", alignment.name()))
         } else if murder {
-            let why = match self.provocations.grudges.get(&(victim, FormId::PLAYER_REF)).map(|g| g.why) {
+            let why = match grudge {
                 _ if aggressor => "it fought the player for the player's crimes (a crime enemy)".to_string(),
                 Some(crate::provocation::Why::Assault) => "the player attacked it first (it held an assault grudge)".to_string(),
                 Some(crate::provocation::Why::Assist { victim: helped }) => format!("it fought the player only to help {}", self.data.name(helped)),
@@ -1112,7 +1125,7 @@ impl Game<'_> {
         } else if fights_player {
             Some("no murder: it was fighting the player, with no grudge for a hit of the player's".to_string())
         } else {
-            let text = self.hostility_text(victim, FormId::PLAYER_REF).unwrap_or_else(|| "?".to_string());
+            let text = self.hostility_text(victim, killer).unwrap_or_else(|| "?".to_string());
             Some(format!("no murder: it would attack the player ({text})"))
         };
         // Its Evil faction's members in the area turn on the player (`crate::provocation`),
@@ -1148,10 +1161,13 @@ impl Game<'_> {
         // player [observed: reputation.md §2, #9873], whoever that is [hypothesis: observer
         // check 9672-infamy-for-thefts-and-kills] and fighting or not [design; the original gave
         // 2 for a victim that was already fighting, reputation.md §2].
-        let seen = self.crime_witnesses_of(killer).iter().any(|&w| w != victim);
-        self.crime_infamy(Kind::Murder, victim, seen);
+        // Keep the host's lookup after any karma handlers. Only this kill's own
+        // reputation changes belong on its credit, even if a handler kills again.
+        let infamy_witnesses = self.crime_witnesses_of(killer);
+        let seen = infamy_witnesses.iter().any(|&w| w != victim);
+        let changes = self.crime_infamy(Kind::Murder, victim, seen);
         if !murder {
-            return change;
+            return (change, changes);
         }
         // xNVSE's OnMurder: the murdered actor, then the murderer [documented: NVSE Event
         // Handling; ext-events.md §2.1]. Here, where the engine judges the kill a murder,
@@ -1161,11 +1177,16 @@ impl Game<'_> {
         self.dispatch_event("OnMurder", vec![victim_val, fnv_script::vm::XVal::Ref(FormId::PLAYER_REF.0)], Some(victim));
         self.player.murderer = true;
         self.count_crime(victim, Kind::Murder);
-        let seen_by: Vec<FormId> = self.crime_witnesses_of(killer).into_iter().filter(|&w| w != victim).collect();
+        // Keep the host's existing script behaviour. For a guest, OnMurder can
+        // disqualify a witness but cannot add one to the kill after infamy was judged.
+        // Guest sightings are in detector order from the pairs map, with no blast history.
+        let seen_by: Vec<_> = self.crime_witnesses_of(killer).into_iter()
+            .filter(|&w| w != victim && (killer == FormId::PLAYER_REF || infamy_witnesses.binary_search(&w).is_ok()))
+            .collect();
         // The victim's allies and friends that ignore crime say MurderNoCrime (#974).
         for w in self.crime_ignorers_of(killer) {
             if w != victim && matches!(self.reaction_to(w, victim), ALLY | FRIEND) {
-                self.say_no_crime(w, Kind::Murder);
+                self.say_no_crime_to(w, Kind::Murder, killer);
             }
         }
         let mut hostile = Vec::new();
@@ -1174,7 +1195,7 @@ impl Game<'_> {
         for &w in &seen_by {
             if matches!(self.reaction_to(w, victim), ALLY | FRIEND) {
                 cared = true;
-                if self.turn_on_player(w, Kind::Murder) {
+                if self.turn_on_player_for(w, Kind::Murder, killer) {
                     hostile.push(w);
                 }
             }
@@ -1195,7 +1216,7 @@ impl Game<'_> {
         }
         self.itr_witnessed_for(killer, Kind::Murder, Some(victim), &seen_by);
         self.crimes.notes.push(Note::Crime { kind: Kind::Murder, victim: Some(victim), seen_by, hostile });
-        change
+        (change, changes)
     }
 
     /// A crime against the factions `against` seen by `seen_by` ends the player's disguise:

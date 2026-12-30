@@ -1197,18 +1197,18 @@ impl Game<'_> {
     /// Very Aggressive enemy lying knocked down. Never a teammate, a fixture, a
     /// combat-disabled actor or another player's actor.
     pub fn attacks_player_on_sight(&mut self, actor: FormId) -> bool {
-        self.on_sight_rule(actor).is_some()
+        self.on_sight_rule(actor, FormId::PLAYER_REF).is_some()
     }
 
     /// [`Game::attacks_player_on_sight`]'s Aggression and relation, when they make
-    /// `actor` attack the player on sight.
-    pub(crate) fn on_sight_rule(&mut self, actor: FormId) -> Option<(i64, i64)> {
+    /// `actor` attack the target player on sight, accounting for that player's disguise.
+    pub(crate) fn on_sight_rule(&mut self, actor: FormId, target: FormId) -> Option<(i64, i64)> {
         let player = FormId::PLAYER_REF;
         if actor == player || self.is_coop_actor(actor) || self.has_teammate_flag(actor) || self.is_fixture(actor) || self.combat_disabled(actor) {
             return None;
         }
         let of_actor = self.aggression_kept(actor);
-        match self.by_aggression(actor, player, &|r| (r == actor).then_some(of_actor), None) {
+        match self.by_aggression(actor, player, &|r| (r == actor).then_some(of_actor), self.standing_lens(target)) {
             Some(Hostile::Aggression { aggression, relation }) => Some((aggression, relation)),
             _ => None,
         }
@@ -2938,7 +2938,7 @@ impl Game<'_> {
 
     /// Whether a StartCombat set `actor` on `player`: the player, or a guest's stand-in,
     /// which an order on the player covers too (`Game::hostility`).
-    fn ordered_against(&self, actor: FormId, player: FormId) -> bool {
+    pub(crate) fn ordered_against(&self, actor: FormId, player: FormId) -> bool {
         self.awareness.forced.contains(&(actor, player)) || (self.is_coop_actor(player) && self.awareness.forced.contains(&(actor, FormId::PLAYER_REF)))
     }
 

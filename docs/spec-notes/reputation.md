@@ -109,6 +109,12 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
   faction suppresses that guest's matching disguise for the usual faction
   crime interval, even if the host wears the same gear. This session-only
   change leaves the reported equipment and other players' disguises alone.
+  Self-defence uses the victim's hostility to the killer, including the
+  killer's disguise and any combat order that covers that player. Murder
+  lines address the killer. For a guest kill, only witnesses eligible both
+  at the kill and after OnMurder can turn hostile or trigger ITR:OnWitnessed.
+  The guest's credit includes only the infamy for this kill, even when a
+  callback causes another crime.
 - **Who counts towards what** [design: `functions/reputation.rs` `reputations_of`]: a
   faction that owns the goods counts towards its own reputation. A killed actor is a
   reference: the factions it is in now, run-time changes included. Goods owned by an NPC or
