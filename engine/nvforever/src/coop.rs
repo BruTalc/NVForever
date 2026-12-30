@@ -8493,10 +8493,7 @@ mod tests {
         use nvf_coop::action::{Action, ANYONE};
         use nvf_minigames::coop_tables::slots::{pump, Intent, SlotsNet, Tell, Why};
         use nvf_play::coop_tables::{game, Tables};
-        let mut tables = Tables::default();
-        tables.on = true;
-        tables.host = true;
-        tables.me = Some(0);
+        let mut tables = Tables { on: true, host: true, me: Some(0), ..Default::default() };
         for id in [0, 1, 2] {
             tables.names.insert(id, String::new());
         }
