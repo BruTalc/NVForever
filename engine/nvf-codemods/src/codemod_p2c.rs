@@ -3259,7 +3259,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(bridge.clone()).add_plugins(Phase2cPlugin);
         let world = app.world_mut();
-        world.insert_resource(State::new(crate::PlayState::Menu));
+        world.insert_resource(State::new(nvf_play::PlayState::Menu));
         world.insert_resource(nvf_play::audio_out::SoundSpeed(0.5));
         let mut real = Time::<Real>::default();
         real.update_with_duration(Duration::ZERO);
