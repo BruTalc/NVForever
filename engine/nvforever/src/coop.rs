@@ -85,10 +85,10 @@
 //! looks the same on every screen ([`follow_looks`]); the guest's own created references
 //! are numbered above the host's ([`GUEST_CREATED`]). The host's world wins whatever the
 //! guest's save did: an NPC dead in the guest's game but alive in the host's stands up
-//! again ([`place_like_host`]), and an actor the guest's game draws near the host that the
-//! host's world does not have is disabled for as long as the guest is in the host's world
-//! ([`not_in_hosts_world`]). What the host's scripts enabled or disabled that is not an
-//! NPC it draws goes as its world's presence: every placed reference whose own enabled
+//! again ([`place_like_host`]). Near the host, only actors within the guest's stream
+//! can be hidden for lack of a pose ([`not_in_hosts_world`]).
+//! What the host's scripts enabled or disabled that is not an NPC it draws goes as
+//! its world's presence: every placed reference whose own enabled
 //! flag differs from its plugin's ([`presence_of`], `net::Msg::Presence`); a guest takes
 //! those flags, and once it has the whole list puts back its plugin's flag on what only
 //! its own game changed ([`follow_presence`]). Doors go the same way ([`share_doors`]):
@@ -954,7 +954,7 @@ impl Plugin for CoopPlugin {
             .add_systems(Update, scene::slide_spot.in_set(nvf_play::PlaySet::Physics).before(nvf_play::control::place_camera).run_if(coop_runs))
             .add_systems(Update, scene::end_own_held_idle.run_if(coop_runs))
             // `tell_ended` always: the main menu's run after a lobby ended has no lobby.
-            .add_systems(Update, (leave::guest_leaves.after(take_events).before(crate::handoff::leave).run_if(coop_runs), leave::tell_ended))
+            .add_systems(Update, (leave::guest_leaves.after(loot::tick).before(crate::handoff::leave).run_if(coop_runs), leave::tell_ended))
             // Skipped before a lobby, their readers may see the last frame's main menu or quit
             // request on the frame one opens: the game is leaving then anyway.
             .add_systems(Last, (leave::host_ends, leave::guest_exit_hold).run_if(coop_runs))
@@ -4935,7 +4935,7 @@ fn follow_npcs(
             if let Some(sim) = sim.as_deref_mut() {
                 let restored = undo_hides(coop, &mut sim.world);
                 if !restored.is_empty() {
-                    for id in with_enable_children(sim.refs, restored) {
+                    for id in with_enable_children(&sim.world, restored) {
                         changed.write(nvf_play::RefChanged::new(id.0));
                     }
                 }
@@ -4995,7 +4995,7 @@ fn follow_npcs(
             coop.host_disabled.current.remove(&r);
             if release_hide(&mut coop.hidden, &mut coop.unheard, id) {
                 let _ = sim.world.set_enabled(id, true);
-                for child in with_enable_children(sim.refs, vec![id]) {
+                for child in with_enable_children(&sim.world, vec![id]) {
                     changed.write(nvf_play::RefChanged::new(child.0));
                 }
             }
@@ -5005,7 +5005,7 @@ fn follow_npcs(
         let shown = place_like_host(&mut sim.world, g, &coop.npcs, &coop.host_disabled.current, after, now, has_walker);
         let restored = restore_hidden(coop, &mut sim.world, shown, after, now);
         if !restored.is_empty() {
-            for id in with_enable_children(sim.refs, restored) {
+            for id in with_enable_children(&sim.world, restored) {
                 changed.write(nvf_play::RefChanged::new(id.0));
             }
         }
@@ -5033,7 +5033,7 @@ fn follow_npcs(
         // with their marker on the host, were drawn here with no collision body, so a
         // guest's shots went through them to the fence [observed: buckallobill, in game, FNV 1.4.0.525].
         if !flipped.is_empty() {
-            for r in with_enable_children(sim.refs, flipped) {
+            for r in with_enable_children(&sim.world, flipped) {
                 changed.write(nvf_play::RefChanged::new(r.0));
             }
         }
@@ -5055,14 +5055,14 @@ fn follow_npcs(
         Some(sim) if centres.iter().any(Option::is_some) && !coop.npcs.is_empty() => {
             let drawn: Vec<(u32, [f32; 3])> = actors.iter().map(|(_, v, _, _, _, _, t)| (v.0, t.translation.to_array())).collect();
             let heard: HashSet<u32> = coop.npcs.keys().copied().collect();
-            let mut missing = not_in_hosts_world(&drawn, &heard, centres, |r| g.is_dead(FormId(r)));
+            let mut missing = not_in_hosts_world(&drawn, &heard, centres, here.zip(mine), |r| g.is_dead(FormId(r)));
             missing.retain(|&r| !coop.repl.enabled_heard.contains_key(&r) && can_hide(&sim.world, g, FormId(r)));
             let hidden = hide_unheard(coop, &mut sim.world, missing, now);
             for &id in &hidden {
                 info!("co-op: {} is not in the host's world here: hidden{}", g.data.name(id), if host.is_none() { " (away from the host)" } else { "" });
             }
             if !hidden.is_empty() {
-                for id in with_enable_children(sim.refs, hidden) {
+                for id in with_enable_children(&sim.world, hidden) {
                     changed.write(nvf_play::RefChanged::new(id.0));
                 }
             }
@@ -5607,14 +5607,13 @@ fn enable_children(placed: &fnv_sim::refs::RefTable) -> std::borrow::Cow<'static
 }
 
 /// `refs` and every reference that follows one of them as its enable parent, or follows
-/// one of those in turn: what an Enable or Disable of `refs` changes.
-fn with_enable_children(placed: &fnv_sim::refs::RefTable, refs: Vec<FormId>) -> Vec<FormId> {
-    let children = enable_children(placed);
+/// one of those in turn, including links changed by SetEnableParent.
+fn with_enable_children(world: &fnv_sim::World, refs: Vec<FormId>) -> Vec<FormId> {
     let mut seen: HashSet<FormId> = refs.iter().copied().collect();
     let mut out = refs.clone();
     let mut todo = refs;
     while let Some(p) = todo.pop() {
-        for &c in children.get(&p).map_or(&[][..], |v| v.as_slice()) {
+        for c in world.enable_children(p) {
             if seen.insert(c) {
                 out.push(c);
                 todo.push(c);
@@ -6067,13 +6066,21 @@ fn hide_centres(host: Option<[f32; 3]>, nearby: Option<[f32; 3]>, space: u32, si
 
 /// Drawn here but missing from the host's stream. Away from the host, an undrawn
 /// corpse without a walker has no pose to send (`Residents::simulated_poses`).
-fn not_in_hosts_world(drawn: &[(u32, [f32; 3])], heard: &HashSet<u32>, [host, guest]: [Option<[f32; 3]>; 2], dead: impl Fn(u32) -> bool) -> HashSet<u32> {
+fn not_in_hosts_world(
+    drawn: &[(u32, [f32; 3])],
+    heard: &HashSet<u32>,
+    [host, guest]: [Option<[f32; 3]>; 2],
+    stream: Option<(Place, [f32; 3])>,
+    dead: impl Fn(u32) -> bool,
+) -> HashSet<u32> {
     drawn
         .iter()
         .filter(|(r, _)| !is_puppet(*r) && !heard.contains(r))
         .filter(|(r, feet)| {
             let near = |c: [f32; 3]| (feet[0] - c[0]).hypot(feet[1] - c[1]) <= HIDE_REACH;
-            host.is_some_and(near) || (guest.is_some_and(near) && !dead(*r))
+            // Drawn cells can extend beyond the area the host sends this guest.
+            let covered = |(place, me)| replication::actor_in_area(space_of(place), *feet, place, me);
+            (host.is_some_and(near) && stream.is_some_and(covered)) || (guest.is_some_and(near) && !dead(*r))
         })
         .map(|(r, _)| *r)
         .collect()
@@ -9201,8 +9208,7 @@ mod tests {
         for p in [bottle, placed(PARENT, true), placed(CRATE, false), placed(SIGN, true), placed(GECKO, true)] {
             table.refs.insert(p.id, p);
         }
-        // Leaked: `enable_children` keeps the first table it reads by its address.
-        let table: &'static fnv_sim::RefTable = Box::leak(Box::new(table));
+        let table = &table;
         let forms = fnv_sim::FormStore::default();
         let mut host = fnv_sim::World::new(&forms, table, Default::default());
         host.set_enabled(FormId(PARENT), true).unwrap();
@@ -9223,7 +9229,7 @@ mod tests {
         assert_eq!(flipped.len(), 2);
         assert!(guest.is_enabled(FormId(BOTTLE)).unwrap(), "the bottles come with their parent");
         // Their collision is asked for too [observed: buckallobill, in game: a guest's shots went through bottles drawn with no body].
-        let mut told = with_enable_children(table, flipped);
+        let mut told = with_enable_children(&guest, flipped);
         told.sort();
         assert_eq!(told, vec![FormId(CRATE), FormId(BOTTLE), FormId(PARENT)]);
         assert!(!guest.is_enabled(FormId(CRATE)).unwrap());
@@ -9235,6 +9241,28 @@ mod tests {
             guest.set_enabled(r, on).unwrap();
         }
         assert!(guest.is_enabled(FormId(SIGN)).unwrap() && guest.is_enabled(FormId(CRATE)).unwrap() && !guest.is_enabled(FormId(BOTTLE)).unwrap());
+    }
+
+    #[test]
+    fn a_hide_refreshes_the_current_enable_children() {
+        let [actor, child, other] = [FormId(101), FormId(102), FormId(103)];
+        let mut table = fnv_sim::RefTable::default();
+        for id in [actor, child] {
+            table.refs.insert(id, placed(id.0, false));
+        }
+        let mut p = placed(other.0, false);
+        p.enable_parent = Some(fnv_sim::refs::EnableParent { reference: actor, opposite: false, pop_in: false });
+        table.refs.insert(other, p);
+        let forms = fnv_sim::FormStore::default();
+        let mut world = fnv_sim::World::new(&forms, &table, Default::default());
+        world.set_enable_parent(child, Some(actor));
+        world.set_enable_parent(other, Some(child));
+        assert_eq!(with_enable_children(&world, vec![actor]), [actor, child, other]);
+        world.set_enabled(actor, false).unwrap();
+        assert!(!world.present(child) && !world.present(other));
+        world.set_enable_parent(child, None);
+        assert!(world.present(child) && world.present(other));
+        assert_eq!(with_enable_children(&world, vec![actor]), [actor]);
     }
 
     /// #6095: a downed player 2 vanished from player 1's half (its stand-in was disabled,
@@ -9712,8 +9740,18 @@ mod tests {
             (0xFF00_0123, [1000.0, 1500.0, 0.0]),
         ];
         let heard: HashSet<u32> = [0x0010_4C3A].into();
-        let hidden = not_in_hosts_world(&drawn, &heard, [Some(host), None], |_| false);
+        let hidden = not_in_hosts_world(&drawn, &heard, [Some(host), None], Some((Place::Exterior(7), host)), |_| false);
         assert_eq!(hidden, [0x0010_4C1D, 0xFF00_0123].into());
+    }
+
+    #[test]
+    fn silence_near_the_host_counts_only_inside_the_guests_stream() {
+        let me = [100.0, 100.0, 0.0];
+        let host = [9600.0, 100.0, 0.0];
+        let drawn = [(1, host), (2, [9100.0, 100.0, 0.0]), (3, [9101.0, 100.0, 0.0])];
+        let missing = |place| not_in_hosts_world(&drawn, &HashSet::new(), [Some(host), None], Some((place, me)), |r| r == 3);
+        assert_eq!(missing(Place::Exterior(7)), [2].into());
+        assert_eq!(missing(Place::Interior(7)), [1, 2, 3].into());
     }
 
     #[test]
@@ -9723,12 +9761,15 @@ mod tests {
         let drawn = [(1, me), (2, me), (3, [100.0; 3]), (4, [8000.0; 3]), (PUPPET_REF, me)];
         let heard = [1].into();
         let mut since = None;
-        let mut missing = |now, space, nearby| not_in_hosts_world(&drawn, &heard, hide_centres(host, nearby, space, &mut since, now), |_| false);
-        assert_eq!(missing(0.0, 7, Some(me)), [3].into());
-        assert_eq!(missing(HIDE_AFTER, 7, Some(me)), [2, 3].into());
-        assert_eq!(missing(9.0, 8, Some(me)), [3].into());
-        assert_eq!(missing(13.0, 8, None), [3].into());
-        assert_eq!(missing(14.0, 8, Some(me)), [3].into());
+        let mut missing = |now, space, nearby| {
+            let centres = hide_centres(host, nearby, space, &mut since, now);
+            not_in_hosts_world(&drawn, &heard, centres, Some((Place::Exterior(space), me)), |_| false)
+        };
+        assert!(missing(0.0, 7, Some(me)).is_empty());
+        assert_eq!(missing(HIDE_AFTER, 7, Some(me)), [2].into());
+        assert!(missing(9.0, 8, Some(me)).is_empty());
+        assert!(missing(13.0, 8, None).is_empty());
+        assert!(missing(14.0, 8, Some(me)).is_empty());
     }
 
     #[test]
@@ -9736,7 +9777,7 @@ mod tests {
         let me = [15_000.0, 0.0, 0.0];
         let drawn = [(1, me), (2, me), (3, me)];
         let heard = [1].into();
-        let missing = |host| not_in_hosts_world(&drawn, &heard, [host, Some(me)], |r| r == 2);
+        let missing = |host| not_in_hosts_world(&drawn, &heard, [host, Some(me)], Some((Place::Exterior(7), me)), |r| r == 2);
         assert_eq!(missing(Some([0.0; 3])), [3].into());
         assert_eq!(missing(None), [3].into());
         assert_eq!(missing(Some(me)), [2, 3].into(), "the host's radius still applies in the overlap");
