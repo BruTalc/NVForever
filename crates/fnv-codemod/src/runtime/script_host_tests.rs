@@ -1068,13 +1068,17 @@ fn luau_container_rules_alongside_v031_controls() {
     for api in ["0.3.1", "0.4", "0.4.1"] {
         let dir = tempfile::tempdir().unwrap();
         let manifest = HELLO.replace("api = \"0.1\"", &format!("api = \"{api}\""));
-        let has_v04 = api != "0.3.1";
+        let has_rules = api != "0.3.1";
+        // The shared 0.4.1 inheritance change belongs to #10819.
+        let has_events = api == "0.4";
         let script = format!(
             r#"
 function on_init()
     assert(type(input.control_state) == "function")
     assert(type(input.set_control_blocked) == "function")
-    assert((type(inventory.set_rules) == "function") == {has_v04})
+    assert((type(inventory.set_rules) == "function") == {has_rules})
+    local events = type(nvf) == "table" and type(nvf.events_v04) == "table"
+    assert(events == {has_events}, "nvf.events_v04 on {api}")
 end
 "#
         );

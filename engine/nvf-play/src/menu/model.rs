@@ -74,7 +74,7 @@ use super::barter::{self, Prices};
 use fnv_sim::forms::{BaseData, FormStore, Item, ItemKind};
 use fnv_sim::refs::PlacedRef;
 use fnv_sim::world::{Encumbrance, SimError};
-use crate::codemod_hooks::ContainerRulesView;
+use crate::codemod_hooks::{ContainerRulesView, HandleId};
 use fnv_game::xnvse_sell_event::Sale;
 use fnv_sim::{FormId, Pick, RefTable, World};
 use std::collections::{BTreeMap, HashMap};
@@ -1122,8 +1122,8 @@ pub struct MenuModel {
     /// every command that moves items, whatever the tweaks): what the player gives it stops
     /// at that weight, with its name and the load order's `sTeammateOverencumbered` (#7067).
     pub teammate_capacity: Option<f32>,
-    /// Once the menu has seen rules, keep checking this base even after a clear.
-    pub(super) ruled_container_base: Option<FormId>,
+    /// Once ruled, keep checking the same live definition even after a clear.
+    pub(super) ruled_container: Option<(FormId, HandleId)>,
     /// Refreshed before each transfer, including a quantity confirmation.
     pub(super) container_rules: Option<Arc<ContainerRulesView>>,
     pub(super) refusal: Option<String>,
@@ -1784,7 +1784,7 @@ impl MenuModel {
             sort: SortBy::Name,
             companion_carry: None,
             teammate_capacity: None,
-            ruled_container_base: None,
+            ruled_container: None,
             container_rules: None,
             refusal: None,
             moved_items: false,

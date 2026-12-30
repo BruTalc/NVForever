@@ -266,6 +266,8 @@ pub struct ContainerRulesView {
 
 /// A live container definition can outlast the rules on a particular reference.
 pub struct ContainerView {
+    /// Stable across rule edits and clears, distinct even when a base ID is reused.
+    pub definition: HandleId,
     pub rules: Option<Arc<ContainerRulesView>>,
 }
 

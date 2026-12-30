@@ -508,7 +508,7 @@ fn install_game(lua: &Lua, env: &Table) -> Result<()> {
             },
         )?,
     )?;
-    if crate::is_v04() {
+    if crate::api_version_tuple() >= (0, 4, 0) {
         inv_tbl.set(
             "set_rules",
             lua.create_function(|lua, (container, rules): (Value, Option<Table>)| {

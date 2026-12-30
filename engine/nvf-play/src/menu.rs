@@ -812,23 +812,44 @@ fn refresh_container_rules(
     hooks: Option<&CodemodDialogueHooks>,
 ) -> bool {
     let Some(hooks) = hooks else {
-        return m.ruled_container_base.is_none();
+        return m.ruled_container.is_none();
     };
     let target = world.peek(c);
     let view = target.and_then(|r| hooks.0.container_view(c.0, r.base.0));
-    if let Some(base) = m.ruled_container_base {
+    if let Some((r, v)) = target.zip(view.as_ref().filter(|v| v.rules.is_some())) {
+        m.ruled_container.get_or_insert((r.base, v.definition));
+    }
+    if let Some((base, definition)) = m.ruled_container {
         if target.is_none_or(|r| r.deleted() || r.base != base)
-            || view.is_none()
+            || view.as_ref().is_none_or(|v| v.definition != definition)
+            // A clone keeps its source's signature even when declared as a container.
+            || world.forms.sig(base).is_some_and(|sig| sig != *b"CONT")
             || (world.is_transient_reference(c) && hooks.0.resolve_bridge_ref(c.0) == c.0)
         {
             return false;
         }
     }
     m.container_rules = view.and_then(|v| v.rules);
-    if m.container_rules.is_some() {
-        m.ruled_container_base = target.map(|r| r.base);
-    }
     true
+}
+
+/// Drive menu commands through the real input system in model and bridge tests.
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_input_app(world: fnv_sim::World<'static>, model: MenuModel) -> App {
+    let mut app = App::new();
+    app.add_plugins(bevy::state::app::StatesPlugin)
+        .insert_state(PlayState::Menu)
+        .insert_resource(SimState { forms: world.forms, refs: world.placed, world })
+        .insert_resource(ActiveMenu(Some(model)))
+        .init_resource::<PromptKeys>()
+        .add_message::<MenuInput>()
+        .add_message::<RefChanged>()
+        .add_message::<ItemUsed>()
+        .add_message::<crate::ui_sounds::UiSound>()
+        .add_message::<crate::crime::ItemsTaken>()
+        .add_message::<crate::pickpocket::Pickpocketed>()
+        .add_systems(Update, apply_input);
+    app
 }
 
 #[cfg(feature = "test-support")]

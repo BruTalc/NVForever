@@ -18,7 +18,7 @@ use fnv_codemod::ScopeEvent;
 use fnv_save::{RuntimeFormBinding, RuntimeFormsSection};
 use fnv_sim::forms::{BaseData, BaseForm, Entry, Item, ItemKind, LeveledEntry};
 use fnv_sim::FormId;
-use nvf_play::codemod_hooks::{ContainerItemRuleView, ContainerRulesView, ContainerView};
+use nvf_play::codemod_hooks::{ContainerItemRuleView, ContainerRulesView, ContainerView, HandleId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -1068,13 +1068,17 @@ impl Phase2cBridge {
             return None;
         }
         let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if st.runtime_forms.get(&base)?.spec.kind() != RuntimeFormKind::WorldContainer {
+        let form = st.runtime_forms.get(&base)?;
+        if form.spec.kind() != RuntimeFormKind::WorldContainer {
             return None;
         }
         let rules = st.container_rules.get(&container)
             .filter(|(expected, _)| *expected == base)
             .map(|(_, rules)| Arc::clone(rules));
-        Some(ContainerView { rules })
+        Some(ContainerView {
+            definition: HandleId::new(form.token.get())?,
+            rules,
+        })
     }
 
     /// Translate a bridge-allocated ref ID (`0xFF80_0000..`) to its live `World::place` ref ID.
@@ -3097,6 +3101,79 @@ mod tests {
             assert!(!refresh(&mut m, &w));
             assert!(cleared.quantity.is_some());
             assert!(!refresh(&mut cleared, &w));
+        }
+
+        #[test]
+        fn quantity_confirmation_allows_a_clear_only_on_the_same_container_definition() {
+            use nvf_play::menu::{test_input_app, ActiveMenu, MenuInput};
+            use nvf_play::sim::SimState;
+            use nvf_play::PlayState;
+
+            #[derive(Debug)]
+            enum Change {
+                ReuseId,
+                NonContainerClone,
+                Clear,
+            }
+            for change in [Change::ReuseId, Change::NonContainerClone, Change::Clear] {
+                let (mut w, bridge, base, owner, token) = runtime_box();
+                let c = w.place(FormId(base), None, [0.0; 3], [0.0; 3], 1).unwrap();
+                let mut m = MenuModel::open_container(&mut w, c).unwrap();
+                select_ammo(&mut m);
+                let mut app = test_input_app(w, m);
+                app.insert_resource(CodemodDialogueHooks(Arc::new(bridge.clone())));
+                let set = |rules| {
+                    bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SetContainerRules {
+                        owner: owner.clone(),
+                        container: c.0,
+                        base,
+                        rules,
+                    })]);
+                };
+                set(Some(ContainerRules::default()));
+                app.world_mut().write_message(MenuInput(Command::One));
+                app.update();
+                let menu = app.world().resource::<ActiveMenu>().0.as_ref().unwrap();
+                assert!(menu.test_has_container_rules());
+                assert_eq!(menu.quantity.unwrap().amount, 10);
+
+                match change {
+                    Change::ReuseId => {
+                        let resource = OwnedResource::new(HandleKind::RuntimeForm, u64::from(base));
+                        bridge.apply_actions(&[Phase2cAction::Scope(ScopeEvent::HandlesReleased {
+                            owner: owner.clone(),
+                            released: vec![(token, resource)],
+                        })]);
+                        let new_token = HandleToken::new(2).unwrap();
+                        assert_eq!(define_rack(&bridge, &owner, new_token, None), base);
+                    }
+                    Change::NonContainerClone => {
+                        // Model sync's overlay and rule removal with the same token
+                        // so a token mismatch cannot mask a missing signature check.
+                        let forms = app.world().resource::<SimState>().forms;
+                        let mut clone = forms.bases[&FormId::PLAYER_BASE].clone();
+                        clone.id = FormId(base);
+                        forms.upsert_runtime_base(clone);
+                        set(None);
+                    }
+                    Change::Clear => set(None),
+                }
+                assert!(bridge.container_view(c.0, base).unwrap().rules.is_none());
+                app.world_mut().write_message(MenuInput(Command::AmountOk));
+                app.update();
+                app.update(); // Apply the requested state transition on close.
+                let state = app.world().resource::<State<PlayState>>();
+                let w = &app.world().resource::<SimState>().world;
+                let count = |id| w.inspect_inventory(id).unwrap().count(FormId(AMMO));
+                let counts = (count(FormId::PLAYER_REF), count(c));
+                if matches!(change, Change::Clear) {
+                    assert_eq!(counts, (0, 10));
+                    assert_eq!(*state.get(), PlayState::Menu);
+                } else {
+                    assert_eq!(counts, (10, 0), "{change:?}");
+                    assert_eq!(*state.get(), PlayState::Playing, "{change:?}");
+                }
+            }
         }
 
         #[test]

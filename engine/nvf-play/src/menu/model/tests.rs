@@ -1752,20 +1752,7 @@ fn app_on_the_box() -> App {
     let f: &'static Fixture = Box::leak(Box::new(fixture()));
     let mut world = World::new(&f.forms, &f.refs, SimConfig::default());
     let m = MenuModel::open_container(&mut world, FormId(BOX_REF)).unwrap();
-    let mut app = App::new();
-    app.add_plugins(bevy::state::app::StatesPlugin)
-        .insert_state(crate::PlayState::Menu)
-        .insert_resource(crate::sim::SimState { forms: &f.forms, refs: &f.refs, world })
-        .insert_resource(crate::menu::ActiveMenu(Some(m)))
-        .init_resource::<crate::menu::PromptKeys>()
-        .add_message::<crate::menu::MenuInput>()
-        .add_message::<crate::RefChanged>()
-        .add_message::<crate::ItemUsed>()
-        .add_message::<crate::ui_sounds::UiSound>()
-        .add_message::<crate::crime::ItemsTaken>()
-        .add_message::<crate::pickpocket::Pickpocketed>()
-        .add_systems(Update, crate::menu::apply_input);
-    app
+    crate::menu::test_input_app(world, m)
 }
 
 fn send(app: &mut App, commands: &[Command]) {

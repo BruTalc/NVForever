@@ -964,6 +964,86 @@ assert(not ok and err.code == "denied")
 }
 
 #[test]
+fn failed_registered_functions_keep_the_committed_container_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = v04_package(
+        dir.path(),
+        "rack",
+        r#""content.define", "game.write", "script.functions""#,
+        r#"
+local fail, wrong
+function on_init()
+    assert(content.define_world_object({key = "rack", kind = "container", name = "Rack"}))
+    assert(inventory.set_rules(0x109, { max_weight = 4 }))
+    fail = script.register_function("V04T_Fail", {}, "int")
+    wrong = script.register_function("V04T_Wrong", {}, "int")
+    script.register_function("V04T_Clear", {}, "int")
+end
+function on_call(id)
+    assert(inventory.set_rules(0x109, nil))
+    if id == fail then error("failed after clear") end
+    if id == wrong then return "text" end
+    return 1
+end
+"#,
+    );
+    let fixture = WorldFixture::placing(0x109, CODEMOD_RUNTIME_FORM_BASE);
+    let mut game = fixture.game();
+    let recording = RecordingPhase2cHost::new();
+    let mut h = host();
+    h.set_phase2c_host(recording.clone()).unwrap();
+    // Exercise the component's Err alone, as with a Wasm guest that has no
+    // private Luau error notification. Otherwise that notification masks the bug.
+    h.script_linker_v04.allow_shadowing(true);
+    h.script_linker_v04
+        .root()
+        .func_wrap("discard-failed-callback", |_, (): ()| Ok(()))
+        .unwrap();
+    h.script_linker_v04.allow_shadowing(false);
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
+    let ctx = Ctx {
+        unit: "container rules".into(),
+        opcode: 0,
+        on: None,
+        self_ref: None,
+        action_ref: None,
+        quest: None,
+        inst: None,
+        in_condition: false,
+    };
+    let weights = || {
+        recording
+            .actions()
+            .into_iter()
+            .filter_map(|action| match action {
+                Phase2cAction::Command(Phase2cCommand::SetContainerRules { rules, .. }) => {
+                    Some(rules.and_then(|r| r.max_weight))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(weights(), [Some(4.0)]);
+    for (name, code) in [
+        ("V04T_Fail", ErrorCode::Failed),
+        ("V04T_Wrong", ErrorCode::WrongType),
+    ] {
+        let err = h.call_function(&mut game, name, &ctx, vec![]).unwrap_err();
+        assert_eq!(err.code, code);
+        if code == ErrorCode::Failed {
+            assert!(err.message.contains("failed after clear"), "{err}");
+        }
+        assert_eq!(weights(), [Some(4.0)], "{name}");
+    }
+    assert_eq!(
+        h.call_function(&mut game, "V04T_Clear", &ctx, vec![]).unwrap(),
+        XVal::Num(1.0)
+    );
+    assert_eq!(weights(), [Some(4.0), None]);
+}
+
+#[test]
 fn container_rules_require_write_even_for_the_defining_mod() {
     assert_eq!(
         crate::capabilities::import_any_permissions("container-rules", Some("set-rules")),
