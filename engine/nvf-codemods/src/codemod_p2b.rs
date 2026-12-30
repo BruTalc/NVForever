@@ -2705,6 +2705,8 @@ mod tests {
         app.insert_resource(queue)
             .insert_resource(events.clone())
             .insert_resource(DynamicInputRegistry::new())
+            // The plugin sets this up beside the registry.
+            .init_resource::<ControlConsumeState>()
             .add_systems(Update, sync_phase2b_inputs_and_events);
         app.update();
         assert_eq!(events.queues.lock().unwrap().pending_events.len(), 2);
