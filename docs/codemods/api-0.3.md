@@ -288,7 +288,7 @@ for equipment. Ordinary actor IDs still take effect immediately.
 For an action such as accepting a quest, set `goodbye = false` on the choice.
 Perform the action in `on_dialogue_choice` and return `{ close = true }`.
 If the response includes a timed line, the dialogue closes after the line.
-See [the choice handler](../../engine/nvf-play/src/codemod_p2c.rs#L2312-L2364).
+See [the choice handler](../../engine/nvf-codemods/src/codemod_p2c.rs#L2312-L2364).
 
 ## Live session & input ergonomics
 
