@@ -33,8 +33,9 @@
 //! **Hand-outs** are not rewards: the items a quest's or a dialogue line's result script
 //! gives the player along the way (Sunny Smiles' varmint rifle and its rounds, Ringo's
 //! Caravan deck) go to every player [design]. The ledger keeps
-//! them ([`RewardLedger::hand_out`], not caps), unless the same script took caps from the
-//! player (a purchase); each run of a result script is one batch, which names the quest
+//! them ([`RewardLedger::hand_out`], not caps), unless the same script took money from the
+//! player: caps, a faction's money or casino chips (a purchase, or an exchange at a casino's
+//! cashier, #10935); each run of a result script is one batch, which names the quest
 //! (and stage) whose script gave it ([`Gift`]). Quest items are hand-outs too [design: a
 //! guest on a fresh save gets every item the host's quests hand out]. A guest takes them with
 //! [`Game::take_coop_gift`]:
@@ -270,7 +271,7 @@ impl RewardLedger {
     }
 
     /// The result script that ran ended: its hand-outs become one batch for the guests,
-    /// unless it took caps from the player (`bought`: a purchase is the buyer's).
+    /// unless it took money from the player (`bought`: a purchase is the buyer's).
     pub fn handed_out(&mut self, bought: bool) -> usize {
         if self.giving.is_empty() {
             return 0;
@@ -589,6 +590,20 @@ impl CoopAwards {
 }
 
 impl Game<'_> {
+    /// The money the player carries: caps, faction money and casino chips, each with its
+    /// count.
+    pub(crate) fn coop_money(&self) -> Vec<(FormId, i32)> {
+        let Some(inv) = self.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()) else { return Vec::new() };
+        let money = |item: FormId| item == CAPS || self.world.forms.item(item).is_some_and(|i| matches!(i.kind, fnv_sim::forms::ItemKind::CaravanMoney | fnv_sim::forms::ItemKind::CasinoChip));
+        inv.iter().filter(|(item, _)| money(*item)).collect()
+    }
+
+    /// Whether the player has less of any money than in `before` ([`Self::coop_money`]).
+    pub(crate) fn coop_paid(&self, before: &[(FormId, i32)]) -> bool {
+        let inv = self.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref());
+        before.iter().any(|(item, n)| inv.map_or(0, |i| i.count(*item)) < *n)
+    }
+
     /// Whether this guest leaves out the host's completion reward of `quest`: its own game
     /// completed it already and [`REPEAT_DONE_REWARDS`] is off. Script XP no completion
     /// claimed ([`SCRIPT_XP`]) names no quest and is always taken.
