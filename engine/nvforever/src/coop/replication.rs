@@ -4263,8 +4263,8 @@ mod tests {
     #[test]
     fn guest_waits_for_friendly_fire_on_each_stream() {
         use bevy::ecs::system::RunSystemOnce;
-        use nvf_play::codemod_p3a::Phase3aBridge;
-        use nvf_play::codemods::host_api::phase3a::{FriendlyFirePolicy, Phase3aHost};
+        use nvf_codemods::codemod_p3a::Phase3aBridge;
+        use nvf_codemods::codemods::host_api::phase3a::{FriendlyFirePolicy, Phase3aHost};
 
         let mut world = guest_of_an_older_run(&[]);
         let bridge = Phase3aBridge::new();
