@@ -114,23 +114,6 @@ fn a_hit_with_a_weapon_without_an_object_effect_applies_none() {
 }
 
 #[test]
-fn an_unresolved_guest_weapon_keeps_the_damage_but_loses_the_round() {
-    let mut a = app();
-    let (forms, launcher, _, _, _) = weapon_forms();
-    a.world_mut().resource_mut::<Combat>().forms = forms;
-    a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_actors.insert(TARGET, String::new());
-    for weapon in [None, Some(FormId(0xb99)), Some(launcher)] {
-        let more = HitMore { ammo: Some(FormId(0x200)), ..Default::default() };
-        let hit = RelayedHit { target: TARGET, weapon, more, ..player_relay(10.0, 0) };
-        a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
-        a.update();
-        let (_, forwarded) = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
-        assert_eq!(forwarded.dealt, hit.dealt);
-        assert_eq!(forwarded.more.ammo, more.ammo.filter(|_| weapon == Some(launcher)));
-    }
-}
-
-#[test]
 fn a_poison_the_hitter_used_goes_on_a_melee_hit_only() {
     let more = HitMore { poison: Some(POISON), ..HitMore::default() };
     let mut melee = app();
@@ -587,6 +570,18 @@ fn guest_with_club_perk() -> App {
 }
 
 #[test]
+fn a_local_knockdown_still_uses_the_script_world() {
+    let mut a = app();
+    a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
+        let mut sim = world.resource_mut::<SimState>();
+        let spawned = sim.world.place(ACTOR, Some(CELL), [0.0, 80.0, 0.0], [0.0; 3], 1).unwrap();
+        let mut local = |target| knock_down(Some(&mut *script), &mut sim, FormId::PLAYER_REF, target, [1.0, 0.0, 0.0], "local hit");
+        assert!(!local(spawned), "only the live world knows this actor");
+        assert!(local(TARGET), "a placed actor is known to both worlds");
+    });
+}
+
+#[test]
 fn a_guest_can_knock_down_an_actor_created_in_the_live_world() {
     let mut a = guest_with_club_perk();
     let target = a.world_mut().resource_mut::<SimState>().world.place(ACTOR, Some(CELL), [0.0, 80.0, 0.0], [0.0; 3], 1).unwrap();
@@ -613,6 +608,22 @@ fn a_guest_gets_no_perk_roll_when_an_on_hit_handler_kills_the_target() {
     a.update();
     assert!(a.world().resource::<ScriptState>().rt.as_ref().unwrap().game.is_dead(TARGET));
     assert_eq!(a.world().resource::<Combat>().rng, before);
+}
+
+#[test]
+fn a_guest_gets_no_roll_or_knockdown_credit_when_on_hit_makes_the_target_immune() {
+    let mut a = guest_with_club_perk();
+    query(&mut a, "SetEventHandler \"OnHit\" (Begin Function {ref rT, ref rBy}\nrT.SetGhost 1\nEnd)");
+    let before = a.world().resource::<Combat>().rng;
+    let hit = RelayedHit { target: TARGET, weapon: Some(CLUB), ..player_relay(1.0, 0) };
+    a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+    a.update();
+    assert_eq!(a.world().resource::<Combat>().rng, before);
+    let mut script = a.world_mut().resource_mut::<ScriptState>();
+    let g = &mut script.rt.as_mut().unwrap().game;
+    assert!(!g.is_dead(TARGET) && g.is_immune(TARGET));
+    assert!(g.knockout(TARGET).is_none());
+    assert!(!g.take_coop_hit_credits().iter().any(|h| h.part == Some(0)));
 }
 
 #[test]

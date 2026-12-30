@@ -14,5 +14,6 @@ parts 1 through 6 or u32::MAX for no part. This keeps their layout and values
 intact. Older guests treat the extra credit as an empty hit and older hosts
 never send it. A further shove while lying earns no second fall.
 
-[design] Use the existing hit and perk messages. An otherwise valid hit with
-an unresolved weapon keeps its damage and loses its ammunition effects.
+[design] Use the existing hit and perk messages. The last valid list in a host
+update applies to all hits in that batch, including hits received before the
+list. An empty list clears the guest's perks.

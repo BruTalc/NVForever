@@ -3252,8 +3252,14 @@ fn scribe_counter(script: Option<&mut ScriptState>, sim: &mut SimState) -> Optio
 /// Knock `target` down away along `dir`, as a blast's knockdown does; logged with `why`.
 fn knock_down(script: Option<&mut ScriptState>, sim: &mut SimState, by: FormId, target: FormId, dir: V3, why: &str) -> bool {
     let shove = [dir[0] * BLAST_KNOCKDOWN_SPEED, dir[1] * BLAST_KNOCKDOWN_SPEED, BLAST_KNOCKDOWN_SPEED * fnv_game::unconscious::PUSH_LIFT];
-    // Only the live world knows the base and flags of an actor created during play.
-    let down = script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, sim, |rt| rt.game.knock_down(target, Some(by), shove)));
+    let down = script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
+        if rt.game.is_coop_actor(by) {
+            // The host needs the live base and flags for a guest's hit on a spawned actor.
+            with_world(rt, sim, |rt| rt.game.knock_down(target, Some(by), shove))
+        } else {
+            rt.game.knock_down(target, Some(by), shove)
+        }
+    });
     if down {
         info!("combat: {why} knocks {target} down");
     } else {
@@ -6464,12 +6470,7 @@ fn remote_hits(
         // The hit as this game's own would be (module notes, "A hit from another game"):
         // what the scripts' hit blocks read, and the effects this game's records give the
         // weapon, the ammunition or the blast.
-        let mut more = hit.more;
-        // A guest's unresolved weapon still deals bounded damage, but the
-        // ammunition alone must not run an impact script or go on to a guest.
-        if from_guest {
-            more.ammo = more.ammo.filter(|_| hit.weapon.zip(combat.as_deref()).is_some_and(|(w, c)| c.forms.weapons.contains_key(&w)));
-        }
+        let more = hit.more;
         let fatigue = match (combat.as_deref(), hit.weapon, more.ammo) {
             (Some(c), Some(w), Some(a)) if more.blast.is_none() => ammo_fatigue(&c.forms, w, a),
             _ => 0.0,
@@ -6587,8 +6588,11 @@ fn remote_hits(
             continue;
         }
         let (Some(c), Some(w), Some(s)) = (combat.as_deref_mut(), hit.weapon, script.as_deref_mut()) else { continue };
-        // An OnHit handler can kill the target without the damage itself killing it.
-        if !c.forms.weapons.contains_key(&w) || s.rt.as_ref().is_none_or(|rt| !rt.game.is_coop_actor(by) || rt.game.is_dead(hit.target)) {
+        // OnHit can kill the target or make it immune after the initial damage check.
+        let Some(rt) = s.rt.as_mut() else { continue };
+        if !c.forms.weapons.contains_key(&w) || !rt.game.is_coop_actor(by)
+            || with_world(rt, &mut sim, |rt| rt.game.is_dead(hit.target) || rt.game.is_immune(hit.target))
+        {
             continue;
         }
         if !perk_knockdown(c, Some(&mut *s), &mut sim, by, w, hit.target, push) {

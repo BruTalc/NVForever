@@ -241,7 +241,7 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   (768 units, [design]: a large creature's reach and about a second of a fast one's run) of the
   target, as the guest's copy of a moving actor is a little behind. A hit that fails a check
   is dropped; a point that is too far off is dropped and the hit still lands.
-  An unresolved weapon uses unarmed bounds and loses the ammunition effects [design].
+  [design] A direct hit with an unresolved weapon uses unarmed reach and damage bounds.
 - An effect is only given by a weapon that can give it: a blast's effect only for a weapon
   that can set that explosion off (`blast_effect`), a poison only on a weapon that takes one
   (melee and unarmed, not a gun).
