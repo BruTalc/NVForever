@@ -29,6 +29,8 @@ pub mod outcome;
 pub mod pick;
 pub mod see_through;
 pub mod touch;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -436,8 +438,10 @@ pub(crate) fn find_target(
     }
     // Game scripts keep the native pick. A code mod also sees its own prompt.
     if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
+        let has_prompts =
+            p2c.is_some() || p3b.as_ref().is_some_and(|h| h.0.has_interaction_provider());
         rt.game.senses.any_prompt_shown =
-            (p2c.is_some() || p3b.is_some()).then(|| new.as_ref().is_some_and(Targeted::prompted));
+            has_prompts.then(|| new.as_ref().is_some_and(Targeted::prompted));
     }
     // Logged when what this pick finds changes (the reference, its action, owned, empty,
     // seen through), not whenever the target differs: co-op's social targeting

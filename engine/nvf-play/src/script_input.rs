@@ -163,7 +163,9 @@ fn publish_virtual_controls(
         // A continuing script hold is already in the event mask. Read the hardware
         // buttons directly so a mod can still see a control it consumed.
         rt.game.input.played_controls = rt.codemods.as_ref().and_then(|mods| {
-            mods.host.as_ref()?;
+            if !mods.is_host_active() {
+                return None;
+            }
             if input.suppressed() || windows.single().is_ok_and(|w| !w.focused) {
                 return Some(Default::default());
             }
@@ -1193,20 +1195,17 @@ mod kill_cam_state_tests {
     }
 }
 
-#[cfg(test)]
-mod pad_trigger_event_tests {
+#[cfg(any(test, feature = "test-support"))]
+mod input_fixture {
     use super::*;
-    use crate::bindings::{Bindings, InputDevice};
     use crate::script::ScriptState;
-    use crate::tiles::mods::{self, ModsPage};
-    use fnv_game::game::{menus, RunCtx};
-    use fnv_script::vm::XVal;
+    use fnv_game::game::RunCtx;
 
     fn tick_game(mut state: ResMut<ScriptState>) {
         state.rt.as_mut().unwrap().game.tick();
     }
 
-    fn setup_app(with_switching: bool) -> App {
+    pub(super) fn setup_app(with_switching: bool) -> App {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
@@ -1252,6 +1251,35 @@ mod pad_trigger_event_tests {
         }
         app
     }
+}
+
+/// Drive the gameplay input snapshot with the same script tick as the trigger tests.
+#[cfg(feature = "test-support")]
+pub fn codemod_input_app(read_hardware: bool) -> App {
+    let mut app = input_fixture::setup_app(false);
+    if read_hardware {
+        use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
+        use bevy::input::mouse::MouseButtonInput;
+
+        app.init_resource::<crate::pad::SwitchingInput>()
+            .add_message::<KeyboardInput>()
+            .add_message::<KeyboardFocusLost>()
+            .add_message::<MouseButtonInput>()
+            .add_systems(PreUpdate, crate::pad::device::read_keyboard.before(script_input));
+    }
+    app.add_systems(PreUpdate, publish_virtual_controls.after(script_input));
+    app
+}
+
+#[cfg(test)]
+mod pad_trigger_event_tests {
+    use super::*;
+    use super::input_fixture::setup_app;
+    use crate::bindings::{Bindings, InputDevice};
+    use crate::script::ScriptState;
+    use crate::tiles::mods::{self, ModsPage};
+    use fnv_game::game::{menus, RunCtx};
+    use fnv_script::vm::XVal;
 
     fn count(app: &App, name: &str) -> f64 {
         app.world()
@@ -1687,226 +1715,6 @@ mod pad_trigger_event_tests {
         assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.input.key_layout.is_none());
         app.update();
         assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.input.key_layout.is_some());
-    }
-
-    #[test]
-    fn code_mods_read_hardware_during_script_holds() {
-        use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
-        use bevy::input::mouse::MouseButtonInput;
-        use bevy::input::ButtonState;
-
-        let mut app = setup_app(false);
-        app.init_resource::<crate::pad::SwitchingInput>()
-            .add_message::<KeyboardInput>()
-            .add_message::<KeyboardFocusLost>()
-            .add_message::<MouseButtonInput>()
-            .add_systems(
-                PreUpdate,
-                crate::pad::device::read_keyboard.before(script_input),
-            )
-            .add_systems(PreUpdate, publish_virtual_controls.after(script_input));
-        let mut consumed = crate::codemod_p2b::ControlConsumeState::default();
-        assert!(consumed.consume("reader", Control::Run));
-        app.insert_resource(consumed);
-        let key = KeyCode::KeyK;
-        let button = MouseButton::Middle;
-        {
-            let mut bindings = app.world_mut().resource_mut::<Bindings>();
-            bindings.device = InputDevice::KeyboardMouse;
-            bindings.set(
-                Control::Run,
-                Binding {
-                    key: Some(key),
-                    mouse: Some(button),
-                },
-            );
-        }
-        {
-            let mut script = app.world_mut().resource_mut::<ScriptState>();
-            crate::codemods::m3b_tests::load_hooks(&mut script);
-            let input = &mut script.rt.as_mut().unwrap().game.input;
-            input.script_held.insert(key_code(key).unwrap());
-            input.script_held.insert(mouse_code(button).unwrap());
-        }
-        let held = |app: &mut App| {
-            app.update();
-            let state = app.world().resource::<ScriptState>();
-            state.rt.as_ref().unwrap().game.input.control_played(9)
-        };
-        assert!(!held(&mut app));
-        assert!(!held(&mut app));
-        let keyboard = |app: &mut App, pressed| {
-            app.world_mut()
-                .resource_mut::<crate::pad::SwitchingInput>()
-                .keyboard_input(key, pressed);
-        };
-        keyboard(&mut app, true);
-        assert!(held(&mut app));
-        keyboard(&mut app, false);
-        assert!(!held(&mut app));
-        for state in [ButtonState::Pressed, ButtonState::Released] {
-            app.world_mut().write_message(MouseButtonInput {
-                button,
-                state,
-                window: Entity::PLACEHOLDER,
-            });
-            assert_eq!(held(&mut app), state.is_pressed());
-        }
-        keyboard(&mut app, true);
-        assert!(held(&mut app));
-        {
-            let mut script = app.world_mut().resource_mut::<ScriptState>();
-            let input = &mut script.rt.as_mut().unwrap().game.input;
-            input.script_held.clear();
-            input.disabled_keys.insert(key_code(KeyCode::KeyF).unwrap());
-        }
-        assert!(held(&mut app), "ReleaseKey cannot release the hardware key");
-    }
-
-    #[test]
-    fn first_live_enable_in_pause_cannot_see_a_key_or_the_last_prompt() {
-        let mut app = setup_app(false);
-        app.add_systems(PreUpdate, publish_virtual_controls.after(script_input))
-            .insert_resource(State::new(crate::PlayState::Menu));
-        app.world_mut().resource_mut::<Bindings>().device = InputDevice::KeyboardMouse;
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
-        {
-            let mut script = app.world_mut().resource_mut::<ScriptState>();
-            let game = &mut script.rt.as_mut().unwrap().game;
-            game.senses.activation_prompt_shown = Some(true);
-            game.senses.any_prompt_shown = Some(true);
-            assert!(!game.in_menu());
-        }
-        app.update();
-        let mut script = app.world_mut().resource_mut::<ScriptState>();
-        crate::codemods::m3b_tests::load_hooks(&mut script);
-        let game = &mut script.rt.as_mut().unwrap().game;
-        assert!(!game.in_menu());
-        assert_ne!(game.input.event_controls.unwrap() & (1 << 5), 0);
-        assert_eq!(game.senses.activation_prompt_shown, Some(true));
-        let ctx = fnv_game::functions::Ctx {
-            unit: "mod".into(),
-            opcode: 0,
-            on: None,
-            self_ref: None,
-            action_ref: None,
-            quest: None,
-            inst: None,
-            in_condition: false,
-        };
-        assert_eq!(
-            game.invoke_gameplay_extender("IsControlPressed", &ctx, &[XVal::Num(5.0)]),
-            Some(Ok(XVal::Num(0.0)))
-        );
-        assert_eq!(
-            game.invoke_gameplay_extender("GetIsActivationPromptShown", &ctx, &[]),
-            Some(Ok(XVal::Num(0.0)))
-        );
-    }
-
-    #[test]
-    fn code_mods_read_a_held_control_only_during_focused_play() {
-        use crate::bindings::KeyboardCapture;
-        use crate::pad::{binding::PadBinding, PadInput};
-
-        let mut app = setup_app(false);
-        app.add_systems(PreUpdate, publish_virtual_controls.after(script_input))
-            .insert_resource(State::new(crate::PlayState::Playing))
-            .init_resource::<KeyboardCapture>();
-        let window = app
-            .world_mut()
-            .spawn((
-                Window {
-                    focused: true,
-                    ..default()
-                },
-                PrimaryWindow,
-            ))
-            .id();
-        let held = |app: &mut App| {
-            app.update();
-            let state = app.world().resource::<ScriptState>();
-            state.rt.as_ref().unwrap().game.input.control_played(9)
-        };
-        app.update();
-        {
-            let mut script = app.world_mut().resource_mut::<ScriptState>();
-            let input = &script.rt.as_ref().unwrap().game.input;
-            assert!(input.played_controls.is_none());
-            crate::codemods::m3b_tests::load_hooks(&mut script);
-        }
-        {
-            let mut b = app.world_mut().resource_mut::<Bindings>();
-            b.device = InputDevice::KeyboardMouse;
-            b.automatic_input_switching = false;
-            b.set(
-                Control::Run,
-                Binding {
-                    key: Some(KeyCode::KeyK),
-                    mouse: Some(MouseButton::Middle),
-                },
-            );
-        }
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyK);
-        assert!(held(&mut app));
-        app.insert_resource(State::new(crate::PlayState::Menu));
-        assert!(!held(&mut app));
-        app.insert_resource(State::new(crate::PlayState::Playing));
-        assert!(held(&mut app));
-        app.world_mut().resource_mut::<KeyboardCapture>().0 = true;
-        assert!(!held(&mut app));
-        app.world_mut().resource_mut::<KeyboardCapture>().0 = false;
-        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
-        assert!(!held(&mut app));
-        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release_all();
-        assert!(!held(&mut app));
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Middle);
-        assert!(held(&mut app));
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release_all();
-        {
-            let mut b = app.world_mut().resource_mut::<Bindings>();
-            b.device = InputDevice::Controller;
-            b.set_pad_binding(
-                Control::Run,
-                Some(PadBinding::Press(PadInput::Button(GamepadButton::West))),
-            );
-        }
-        let pad = app.world_mut().spawn(Gamepad::default()).id();
-        assert!(!held(&mut app));
-        app.world_mut()
-            .get_mut::<Gamepad>(pad)
-            .unwrap()
-            .digital_mut()
-            .press(GamepadButton::West);
-        assert!(held(&mut app));
-        let disable = |app: &mut App, closed| {
-            let mut script = app.world_mut().resource_mut::<ScriptState>();
-            let input = &mut script.rt.as_mut().unwrap().game.input;
-            if closed {
-                input.disabled_controls.insert(9);
-            } else {
-                input.disabled_controls.remove(&9);
-            }
-        };
-        disable(&mut app, true);
-        assert!(!held(&mut app));
-        disable(&mut app, false);
-        assert!(!held(&mut app), "a disabled press stays closed until release");
-        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().release(GamepadButton::West);
-        assert!(!held(&mut app));
-        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
-        assert!(!held(&mut app));
-        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(GamepadButton::West);
-        assert!(held(&mut app));
     }
 
     #[test]
