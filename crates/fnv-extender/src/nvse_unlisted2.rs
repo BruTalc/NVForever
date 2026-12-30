@@ -578,9 +578,11 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             XVal::Num(f64::from(u8::from(prev)))
         }
         // [observed in original FNV with JIP LN 57.3, 2026-12-30, probe p175]
-        // Suppress new quest notices created during the remainder of this frame's
-        // script pass; cleared when the frame's script pass ends. Repeat calls in
-        // the same frame leave suppression set rather than toggling it off.
+        // Not a lasting switch: hides a same-script notice immediately after the
+        // call, leaves already-queued notices and later-frame notices visible.
+        // [hypothesis] Holds for the rest of the frame's script run and clears
+        // when that run ends; repeat calls in the same frame leave it set rather
+        // than toggling it off.
         "suppressquestmessages" => {
             g.ui.suppress_quest_messages = true;
             XVal::Num(0.0)

@@ -151,8 +151,9 @@ pub struct UiRequests {
     /// ShowOff's ToggleQuestMessages 0: the HUD shows no quest line (added, completed,
     /// failed, objectives) until it is turned on again (`nvf_play::script`).
     pub quest_messages_off: bool,
-    /// JIP's SuppressQuestMessages: suppresses new quest notices created during the
-    /// remainder of this frame's script pass; cleared when the frame's script pass ends.
+    /// JIP's SuppressQuestMessages ([hypothesis]): holds for the rest of the frame's
+    /// script run and clears when that run ends, suppressing new quest notices created
+    /// while set.
     pub suppress_quest_messages: bool,
     /// SUP's CaptureScreenshot and CaptureScreenshotAlt calls the engine has not taken
     /// yet (`crate::nvse_sup5`; `nvf_play::sup_shots`).
