@@ -2,7 +2,7 @@
 name = "coop-party-device"
 source = "#9950, docs/design/coop-quest-sync.md. The guest who uses a talking device gets its talk and the box that follows it."
 note = "Two players. Set NVF_SMOKE_PARTY_DEVICE=1 and NVF_COOP_JOIN to a test host's join code. The host must enable Party mode, have a working Sink appliance in The Sink and admit the guest. Have trade items ready for the guest."
-areas = ["coop", "dialogue", "scripts"]
+areas = ["dialogue", "scripts"]
 paths = ["crates/fnv-game/src/coop_party_use.rs", "crates/fnv-game/tests/coop_party_use.rs", "crates/fnv-game/src/coop_party_menu.rs", "engine/nvf-play/src/coop_party.rs"]
 requires = ["NVF_SMOKE_PARTY_DEVICE", "NVF_COOP_JOIN"]
 data_files = ["OldWorldBlues.esm"]
