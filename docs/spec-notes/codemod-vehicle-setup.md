@@ -11,4 +11,8 @@
 
 [design] Use the larger absolute X or Z separation of wheel_fl and wheel_rl. A positive X separation larger than the absolute Z separation implies +X forward. Otherwise use −Z. The fallback scale is 1. Changing these model coordinates leaves the chassis and seats in game units.
 
-[design] For material codes below 128 take the remainder modulo 32. Treat 2 and 4 as dirt, 10 and 19 as rock, 18 as sand and other or missing codes as road. First grounded wheel wins ties. Report road when no wheel is grounded. These are effect categories, with no change to traction.
+[documented: nif.xml `Fallout3HavokMaterial`] A collision material code below 128 is one of 32 materials, repeated every 32 as platforms, stairs and stair platforms: 2 is dirt, 4 grass, 10 heavy stone, 18 sand and 19 broken concrete.
+
+[design] Which of the four names a material gets: dirt and grass are `dirt`, heavy stone and broken concrete are `rock`, sand is `sand`, and every other or missing code is `road`. First grounded wheel wins ties. Report road when no wheel is grounded. These are effect categories, with no change to traction.
+
+[design] Terrain has no collision material. A wheel on it takes the material of the landscape texture showing most at its contact (LTEX `HNAM`, the same numbering), found as for footsteps ([audio.md](audio.md) §10). The default landscape texture counts as dirt.
