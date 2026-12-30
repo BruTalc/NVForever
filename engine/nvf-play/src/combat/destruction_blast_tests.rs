@@ -19,6 +19,10 @@ const CAR_B: FormId = FormId(0x0000_0E22);
 const CLOUD_BASE: FormId = FormId(0x0000_0E23);
 const CLOUD: FormId = FormId(0x0000_0E24);
 const CLOUD_SCRIPT: FormId = FormId(0x0000_0E25);
+/// A gas cloud whose only hit block takes the engine's own hit (`GAS_TRAP_DUMMY`).
+const DUMMY_CLOUD_BASE: FormId = FormId(0x0000_0E26);
+const DUMMY_CLOUD: FormId = FormId(0x0000_0E27);
+const DUMMY_CLOUD_SCRIPT: FormId = FormId(0x0000_0E28);
 const EXPL_MED: FormId = FormId(0x0000_0E30);
 const EXPL_NUKE: FormId = FormId(0x0000_0E31);
 
@@ -110,29 +114,36 @@ fn build_plugin() -> fnv_esm::Plugin {
     // An enabled object script, compiled from its source (the string_var asks for that,
     // `fnv_game::source_compile`).
     let header = [vec![0u8; 16], vec![0, 0, 1, 0]].concat();
-    let source = "scn TestCloudScript\nstring_var sNote\nBegin OnHit\nDamageObject 5\nEnd\n";
-    let scpt = rec(b"SCPT", CLOUD_SCRIPT.0, &[sub(b"EDID", &z("TestCloudScript")), sub(b"SCHR", &header), sub(b"SCDA", &[]), sub(b"SCTX", source.as_bytes())]);
-    let cloud = rec(
-        b"ACTI",
-        CLOUD_BASE.0,
-        &[
-            sub(b"EDID", &z("TestCloud")),
-            sub(b"SCRI", &CLOUD_SCRIPT.0.to_le_bytes()),
-            sub(b"DEST", &[10i32.to_le_bytes(), [2, 0, 0, 0]].concat()),
-            sub(b"DSTD", &dstd(99, 0, 1, 5, 40, 0)),
-            sub(b"DSTF", &[]),
-            sub(b"DSTD", &dstd(0, 1, 2, 2, 0, EXPL_MED.0)),
-            sub(b"DSTF", &[]),
-        ],
-    );
-    let acti = [acti, cloud].concat();
+    let script = |id: FormId, name: &str, block: &str| {
+        let source = format!("scn {name}\nstring_var sNote\nBegin {block}\nDamageObject 5\nEnd\n");
+        rec(b"SCPT", id.0, &[sub(b"EDID", &z(name)), sub(b"SCHR", &header), sub(b"SCDA", &[]), sub(b"SCTX", source.as_bytes())])
+    };
+    let scpt = [script(CLOUD_SCRIPT, "TestCloudScript", "OnHit"), script(DUMMY_CLOUD_SCRIPT, "TestDummyCloudScript", "OnHitWith TestGasDummy")].concat();
+    let cloud = |id: FormId, name: &str, script: FormId| {
+        rec(
+            b"ACTI",
+            id.0,
+            &[
+                sub(b"EDID", &z(name)),
+                sub(b"SCRI", &script.0.to_le_bytes()),
+                sub(b"DEST", &[10i32.to_le_bytes(), [2, 0, 0, 0]].concat()),
+                sub(b"DSTD", &dstd(99, 0, 1, 5, 40, 0)),
+                sub(b"DSTF", &[]),
+                sub(b"DSTD", &dstd(0, 1, 2, 2, 0, EXPL_MED.0)),
+                sub(b"DSTF", &[]),
+            ],
+        )
+    };
+    let acti = [acti, cloud(CLOUD_BASE, "TestCloud", CLOUD_SCRIPT), cloud(DUMMY_CLOUD_BASE, "TestDummyCloud", DUMMY_CLOUD_SCRIPT)].concat();
+    let weap = rec(b"WEAP", crate::gas_traps::GAS_TRAP_DUMMY.0, &[sub(b"EDID", &z("TestGasDummy"))]);
     let cell = rec(b"CELL", CELL.0, &[sub(b"EDID", &z("TestCarCell"))]);
-    // The cloud stands far from the cars.
-    let cars = [refr(CAR_A, CAR_BASE, [0.0, 0.0, 0.0]), refr(CAR_B, CAR_BASE, [150.0, 0.0, 0.0]), refr(CLOUD, CLOUD_BASE, [0.0, 9000.0, 0.0])].concat();
+    // The clouds stand far from the cars.
+    let cars = [refr(CAR_A, CAR_BASE, [0.0, 0.0, 0.0]), refr(CAR_B, CAR_BASE, [150.0, 0.0, 0.0]), refr(CLOUD, CLOUD_BASE, [0.0, 9000.0, 0.0]), refr(DUMMY_CLOUD, DUMMY_CLOUD_BASE, [0.0, -9000.0, 0.0])].concat();
     let children = group(CELL.0.to_le_bytes(), 6, &group(CELL.0.to_le_bytes(), 9, &cars));
     let bytes = [
         tes4,
         top(b"SCPT", &scpt),
+        top(b"WEAP", &weap),
         top(b"ACTI", &acti),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
     ]
@@ -252,161 +263,130 @@ fn step(a: &mut App, dt_secs: f64) -> Vec<ExplosionFx> {
     a.world_mut().resource_mut::<Messages<ExplosionFx>>().drain().collect()
 }
 
-const BODY: u32 = fnv_phys::vehicles::VEHICLE_PHYS_ID_BASE + 1;
+/// Drive the private flight and delay state with real hooks supplied by nvf-codemods.
+#[cfg(feature = "test-support")]
+pub mod vehicle_hits {
+    use super::*;
+    use crate::codemod_hooks::{CodemodCombatHooks, Phase2bEvent, Phase2bEventQueue, Phase2bHook};
+    use fnv_combat::projectile::Motion;
 
-fn vehicle_app() -> (App, crate::codemod_p4b::Phase4bBridge) {
-    use crate::codemod_p2b::{Phase2bEventQueue, Phase2bHook};
-    use fnv_codemod::owned_handles::HandleToken;
-    use fnv_phys::vehicles::{DriveKind, ShotBox, VehicleSpawnSpec};
+    pub const REFERENCE: u32 = CAR_A.0;
+    pub const REPLACEMENT: u32 = CAR_B.0;
+    pub const BODY: u32 = fnv_phys::vehicles::VEHICLE_PHYS_ID_BASE + 1;
 
-    let mut a = make_app();
-    // CAR_A is the ordinary reference at y = -40. The extra box wins at y = -100.
-    {
-        let mut phys = a.world_mut().resource_mut::<PhysState>();
-        phys.world.add_vehicle(BODY, VehicleSpawnSpec {
-            drive_kind: DriveKind::Wheeled,
-            mass: 900.0,
-            half_extents: [30.0; 3],
-            com_offset: [0.0; 3],
-            wheels: vec![],
-            tuning: Default::default(),
-            position: [0.0; 3],
-            rotation: [0.0, 0.0, 0.0, 1.0],
-        }).unwrap();
-        assert!(phys.world.set_vehicle_shot_boxes(BODY, &[ShotBox {
-            center: [0.0, -90.0, 0.0],
-            half_extents: [10.0; 3],
-        }]));
-        phys.world.update_queries();
-    }
-    let bridge = crate::codemod_p4b::Phase4bBridge::new();
-    bridge.bind_vehicle_ref(HandleToken::new(11).unwrap(), CAR_A.0);
-    bridge.bind_vehicle_body(BODY, CAR_A.0);
-    let mut queue = Phase2bEventQueue::default();
-    queue.subscribe("owner", Phase2bHook::VehicleHit);
-    a.insert_resource(queue);
-    {
-        let mut c = a.world_mut().resource_mut::<Combat>();
-        c.phase4b = Some(bridge.clone());
-        c.forms.weapons.insert(FormId(0x600), WeaponStats {
-            base_damage: 10, projectile_count: 1, ..Default::default()
-        });
-    }
-    (a, bridge)
-}
+    fn vehicle_app(hooks: CodemodCombatHooks) -> App {
+        use fnv_phys::vehicles::{DriveKind, ShotBox, VehicleSpawnSpec};
 
-fn vehicle_round(a: &mut App, id: u64, setup: impl FnOnce(&mut Flying)) {
-    let mut c = a.world_mut().resource_mut::<Combat>();
-    c.insert_test_flying(id, [0.0, -200.0, 0.0], [0.0, 600.0, 0.0]);
-    let f = c.flying.last_mut().unwrap();
-    f.registered = true;
-    f.by.vats_crit_roll = Some(1.0);
-    setup(f);
-}
-
-#[test]
-fn shot_box_applies_the_selected_vehicle_part_before_reporting_damage() {
-    use crate::codemod_p2b::{Phase2bEvent, Phase2bEventQueue};
-    use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
-    use fnv_codemod::owned_handles::HandleToken;
-    use fnv_codemod::phase4b::{EventV04, Phase4bCommand, Phase4bHost, VatsPartSpec, VatsTarget};
-
-    let (mut a, bridge) = vehicle_app();
-    let part = HandleToken::new(21).unwrap();
-    bridge.execute(Phase4bCommand::RegisterVatsPart {
-        owner: OwnerScope::new(SessionEpoch(1), "owner", InstanceGeneration(1), TierKind::Gameplay),
-        token: part,
-        target: VatsTarget::Vehicle(HandleToken::new(11).unwrap()),
-        spec: VatsPartSpec {
-            part_id: "tire".into(),
-            display_name: "Tire".into(),
-            bone_or_node: "Wheel".into(),
-            local_offset: [0.0; 3],
-            hit_radius: 20.0,
-            hit_chance_mod: 0.0,
-            damage_mult: 2.5,
-            max_hp: 100.0,
-            destructible: true,
-        },
-    }).unwrap();
-    vehicle_round(&mut a, 1, |f| f.p.motion = super::Motion::Beam);
-    vehicle_round(&mut a, 2, |f| {
-        f.p.motion = super::Motion::Beam;
-        f.by.vats_weakpoint = Some((CAR_A.0, part.get()));
-    });
-    let _ = step(&mut a, 0.05);
-    let events = bridge.drain_events();
-    let [EventV04::VatsPartHit { damage, remaining_hp, .. }] = events.as_slice() else {
-        panic!("the shot on the box must hit its selected part");
-    };
-    let hits = a.world_mut().resource_mut::<Phase2bEventQueue>().drain();
-    let [Phase2bEvent::VehicleHit(11, base), Phase2bEvent::VehicleHit(11, scaled)] = hits.as_slice() else {
-        panic!("expected both shots on the same vehicle");
-    };
-    assert!((scaled.point[1] + 100.0).abs() < 0.01);
-    assert!(base.damage > 0.0 && (scaled.damage - 2.5 * base.damage).abs() < 0.001);
-    assert_eq!(scaled.damage, *damage);
-    assert!((*remaining_hp - (100.0 - *damage)).abs() < 0.001);
-}
-
-#[test]
-fn harmless_and_damaging_contacts_report_only_on_the_authoritative_side() {
-    use crate::codemod_p2b::{Phase2bEvent, Phase2bEventQueue};
-
-    let (mut a, _) = vehicle_app();
-    for guest in [false, true] {
-        a.world_mut().resource_mut::<CombatStats>().relay = guest.then(Vec::new);
-        for id in 1..=2 {
-            vehicle_round(&mut a, id, |f| {
-                f.p.motion = super::Motion::Beam;
-                f.by.harmless = id == 1;
+        let mut a = make_app();
+        // CAR_A is the ordinary reference at y = -40. The extra box wins at y = -100.
+        {
+            let mut phys = a.world_mut().resource_mut::<PhysState>();
+            phys.world.add_vehicle(BODY, VehicleSpawnSpec {
+                drive_kind: DriveKind::Wheeled,
+                mass: 900.0,
+                half_extents: [30.0; 3],
+                com_offset: [0.0; 3],
+                wheels: vec![],
+                tuning: Default::default(),
+                position: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            }).unwrap();
+            assert!(phys.world.set_vehicle_shot_boxes(BODY, &[ShotBox {
+                center: [0.0, -90.0, 0.0],
+                half_extents: [10.0; 3],
+            }]));
+            phys.world.update_queries();
+        }
+        let mut queue = Phase2bEventQueue::default();
+        queue.subscribe("owner", Phase2bHook::VehicleHit);
+        a.insert_resource(queue);
+        {
+            let mut c = a.world_mut().resource_mut::<Combat>();
+            c.phase4b = Some(hooks);
+            c.forms.weapons.insert(FormId(0x600), WeaponStats {
+                base_damage: 10, projectile_count: 1, ..Default::default()
             });
         }
+        a
+    }
+
+    fn vehicle_round(a: &mut App, id: u64, setup: impl FnOnce(&mut Flying)) {
+        let mut c = a.world_mut().resource_mut::<Combat>();
+        c.insert_test_flying(id, [0.0, -200.0, 0.0], [0.0, 600.0, 0.0]);
+        let f = c.flying.last_mut().unwrap();
+        f.registered = true;
+        f.by.vats_crit_roll = Some(1.0);
+        setup(f);
+    }
+
+    pub fn check_part(hooks: CodemodCombatHooks, part: u64) -> f32 {
+        let mut a = vehicle_app(hooks);
+        vehicle_round(&mut a, 1, |f| f.p.motion = Motion::Beam);
+        vehicle_round(&mut a, 2, |f| {
+            f.p.motion = Motion::Beam;
+            f.by.vats_weakpoint = Some((CAR_A.0, part));
+        });
         let _ = step(&mut a, 0.05);
         let hits = a.world_mut().resource_mut::<Phase2bEventQueue>().drain();
-        if guest {
-            assert!(hits.is_empty());
-        } else {
-            let [Phase2bEvent::VehicleHit(11, harmless), Phase2bEvent::VehicleHit(11, damaging)] = hits.as_slice() else {
-                panic!("expected both beam contacts");
-            };
-            assert!(!harmless.hitscan && !damaging.hitscan);
-            assert_eq!(harmless.damage, 0.0);
-            assert_eq!(harmless.projectile, 0x601);
-            assert!(damaging.damage > 0.0);
+        let [Phase2bEvent::VehicleHit(11, base), Phase2bEvent::VehicleHit(11, scaled)] = hits.as_slice() else {
+            panic!("expected both shots on the same vehicle");
+        };
+        assert!((scaled.point[1] + 100.0).abs() < 0.01);
+        assert!(base.damage > 0.0 && (scaled.damage - 2.5 * base.damage).abs() < 0.001);
+        scaled.damage
+    }
+
+    pub fn check_authority(hooks: CodemodCombatHooks) {
+        let mut a = vehicle_app(hooks);
+        for guest in [false, true] {
+            a.world_mut().resource_mut::<CombatStats>().relay = guest.then(Vec::new);
+            for id in 1..=2 {
+                vehicle_round(&mut a, id, |f| {
+                    f.p.motion = Motion::Beam;
+                    f.by.harmless = id == 1;
+                });
+            }
+            let _ = step(&mut a, 0.05);
+            let hits = a.world_mut().resource_mut::<Phase2bEventQueue>().drain();
+            if guest {
+                assert!(hits.is_empty());
+            } else {
+                let [Phase2bEvent::VehicleHit(11, harmless), Phase2bEvent::VehicleHit(11, damaging)] = hits.as_slice() else {
+                    panic!("expected both beam contacts");
+                };
+                assert!(!harmless.hitscan && !damaging.hitscan);
+                assert_eq!(harmless.damage, 0.0);
+                assert_eq!(harmless.projectile, 0x601);
+                assert!(damaging.damage > 0.0);
+            }
         }
+    }
+
+    pub fn check_replacement(hooks: CodemodCombatHooks, replace: impl FnOnce()) {
+        let mut a = vehicle_app(hooks);
+        vehicle_round(&mut a, 1, |f| f.p.hitscan = true);
+        let _ = step(&mut a, 0.05);
+        let pending = &a.world().resource::<Combat>().pending;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].object, Some(u64::from(BODY)));
+        replace();
+        a.world_mut().resource_mut::<Combat>().time += 1.0;
+        let _ = step(&mut a, 0.05);
+        assert!(a.world().resource::<Combat>().pending.is_empty());
+        assert!(a.world().resource::<Phase2bEventQueue>().is_empty(), "the replacement was never hit");
+
+        // A new round actually traced against the replacement must still arrive.
+        vehicle_round(&mut a, 2, |f| f.p.hitscan = true);
+        let _ = step(&mut a, 0.05);
+        assert!(a.world().resource::<Phase2bEventQueue>().is_empty());
+        a.world_mut().resource_mut::<Combat>().time += 1.0;
+        let _ = step(&mut a, 0.05);
+        let hits = a.world_mut().resource_mut::<Phase2bEventQueue>().drain();
+        assert!(matches!(hits.as_slice(), [Phase2bEvent::VehicleHit(12, h)] if h.hitscan));
     }
 }
 
-#[test]
-fn delayed_hit_cannot_follow_a_recycled_vehicle_body() {
-    use crate::codemod_p2b::{Phase2bEvent, Phase2bEventQueue};
-    use fnv_codemod::owned_handles::HandleToken;
-
-    let (mut a, bridge) = vehicle_app();
-    vehicle_round(&mut a, 1, |f| f.p.hitscan = true);
-    let _ = step(&mut a, 0.05);
-    let pending = &a.world().resource::<Combat>().pending;
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].object, Some(u64::from(BODY)));
-    bridge.unbind_vehicle_ref(HandleToken::new(11).unwrap());
-    bridge.bind_vehicle_ref(HandleToken::new(12).unwrap(), CAR_B.0);
-    bridge.bind_vehicle_body(BODY, CAR_B.0);
-    a.world_mut().resource_mut::<Combat>().time += 1.0;
-    let _ = step(&mut a, 0.05);
-    assert!(a.world().resource::<Combat>().pending.is_empty());
-    assert!(a.world().resource::<Phase2bEventQueue>().is_empty(), "the replacement was never hit");
-
-    // A new round actually traced against the replacement must still arrive.
-    vehicle_round(&mut a, 2, |f| f.p.hitscan = true);
-    let _ = step(&mut a, 0.05);
-    assert!(a.world().resource::<Phase2bEventQueue>().is_empty());
-    a.world_mut().resource_mut::<Combat>().time += 1.0;
-    let _ = step(&mut a, 0.05);
-    let hits = a.world_mut().resource_mut::<Phase2bEventQueue>().drain();
-    assert!(matches!(hits.as_slice(), [Phase2bEvent::VehicleHit(12, h)] if h.hitscan));
-}
-
+#[cfg(test)]
 fn stage_of(a: &mut App, r: FormId) -> (u8, bool, Option<f64>) {
     a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
         let mut sim = world.resource_mut::<SimState>();
@@ -450,9 +430,12 @@ fn stage_explosion_does_not_self_nuke_emitting_car_but_damages_neighbor_and_burn
     assert_eq!(stage_of(&mut a, CAR_A), (5, true, Some(1.0)), "CAR_A must remain at stage 4 (not self-pushed to stage 5)");
 }
 
+#[cfg(test)]
 const LAUNCHER: FormId = FormId(0x0000_0E40);
+#[cfg(test)]
 const GUEST: FormId = FormId(0x0000_0E41);
 
+#[cfg(test)]
 /// The game of a co-op host.
 fn host_app() -> App {
     let mut a = make_app();
@@ -460,6 +443,7 @@ fn host_app() -> App {
     a
 }
 
+#[cfg(test)]
 /// A co-op guest's game, which follows the host's destruction stages.
 fn guest_app() -> App {
     let mut a = host_app();
@@ -468,6 +452,7 @@ fn guest_app() -> App {
     a
 }
 
+#[cfg(test)]
 /// EXPL_MED goes off between the two cars; the hits that go to the host.
 fn blast_between(a: &mut App, cause: Option<Cause>) -> Vec<RelayedHit> {
     a.world_mut().resource_mut::<Combat>().boom.push(QueuedBlast { id: EXPL_MED, at: [75.0, 0.0, 20.0], cause, normal: None, source: None, emitter: None, placed: None, turn: None });
@@ -590,4 +575,33 @@ fn a_gas_cloud_reached_by_a_guest_is_the_hosts_to_set_off() {
     assert_eq!(out[0].more.hit_pos, Some([0.0, 0.0, 50.0]));
     assert_eq!(reach(&mut a, FormId::PLAYER_REF, None, false)[0].more.gas, Some(GasHit { spark: false }), "a shot through it");
     assert!(reach(&mut a, GUEST, None, true).is_empty(), "not this player's doing");
+}
+
+/// #10828: a spark in a gas cloud whose blocks take only the engine's own hit lights it
+/// whatever handlers a mod sets on every hit (a hit marker) or on other objects. One set on
+/// the cloud itself took the hit, and the engine's own is not sent.
+#[test]
+fn only_an_event_handler_set_on_the_cloud_takes_the_spark_from_it() {
+    let lit = |handlers: &str| {
+        let mut a = make_app();
+        a.world_mut().resource_scope(|world, mut combat: Mut<Combat>| {
+            world.resource_scope(|world, mut sim: Mut<SimState>| {
+                let mut script = world.resource_mut::<ScriptState>();
+                with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
+                    let set = format!("Begin Function {{}}\n{handlers}\nEnd\n");
+                    rt.game.run_query(&set, fnv_game::game::RunCtx::default()).unwrap();
+                    assert_eq!(rt.game.handlers.len(), handlers.lines().count() / 2, "{handlers}");
+                });
+                let cause = Some(Cause { actor: FormId::PLAYER_REF, weapon: LAUNCHER, vats: false });
+                gas_hit(&mut combat, &mut sim, Some(&mut script), DUMMY_CLOUD, cause, true, "a test");
+            });
+        });
+        stage_of(&mut a, DUMMY_CLOUD) == (1, true, Some(40.0))
+    };
+    let on = |event: &str, filter: &str| format!("SetEventHandler \"{event}\" (begin function {{ref rTarget, ref rOther}}\nend) {filter}");
+    assert!(lit(""), "no mod");
+    assert!(lit(&format!("{}\n{}", on("OnHit", ""), on("OnHitWith", ""))), "a mod that hears every hit");
+    assert!(lit(&on("OnHit", "\"first\"::TestCar01")), "one set on another object");
+    assert!(lit(&on("OnHit", "\"second\"::PlayerRef")), "one set on every hit of the player's");
+    assert!(!lit(&on("OnHit", "\"first\"::TestDummyCloud")), "one set on the cloud");
 }
