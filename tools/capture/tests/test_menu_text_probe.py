@@ -74,10 +74,27 @@ class MenuTextProbeTests(unittest.TestCase):
         before = {p: p.read_bytes() for p in game.rglob("*") if p.is_file()}
         probe.put(game, {"Fallout_default.ini": b"new", "Data/menus/main/a.xml": b"a", other.relative_to(game).as_posix(): None})
         self.assertEqual((game / "Fallout_default.ini").read_text(), "new")
-        self.assertFalse(other.exists())
+        # xNVSE runs whatever file lies in its script folders, a renamed one too.
+        self.assertEqual([p.name for p in other.parent.iterdir()], [])
         probe.clean(game)
         self.assertEqual({p: p.read_bytes() for p in game.rglob("*") if p.is_file()}, before)
         self.assertFalse((game / "Data/menus").exists())
+
+    def test_no_script_negates_a_bracket(self):
+        # xNVSE 6.4.8 refused `!(a || b)` (2026-12-30), and the whole script with it.
+        for job in probe.JOBS:
+            for rel, text in self.files(job).items():
+                if rel.endswith(".gek"):
+                    self.assertNotIn(b"!(", text, rel)
+
+    def test_a_refused_script_is_named_from_this_starts_log_only(self):
+        log = self.root / "nvse.log"
+        self.assertEqual(probe.refused(log, 0), [])
+        log.write_text("xNVSE: script file successfully precompiled at data/nvse/user_defined_functions/lk_box.gek\n"
+                       "xNVSE: Failed to precompile script file at data/nvse/user_defined_functions/lk_loop.gek\n"
+                       "xNVSE: Failed to precompile script file at data/nvse/user_defined_functions/other.gek\n")
+        self.assertEqual(probe.refused(log, 0), ["lk_loop.gek"])
+        self.assertEqual(probe.refused(log, log.stat().st_mtime + 1), [])
 
     def test_the_table_has_one_line_a_tile(self):
         log = "RUN|1.0|bare|6.48|57.3\nT|MM_Title|justify|-999.000\nT|MM_Title|x|60.000\nBOX|2.0|0|Hardcore question\nT|MM_Title|x|1.500\nDONE|3\n"

@@ -19,6 +19,7 @@ JOB    stock  the game's own message box, and this probe's texts added to the HU
 Each job starts a new game in COPY, shows three message boxes, and closes the game. The files put into COPY are
 taken out afterwards. Nothing outside COPY is written, and no game program is read or changed. The log is
 COPY\\menutext-JOB.log, fields split by "|":
+  LOOP|time                          the script runs (at the main menu)
   RUN|time|job|xNVSE|JIP             versions
   T|tile|trait|value                 GetUIFloat; -999 is what it gives for a trait the tile lacks
   SHOT|time|name                     the screen stands still for 4 seconds from here, for a picture
@@ -41,6 +42,8 @@ BOX = "MessageMenu/NOGLOW_BRANCH/MM_MainRect"
 BOX_TRAITS = ("justify", "x", "y", "width", "height", "wrapwidth", "brightness", "alpha", "visible")
 HOLD = 4            # seconds the screen stands still for a picture
 MADE = "nvfprobe-files.txt"   # in COPY: the files the probe put there
+KEPT = "nvfprobe-kept"        # in COPY: what stood in their places (xNVSE runs any file left in its script folders, whatever its ending)
+QUIET = 120                   # seconds without a log after which a job is stopped: its script isn't running
 
 # The Hardcore question of a new game (a MESG with a title), and two boxes of a script's own words.
 BOXES = [("Hardcore question", ['ref rMsg = GetFormFromMod "FalloutNV.esm" "11E661"', "ShowMessage rMsg"]),
@@ -180,6 +183,8 @@ def reads(root, pairs):
 
 def scripts(job):
     play = "mm == 0 || mm == 1023 || mm == 1002 || mm == 1028"
+    # xNVSE 6.4.8 refuses to compile `!(a || b)`, so the opposite is spelled out.
+    not_play = play.replace("==", "!=").replace("||", "&&")
     away = ["CloseActiveMenu", 'ClickMenuButton "MessageMenu#1" 1']
     say = lambda text, *args: [f'let sOut := sv_Construct "{text}" {" ".join(args)}'.rstrip(), log()]
     show, named = [], []
@@ -190,13 +195,14 @@ def scripts(job):
     ind = lambda pad, lines: [pad + x for x in lines]
     loop = ["ref rFn = Player", 'string_var sOut = ""', *[f"int {k} = {g(k)}" for k in ("st", "ph", "b", "s")], f"float t0 = {g('t0')}",
             "float t = GetSessionTime", "float d = t - t0", "int mm = GetActiveMenuMode", s("st", "(st + 1)"),
+            "if st == 0", *ind("  ", say("LOOP|%.3f", "t")), "endif",
             "if ph > 1", "  return", "endif",
             "if ph == 0", "  if mm == 1013", "    if (st % 600) == 45", "      CenterOnCell GSDocMitchellHouse", "    endif",
             f"  elseif {play}", "    SetInChargen 0", "    EnablePlayerControls 1 1 1 1 1 1 1", f"    {s('ph', 1)}", f"    {s('t0', '(t + 6)')}",
             *ind("    ", say(f"RUN|%.3f|{job}|%g|%g", "t", "(GetNVSEVersionFull)", '(GetPluginVersion "JIP LN NVSE")')),
             "  elseif (st % 30) == 0", *ind("    ", away), "  endif", "  return", "endif",
             # A help or tutorial box of the game's own is closed, and the wait begins again.
-            f"if s == 0 && d < 0 && !({play})", "  if (st % 10) == 0", *ind("    ", away), "  endif", f"  {s('t0', '(t + 3)')}", "  return", "endif",
+            f"if s == 0 && d < 0 && ({not_play})", "  if (st % 10) == 0", *ind("    ", away), "  endif", f"  {s('t0', '(t + 3)')}", "  return", "endif",
             "if s == 0 && d > 0", *([] if job == "mod" else ind("  ", [*call("lk_hud"), *call("lk_zoom")])), *ind("  ", say("SHOT|%.3f|hud", "t")),
             f"  {s('t0', 't')}", f"  {s('s', 1)}",
             f"elseif s == 1 && d > {HOLD + 1}", *ind("  ", [*show, "endif"]), f"  {s('t0', 't')}", f"  {s('s', 2)}",
@@ -222,15 +228,17 @@ def clean(game):
     if not made.exists():
         return
     for rel in made.read_text("utf-8").splitlines():
-        path, kept = game / rel, game / (rel + ".before-menu-text")
+        path, kept = game / rel, game / KEPT / rel
         path.unlink(missing_ok=True)
         if kept.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
             kept.replace(path)
         for up in path.parents:
             if up == game / "Data" or up == game or not up.is_dir() or any(up.iterdir()):
                 break
             up.rmdir()
     made.unlink()
+    shutil.rmtree(game / KEPT, ignore_errors=True)
 
 
 def put(game, wanted):
@@ -241,7 +249,8 @@ def put(game, wanted):
             made.write(rel + "\n")
             made.flush()
             if path.exists():
-                shutil.copy2(path, game / (rel + ".before-menu-text"))
+                (game / KEPT / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, game / KEPT / rel)
             if data is None:
                 path.unlink(missing_ok=True)
                 continue
@@ -268,13 +277,22 @@ def job_files(game, job, args, run):
     return wanted | {n: text for n in ("Fallout_default.ini", "Fallout.ini", "FalloutPrefs.ini")}
 
 
+def refused(nvse_log, since):
+    """The probe's scripts that xNVSE would not compile in this start, by its own log."""
+    if not nvse_log.exists() or nvse_log.stat().st_mtime < since:
+        return []
+    ours = "|".join(k.rsplit("/", 1)[1] for k in scripts("stock") if k.endswith(".gek"))
+    return re.findall(rf"Failed to precompile script file at \S*/({ours})\s", nvse_log.read_text("latin-1"))
+
+
 def play(game, job, run):
     out = game / f"{NAME}.log"
     out.unlink(missing_ok=True)
-    before, games = run.processes(run.LAUNCHER), set()
+    before, games, stop = run.processes(run.LAUNCHER), set(), False
     print(f"{job}: starting", flush=True)
-    subprocess.Popen([str(game / "nvse_loader.exe")], cwd=game)
     began = time.time()
+    subprocess.Popen([str(game / "nvse_loader.exe")], cwd=game)
+    why = "after 5 minutes"
     while time.time() - began < 300:
         now = run.processes(run.GAME)
         games |= now
@@ -283,11 +301,25 @@ def play(game, job, run):
             break
         if not games and time.time() - began > 60:
             sys.exit("The game did not start. Is Steam running?")
-        time.sleep(1)
+        if bad := refused(game / "nvse.log", began):
+            why = "early: xNVSE refused " + ", ".join(bad)
+        elif not out.exists() and time.time() - began > QUIET:
+            why = f"after {QUIET} seconds without a log"
+        else:
+            time.sleep(1)
+            continue
+        stop = True
+        break
     else:
+        stop = True
+    if stop:
         for pid in games:
             subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
-        print(f"{job}: stopped after 5 minutes", flush=True)
+        print(f"{job}: stopped {why}", flush=True)
+        for _ in range(20):   # its files can be taken out once it is gone
+            if not games & run.processes(run.GAME):
+                break
+            time.sleep(1)
     if not out.exists():
         sys.exit(f"{job}: no log. nvse.log in the copy says which script failed.")
     kept = out.replace(game / f"{NAME}-{job}.log")
