@@ -149,6 +149,9 @@ pub struct Session {
     /// At a wheel the players of a co-op session share (docs/spec-notes/
     /// coop-shared-tables.md §9): the host throws the ball, this game pays its own bets.
     pub coop: Option<Coop>,
+    /// The player's Luck level, read as the menu opens (casino-luck.md §4): it only opens the
+    /// line of a win with "You feel lucky.".
+    luck: u8,
 }
 
 /// What a menu at a shared wheel keeps.
@@ -205,6 +208,12 @@ impl Session {
             parts.push(if total > 0 { trf("{name} has {total} on the table", &[("name", &o.name), ("total", &total)]) } else { trf("{name} has no bets", &[("name", &o.name)]) });
         }
         Some(parts.join(", "))
+    }
+
+    /// What opens the line of a win. A shared wheel says nothing of Luck, as the other shared
+    /// tables (casino-luck.md §4).
+    fn feel(&self) -> Option<casino::Feel> {
+        rules::feel(self.luck).filter(|_| self.coop.is_none())
     }
 
     /// Whether Finish Bet may be pressed: bets down, and not finished already at a shared wheel.
@@ -412,7 +421,7 @@ fn open(
     mut next: ResMut<NextState<PlayState>>,
     mut screen: ResMut<RouletteScreen>,
     paused: Res<Paused>,
-    sim: ResMut<SimState>,
+    mut sim: ResMut<SimState>,
     script: Option<ResMut<ScriptState>>,
     aid: Res<RouletteAid>,
     time: AidTime,
@@ -476,6 +485,8 @@ fn open(
         Some(t) => info!("roulette: at the table {t} in the world (asked by {:?})", asked.table),
         None => info!("roulette: no table of {} near in the world; the menu draws its table alone", def.roulette_model.as_deref().unwrap_or("(no model)")),
     }
+    let luck = nvf_play::script::with_world(rt, &mut sim, |rt| casino::player_luck_level(&mut rt.game));
+    info!("roulette: played at Luck {luck} (casino-luck.md)");
     // In a co-op session the wheel is shared with the others at it (module notes).
     let coop = Tables::in_session(tables.as_deref()).then(|| {
         let id = asked.table.map_or(asked.casino.0, |t| t.0);
@@ -505,6 +516,7 @@ fn open(
         local_speed: casino_speed,
         speed: casino_speed,
         coop,
+        luck,
     });
     next.set(PlayState::Menu);
 }
@@ -980,7 +992,7 @@ fn step(time: AidTime, mut screen: ResMut<RouletteScreen>, mut next: ResMut<Next
             let name = format!("{} {}", rules::pocket_name(pocket), rules::colour(pocket).name());
             let result = match net {
                 _ if staked == 0 => String::new(),
-                n if n > 0 => trf("You win {n} chips.", &[("n", &n)]),
+                n if n > 0 => casino::with_feel(s.feel(), trf("You win {n} chips.", &[("n", &n)])),
                 0 if back > 0 => tr("You break even.").to_string(),
                 n => trf("You lose {n} chips.", &[("n", &-n)]),
             };
@@ -1070,6 +1082,7 @@ pub fn report_progress_fixture(step: usize) -> RouletteScreen {
         local_speed: CasinoSpeed::default(),
         speed: CasinoSpeed::default(),
         coop: None,
+        luck: 5,
     }))
 }
 
@@ -1147,6 +1160,7 @@ mod tests {
                 local_speed: CasinoSpeed::X3,
                 speed: CasinoSpeed::X3,
                 coop: Some(Coop { id: WHEEL, seen: Some(0), asked: None, synced: Some(0), others: Vec::new(), wait_line: None }),
+                luck: 5,
             };
             let mut tables = Tables { on: true, me: Some(ME), host: false, ..Default::default() };
             tables.names.insert(0, "Host".into());
@@ -1242,6 +1256,17 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_wheel_says_nothing_of_luck() {
+        let mut r = Rig::new();
+        let mut screen = r.app.world_mut().resource_mut::<RouletteScreen>();
+        let s = screen.0.as_mut().unwrap();
+        s.luck = 10;
+        assert_eq!(s.feel(), None);
+        s.coop = None;
+        assert_eq!(s.feel(), Some(casino::Feel::Lucky));
+    }
+
+    #[test]
     fn the_aid_reads_its_steps() {
         let s = parse_aid("1:chips:500,2:open,3:bet:25,4:at:d12,5:place,6:pocket:37,7:spin,8:exit,9:open:00140521,10:chips:9:140521").unwrap();
         assert_eq!(s[0], (1.0, AidStep::Chips(500, THE_TOPS)));
@@ -1292,6 +1317,7 @@ mod tests {
                 rng: ChaCha8Rng::seed_from_u64(1),
                 table_ref: None,
                 coop: None,
+                luck: 5,
                 local_speed: speed,
                 speed,
             })))

@@ -241,6 +241,8 @@ pub struct Session {
     /// The player's Luck level, read as the menu opens (`fnv_game::casino::luck_level`,
     /// casino-luck.md §5).
     luck: u8,
+    /// Whether this spin, if it wins, says "You feel lucky." (casino-luck.md §5).
+    lucky: bool,
     /// Keep the preference for solo play if the session ends mid-spin.
     local_speed: CasinoSpeed,
     /// Pace fixed at the pull, through the result and any win sequence.
@@ -711,6 +713,7 @@ fn open(
         rng,
         coop,
         luck,
+        lucky: false,
         local_speed: casino_speed,
         speed: if shared_with { CasinoSpeed::X1 } else { casino_speed },
     });
@@ -885,11 +888,12 @@ fn apply(
                 }
                 s.chips = s.chips.saturating_sub(bet);
                 let forced = s.forced.take();
-                let to = match forced {
+                let (to, lucky) = match forced {
                     // The test aid's line: the first stop showing each symbol.
-                    Some(l) => s.stops_of(l),
+                    Some(l) => (s.stops_of(l), false),
                     None => rules::spin_with_luck(&mut s.rng, &s.reel, s.luck),
                 };
+                s.lucky = lucky;
                 spin_out.write(s.begin(to, now));
                 stats.spins += 1;
                 let names = s.line().map(|x| rules::NAMES[x as usize]);
@@ -1053,7 +1057,11 @@ fn step(
             // [hypothesis: the original's words are not in the plugins; these are NVForever's]
             // In the chosen language (`lang/*.toml`, #3146); the log's line above is English.
             let result = match rules::win_words(line) {
-                Some(w) => trf("{win}: you win {back} chips.", &[("win", &tr(w)), ("back", &back)]),
+                Some(w) => {
+                    // A shared machine's reels don't know the player's Luck (casino-luck.md §5).
+                    let feel = (s.lucky && s.coop.is_none()).then_some(casino::Feel::Lucky);
+                    casino::with_feel(feel, trf("{win}: you win {back} chips.", &[("win", &tr(w)), ("back", &back)]))
+                }
                 None => trf("You lose {n} chips.", &[("n", &s.bet)]),
             };
             s.status = Some(if s.banned { trf("{result} You have been banned from {casino}.", &[("result", &result), ("casino", &s.casino_name)]) } else { result });
@@ -1181,6 +1189,7 @@ pub fn report_progress_fixture(step: usize) -> SlotsScreen {
         rng: ChaCha8Rng::seed_from_u64(step as u64),
         coop: None,
         luck: 5,
+        lucky: false,
         machine: None,
         stance: None,
         celebrating: None,
@@ -1253,6 +1262,7 @@ mod tests {
                 rng: ChaCha8Rng::seed_from_u64(1),
                 coop: None,
                 luck: 5,
+                lucky: false,
                 local_speed: speed,
                 speed,
             })))
