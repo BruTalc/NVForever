@@ -5822,6 +5822,9 @@ mod tests {
         let (safe, other, cell, item) = (FormId(SAFE), FormId(NEIGHBOUR), FormId(WORLD_CELL), FormId(0x30));
         let mut app = return_to_safe(serde_json::json!({"visits": {}}));
         app.world_mut().resource_mut::<SimState>().world.attach_cell(cell).unwrap();
+        // Arriving and looting are different frames: a take in the frame of a refill counts
+        // only when it comes through the menu.
+        app.update();
         take_from_safe(&mut app, item, 3);
         for _ in 0..2 {
             app = return_to_safe(save_visit(&app));
