@@ -1,5 +1,8 @@
 //! A game station played from a code mod's source (a car's radio): flat for a listener
 //! inside it, else from where it is, fading out at its range.
+//! In solo play or on the host, a source needs positive gain to start a programme.
+//! The programme keeps time out of range. Supplied files have a 16 MiB limit
+//! on both stored and decompressed size.
 
 use super::*;
 use fnv_codemod::modifiers::OwnerScope;
@@ -14,6 +17,8 @@ pub(crate) struct ModSource {
     pub owner: fnv_codemod::modifiers::OwnerScope,
     pub key: String,
     pub slot: usize,
+    /// Changes on a stop and restart even if the slot is reused.
+    pub instance: u64,
     pub started: f64,
     pub spec: RadioSource,
 }
@@ -86,6 +91,7 @@ impl Radio {
         for old in &self.mod_sources {
             let same = next.iter_mut().find(|s| {
                 s.slot == old.slot
+                    && s.instance == old.instance
                     && s.owner == old.owner
                     && s.key == old.key
                     && s.spec.station == old.spec.station
@@ -127,6 +133,7 @@ impl Radio {
     pub(super) fn report_sources(
         &self,
         places: &RadioPlaces,
+        follows: bool,
     ) -> BTreeMap<(OwnerScope, String), SourceLine> {
         self.mod_sources
             .iter()
@@ -141,6 +148,9 @@ impl Radio {
                             ..line.clone()
                         },
                     ));
+                }
+                if follows && !self.adopted.contains_key(&s.spec.station) {
+                    return None;
                 }
                 let on = self.programmes.get(&s.spec.station)?.on_air.as_ref()?;
                 let part = on.parts.get(on.part)?;
@@ -169,6 +179,31 @@ mod tests {
         assert!(!is_key(PIPBOY));
         assert!(is_key(FIRST_KEY));
         assert!(is_key(FIRST_KEY + MAX_RADIO_SOURCES as u32 - 1));
+    }
+
+    #[test]
+    fn neither_source_path_can_traverse_parent_directories() {
+        let valid = |file: &str, flat_file: &str| {
+            let spec = RadioSource {
+                station: 1,
+                pos: [0.0; 3],
+                range: 100.0,
+                volume: 0.5,
+                listener_inside: false,
+                line: Some(SourceLine {
+                    file: file.into(),
+                    flat_file: flat_file.into(),
+                    song: true,
+                    into: 1.0,
+                }),
+            };
+            fnv_codemod::phase4b::validate_radio_source("k", &spec).is_ok()
+        };
+        let good = r"sound\songs\a.ogg";
+        let bad = r"sound\..\x.ogg";
+        assert!(valid(good, good));
+        assert!(!valid(bad, good));
+        assert!(!valid(good, bad));
     }
 
     #[test]

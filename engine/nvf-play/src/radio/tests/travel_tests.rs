@@ -206,6 +206,94 @@ fn screen_down(app: &mut App) {
 }
 
 #[test]
+fn only_a_heard_mod_receiver_can_start_a_local_programme() {
+    use crate::coop_audio::SharedAudio;
+    use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
+    use fnv_codemod::phase4b::{Phase4bCommand, Phase4bHost, RadioSource};
+
+    let (mut app, _files) = app();
+    let bridge = crate::codemod_p4b::Phase4bBridge::new();
+    app.insert_resource(bridge.clone()).init_resource::<SharedAudio>();
+    app.world_mut().resource_mut::<RadioPlaces>().receivers.clear();
+    app.world_mut().resource_mut::<Radio>().programmes.remove(&OTHER.0);
+    let set = |pos, volume| {
+        bridge.execute(Phase4bCommand::SetRadioSource {
+            owner: OwnerScope::new(SessionEpoch(1), "test", InstanceGeneration(1), TierKind::Gameplay),
+            key: "car".into(),
+            spec: Some(RadioSource {
+                station: OTHER.0, pos, range: 100.0, volume, listener_inside: false, line: None,
+            }),
+        }).unwrap();
+    };
+    let near = [0.0, 0.0, 64.0];
+    let started = |app: &App| app.world().resource::<Radio>().programmes.contains_key(&OTHER.0);
+    for (pos, volume) in [(MAST, 1.0), (near, 0.0)] {
+        set(pos, volume);
+        step(&mut app, 0.1, 1);
+        assert!(!started(&app));
+    }
+    // A waiting guest must not seed a local programme for after disconnect.
+    app.world_mut().resource_mut::<SharedAudio>().on = true;
+    set(near, 1.0);
+    step(&mut app, 0.1, 1);
+    assert!(!started(&app));
+    // A host quiet snapshot needs no dialogue programme or clock.
+    app.world_mut().resource_mut::<RadioPlaces>().forms.stations.get_mut(&OTHER.0).unwrap().looping = Some(7);
+    app.world_mut().resource_mut::<Sfx>().forms.sounds.insert(FormId(7), Sound {
+        file: Some("other.wav".into()), ..default()
+    });
+    app.world_mut().resource_mut::<SharedAudio>().quiet.insert(OTHER.0);
+    let key = app.world().resource::<Radio>().mod_sources[0].want_key();
+    until(&mut app, "host loop", |w| w.resource::<Radio>().playing.contains_key(&key));
+    assert!(matches!(app.world().resource::<Radio>().playing[&key].track, Track::Loop(_)));
+    assert!(!started(&app));
+    set(MAST, 1.0);
+    app.insert_resource(SharedAudio::default());
+    step(&mut app, 0.1, 1);
+    assert!(!started(&app));
+
+    set(near, 1.0);
+    step(&mut app, 0.1, 1);
+    assert!(started(&app));
+    set(MAST, 1.0);
+    step(&mut app, 0.1, 1);
+    assert!(started(&app));
+}
+
+#[test]
+fn an_inside_receiver_does_not_play_the_pipboys_injected_track() {
+    use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
+    use fnv_codemod::phase4b::{Phase4bCommand, Phase4bHost, RadioSource};
+
+    let (mut app, _files) = app();
+    let bridge = crate::codemod_p4b::Phase4bBridge::new();
+    app.insert_resource(bridge.clone());
+    app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.other.itr.radio_play_now =
+        Some("other.wav".into());
+    step(&mut app, 0.1, 1);
+    assert!(app.world().resource::<Radio>().playing[&PIPBOY].injected);
+
+    let owner = OwnerScope::new(SessionEpoch(1), "test", InstanceGeneration(1), TierKind::Gameplay);
+    bridge.execute(Phase4bCommand::SetRadioSource {
+        owner: owner.clone(),
+        key: "car".into(),
+        spec: Some(RadioSource {
+            station: OURS.0, pos: MAST, range: 100.0, volume: 1.0, listener_inside: true, line: None,
+        }),
+    }).unwrap();
+    step(&mut app, 0.1, 1);
+    let radio = app.world().resource::<Radio>();
+    let key = radio.mod_sources[0].want_key();
+    assert!(entity(&app, PIPBOY).is_none());
+    assert_eq!(radio.playing[&key].file, r"sound\one.wav");
+    assert!(!radio.playing[&key].injected);
+
+    bridge.execute(Phase4bCommand::SetRadioSource { owner, key: "car".into(), spec: None }).unwrap();
+    step(&mut app, 0.1, 1);
+    assert!(app.world().resource::<Radio>().playing[&PIPBOY].injected);
+}
+
+#[test]
 fn guest_follows_existing_radio_without_requesting_it_and_respects_music_setting() {
     use crate::coop_audio::SharedAudio;
     use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
@@ -238,17 +326,50 @@ fn guest_follows_existing_radio_without_requesting_it_and_respects_music_setting
             })
             .unwrap();
     };
+    app.insert_resource(crate::coop_mates::SocialMates {
+        mates: vec![crate::coop_mates::Mate { id: 1, here: true, ..default() }],
+        ..default()
+    });
+    app.world_mut().resource_mut::<SharedAudio>().set_pipboy(1, Some(OURS.0));
     // An ordinary receiver still requests the same station.
     set(None, true);
     step(&mut app, 0.1, 1);
     assert!(app.world().resource::<SharedAudio>().heard.contains(&OTHER.0));
+    let key = app.world().resource::<Radio>().mod_sources[0].want_key();
+    assert!(entity(&app, PIPBOY).is_none());
+    assert!(app.world().resource::<SharedAudio>().pipboy.is_none());
+    assert!(entity(&app, MATE_PIPBOY - 1).is_some());
+    assert!(entity(&app, key).is_none());
+    assert!(bridge.radio_source_line(&owner, "car").is_none());
     app.world_mut().resource_mut::<RadioPlaces>().receivers.clear();
     step(&mut app, 0.1, 1);
     assert!(!app.world().resource::<SharedAudio>().heard.contains(&OTHER.0));
+    // A line without a clock still cannot authorize the old solo song.
+    let now = app.world().resource::<Time<Real>>().elapsed_secs_f64();
+    app.world_mut().resource_mut::<SharedAudio>().lines.insert(OTHER.0, crate::coop_audio::HostLine {
+        topic: 9, info: 2, part: 0, started: now + 10.0 - 5.0,
+    });
+    step(&mut app, 0.0, 1);
+    assert!(entity(&app, key).is_none());
+    assert!(bridge.radio_source_line(&owner, "car").is_none());
+
+    // Confirm the same INFO at a different point. Inside plays its stereo file.
+    {
+        let mut r = app.world_mut().resource_mut::<Radio>();
+        r.programmes.get_mut(&OTHER.0).unwrap().on_air.as_mut().unwrap().parts[0].stereo =
+            Some(r"sound\two.wav".into());
+    }
+    app.world_mut().resource_mut::<SharedAudio>().set_guest_clock(10.0);
+    until(&mut app, "host line", |w| w.resource::<Radio>().playing.contains_key(&key));
+    assert!((bridge.radio_source_line(&owner, "car").unwrap().into - 5.0).abs() < 0.01);
+    assert!(!app.world().resource::<SharedAudio>().heard.contains(&OTHER.0));
+    assert_eq!(app.world().resource::<Radio>().playing[&key].file, r"sound\two.wav");
     set(None, false);
     step(&mut app, 0.1, 1);
     assert!(!app.world().resource::<SharedAudio>().heard.contains(&OTHER.0));
-    let key = app.world().resource::<Radio>().mod_sources[0].want_key();
+    assert_eq!(app.world().resource::<SharedAudio>().pipboy, Some(OURS.0));
+    assert!(entity(&app, PIPBOY).is_some());
+    assert!(entity(&app, MATE_PIPBOY - 1).is_none());
     assert!(entity(&app, key).is_none());
     let line = bridge.radio_source_line(&owner, "car").unwrap();
     assert!(line.song);
@@ -264,6 +385,18 @@ fn guest_follows_existing_radio_without_requesting_it_and_respects_music_setting
     assert!(playing.song);
     assert_eq!(f32::from_bits(playing.level.load(Ordering::Relaxed)), 0.0);
     assert!(!app.world().resource::<Radio>().pipboy_playing);
+    // The supplied copy has its own clock.
+    let supplied = playing.entity;
+    let before = into(&app, OTHER.0);
+    app.world_mut().resource_mut::<SharedAudio>().set_guest_clock(12.0);
+    step(&mut app, 0.0, 1);
+    assert!((into(&app, OTHER.0) - before - 2.0).abs() < 0.01);
+    assert_eq!(entity(&app, key), Some(supplied));
+    app.insert_resource(SharedAudio::default());
+    step(&mut app, 0.0, 1);
+    assert!(!app.world().resource::<Radio>().programmes.contains_key(&OTHER.0));
+    assert_eq!(entity(&app, key), Some(supplied));
+    assert!(bridge.radio_source_line(&owner, "car").is_some());
     let mut radio = app.world_mut().resource_mut::<Radio>();
     radio.mod_sources[0].started = radio.clock - 86_401.0;
     step(&mut app, 0.1, 1);
@@ -276,7 +409,7 @@ fn supplied_radio_files_expire_with_the_source_and_give_no_cover() {
     use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
     use fnv_codemod::phase4b::{Phase4bCommand, Phase4bHost, RadioSource, SourceLine};
 
-    let (mut app, _files) = app();
+    let (mut app, files) = app();
     let bridge = crate::codemod_p4b::Phase4bBridge::new();
     app.insert_resource(bridge.clone()).init_resource::<SoundCover>();
     app.world_mut().resource_mut::<RadioPlaces>().receivers.clear();
@@ -299,6 +432,40 @@ fn supplied_radio_files_expire_with_the_source_and_give_no_cover() {
             }),
         }).unwrap();
     };
+    let song = r"sound\other.wav";
+    set(Some(song));
+    until(&mut app, "supplied line", |w| {
+        let r = w.resource::<Radio>();
+        r.mod_sources.first().is_some_and(|s| r.playing.contains_key(&s.want_key()))
+    });
+    let key = app.world().resource::<Radio>().mod_sources[0].want_key();
+    let original = entity(&app, key).unwrap();
+    let start = app.world().resource::<Radio>().mod_sources[0].started;
+    step(&mut app, 0.1, 10);
+    set(Some(song));
+    step(&mut app, 0.1, 1);
+    assert_eq!(entity(&app, key), Some(original));
+    assert_eq!(app.world().resource::<Radio>().mod_sources[0].started, start);
+    set(None);
+    set(Some(song));
+    step(&mut app, 0.1, 1);
+    assert_ne!(entity(&app, key).unwrap(), original);
+    assert!(app.world().resource::<Radio>().mod_sources[0].started > clock(&app) - 0.2);
+
+    // Extend the unused second WAV into a valid, oversized PCM file.
+    let large = r"sound\two.wav";
+    let n = crate::codemod_p4b::MAX_PHASE4B_ASSET_BYTES as u32;
+    let mut wav = minute();
+    wav[4..8].copy_from_slice(&(36 + n).to_le_bytes());
+    wav[40..44].copy_from_slice(&n.to_le_bytes());
+    let path = files.0.join("sound").join("two.wav");
+    std::fs::write(&path, wav).unwrap();
+    std::fs::File::options().write(true).open(path).unwrap().set_len(u64::from(n) + 44).unwrap();
+    set(Some(large));
+    until(&mut app, "bounded read", |w| w.resource::<Radio>().given_files.peek(large).is_some());
+    assert!(matches!(app.world().resource::<Radio>().given_files.peek(large), Some(None)));
+    assert!(entity(&app, key).is_none());
+
     let missing = r"sound\missing.wav";
     set(Some(missing));
     until(&mut app, "missing file", |w| {

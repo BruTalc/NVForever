@@ -149,6 +149,7 @@ struct PendingEventV04 {
 struct Phase4bState {
     stations: BTreeMap<HandleToken, ActiveRadioStation>,
     sources: BTreeMap<(OwnerScope, String), crate::radio::ModSource>,
+    next_source_id: u64,
     source_lines: BTreeMap<(OwnerScope, String), fnv_codemod::phase4b::SourceLine>,
     game_stations: Vec<(u32, String, bool)>,
     music_stems: BTreeMap<HandleToken, ActiveMusicStems>,
@@ -1081,11 +1082,15 @@ impl Phase4bHost for Phase4bBridge {
                     return Ok(());
                 };
                 fnv_codemod::phase4b::validate_radio_source(&key, &spec)?;
-                let slot = match s.sources.get(&id) {
-                    Some(old) => old.slot,
-                    None => (0..fnv_codemod::phase4b::MAX_RADIO_SOURCES)
-                        .find(|&n| s.sources.values().all(|v| v.slot != n))
-                        .ok_or("too many radio sources")?,
+                let (slot, instance) = match s.sources.get(&id) {
+                    Some(old) => (old.slot, old.instance),
+                    None => {
+                        let slot = (0..fnv_codemod::phase4b::MAX_RADIO_SOURCES)
+                            .find(|&n| s.sources.values().all(|v| v.slot != n))
+                            .ok_or("too many radio sources")?;
+                        s.next_source_id = s.next_source_id.wrapping_add(1);
+                        (slot, s.next_source_id)
+                    }
                 };
                 if s.sources.get(&id).is_some_and(|old| {
                     old.spec.station != spec.station || old.spec.line != spec.line
@@ -1098,6 +1103,7 @@ impl Phase4bHost for Phase4bBridge {
                         owner,
                         key,
                         slot,
+                        instance,
                         spec,
                         started: 0.0,
                     },

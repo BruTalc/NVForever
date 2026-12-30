@@ -1320,6 +1320,7 @@ fn play(
             .mod_sources
             .iter()
             .any(|s| s.spec.listener_inside && s.spec.volume > 0.0 && s.available(&places));
+    let own = shared_pipboy(pip_station.map(|(_, b)| b), pip_share.is_some() && !inside_source);
     if let Some(base) = table {
         if places.transmitters.contains_key(&base) {
             heard.push((TABLE, base, 1.0, false, None));
@@ -1384,7 +1385,7 @@ fn play(
         }
         for source in &radio.mod_sources {
             if source.spec.line.is_none() && source.available(&places) {
-                if let Some((gain, at)) = source.heard(eye, second) {
+                if let Some((gain, at)) = source.heard(eye, second).filter(|(gain, _)| *gain > 0.0) {
                     heard.push((
                         source.want_key(),
                         source.spec.station,
@@ -1397,7 +1398,6 @@ fn play(
         }
         // The other co-op players' Pip-Boys, from their bodies (`crate::coop_audio`); not
         // one tuned to the station this Pip-Boy plays.
-        let own = pip_station.filter(|_| pip_share.is_some()).map(|(_, b)| b);
         if let (Some(sh), Some(m)) = (shared.as_deref(), mates.as_deref()) {
             for mate in m.mates.iter().filter(|m| m.here && !m.lost) {
                 let Some(&base) = sh.pipboys.get(&mate.id) else { continue };
@@ -1419,7 +1419,7 @@ fn play(
         }
     }
     if let Some(sh) = shared.as_deref_mut() {
-        sh.pipboy = shared_pipboy(pip_station.map(|(_, b)| b), pip_share.is_some());
+        sh.pipboy = own;
     }
     // Heard at all: on, tuned to a station received here, sound on, not at the poker table.
     let pip_heard = settings.play
@@ -1474,17 +1474,6 @@ fn play(
     // The programmes move on: of the stations heard, of every station heard before, and
     // of those a script started a conversation on.
     let mut stations: BTreeSet<u32> = heard.iter().map(|h| h.1).collect();
-    // Keep an out-of-range station on time for listeners joining its line,
-    // without decoding or spawning an inaudible receiver.
-    if settings.play && table.is_none() {
-        stations.extend(
-            radio
-                .mod_sources
-                .iter()
-                .filter(|s| s.spec.line.is_none() && s.available(&places))
-                .map(|s| s.spec.station),
-        );
-    }
     // Only ordinary receivers can ask the host to start a programme.
     if let Some(sh) = shared.as_deref_mut() {
         if sh.host || radio.mod_sources.is_empty() {
@@ -1492,6 +1481,10 @@ fn play(
         } else {
             sh.heard.clear();
             sh.heard.extend(heard.iter().filter(|h| !mod_sources::is_key(h.0)).map(|h| h.1));
+            if follows {
+                // A waiting mod receiver must not leave a programme behind on disconnect.
+                stations.clone_from(&sh.heard);
+            }
         }
     }
     stations.extend(radio.programmes.keys().copied());
@@ -1663,7 +1656,7 @@ fn play(
     }
 
     if let Some(bridge) = bridge.filter(|_| !radio.mod_sources.is_empty()) {
-        bridge.set_radio_report(radio.report_sources(&places));
+        bridge.set_radio_report(radio.report_sources(&places, follows));
     }
 
     // What each plays: the station's part, joining it where it has got to, else the
@@ -1676,7 +1669,7 @@ fn play(
         if carried == Some(st) && !pipboy {
             continue;
         }
-        if pipboy {
+        if key == PIPBOY {
             if let Some(inj) = radio.itr_injected.as_ref().filter(|inj| inj.station == st) {
                 wants.push(Want {
                     key,
@@ -1692,7 +1685,16 @@ fn play(
             }
         }
         let p = radio.programmes.get(&st);
+        let guest_source = follows && mod_sources::is_key(key);
+        // The host can announce a quiet station before its first line.
+        let quiet = if guest_source {
+            shared.as_deref().is_some_and(|sh| sh.quiet.contains(&st))
+        } else {
+            p.is_some_and(|p| p.quiet)
+        };
         match p.and_then(|p| p.on_air.as_ref()) {
+            // The guest may still have its solo line while waiting for the host's clock.
+            Some(_) if guest_source && !radio.adopted.contains_key(&st) => continue,
             Some(on) => {
                 let part = &on.parts[on.part];
                 // The Pip-Boy and the table play the song's own (stereo) file.
@@ -1709,7 +1711,7 @@ fn play(
                     at,
                 });
             }
-            None if p.is_some_and(|p| p.quiet) => {
+            None if quiet => {
                 let s = if pipboy { static_sound.clone() } else { loop_of(st) };
                 let Some(s) = s else { continue };
                 let Some(path) = sound_path(&s) else { continue };
@@ -1766,6 +1768,7 @@ fn play(
     let mut sounding: HashSet<u32> = HashSet::new();
     let cover_now = std::time::Instant::now();
     for w in &mut wants {
+        let given = matches!(w.track, Track::Given(..));
         let injected = matches!(w.track, Track::Injected { .. });
         let song = matches!(w.track, Track::Given(_, true))
             || w.response.is_some_and(|(_, _, song)| song)
@@ -1781,7 +1784,7 @@ fn play(
             cover.note(Some(crate::sound_cover::SoundCover::key(crate::sound_cover::RADIO_KIND, u64::from(w.key))), w.level, d, crate::sound_cover::LOOP_HOLD, cover_now);
         }
         if let Some(p) = radio.playing.get(&w.key) {
-            if p.track == w.track && !reseek.contains(&w.station) {
+            if p.track == w.track && (given || !reseek.contains(&w.station)) {
                 p.level.store(gain.to_bits(), Ordering::Relaxed);
                 // An actor playing a station moves.
                 if let (Some(at), Ok(mut s)) = (w.at, placed.get_mut(p.entity)) {
@@ -1799,9 +1802,13 @@ fn play(
         }
         let looping = matches!(w.track, Track::Loop(_));
         // Tried again next frame while the file is being read.
-        let given = matches!(w.track, Track::Given(..));
         let got = if given {
-            radio.given_files.fetch(&w.path, &data.vfs, "radio")
+            radio.given_files.fetch_with_limit(
+                &w.path,
+                &data.vfs,
+                "radio",
+                Some(crate::codemod_p4b::MAX_PHASE4B_ASSET_BYTES),
+            )
         } else {
             radio.fetch(&data.vfs, &w.path)
         };

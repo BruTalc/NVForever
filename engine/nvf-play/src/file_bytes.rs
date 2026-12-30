@@ -48,9 +48,13 @@ pub enum Got {
 
 /// Read `path` whole (on the IO pool), logging what `what` (`music`, `ambient`, `radio`)
 /// read and how long it took, or why it could not.
-fn read_file(vfs: &fnv_vfs::Vfs, path: &str, what: &str) -> Option<Arc<[u8]>> {
+fn read_file(vfs: &fnv_vfs::Vfs, path: &str, what: &str, limit: Option<usize>) -> Option<Arc<[u8]>> {
     let t = std::time::Instant::now();
-    match vfs.read(path) {
+    let result = match limit {
+        Some(max) => vfs.read_at_most(path, max, max),
+        None => vfs.read(path),
+    };
+    match result {
         Some(Ok(b)) => {
             info!("{what}: read {path} off the main thread: {} KB in {:.1} ms", b.len() / 1024, t.elapsed().as_secs_f64() * 1000.0);
             Some(Arc::<[u8]>::from(b))
@@ -88,6 +92,17 @@ impl FileBytes {
     /// [`Got::Pending`] answers until it is in (one read per path, however often it is
     /// asked for meanwhile). `what` names the asker in the log.
     pub fn fetch(&mut self, path: &str, vfs: &Arc<fnv_vfs::Vfs>, what: &'static str) -> Got {
+        self.fetch_with_limit(path, vfs, what, None)
+    }
+
+    /// Use a separate cache per limit. Reads are keyed by path alone.
+    pub(crate) fn fetch_with_limit(
+        &mut self,
+        path: &str,
+        vfs: &Arc<fnv_vfs::Vfs>,
+        what: &'static str,
+        limit: Option<usize>,
+    ) -> Got {
         if let Some(f) = self.files.get(path) {
             return Got::Ready(f.clone());
         }
@@ -98,7 +113,7 @@ impl FileBytes {
             return Got::Ready(f);
         }
         let (vfs, owned) = (vfs.clone(), path.to_string());
-        let task = IoTaskPool::get_or_init(TaskPool::default).spawn(async move { read_file(&vfs, &owned, what) });
+        let task = IoTaskPool::get_or_init(TaskPool::default).spawn(async move { read_file(&vfs, &owned, what, limit) });
         self.reading.insert(path.to_string(), task);
         self.fetched += 1;
         Got::Pending
