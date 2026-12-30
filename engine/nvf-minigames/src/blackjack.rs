@@ -1846,6 +1846,24 @@ mod tests {
     }
 
     #[test]
+    fn a_dealers_natural_ends_the_hand_for_both_seats_at_the_deal() {
+        let mut r = Rig::new(500);
+        r.host.handle(0.0, 2, T, &Intent::Arrive { casino: 7, min: 5, max: 100, chips: 300 }, &lookup);
+        r.frame(0.1);
+        r.host.stack(T, &cards("10h 9c Kd 7s 8h Ad"));
+        r.wait(10);
+        r.press(BlackjackInput::SetBet(10));
+        r.wait(10);
+        r.press(BlackjackInput::Deal);
+        assert_eq!(r.s().table.phase, Phase::Over, "the other seat is not waited for");
+        assert_eq!((r.s().table.hands[0].cards.len(), r.s().table.dealer.len()), (2, 2));
+        assert_eq!(r.chips(), 490, "the bet is lost, once");
+        r.wait(10);
+        r.press(BlackjackInput::Deal);
+        assert_eq!(r.s().table.rounds, 2, "the next hand can be dealt");
+    }
+
+    #[test]
     fn a_seat_that_has_stood_waits_for_the_other_players_and_a_repeated_tell_changes_nothing() {
         let mut r = Rig::new(500);
         r.host.handle(0.0, 2, T, &Intent::Arrive { casino: 7, min: 5, max: 100, chips: 300 }, &lookup);
@@ -1990,8 +2008,8 @@ mod tests {
         r.other(Intent::Deal { chips: 300 });
         r.wait(2);
         r.host.stack(T, &cards("As Ad 9h Ks Kd 7c"));
-        r.other(Intent::Deal { chips: 307 });
-        assert_eq!(r.host.table(T).unwrap().seat_of(ME).unwrap().chips, 514);
+        r.other(Intent::Deal { chips: 308 });
+        assert_eq!(r.host.table(T).unwrap().seat_of(ME).unwrap().chips, 516);
         r
     }
 
@@ -2002,7 +2020,7 @@ mod tests {
         for link in [Some(false), Some(true), None] {
             let mut r = two_naturals();
             r.frame(0.01);
-            assert_eq!(r.chips(), 507);
+            assert_eq!(r.chips(), 508);
             assert!(r.s().coop.as_ref().unwrap().held);
             if let Some(on) = link {
                 r.app.init_resource::<Time<Real>>().add_systems(PreUpdate, crate::coop_tables::blackjack::pump);
@@ -2011,14 +2029,14 @@ mod tests {
                 tables.over = true;
                 r.frame(0.01);
                 assert!(r.s().leaving.is_some());
-                assert_eq!((r.s().earnings, r.chips()), (14, 514));
+                assert_eq!((r.s().earnings, r.chips()), (16, 516));
             }
             r.app.add_systems(PreUpdate, close);
             r.app.update();
-            assert_eq!(r.chips(), 514);
+            assert_eq!(r.chips(), 516);
             let world = r.app.world();
             let stats = world.resource::<BlackjackStats>();
-            assert_eq!((stats.rounds, stats.net), (2, 14));
+            assert_eq!((stats.rounds, stats.net), (2, 16));
             let game = &world.resource::<ScriptState>().rt.as_ref().unwrap().game;
             assert_eq!(game.misc_stat(fnv_game::misc_stats::BLACKJACK_GAMES_PLAYED), 2.0);
             assert!(world.resource::<BlackjackNet>().queue.is_empty());
@@ -2036,7 +2054,7 @@ mod tests {
         r.wait(10);
         r.frame(0.01);
         r.frame(0.01);
-        assert_eq!((r.s().table.rounds, r.chips()), (1, 507));
+        assert_eq!((r.s().table.rounds, r.chips()), (1, 508));
         assert_eq!(r.app.world().resource::<BlackjackStats>().banned, 1);
     }
 

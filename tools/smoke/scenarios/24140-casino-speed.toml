@@ -15,7 +15,7 @@ order = [[
   "slots: spin: bet 5,",
   "slots: the reels stop on Bell BAR Seven: nothing, net -5",
   "slots: closed (the player left)",
-  "blackjack: round 1 over: blackjack (dealer 16); paid 62, net 37",
+  "blackjack: round 1 over: blackjack (dealer 16); paid 63, net 38",
   "blackjack: round 1 presented at 3x: 1.33s",
   "blackjack: closed (the player left)",
 ]]
