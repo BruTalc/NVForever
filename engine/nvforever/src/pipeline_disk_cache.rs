@@ -266,6 +266,33 @@ fn prepare_dir_with(dir: &Path, build: &str, keep_list: bool, remove: impl Fn(&P
     (found, removed, left)
 }
 
+/// Take the pipeline list and the composed shaders shipped beside the program's Metal libraries
+/// (macOS) where the player's cache has none: with the libraries alone a first launch has every
+/// shader but does not know which to make under its first screen. Only a set made by this very
+/// build (its own [`STAMP_FILE`]) is taken. Returns the files taken; one that cannot be copied
+/// is left out, and the start goes on as without it.
+#[cfg(any(target_os = "macos", test))]
+fn take_shipped(dir: &Path, shipped: &Path, build: &str, kept: Kept) -> Vec<&'static str> {
+    if std::fs::read_to_string(shipped.join(STAMP_FILE)).ok().is_none_or(|s| s.trim() != build) {
+        return Vec::new();
+    }
+    [(LIST_FILE, kept.list), (COMPOSED_FILE, kept.composed)]
+        .into_iter()
+        .filter(|(file, wanted)| *wanted && !dir.join(file).exists() && shipped.join(file).is_file())
+        .filter(|(file, _)| {
+            // Renamed once whole, so a cut-off copy is never read as the player's own file.
+            let part = dir.join(format!("{file}.shipped-{}", std::process::id()));
+            let copied = std::fs::copy(shipped.join(file), &part).and_then(|_| std::fs::rename(&part, dir.join(file)));
+            if let Err(e) = &copied {
+                warn!("pipeline cache: the shipped {file} was not taken: {e}");
+                let _ = std::fs::remove_file(&part);
+            }
+            copied.is_ok()
+        })
+        .map(|(file, _)| file)
+        .collect()
+}
+
 /// What this run keeps, and what was saved of it.
 #[derive(Resource, Default)]
 struct DiskCache {
@@ -405,6 +432,15 @@ impl Plugin for PipelineDiskCachePlugin {
             let shipped = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("metal-shaders")));
             if let Some(shipped) = shipped.filter(|_| std::env::var_os("NVF_METAL_SHADERS_SHIPPED").is_none()) {
                 std::env::set_var("NVF_METAL_SHADERS_SHIPPED", shipped);
+            }
+            // A crash while building from the cache is not answered with the same files again.
+            if prepared.0 != Found::Warming {
+                if let Some(shipped) = std::env::var_os("NVF_METAL_SHADERS_SHIPPED").map(PathBuf::from) {
+                    let taken = take_shipped(&dir, &shipped, &build, kept);
+                    if !taken.is_empty() {
+                        info!("pipeline cache: {} taken from the set shipped with the game", taken.join(", "));
+                    }
+                }
             }
         }
         if app.get_sub_app(RenderApp).is_some() {
@@ -1092,6 +1128,29 @@ fn write_replacing(file: &Path, data: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     /// #8480: the exit waits for a save still running, and no longer than its limit.
+    #[test]
+    fn a_shipped_list_is_taken_once_and_only_from_this_build() {
+        let root = std::env::temp_dir().join(format!("nvf-shipped-list-{}", std::process::id()));
+        let (dir, shipped) = (root.join("cache"), root.join("shipped"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&shipped).unwrap();
+        std::fs::write(shipped.join(LIST_FILE), "list").unwrap();
+        std::fs::write(shipped.join(COMPOSED_FILE), "composed").unwrap();
+        let all = Kept { composed: true, driver: true, list: true };
+        assert!(take_shipped(&dir, &shipped, "1", all).is_empty(), "no stamp");
+        std::fs::write(shipped.join(STAMP_FILE), "2\n").unwrap();
+        assert!(take_shipped(&dir, &shipped, "1", all).is_empty(), "another build's");
+        // The player's own file is never replaced.
+        std::fs::write(dir.join(LIST_FILE), "own").unwrap();
+        assert_eq!(take_shipped(&dir, &shipped, "2", all), [COMPOSED_FILE]);
+        assert_eq!(std::fs::read_to_string(dir.join(LIST_FILE)).unwrap(), "own");
+        std::fs::remove_file(dir.join(LIST_FILE)).unwrap();
+        assert!(take_shipped(&dir, &shipped, "2", Kept { list: false, ..all }).is_empty());
+        assert_eq!(take_shipped(&dir, &shipped, "2", all), [LIST_FILE]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "no part left");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn the_exit_waits_for_a_running_save_within_a_limit() {
         use std::sync::{mpsc, Mutex};
