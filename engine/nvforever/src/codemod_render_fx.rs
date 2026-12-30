@@ -46,8 +46,8 @@ use fnv_codemod::phase3c::{
     MaterialOverrideSpec, MaterialTarget, MAX_GLOBAL_POST_SHADERS,
 };
 use nvf_assets::NifMaterial;
-use nvf_play::codemod_p2a::fnv_codemod;
-use nvf_play::codemod_p3c::{ActiveMaterialLayer, Phase3cBridge, Phase3cEngineOp};
+use nvf_codemods::codemod_p2a::fnv_codemod;
+use nvf_codemods::codemod_p3c::{ActiveMaterialLayer, Phase3cBridge, Phase3cEngineOp};
 use nvf_play::hud::HudView;
 use nvf_play::RefVisual;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -602,7 +602,7 @@ fn world_rtt_camera(image: Handle<Image>, order: isize, fov: f32, aspect_ratio: 
 /// the loading screen's existing pipeline gate. No guest texture or handle.
 fn warm_world_rtt(
     mut commands: Commands,
-    (loading, launch): (Option<Res<nvf_play::loading::Loading>>, Option<Res<nvf_play::codemods::Launch>>),
+    (loading, launch): (Option<Res<nvf_play::loading::Loading>>, Option<Res<nvf_codemods::codemods::Launch>>),
     camera: Query<&Transform, With<FlyCam>>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -899,7 +899,9 @@ fn restore_mesh_rtt(world: &mut World, entity: Entity) {
     let Some(orig) = e.take::<RttOriginal>() else { return };
     if let Some((layers, no_shadow)) = orig.viewmodel {
         e.remove::<MeshMaterial3d<NifMaterial>>();
-        if let Some(layers) = layers {
+        // As its place's slot wants them now: a seamless door may have been crossed since.
+        let placed = e.get::<crate::place_layers::PlaceLayered>().copied();
+        if let Some(layers) = crate::place_layers::restored(placed.as_ref(), layers.as_ref()) {
             e.insert(layers);
         } else {
             e.remove::<RenderLayers>();
@@ -938,7 +940,7 @@ fn sync_render_fx(
         Option<Res<CodemodVfxState>>,
         Option<Res<HudView>>,
         Option<Res<nvf_play::sim::SimState>>,
-        Option<Res<nvf_play::codemod_p2c::Phase2cBridge>>,
+        Option<Res<nvf_codemods::codemod_p2c::Phase2cBridge>>,
         Option<Res<Time<Real>>>,
     ),
     time: Res<Time>,
@@ -1728,7 +1730,9 @@ impl Plugin for CodemodRenderFxPlugin {
         app.init_resource::<CodemodRenderFxState>()
             .add_plugins(ExtractComponentPlugin::<CodemodPostShaders>::default())
             .init_resource::<bevy::render::globals::SurfaceWeather>()
-            .add_systems(PostUpdate, surface_weather)
+            .init_resource::<bevy::render::globals::SurfaceField>()
+            .init_resource::<crate::surface_weather::WeatherField>()
+            .add_systems(PostUpdate, (surface_weather, crate::surface_weather::update).chain())
             .add_systems(PostUpdate, (
                 (warm_world_rtt, sync_render_fx),
                 (sync_world_rtt_views, sync_scope_surface),
@@ -1736,7 +1740,7 @@ impl Plugin for CodemodRenderFxPlugin {
                 .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, publish_player_view
                 .after(bevy::transform::TransformSystems::Propagate)
-                .run_if(nvf_play::codemods::host_active));
+                .run_if(nvf_codemods::codemods::host_active));
 
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;

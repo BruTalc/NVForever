@@ -257,8 +257,8 @@ fn mcm_mass(ui: &mut fnv_ui::Ui, args: &[XVal], value: Value) {
 /// `locus` is on added, up to the menu's root, which `exclude_root` leaves out; any other
 /// trait as GetUIFloatAlt reads it [documented: GetUIFloatInherited; observed: hud.md §14,
 /// the page's example `HUDMainMenu/RadiationMeter/radiation_text/depth` -50, and 0 with
-/// ExcludeMenuRoot]. Whether a parent without `locus` stops the sum is open
-/// [hypothesis: it does not; the page counts "all parent tiles with an active locus"].
+/// ExcludeMenuRoot]. A parent with locus zero is skipped without stopping the sum
+/// [observed: w6d13_02, docs/spec-notes/ext-last-core.md].
 fn inherited(g: &mut Game<'_>, path: &str, exclude_root: bool) -> Option<f64> {
     let (tile_path, name) = path.rsplit_once(['/', '\\'])?;
     if !["x", "y", "depth"].iter().any(|t| t.eq_ignore_ascii_case(name)) {
@@ -378,7 +378,7 @@ pub fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, Stri
         // 2026-11-13].
         "setmcmmodlist" => {
             let form = match args.get(4) {
-                Some(XVal::Ref(f)) => crate::nvse::shown_name(g, fnv_sim::FormId(*f)),
+                Some(XVal::Ref(f)) => crate::live_reads::shown_name(g, fnv_sim::FormId(*f)),
                 _ => String::new(),
             };
             let ui = &mut g.ui_tree;
@@ -608,8 +608,11 @@ mod dialog_menu_latch_tests {
         (data, forms, refs)
     }
 
+    /// Handles no script has taken yet: a handler that runs one is registered (#9501).
+    const LATER: u32 = crate::game::COMPILED_BASE;
+
     #[test]
-    fn default_game_and_unrelated_ui_paths_do_not_latch_dialog_menu() {
+fn default_game_and_unrelated_ui_paths_do_not_latch_dialog_menu() {
         let (data, forms, refs) = fresh_game();
         let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
         assert!(!g.dialog_menu_queried());
@@ -624,14 +627,14 @@ mod dialog_menu_latch_tests {
             &[XVal::Str("HUDMainMenu/HP".into()), XVal::Str("visible".into())],
         );
         // Unfiltered OnMenuOpen or another menu ID (Inventory 1002) must not latch DialogMenu.
-        g.jip_set("menuopen".into(), XVal::Ref(1), true, vec![], None);
-        g.jip_set("menuopen".into(), XVal::Ref(2), true, vec![XVal::Num(f64::from(menus::INVENTORY))], None);
-        g.jip_set("menuclick".into(), XVal::Ref(3), true, vec![XVal::Str("HUDMainMenu#1".into())], None);
+        g.jip_set("menuopen".into(), XVal::Ref(LATER + 1), true, vec![], None);
+        g.jip_set("menuopen".into(), XVal::Ref(LATER + 2), true, vec![XVal::Num(f64::from(menus::INVENTORY))], None);
+        g.jip_set("menuclick".into(), XVal::Ref(LATER + 3), true, vec![XVal::Str("HUDMainMenu#1".into())], None);
         assert!(!g.dialog_menu_queried());
     }
 
     #[test]
-    fn dialog_menu_ui_paths_and_menu_1009_hooks_latch_dialog_menu_queried() {
+fn dialog_menu_ui_paths_and_menu_1009_hooks_latch_dialog_menu_queried() {
         let (data, forms, refs) = fresh_game();
 
         // GetUIString on DialogMenu path.
@@ -657,12 +660,12 @@ mod dialog_menu_latch_tests {
 
         // Explicit JIP OnMenuOpen for DIALOGUE (1009).
         let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
-        g.jip_set("menuopen".into(), XVal::Ref(1), true, vec![XVal::Num(f64::from(menus::DIALOGUE))], None);
+        g.jip_set("menuopen".into(), XVal::Ref(LATER + 1), true, vec![XVal::Num(f64::from(menus::DIALOGUE))], None);
         assert!(g.dialog_menu_queried());
 
         // Explicit JIP SetOnMenuClickEventHandler on DialogMenu#1.
         let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
-        g.jip_set("menuclick".into(), XVal::Ref(1), true, vec![XVal::Str("DialogMenu#1".into())], None);
+        g.jip_set("menuclick".into(), XVal::Ref(LATER + 1), true, vec![XVal::Str("DialogMenu#1".into())], None);
         assert!(g.dialog_menu_queried());
     }
 }

@@ -1,4 +1,4 @@
-//! The engine side of JIP batch 9's switches (`fnv_game::nvse_jip9`;
+//! The engine side of JIP batch 9's switches (`fnv_extender::nvse_jip9`;
 //! docs/spec-notes/jip-ui-9.md): what scripts turned on or off reaches the controls each
 //! frame ([`ScriptSwitches`]: the HUD cursor, the mouse's axes, the vanity wheel, the
 //! camera's collision), SetCursorPos moves the pointer, SetGameVolume the volumes and
@@ -58,7 +58,7 @@ impl Plugin for ScriptSwitchesPlugin {
 /// cursor position into `Jip9State` before `PreUpdate` input callbacks and `Update`
 /// scripts run [design].
 #[cfg(not(target_os = "windows"))]
-fn refresh_cursor(mut script: Option<ResMut<ScriptState>>, windows: Query<&Window, With<PrimaryWindow>>) {
+pub(crate) fn refresh_cursor(mut script: Option<ResMut<ScriptState>>, windows: Query<&Window, With<PrimaryWindow>>) {
     let Some(game) = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game) else { return };
     let Ok(window) = windows.single() else { return };
     game.other.jip9.window = Some((f64::from(window.width()), f64::from(window.height())));

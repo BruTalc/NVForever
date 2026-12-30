@@ -17,6 +17,7 @@
 //! - A bar's pips are set on whole pixels, all as wide as each other, whatever the
 //!   view's size (§4).
 
+use crate::sim::RefNames as _;
 use crate::combat::{Combat, HudWeapon};
 use crate::compass_strip::{StripNode, StripTexels, StripWindow};
 use crate::control::ControlLocks;
@@ -37,6 +38,7 @@ use bevy::window::PrimaryWindow;
 use fnv_sim::FormId;
 use fnv_font::Font;
 use fnv_game::actor_values::ACTION_POINTS;
+use fnv_game::detection::SneakState;
 use nvf_assets::GameData;
 
 // ---- the interface files' numbers [documented: hud.md §2, §3] -------------------------
@@ -256,7 +258,7 @@ fn cnd() -> &'static str {
 
 /// The font of every text on the HUD: font 7 [documented: `hudtemplates.xml`;
 /// Fallout_default.ini `sFontFile_7`].
-pub(crate) const FONT: &str = "textures\\fonts\\baked-in_monofonto_large.fnt";
+pub const FONT: &str = "textures\\fonts\\baked-in_monofonto_large.fnt";
 
 const HUD_TEXTURES: &str = "textures\\interface\\hud\\";
 
@@ -280,7 +282,7 @@ pub struct HudView {
     pub detected_by: Option<String>,
     /// The body armour's condition, 0 to 1, under the Armor Condition tweak.
     pub armor: Option<f32>,
-    /// A kill camera has the view, which hides the HUD (`crate::kill_cam`).
+    /// A kill camera has the view, which hides the HUD (`nvf_play_photo::kill_cam`).
     pub kill_cam: bool,
     /// Why the HUD is not shown, in words for the log (`crate::xp_meter`'s level-up wait,
     /// #3882); `None` while it is shown.
@@ -341,19 +343,16 @@ impl Sneak {
     pub fn warning(self) -> bool {
         matches!(self, Sneak::Caution | Sneak::Danger)
     }
+}
 
-    /// Which word: someone fights the player; else someone hostile searches for the
-    /// player; else someone detects the player; else hidden [hypothesis: the words'
-    /// meaning as players describe them; the original's rule is not documented].
-    pub fn of(fighting: bool, searching: bool, detected: bool) -> Sneak {
-        if fighting {
-            Sneak::Danger
-        } else if searching {
-            Sneak::Caution
-        } else if detected {
-            Sneak::Detected
-        } else {
-            Sneak::Hidden
+/// The word of the game's sneak state (`fnv_game::detection::SneakState`).
+impl From<SneakState> for Sneak {
+    fn from(s: SneakState) -> Sneak {
+        match s {
+            SneakState::Hidden => Sneak::Hidden,
+            SneakState::Caution => Sneak::Caution,
+            SneakState::Detected => Sneak::Detected,
+            SneakState::Danger => Sneak::Danger,
         }
     }
 }
@@ -380,8 +379,8 @@ pub fn detected_word(names: &[String], max: usize) -> String {
     trf("[DETECTED BY {list}]", &[("list", &list)])
 }
 
-/// The sneak word from the game's detection states (`fnv_game::awareness`) and the
-/// latest detection values (`Game::detection`) [design: shared by drawing and tree].
+/// The sneak word from the game's detection states (`Game::player_sneak_state`, the rule
+/// GetPCDetectionState reads too, #9519) [design: shared by drawing and tree].
 /// Teammates and actors following the player (`Game::with_player`) count for neither
 /// `[CAUTION]` nor `[DETECTED]` (#1159); one in Combat with the player still means
 /// `[DANGER]` [design: a fight is a fight].
@@ -394,20 +393,8 @@ pub(crate) fn sneak_now(g: &fnv_game::Game) -> Sneak {
 /// for `[HIDDEN]` (the HUD's log names it, #6106: a report's `[DANGER]` (then `[COMBAT]`)
 /// with no enemy about, which the log could not explain).
 pub(crate) fn sneak_why(g: &fnv_game::Game) -> (Sneak, Option<FormId>) {
-    // Who fights and who searches: `Game::fights_player` and `Game::searches_for_player`
-    // (alive, enabled, AI on, no fixture; a searcher would attack the player, #3139).
-    // The table is ordered by FormID: the first of each is the lowest.
-    let fighting = g.awareness.actors.keys().copied().find(|&id| g.fights_player(id));
-    let searching = g.awareness.actors.keys().copied().find(|&id| g.searches_for_player(id));
-    let detector = g.player_detectors_for_sneak().first().copied();
-    let word = Sneak::of(fighting.is_some(), searching.is_some(), detector.is_some());
-    let who = match word {
-        Sneak::Danger => fighting,
-        Sneak::Caution => searching,
-        Sneak::Detected => detector,
-        Sneak::Hidden => None,
-    };
-    (word, who)
+    let (state, who) = g.player_sneak_state();
+    (state.into(), who)
 }
 
 // ---- layout --------------------------------------------------------------------------
@@ -594,9 +581,9 @@ fn gather(
     mut view: ResMut<HudView>,
     (vats, wheel): (Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::weapon_wheel::WeaponWheel>>),
     driven: Option<Res<crate::player::ViewDriven>>,
-    kill_cam: Option<Res<crate::kill_cam::KillCam>>,
+    kill_cam: Option<Res<crate::camera_hooks::KillCamState>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
-    arm: Option<Res<crate::armwrestle_coop::ArmSeat>>,
+    minigames: Option<Res<crate::minigame_hooks::MinigameState>>,
     menus: Option<Res<MenuHidesHud>>,
 ) {
     let modal = menus.is_some_and(|m| m.0);
@@ -612,7 +599,7 @@ fn gather(
     // wheel is open (docs/design/weapon-wheel.md §7) [design].
     let posed = driven.is_some_and(|d| d.0);
     let wheel_open = wheel.is_some_and(|w| w.is_open());
-    // Nor while a kill camera plays (`crate::kill_cam`) [owner's playtest request #1034].
+    // Nor while a kill camera plays (`nvf_play_photo::kill_cam`) [owner's playtest request #1034].
     // Nor while the classic VATS style plays its queued attacks (`VatsMode::playing_back`).
     let playback = vats.as_ref().is_some_and(|v| v.playing_back());
     let camera = kill_cam.as_deref().is_some_and(|k| k.active());
@@ -621,7 +608,7 @@ fn gather(
     // Nor over an arm-wrestling bout and its result, which the table's own HUD draws
     // (`ArmSeat::hud`): play runs under the match, and Health, AP and the compass sat under
     // the meter [design].
-    let wrestling = arm.is_some_and(|a| a.hud);
+    let wrestling = minigames.is_some_and(|m| m.armwrestle_hud);
     if killcam != view.kill_cam {
         let why = if camera { "the kill camera has the view" } else { "the VATS attacks play" };
         info!("hud: {}", if killcam { format!("hidden: {why}") } else { "back after the kill camera".to_string() });
@@ -645,6 +632,9 @@ fn gather(
     } else {
         None
     };
+    // Nor while this player listens to another's conversation (`crate::coop_listen`), as in
+    // a conversation of its own.
+    let hidden = hidden.or_else(|| crate::coop_listen::holds_input().then_some("listening to another player's conversation"));
     let mut now = HudView { shown: hidden.is_none(), kill_cam: killcam, hidden, ..view.clone() };
     let mut sneak_who: Option<String> = None;
     // [design, #2659] Only the classic enemy piece survives playback, including its
@@ -903,7 +893,7 @@ fn place_name(
         let game = &script.as_deref()?.rt.as_ref()?.game;
         let cell = game.cell_of(fnv_sim::FormId::PLAYER_REF);
         if region.0 != cell || cell.is_none() {
-            *region = (cell, fnv_game::nvse_jg5::player_region_name(game));
+            *region = (cell, fnv_extender::nvse_jg5::player_region_name(game));
         }
         region.1.clone()
     })();
@@ -969,7 +959,7 @@ impl HudHidden {
 /// itself.
 #[allow(clippy::type_complexity)]
 fn hide_parts(
-    (hidden, fx): (Res<HudHidden>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
+    (hidden, fx): (Res<HudHidden>, Option<Res<crate::codemod_hooks::CodemodFxHooks>>),
     mut ap_meter: Query<&mut Visibility, (With<ApMeter>, Without<AmmoText>, Without<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
     mut ammo: Query<&mut Visibility, (With<AmmoText>, Without<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
     mut hp: Query<(&mut Visibility, Has<CompassPiece>), (With<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
@@ -2082,8 +2072,8 @@ mod tests {
     fn detected_names_the_first_detectors_then_counts_the_rest() {
         let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(detected_word(&[], 2), "[DETECTED]");
-        assert_eq!(detected_word(&n(&["Easy Pete"]), 2), "[DETECTED BY Easy Pete]");
-        assert_eq!(detected_word(&n(&["Easy Pete", "Sunny"]), 2), "[DETECTED BY Easy Pete and Sunny]");
+        assert_eq!(detected_word(&n(&["Idle Walt"]), 2), "[DETECTED BY Idle Walt]");
+        assert_eq!(detected_word(&n(&["Idle Walt", "Penny"]), 2), "[DETECTED BY Idle Walt and Penny]");
         assert_eq!(detected_word(&n(&["A", "B", "C"]), 3), "[DETECTED BY A, B and C]");
         assert_eq!(detected_word(&n(&["A", "B", "C"]), 2), "[DETECTED BY A, B and 1 other]");
         assert_eq!(detected_word(&n(&["A", "B", "C", "D"]), 1), "[DETECTED BY A and 3 others]");
@@ -2321,10 +2311,10 @@ mod tests {
 
     #[test]
     fn the_sneak_word_is_the_worst_news() {
-        assert_eq!(Sneak::of(false, false, false), Sneak::Hidden);
-        assert_eq!(Sneak::of(false, false, true), Sneak::Detected);
-        assert_eq!(Sneak::of(false, true, true), Sneak::Caution);
-        assert_eq!(Sneak::of(true, true, true), Sneak::Danger);
+        assert_eq!(Sneak::from(SneakState::Hidden), Sneak::Hidden);
+        assert_eq!(Sneak::from(SneakState::Detected), Sneak::Detected);
+        assert_eq!(Sneak::from(SneakState::Caution), Sneak::Caution);
+        assert_eq!(Sneak::from(SneakState::Danger), Sneak::Danger);
         assert!(Sneak::Danger.warning() && Sneak::Caution.warning() && !Sneak::Detected.warning());
         assert_eq!(Sneak::Hidden.word(), "[HIDDEN]");
     }
@@ -2406,7 +2396,7 @@ mod tests {
         let (lefts, width) = tick_lefts(ENEMY_MARKS.1 - ENEMY_MARKS.0, TICK_BLOCK, ENEMY_PIPS);
         let ticks = from + (lefts[0] + lefts[ENEMY_PIPS - 1] + width) / 2.0;
         assert!((ticks - ENEMY_MIDDLE).abs() < 0.5, "ticks {ticks} middle {ENEMY_MIDDLE}");
-        for name in ["Fiend", "Gecko", "Cazador", "NCR Trooper", "Legion Veteran Decanus", "HP:120 DT:4.00"] {
+        for name in ["Raver", "Skink", "Stinger", "MRP Trooper", "Cohort Veteran Captain", "HP:120 DT:4.00"] {
             let line = font.lines(name, None).remove(0);
             let x = centred_x(&font, &line, ENEMY_MIDDLE);
             let first = &line.glyphs[0];

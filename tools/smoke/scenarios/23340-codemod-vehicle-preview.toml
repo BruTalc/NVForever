@@ -2,7 +2,7 @@
 name = "codemod-vehicle-preview"
 source = "[design] docs/design/code-mods-0.3.md section 7, a split work panel frames its own vehicle through the player camera"
 areas = ["codemod", "ui"]
-paths = ["crates/fnv-codemod/src/phase3f.rs", "crates/fnv-codemod/src/runtime/v03.rs", "engine/nvforever/src/codemod_ui_*.rs", "engine/nvforever/src/codemod_vehicles.rs", "engine/nvf-play/src/codemod_p2b.rs", "tools/smoke/fixtures/vehicle-preview/**"]
+paths = ["crates/fnv-codemod/src/phase3f.rs", "crates/fnv-codemod/src/runtime/v03.rs", "engine/nvforever/src/codemod_ui_*.rs", "engine/nvforever/src/codemod_vehicles.rs", "engine/nvf-codemods/src/codemod_p2b.rs", "engine/nvf-play/src/codemod_hooks/p2b_state.rs", "tools/smoke/fixtures/vehicle-preview/**"]
 args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--codemod", "{repo}/tools/smoke/fixtures/vehicle-preview"]
 run_seconds = 15
 expect = [

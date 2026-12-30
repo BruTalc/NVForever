@@ -4,7 +4,7 @@
 //! - Full retained widget set: `Label`, `Tabs` (with automatic `parent_tab` filtering),
 //!   `Button`, `Slider`, `Toggle`, `TextInput`, `ScrollList`, `InventoryGrid` (mouse
 //!   drag-and-drop + gamepad pick/move/drop), and embedded `Preview3d` (`.glb`/`.gltf`
-//!   turntable viewport rendered on isolated `RenderLayers` 27/28/30/31 with bounding-box
+//!   turntable viewport rendered on [`PREVIEW_3D_LAYERS`] with bounding-box
 //!   camera framing and dedicated preview lighting).
 //! - Mouse, keyboard, and gamepad navigation with visible focus outlines.
 //! - Safe modal cursor/input capture (`CodemodUiMenusState::has_modal_open` synced to
@@ -28,14 +28,14 @@ use fnv_codemod::phase3f::{
     split_preview_asset_path, PreviewFraming, UiGridSlot, UiLayoutMode, UiMenuEvent, UiMenuEventKind,
     UiPanelSpec, UiPreview3dSpec, UiWidgetKind, UiWidgetSpec, UiWidgetValue, MAX_GLOBAL_PREVIEW_3D,
 };
-use nvf_play::codemod_p2a::{fnv_codemod, Phase2aBridge, MAX_MOD_ASSET_BYTES};
-use nvf_play::codemod_p3f::{Phase3fBridge, Phase3fEngineOp};
+use nvf_codemods::codemod_p2a::{fnv_codemod, Phase2aBridge, MAX_MOD_ASSET_BYTES};
+use nvf_codemods::codemod_p3f::{Phase3fBridge, Phase3fEngineOp};
 use nvf_play::ui_pointer::{Button as UiButton, PointerState};
 use std::collections::BTreeMap;
 
 /// Isolated `RenderLayers` reserved exclusively for embedded `preview-3d` viewports
-/// (genuinely unused `< 32` layers across `nvf-assets`, `nvf-play`, and `nvforever`).
-pub const PREVIEW_3D_LAYERS: [usize; MAX_GLOBAL_PREVIEW_3D] = [5, 6, 24, 27];
+/// (no other view's, and no seamless doors place's: terrain_surface.rs checks the list).
+pub const PREVIEW_3D_LAYERS: [usize; MAX_GLOBAL_PREVIEW_3D] = [35, 36, 37, 38];
 
 /// Global Z-index above `CodemodHudRoot` (200) so interactive menus sit cleanly on top.
 const UI_MENUS_GLOBAL_Z: i32 = 260;
@@ -3287,7 +3287,7 @@ fn dispatch_ui_menu_events_system(
         return;
     }
     for ev in events {
-        nvf_play::codemods::dispatch_event_v03(rt, sim_st, EventV03::UiMenu(ev));
+        nvf_codemods::codemods::dispatch_event_v03(rt, sim_st, EventV03::UiMenu(ev));
     }
 }
 
@@ -3348,8 +3348,8 @@ struct DialogueV04OverlayState {
 #[allow(clippy::too_many_arguments)]
 fn sync_dialogue_v04_overlay(
     mut commands: Commands,
-    p4c: Option<Res<nvf_play::codemod_p4c_world::Phase4cWorldBridge>>,
-    p2c: Option<Res<nvf_play::codemod_p2c::Phase2cBridge>>,
+    p4c: Option<Res<nvf_codemods::codemod_p4c_world::Phase4cWorldBridge>>,
+    p2c: Option<Res<nvf_codemods::codemod_p2c::Phase2cBridge>>,
     p3f: Option<Res<Phase3fBridge>>,
     ui_state: Res<CodemodUiMenusState>,
     mut overlay: ResMut<DialogueV04OverlayState>,
@@ -3501,7 +3501,7 @@ fn sync_dialogue_v04_overlay(
         if let (Some(script_st), Some(sim_st)) = (script.as_deref_mut(), sim.as_deref_mut()) {
             if let Some(rt) = script_st.rt.as_mut() {
                 for ev in events {
-                    nvf_play::codemods::dispatch_event_v04(rt, sim_st, ev);
+                    nvf_codemods::codemods::dispatch_event_v04(rt, sim_st, ev);
                 }
             }
         }
@@ -4290,7 +4290,7 @@ mod tests {
     fn live_camera_tracks_current_chassis_and_part_before_propagation() {
         use crate::codemod_ui_live_camera::{live_vehicle_camera_system, LiveVehicleCamera};
         use crate::codemod_vehicles::CodemodVehiclesRenderState;
-        use nvf_play::codemod_p2b::CameraLayerState;
+        use nvf_codemods::codemod_p2b::CameraLayerState;
         use nvf_play::PlayerCamera;
         let view = UiWidgetSpec {
             widget_id: "view".into(), parent_tab: None, order: 1, grid_span: 1,
@@ -4327,7 +4327,7 @@ mod tests {
         {
             let mut layers = app.world_mut().resource_mut::<CameraLayerState>();
             assert!(layers.locks_player_movement());
-            assert_eq!(layers.resolved_body_visibility(), nvf_play::codemod_p2b::BodyVisibility::HideAll);
+            assert_eq!(layers.resolved_body_visibility(), nvf_codemods::codemod_p2b::BodyVisibility::HideAll);
             layers.apply_cosmetics(0.1, 1.0, true, &mut pose, &mut lens);
             let Projection::Perspective(p) = &lens else { panic!() };
             assert!((p.fov.to_degrees() - 10.0).abs() < 1e-4);
@@ -4337,7 +4337,7 @@ mod tests {
         press(&mut app, KeyCode::Escape);
         let layers = app.world().resource::<CameraLayerState>();
         assert!(!layers.locks_player_movement());
-        assert_eq!(layers.resolved_body_visibility(), nvf_play::codemod_p2b::BodyVisibility::Inherit);
+        assert_eq!(layers.resolved_body_visibility(), nvf_codemods::codemod_p2b::BodyVisibility::Inherit);
         for _ in 0..5 {
             app.update();
         }
@@ -4401,8 +4401,8 @@ mod tests {
             DialogueLayout, DialogueSceneSpec, DialogueStageSpec, Phase4cWorldCommand,
             Phase4cWorldHost,
         };
-        use nvf_play::codemod_p2c::Phase2cBridge;
-        use nvf_play::codemod_p4c_world::Phase4cWorldBridge;
+        use nvf_codemods::codemod_p2c::Phase2cBridge;
+        use nvf_codemods::codemod_p4c_world::Phase4cWorldBridge;
 
         let p4c = Phase4cWorldBridge::new();
         let p2c = Phase2cBridge::default();

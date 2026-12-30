@@ -3,9 +3,9 @@ use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 use fnv_codemod::phase3f::PreviewFraming;
 use nvf_play::PlayerCamera;
-use nvf_play::codemod_p2a::fnv_codemod;
-use nvf_play::codemod_p2a::fnv_codemod::owned_handles::HandleToken;
-use nvf_play::codemod_p2b::{BodyVisibility, CameraLayerSpec, CameraLayerState};
+use nvf_codemods::codemod_p2a::fnv_codemod;
+use nvf_codemods::codemod_p2a::fnv_codemod::owned_handles::HandleToken;
+use nvf_codemods::codemod_p2b::{BodyVisibility, CameraLayerSpec, CameraLayerState};
 
 use bevy::ecs::system::SystemParam;
 
