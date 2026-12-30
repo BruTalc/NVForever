@@ -194,8 +194,13 @@ is the placed machine.
   machines again [design]. A guest clears old watcher views on a stream reset
   and repeats its seat request or departure if needed. It never repeats a spin
   automatically. An unchanged count does not charge the player again.
-- [design] A new seat starts at zero, with its own casino and betting limits.
-  Keep the seated player's matching rolls in order through the win camera.
+- [design] A fresh menu waits for the host's zero before it can ask for a spin.
+  A menu that stayed open keeps its count across a stream reset. A changed
+  casino or bet limit starts a new visit even if the host missed the departure.
+  When reopening the same seat with identical settings, a guest still waiting
+  for zero repeats the departure before sitting again on a reset. The machine
+  keeps its spin gap when the seat changes.
+- [design] Keep the seated player's matching rolls in order through the win camera.
   While results wait, do not ask for another spin. Keep at most 64 unanswered
   bets (oldest retries expire first) and 64 results per visit. A snapshot can
   recover only the last line if the stream lost several rolls.

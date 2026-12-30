@@ -255,8 +255,8 @@ impl SlotsHost {
                     );
                 }
                 let m = self.machines.get_mut(&table)?;
-                if m.player != Some(from) {
-                    // A vacancy can be filled before tells() drops the old machine.
+                // A reset can lose Leave. Only an unchanged seat resumes its count.
+                if m.player != Some(from) || m.casino != id || m.min != min || m.max != max {
                     // Keep the machine's spin gap, but use this visit's script and casino.
                     if m.casino != id {
                         let Some(n) = casino(id).filter(|&n| (1..STOPS_MAX as usize).contains(&n)) else { return Some(Why::Closed) };
@@ -270,7 +270,7 @@ impl SlotsHost {
                     m.spins = 0;
                     m.bet = 0;
                 }
-                // A reopened menu needs a baseline even if it kept its old seat.
+                // Repeat the baseline even on an unchanged reconnect.
                 m.dirty = true;
                 None
             }
@@ -335,7 +335,9 @@ pub struct SlotsNet {
     pub view: Option<View>,
     /// Last seat command, for rejoining a stream without repeating a spin.
     seat: Option<(u32, Intent)>,
-    /// Last own count accepted as a baseline or a matched roll.
+    /// The last seat confirmed at zero, even if its Leave was lost on a stream reset.
+    confirmed: Option<(u32, Intent)>,
+    /// None until the host reports zero for a fresh visit. Survives a stream reset.
     pub(crate) counter: Option<u32>,
     requested: std::collections::VecDeque<u32>,
     /// Only matched rolls, in delivery order. A new baseline never discards them.
@@ -409,15 +411,14 @@ impl SlotsNet {
         if v.casino != casino {
             return;
         }
-        // A reopened menu can first hear the previous visit's count.
-        let Some(last) = self.counter else {
-            self.counter = Some(v.spins);
-            return;
-        };
         if v.spins == 0 {
+            self.confirmed = self.seat;
             self.counter = Some(0);
             return;
         }
+        // A replay and a delayed roll can both belong to the previous visit.
+        // Only an already seated menu can resume from a nonzero count.
+        let Some(last) = self.counter else { return };
         if v.spins <= last || self.pending.len() >= MAX_PENDING {
             return;
         }
@@ -465,7 +466,7 @@ fn reel_len_of(script: Option<&ScriptState>, id: u32) -> Option<usize> {
 pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResMut<SlotsNet>, script: Option<Res<ScriptState>>) {
     let Some(mut tables) = tables else { return };
     if !tables.on {
-        if net.at.is_some() || net.seat.is_some() || !net.seen.is_empty() || !net.host.is_empty() || !net.out.is_empty() {
+        if net.at.is_some() || net.seat.is_some() || net.confirmed.is_some() || !net.seen.is_empty() || !net.host.is_empty() || !net.out.is_empty() {
             let force = net.force;
             *net = SlotsNet { force, ..Default::default() };
         }
@@ -477,10 +478,15 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
     let refresh = std::mem::take(&mut tables.slot_refresh);
     if refresh && !host {
         net.seen.clear();
-        // Repeat only the latest seat command, before any new pull. Leave releases
-        // all of this player's machines, so never echo an old seat from a tell.
-        if let Some((table, intent)) = net.seat.filter(|seat| net.refused.is_none() && !net.out.contains(seat)) {
-            tables.send(table, game::SLOTS, intent.encode());
+        if let Some((table, intent)) = net.seat.filter(|_| net.refused.is_none()) {
+            // On an identical reopen a lost Leave would make the host replay the
+            // old count forever. An open menu keeps its counter and its seat.
+            if net.counter.is_none() && net.confirmed == net.seat && !net.out.contains(&(table, Intent::Leave)) {
+                tables.send(table, game::SLOTS, Intent::Leave.encode());
+            }
+            if !net.out.contains(&(table, intent)) {
+                tables.send(table, game::SLOTS, intent.encode());
+            }
         }
     }
     if host && !tables.slot_resets.is_empty() {
@@ -493,8 +499,7 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
         if host {
             if from != me && tables.names.contains_key(&from) {
                 if let Some(intent) = Intent::decode(&blob) {
-                    // A late replay can enable Spin before the new Arrive is
-                    // answered. Preserve the zero count if both came together.
+                    // Preserve the zero count if Arrive and Spin came together.
                     let baseline = if matches!(intent, Intent::Spin { .. }) {
                         net.host.machines.get(&table).filter(|m| m.player == Some(from) && m.dirty && m.spins == 0).map(Machine::view)
                     } else {
@@ -791,11 +796,73 @@ mod tests {
         };
         app.update();
         assert_eq!(reset(&mut app), [(T, game::SLOTS, arrive().encode())]);
+        for (spins, bet) in [(0, 0), (1, 5)] {
+            let v = View { casino: 7, player: Some(2), spins, stops: [1; REELS], bet };
+            app.world_mut().resource_mut::<SlotsNet>().hear(T, Tell::State(v), 2);
+        }
+        assert_eq!(reset(&mut app), [(T, game::SLOTS, arrive().encode())], "an open menu keeps its seat");
+        assert_eq!(app.world().resource::<SlotsNet>().counter, Some(1));
         app.world_mut().resource_mut::<SlotsNet>().leave();
         app.update();
         assert_eq!(reset(&mut app), [(T, game::SLOTS, Intent::Leave.encode())]);
         app.world_mut().resource_mut::<SlotsNet>().arrive(T + 1, 7, 1, 75);
         assert_eq!(reset(&mut app), [(T + 1, game::SLOTS, arrive().encode())]);
+    }
+
+    #[test]
+    fn a_reset_after_a_lost_leave_uses_the_reopened_machines_settings() {
+        let lookup = |id| if id == 8 { Some(2) } else { reel(id) };
+        let pull = |bet| Intent::Spin { bet, chips: 100 };
+        for (casino, min, max, bet) in [(8, 1, 75, 5), (7, 10, 75, 10), (7, 1, 90, 85), (7, 1, 75, 5)] {
+            let mut host = SlotsHost::default();
+            let mut guest = SlotsNet::default();
+            guest.arrive(T, 7, 1, 75);
+            guest.out.clear();
+            host.handle(0.0, 1, T, &arrive(), &lookup, None);
+            guest.hear(T, Tell::State(host.view(T).unwrap()), 1);
+            host.handle(0.0, 1, T, &pull(5), &lookup, Some([13; REELS]));
+            guest.hear(T, Tell::State(host.view(T).unwrap()), 1);
+
+            guest.leave();
+            guest.arrive(T, casino, min, max);
+            guest.out.clear(); // The old stream lost both commands. The host still seats player 1.
+            let tables = Tables { on: true, me: Some(1), slot_refresh: true, ..Default::default() };
+            let mut app = App::new();
+            app.init_resource::<Time<Real>>().insert_resource(tables).insert_resource(guest).add_systems(Update, pump);
+            app.update();
+            let sent = &app.world().resource::<Tables>().actions_out;
+            let same = Intent::Arrive { casino, min, max } == arrive();
+            assert_eq!(sent.len(), if same { 2 } else { 1 });
+            for (table, _, blob) in sent {
+                let intent = Intent::decode(blob).unwrap();
+                assert_eq!(host.handle(1.0, 1, *table, &intent, &lookup, None), None);
+            }
+            let v = host.view(T).unwrap();
+            assert_eq!((v.player, v.casino, v.spins, v.bet), (Some(1), casino, 0, 0));
+            if casino == 8 {
+                assert_eq!((host.machines[&T].reel_len, v.stops), (2, [0; REELS]));
+            }
+            host.handle(1.0, 1, T, &pull(bet), &lookup, None);
+            assert_eq!(host.view(T).unwrap().spins, 0, "the old spin gap still applies");
+            if min > 1 {
+                host.handle(SPIN_GAP, 1, T, &pull(5), &lookup, None);
+                assert_eq!(host.view(T).unwrap().spins, 0, "the old minimum no longer applies");
+            }
+            host.handle(SPIN_GAP, 1, T, &pull(bet), &lookup, None);
+            assert_eq!(host.view(T).unwrap().bet, bet);
+        }
+    }
+
+    #[test]
+    fn an_unknown_casino_cannot_replace_the_same_players_seat() {
+        let mut h = SlotsHost::default();
+        h.handle(0.0, 1, T, &arrive(), &reel, None);
+        h.handle(1.0, 1, T, &Intent::Spin { bet: 5, chips: 10 }, &reel, None);
+        let before = h.view(T);
+        let invalid = Intent::Arrive { casino: 99, min: 80, max: 90 };
+        assert_eq!(h.handle(2.0, 1, T, &invalid, &reel, None), Some(Why::Closed));
+        assert_eq!(h.view(T), before);
+        assert_eq!((h.machines[&T].min, h.machines[&T].max), (1, 75));
     }
 
     #[test]

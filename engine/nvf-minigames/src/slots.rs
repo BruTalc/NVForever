@@ -249,8 +249,7 @@ pub struct Session {
 pub struct Coop {
     /// The machine's name in the session.
     pub id: u32,
-    /// The spins of the host's state played so far; `None` until the host has told this
-    /// player is at the machine.
+    /// The count followed by this menu. A fresh visit waits for the host's zero.
     pub seen: Option<u32>,
     /// When the spin was asked for (menu seconds), while it is waited for.
     pub asked: Option<f32>,
@@ -1211,6 +1210,49 @@ mod tests {
         }
         let s = app.world().resource::<SlotsScreen>().0.as_ref().unwrap();
         assert_eq!((s.spins, s.chips), (1, 95));
+    }
+
+    #[cfg(feature = "report-test-support")]
+    #[test]
+    fn a_delayed_roll_cannot_spend_the_next_visits_bet() {
+        use crate::coop_tables::{game, slots::{pump, Tell, View}};
+        let mut screen = report_progress_fixture(0);
+        let s = screen.0.as_mut().unwrap();
+        s.coop = Some(Coop { id: 42, seen: None, asked: None });
+        s.bet = 5;
+        let mut sim = nvf_play::sim::test_world::sim(vec![nvf_play::sim::test_world::item_base(43)], Vec::new());
+        sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
+        let mut app = App::new();
+        app.init_resource::<Time>().init_resource::<Time<Real>>().init_resource::<nvf_play::pause::PlayClock>()
+            .init_resource::<NextState<PlayState>>().init_resource::<SlotsStats>().init_resource::<SlotsNet>()
+            .insert_resource(screen).insert_resource(sim).insert_resource(Tables { on: true, me: Some(1), ..Default::default() })
+            .add_message::<SlotsInput>().add_message::<PlaySound>().add_message::<SlotsSpin>()
+            .add_systems(PreUpdate, apply).add_systems(Update, (pump, follow, step).chain());
+        let hear = |app: &mut App, spins, stops| {
+            let v = View { casino: 42, player: Some(1), spins, stops, bet: if spins == 0 { 0 } else { 5 } };
+            app.world_mut().resource_mut::<Tables>().actions_in.push((0, 42, game::SLOTS, Tell::State(v).encode().unwrap()));
+            app.update();
+        };
+
+        // A watcher replay and the previous pull's answer reach the reopened menu in order.
+        app.world_mut().resource_mut::<SlotsNet>().arrive(42, 42, 1, 10);
+        hear(&mut app, 7, [0; REELS]);
+        app.world_mut().resource_mut::<Tables>().actions_out.clear();
+        app.world_mut().write_message(SlotsInput::Spin);
+        hear(&mut app, 8, [0, 1, 0]);
+        assert!(app.world().resource::<Tables>().actions_out.is_empty());
+        assert_eq!(carried(app.world().resource::<SimState>(), FormId(43)), 100);
+
+        hear(&mut app, 0, [0; REELS]);
+        app.world_mut().write_message(SlotsInput::Spin);
+        app.update();
+        hear(&mut app, 1, [1; REELS]);
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(REEL_CLIP_END + 0.1));
+        app.update();
+        let s = app.world().resource::<SlotsScreen>().0.as_ref().unwrap();
+        assert_eq!((s.spins, s.line()), (1, [1; REELS]));
+        assert_eq!(s.chips, 95 + 5 * rules::multiple([1; REELS]));
+        assert_eq!(app.world().resource::<SlotsStats>().wins, 1);
     }
 
     #[cfg(feature = "report-test-support")]
