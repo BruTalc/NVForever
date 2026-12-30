@@ -2,7 +2,7 @@
 name = "codemod-npc-face"
 source = "[design] docs/codemods/README.md, NPC appearance. Spawn a runtime scout beside the loaded NPC that supplies its face."
 areas = ["codemod", "actors"]
-paths = ["crates/fnv-codemod/luau-host/src/api_v02.rs", "crates/fnv-codemod/src/runtime/v02.rs", "crates/fnv-game/src/appearance.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/objects.rs", "crates/fnv-game/src/data.rs", "engine/nvf-play/src/codemod_p2c.rs", "engine/nvforever/src/residents.rs", "tools/smoke/fixtures/codemod-npc-face/**"]
+paths = ["crates/fnv-codemod/luau-host/src/api_v02.rs", "crates/fnv-codemod/src/runtime/v02.rs", "crates/fnv-game/src/appearance.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/objects.rs", "crates/fnv-game/src/data.rs", "engine/nvf-codemods/src/codemod_p2c.rs", "engine/nvforever/src/residents.rs", "tools/smoke/fixtures/codemod-npc-face/**"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SHOTS = "10:npc_face.png" }
 args = ["--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages", "--codemod", "{repo}/tools/smoke/fixtures/codemod-npc-face"]
 run_seconds = 14
