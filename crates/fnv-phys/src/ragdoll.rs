@@ -286,6 +286,14 @@ impl PhysicsHooks for RagdollHooks<'_> {
             let alive_or_corpse = matches!(other, Some(Owner::Character { .. } | Owner::Actor { .. })) && !PhysWorld::is_gore(other);
             return (!alive_or_corpse).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES);
         }
+        // Jointed objects also report Owner::Ref, but have entries in ragdoll_of.
+        let through = |body: Option<RigidBodyHandle>, other: Option<Owner>| {
+            matches!(other, Some(Owner::Ref { form_id, .. })
+                if body.and_then(|b| self.through.get(&b)).is_some_and(|s| s.contains(&form_id)))
+        };
+        if !self.through.is_empty() && (through(c.rigid_body1, o2) || through(c.rigid_body2, o1)) {
+            return None;
+        }
         match (rag(c.rigid_body1), rag(c.rigid_body2)) {
             (Some((fa, ia)), Some((fb, ib))) if fa == fb => {
                 let row = self.ragdolls.get(&fa).and_then(|r| r.collide.get(ia as usize)).copied().unwrap_or(0);
@@ -297,14 +305,7 @@ impl PhysicsHooks for RagdollHooks<'_> {
             }
             (Some(a), None) => self.meets(a, owner(c.collider2)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
             (None, Some(b)) => self.meets(b, owner(c.collider1)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
-            (None, None) => {
-                let through = |body: Option<RigidBodyHandle>, other: Option<Owner>| {
-                    matches!(other,
-                    Some(Owner::Ref { form_id, .. }) if body.and_then(|b| self.through.get(&b)).is_some_and(|s| s.contains(&form_id)))
-                };
-                let missed = through(c.rigid_body1, o2) || through(c.rigid_body2, o1);
-                (!missed).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES)
-            }
+            (None, None) => Some(SolverFlags::COMPUTE_RIGID_IMPULSES),
         }
     }
 }

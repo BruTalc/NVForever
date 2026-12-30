@@ -940,9 +940,12 @@ pub(crate) fn pre_physics_vehicles(
                 }
             }
         }
-        if let Some(refs) = v.pass_through.take() {
-            phys.world
-                .set_vehicle_pass_through(v.phys_id, refs.into_iter().map(resolve_actor));
+        let exclusions = match p2c.as_deref() {
+            Some(bridge) => bridge.take_vehicle_exclusions(&mut v.pass_through),
+            None => v.pass_through.take(),
+        };
+        if let Some(refs) = exclusions {
+            phys.world.set_vehicle_pass_through(v.phys_id, refs);
         }
         if v.power_dirty {
             phys.world.set_vehicle_power_limit(v.phys_id, v.power_limit);
@@ -1522,6 +1525,78 @@ mod tests {
             trunk_capacity: with_trunk.then_some(250.0),
             tuning: None,
         }
+    }
+
+    #[test]
+    fn vehicle_exclusions_follow_spawns_through_world_sync() {
+        use crate::codemod_p2c::{sync_phase2c_world, Phase2cBridge};
+        use crate::phys::PhysState;
+        use crate::sim::test_world::{item_base, sim};
+        use fnv_codemod::phase2c::{Phase2cAction, Phase2cCommand, Phase2cHost, SpawnRefSpec};
+        use fnv_codemod::phase2d::WheelSpec;
+
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<PhysState>();
+        world.init_resource::<crate::furniture::PlayerSeat>();
+        world.insert_resource(crate::player::Player {
+            heading: 0.0, pitch: 0.0, eye_height: 0.0, feet: [0.0; 3],
+            body_eye: None, body_view: None, placed: None,
+        });
+        world.insert_resource(crate::script::ScriptState::over_no_plugins());
+        world.insert_resource(sim(vec![item_base(123)], vec![]));
+        let content = Phase2cBridge::default();
+        let vehicles = Phase2dBridge::new();
+        world.insert_resource(content.clone());
+        world.insert_resource(vehicles.clone());
+        let own = owner("driver");
+        let alias = content.allocate_world_ref(123).unwrap();
+        content.apply_actions(&[Phase2cAction::Command(Phase2cCommand::SpawnWorldRef {
+            owner: own.clone(),
+            token: HandleToken::new(1).unwrap(),
+            ref_id: alias,
+            spec: SpawnRefSpec {
+                base: 123, cell: None, position: [30.0, 0.0, -5.0], rotation: [0.0; 3], scale: 1.0,
+            },
+        })]);
+
+        let token = HandleToken::new(2).unwrap();
+        let apply = |command| vehicles.lock().apply_command(own.clone(), command);
+        let mut spec = sample_spec(false);
+        for x in [-30.0, 30.0] {
+            spec.wheels.push(WheelSpec {
+                mount: [x, 0.0, 0.0], radius: 20.0, travel: 40.0, stiffness: 1000.0,
+                damping: 0.0, steerable: false, driven: false, max_steer_rad: 0.0, grip: 1.0,
+            });
+        }
+        apply(Phase2dCommand::DefineVehicle { spec });
+        apply(Phase2dCommand::SpawnVehicle {
+            token, vehicle_key: "buggy".into(), pos: [0.0, 0.0, 40.0], rot: [0.0, 0.0, 0.0, 1.0],
+        });
+        apply(Phase2dCommand::SetPassThrough { token, refs: vec![42, alias] });
+        let car = vehicles.render_snapshot()[0].phys_id;
+        let pad = |world: &mut World, id, x| {
+            let mut phys = world.resource_mut::<PhysState>();
+            assert!(phys.world.add_static_box(id, [x, 0.0, -5.0], [10.0, 10.0, 5.0]));
+            phys.world.update_queries();
+        };
+        let grounded = |world: &mut World| {
+            world.run_system_once(pre_physics_vehicles).unwrap();
+            let mut phys = world.resource_mut::<PhysState>();
+            phys.world.step();
+            let wheels = phys.world.vehicle_state(car).unwrap().wheels;
+            [wheels[0].grounded, wheels[1].grounded]
+        };
+        pad(&mut world, 42, -30.0);
+        assert_eq!(grounded(&mut world), [false, false]);
+        world.run_system_once(sync_phase2c_world).unwrap();
+        let live = content.resolve_world_ref(alias);
+        assert_ne!(live, alias);
+        pad(&mut world, live, 30.0);
+        assert_eq!(grounded(&mut world), [false, false]);
+        assert!(vehicles.lock().vehicles[&token].pass_through.is_none());
+        apply(Phase2dCommand::SetPassThrough { token, refs: vec![] });
+        assert_eq!(grounded(&mut world), [true, true]);
     }
 
     #[test]
