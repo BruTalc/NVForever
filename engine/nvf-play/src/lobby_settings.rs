@@ -635,11 +635,13 @@ pub fn load(world: &mut World) {
     world.insert_resource(settings);
 }
 
-pub(crate) fn set_remember(world: &mut World, remember: Remember) {
-    let Some(mut settings) = world.get_resource_mut::<LobbySettings>() else { return };
+/// Apply the choice for this run even if the file cannot be updated. A failed opt-out
+/// must stay off while the Join screen offers to retry it.
+pub(crate) fn set_remember(world: &mut World, remember: Remember) -> bool {
+    let Some(mut settings) = world.get_resource_mut::<LobbySettings>() else { return false };
     // A welcome can match this run's cache while another run has changed the file.
     settings.remember = remember;
-    save(world, Change::Preference);
+    save(world, Change::Preference)
 }
 
 /// [design] Only a host's welcome can replace a remembered online code.
@@ -655,13 +657,20 @@ enum Change {
 }
 
 /// Save only the part that changed, keeping the file's other lines.
-fn save(world: &mut World, change: Change) {
-    let Some(path) = world.get_resource::<LobbySettingsFile>().and_then(|f| f.0.clone()) else { return };
-    let Some(mut settings) = world.get_resource_mut::<LobbySettings>() else { return };
+fn save(world: &mut World, change: Change) -> bool {
+    let Some(path) = world.get_resource::<LobbySettingsFile>().and_then(|f| f.0.clone()) else { return true };
+    let Some(mut settings) = world.get_resource_mut::<LobbySettings>() else { return false };
     let written = guard_write(&path, None).map_err(|e| e.to_string()).and_then(|()| {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
+        // Both writers must read, edit and verify under the same OS lock. Keep the
+        // lock file in place so a waiting game and a new arrival lock the same file.
+        let lock_path = path.with_extension("ini.lock");
+        guard_write(&lock_path, None).map_err(|e| e.to_string())?;
+        let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false)
+            .open(&lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?;
+        lock.lock().map_err(|e| format!("{}: {e}", lock_path.display()))?;
         let base = read_base(&path)?;
         let saved = LobbySettings::parse_in(&[], &base, "").0.remember;
         let text = match change {
@@ -679,30 +688,36 @@ fn save(world: &mut World, change: Change) {
                     (settings.remember, saved),
                     (Remember::Last(_), Remember::Off) | (Remember::On, Remember::Last(_))
                 );
-                if keep_saved || settings.remember == saved {
+                // A retry after a partial write must clear a malformed value too.
+                let unchanged = match settings.remember {
+                    Remember::Off => ini_get(&base, SECTION, LAST_CODE).is_none_or(|v| v == "off"),
+                    choice => choice == saved,
+                };
+                if keep_saved || unchanged {
                     settings.remember = saved;
                     return Ok(());
                 }
                 settings.render_in(&[], &base)
             }
         };
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
         let back = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let (back, _) = LobbySettings::parse_in(ROWS, &back, "");
         match change {
-            Change::Rows if back.own == settings.own => {
+            Change::Rows if LobbySettings::parse_in(ROWS, &back, "").0.own == settings.own => {
                 info!("lobby settings: {} row(s) written to {} and read back", settings.own.len(), path.display());
             }
-            Change::Preference if back.remember == settings.remember => {
+            // A truncated or invalid preference would also parse as Off.
+            Change::Preference if back == text => {
                 info!("lobby settings: join preference read back from {}", path.display());
             }
-            _ => warn!("lobby settings: {} read back differs from what was written", path.display()),
+            _ => return Err(format!("{} read back differs from what was written", path.display())),
         }
         Ok(())
     });
-    if let Err(e) = written {
+    if let Err(e) = &written {
         warn!("lobby settings: not saved: {e}");
     }
+    written.is_ok()
 }
 
 /// Row `key`'s own text, or the default: what a choice row's list shows.
@@ -889,6 +904,50 @@ mod tests {
         assert!(set_text(app.world_mut(), "coop-ask", "0"));
         assert_eq!(std::fs::read(&path).unwrap().as_slice(), original);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn overlapping_row_save_and_opt_out_wait_for_the_same_lock_and_reread_the_file() {
+        use std::sync::{mpsc, Barrier};
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let original = "[Lobby]\nlast-online-code=K7Q-M2X\n";
+        std::fs::write(&path, original).unwrap();
+        let ready = Barrier::new(3);
+        let (done, finished) = mpsc::channel();
+        std::thread::scope(|scope| {
+            // Hold both games at the lock, each with the same cached code.
+            let lock = std::fs::File::create(path.with_extension("ini.lock")).unwrap();
+            lock.lock().unwrap();
+            for change in [Change::Rows, Change::Preference] {
+                let mut world = World::new();
+                world.insert_resource(LobbySettingsFile(Some(path.clone())));
+                world.insert_resource(LobbySettings::parse_in(&[], original, "").0);
+                let ready = &ready;
+                let done = done.clone();
+                scope.spawn(move || {
+                    ready.wait();
+                    match change {
+                        Change::Rows => assert!(set_text(&mut world, "friendly-fire", "1")),
+                        Change::Preference => {
+                            set_remember(&mut world, Remember::Off);
+                        }
+                    }
+                    done.send(()).unwrap();
+                });
+            }
+            ready.wait();
+            assert_eq!(finished.recv_timeout(Duration::from_millis(250)), Err(mpsc::RecvTimeoutError::Timeout));
+            // A writer that read before locking would lose this intervening edit.
+            std::fs::write(&path, format!("{original}other=keep\n")).unwrap();
+            drop(lock);
+        });
+        let back = read(&path);
+        assert_eq!(ini_get(&back, SECTION, "other").as_deref(), Some("keep"));
+        assert_eq!(ini_get(&back, SECTION, "friendly-fire").as_deref(), Some("1"));
+        assert_eq!(ini_get(&back, SECTION, LAST_CODE).as_deref(), Some("off"));
     }
 
     #[test]
