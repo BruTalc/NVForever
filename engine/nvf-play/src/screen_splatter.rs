@@ -482,6 +482,7 @@ fn age(time: Res<Time>, paused: Res<crate::pause::Paused>, loading: Res<crate::l
 }
 
 /// Draw the splats: one picture each over the screen, under the HUD and menus.
+#[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
     mut splatter: ResMut<ScreenSplatter>,

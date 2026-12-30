@@ -31,5 +31,7 @@ otherwise. Difficulty Normal, level 1, nothing worn.
 | `stream` | 2 | `original-stream.txt` | case 0 has a wall in the view from about 10 s on: only its first pictures count |
 | `clock` | 4 | `original-clock-fade.txt` (`measure.py ... fade`) | |
 
+`model-darkening.txt` is `darkening.py`'s output; it needs no run of the game.
+
 Before these, two trial runs and the `view` job set up the place and the view; some starts of the
 original ended before the first case (nothing is measured before it) and were started again.

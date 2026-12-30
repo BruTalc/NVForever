@@ -262,8 +262,8 @@ table, which was made at 1920×1080 in another place and was not used for it:
 
 A side taken from the width instead (1.5 × the setting, the same thing at 4:3) darkens too much
 in most rows, and a fade from the start is too light at 5.5 to 15.5 s. 100 splats at the factors 1
-darken more in the model than in the original's picture (0.22 against 0.13), which is not
-explained; that picture's call lasted 1 s only.
+darken more in the model than in the original's picture (0.22 against 0.13): that call lasted 1 s
+only, so its splats were probably fading when the picture was taken [hypothesis].
 
 **Not measured**: other resolutions of this build of the scripts (the 16:9 size rests on the
 table above), night or indoor backgrounds, the opacity factor 2 with splats that stand alone,
