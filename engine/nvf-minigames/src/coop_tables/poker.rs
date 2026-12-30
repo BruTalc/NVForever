@@ -801,10 +801,10 @@ impl PokerNet {
                 if self.closing.is_some() && v.start.as_ref().is_none_or(|s| s.seats.iter().all(|p| p.0 != Some(me))) {
                     return;
                 }
-                // A busted seat needs the same protection before Exit. No later
-                // deal without that player should swallow the last call.
+                // An unrelated final broadcast cannot start a visit at a reused
+                // table number. Nor may a later deal hide a busted seat's last call.
                 let seated = |v: &View| v.start.as_ref().is_some_and(|s| s.seats.iter().any(|p| p.0 == Some(me)));
-                if !v.waiting.contains(&me) && !seated(&v) && self.view.as_ref().is_some_and(|old| !old.waiting.contains(&me) && seated(old)) {
+                if !v.waiting.contains(&me) && !seated(&v) && self.view.as_ref().is_none_or(|old| !old.waiting.contains(&me) && seated(old)) {
                     return;
                 }
                 if self.view.as_ref().is_none_or(|held| not_older(held, &v)) {
@@ -1336,12 +1336,32 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_tables_last_broadcast_cannot_start_a_guests_first_visit() {
+        let mut h = PokerHost::default();
+        let last = View { round: 7, casino: 0, start: Some(some_start()), log: vec![], waiting: vec![] };
+        let mut n = PokerNet::default();
+        n.arrive(T, Casino::Tops, 150);
+        n.hear(T, Tell::State(last), 2);
+        assert!(n.view.is_none());
+        h.handle(0.0, 2, T, &n.out.pop().unwrap().1);
+        n.hear(T, Tell::State(h.tells().pop().unwrap().1), 2);
+        let waiting = n.view.as_ref().unwrap();
+        assert_eq!(waiting.round, 0);
+        assert_eq!(waiting.waiting, [2]);
+        h.tick(1.0);
+        n.hear(T, Tell::State(h.tells().pop().unwrap().1), 2);
+        let deal = n.view.unwrap();
+        assert_eq!(deal.round, 1);
+        assert!(deal.start.unwrap().seats.iter().any(|s| s.0 == Some(2)));
+    }
+
+    #[test]
     fn the_game_follows_the_table_and_keeps_only_the_newest_state() {
         let mut n = PokerNet::default();
         n.arrive(T, Casino::Gomorrah, 150);
         assert_eq!(n.out, vec![(T, Intent::Arrive { casino: 1, buy_in: 150 })]);
         n.out.clear(); // the Arrive has gone out: a seat is taken
-        let v = |round| View { round, casino: 1, start: None, log: vec![], waiting: vec![] };
+        let v = |round| View { round, casino: 1, start: None, log: vec![], waiting: vec![1] };
         n.hear(T, Tell::State(v(4)), 1);
         n.hear(T, Tell::State(v(3)), 1);
         assert_eq!(n.view.as_ref().map(|v| v.round), Some(4));

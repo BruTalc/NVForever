@@ -8512,7 +8512,7 @@ mod tests {
         let deck: Vec<_> = "9c 8c 7c 10h 9s 8s 7s 8h".split_whitespace().map(|s| fnv_game::blackjack::Card::parse(s).unwrap()).collect();
         cards.host.stack(42, &deck);
         cards.host.handle(0.0, 0, 42, &bj::Intent::Deal { chips: 200 }, &|_| None);
-        wheel.host.handle(0.0, 1, 43, &roulette::Intent::Bets(vec![(0, 10)]), &|_| true, None);
+        wheel.host.handle(0.0, 1, 43, &roulette::Intent::Bets(0, vec![(0, 10)]), &|_| true, None);
         pot.host.tick(1.0);
         tables.send(44, game::POKER, poker::Tell::State(pot.host.view(44).unwrap()).encode().unwrap());
         tables.actions_in.push((1, 44, game::POKER, poker::Intent::Act(poker::Move::AllIn).encode()));

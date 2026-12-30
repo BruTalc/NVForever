@@ -702,6 +702,16 @@ fn refusal_line(r: Refusal) -> &'static str {
 #[allow(clippy::too_many_arguments)]
 fn apply(mut input: MessageReader<RouletteInput>, mut screen: ResMut<RouletteScreen>, mut sim: ResMut<SimState>, time: AidTime, mut stats: ResMut<RouletteStats>, mut next: ResMut<NextState<PlayState>>, mut sounds: MessageWriter<PlaySound>, mut net: ResMut<RouletteNet>) {
     let now = time.elapsed_secs();
+    if net.closing.is_some() {
+        input.clear();
+        // follow starts any locked spin before this point. Let step pay it
+        // and show its result before the menu is torn down.
+        if screen.0.as_ref().is_some_and(|s| s.phase == Phase::Betting) && net.leave_complete(now, ASK_AGAIN) {
+            info!("roulette: closed (the player left the shared wheel)");
+            next.set(PlayState::Playing);
+        }
+        return;
+    }
     let mut play = |sound| {
         sounds.write(PlaySound { sound, at: None });
     };
@@ -716,6 +726,12 @@ fn apply(mut input: MessageReader<RouletteInput>, mut screen: ResMut<RouletteScr
             _ if s.help.is_some() => {}
             RouletteInput::Exit => {
                 if s.phase == Phase::Betting {
+                    if s.coop.is_some() {
+                        net.begin_leave(now);
+                        if net.closing.is_some() {
+                            return;
+                        }
+                    }
                     info!("roulette: closed (the player left; {} chips on the table taken back)", s.table.total());
                     next.set(PlayState::Playing);
                 }
@@ -779,13 +795,10 @@ fn apply(mut input: MessageReader<RouletteInput>, mut screen: ResMut<RouletteScr
                 // At a shared wheel the host throws the ball for everyone with bets down;
                 // this game plays the spin when it is told (`follow`).
                 if let Some(c) = s.coop.as_mut() {
-                    if c.seen.is_none() {
-                        // The host has not told the wheel yet: the next press is the one.
-                        continue;
-                    }
+                    let Some(round) = net.betting_round(c.seen) else { continue };
                     if c.asked.is_none() {
                         c.asked = Some(now);
-                        net.ask(Intent::Spin);
+                        net.ask(Intent::Spin(round));
                         info!("roulette: spin asked of the host ({} bets down)", s.table.bets.len());
                     }
                     continue;
@@ -806,8 +819,8 @@ fn tell_bets(s: &mut Session, net: &mut RouletteNet) {
     if let Some(c) = s.coop.as_mut() {
         // New bets take Finish Bet back (the host does the same).
         c.asked = None;
-        if c.seen.is_some() {
-            net.ask(Intent::Bets(bets));
+        if let Some(round) = net.betting_round(c.seen) {
+            net.ask(Intent::Bets(round, bets));
         }
     }
 }
@@ -986,12 +999,12 @@ fn resync(mut net: ResMut<RouletteNet>, mut screen: ResMut<RouletteScreen>, tabl
     let me = tables.as_deref().and_then(|t| t.me).unwrap_or(0);
     let mine = wire_bets(s);
     let Some(c) = s.coop.as_mut() else { return };
-    let Some(v) = net.view.as_ref().filter(|v| v.phase == shared::Phase::Betting && c.seen.is_some() && c.synced != Some(v.round)) else { return };
-    c.synced = Some(v.round);
-    let held = v.seats.iter().find(|x| x.player == me).map(|x| x.bets.clone());
-    if held.is_some_and(|h| h != mine) {
+    let Some(round) = net.betting_round(c.seen).filter(|&r| c.synced != Some(r)) else { return };
+    c.synced = Some(round);
+    let held = net.view.as_ref().and_then(|v| v.seats.iter().find(|x| x.player == me));
+    if held.is_some_and(|seat| seat.bets != mine) {
         c.asked = None;
-        net.ask(Intent::Bets(mine));
+        net.ask(Intent::Bets(round, mine));
     }
 }
 
@@ -1214,7 +1227,16 @@ mod tests {
 
         /// What the menu asked, taken off its way to the host.
         fn asks(&mut self) -> Vec<(u32, Intent)> {
-            std::mem::take(&mut self.app.world_mut().resource_mut::<RouletteNet>().out)
+            self.app.world_mut().resource_mut::<RouletteNet>().take_out()
+        }
+
+        fn receive(&mut self, view: shared::View) {
+            let blob = shared::Tell::State(view).encode().unwrap();
+            self.app.world_mut().resource_mut::<Tables>().actions_in.push((0, WHEEL, crate::coop_tables::game::ROULETTE, blob));
+        }
+
+        fn exiting(&self) -> bool {
+            matches!(self.app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing))
         }
 
         fn s(&self) -> &Session {
@@ -1231,8 +1253,8 @@ mod tests {
         r.host.handle(0.0, ME, WHEEL, &Intent::Leave, &known, None);
         let arrive = Intent::Arrive { visit: 1, casino: 7, min: 1, max: 100 };
         r.host.handle(0.0, 0, WHEEL, &arrive, &known, None);
-        r.host.handle(0.0, 0, WHEEL, &Intent::Bets(vec![(0, 10)]), &known, None);
-        r.host.handle(0.0, 0, WHEEL, &Intent::Spin, &known, Some(17));
+        r.host.handle(0.0, 0, WHEEL, &Intent::Bets(0, vec![(0, 10)]), &known, None);
+        r.host.handle(0.0, 0, WHEEL, &Intent::Spin(0), &known, Some(17));
         r.host.handle(1.0, ME, WHEEL, &arrive, &known, None);
         r.tell();
         r.frame(0.1);
@@ -1259,8 +1281,8 @@ mod tests {
         sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
         r.app.insert_resource(sim).add_systems(Update, step.after(apply));
         let bets = wire_bets(r.s());
-        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(bets), &|_| true, None);
-        r.host.handle(0.0, ME, WHEEL, &Intent::Spin, &|_| true, Some(rules::DOUBLE_ZERO));
+        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(0, bets), &|_| true, None);
+        r.host.handle(0.0, ME, WHEEL, &Intent::Spin(0), &|_| true, Some(rules::DOUBLE_ZERO));
         r.app.world_mut().resource_mut::<SimState>().world.remove_item(FormId::PLAYER_REF, FormId(43), 97).unwrap();
         r.tell();
         r.frame(0.1);
@@ -1292,14 +1314,152 @@ mod tests {
     }
 
     #[test]
+    fn a_delayed_edit_and_finish_cannot_stake_the_next_round() {
+        let mut r = Rig::new();
+        let slip = wire_bets(r.s());
+        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(0, slip.clone()), &|_| true, None);
+        r.app.world_mut().write_message(RouletteInput::Spin);
+        r.frame(0.1);
+        let finish = r.asks().pop().unwrap().1;
+        r.host.handle(0.0, ME, WHEEL, &finish, &|_| true, Some(17));
+        // The menu still sees round zero. Hold both messages until the wheel reopens.
+        r.app.world_mut().write_message(RouletteInput::Place);
+        r.app.world_mut().write_message(RouletteInput::Spin);
+        r.frame(0.1);
+        let delayed = r.asks();
+        assert_eq!(delayed, [(WHEEL, Intent::Bets(0, wire_bets(r.s()))), (WHEEL, Intent::Spin(0))]);
+        r.host.tick(shared::ROUND_SECONDS);
+        for (table, intent) in &delayed {
+            let decoded = Intent::decode(&intent.encode()).unwrap();
+            r.host.handle(shared::ROUND_SECONDS, ME, *table, &decoded, &|_| true, None);
+        }
+        let v = r.host.view(WHEEL).unwrap();
+        assert_eq!((v.phase, v.round), (shared::Phase::Betting, 2));
+        assert!(v.seats[0].bets.is_empty());
+        // A stale Finish alone must not finish a valid new slip either.
+        r.host.handle(14.0, ME, WHEEL, &Intent::Bets(2, slip), &|_| true, None);
+        r.host.handle(14.0, ME, WHEEL, &delayed[1].1, &|_| true, None);
+        assert_eq!(r.host.view(WHEEL).unwrap().phase, shared::Phase::Betting);
+        r.host.handle(14.0, ME, WHEEL, &Intent::Spin(2), &|_| true, None);
+        assert_eq!(r.host.view(WHEEL).unwrap().round, 3);
+    }
+
+    #[test]
+    fn a_local_edit_waits_for_a_current_betting_view() {
+        let mut r = Rig::new();
+        let slip = wire_bets(r.s());
+        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(0, slip), &|_| true, None);
+        r.host.handle(0.0, ME, WHEEL, &Intent::Spin(0), &|_| true, Some(17));
+        r.tell();
+        // The local result has finished showing, but the host still shows the spin.
+        let s = r.app.world_mut().resource_mut::<RouletteScreen>().into_inner().0.as_mut().unwrap();
+        s.table.bets.clear();
+        s.coop.as_mut().unwrap().seen = Some(1);
+        r.app.world_mut().write_message(RouletteInput::Place);
+        r.app.world_mut().write_message(RouletteInput::Spin);
+        r.frame(0.1);
+        assert!(r.asks().is_empty());
+        r.host.tick(shared::ROUND_SECONDS);
+        r.tell();
+        r.app.world_mut().write_message(RouletteInput::Spin);
+        r.frame(0.1);
+        assert_eq!(r.asks(), [(WHEEL, Intent::Bets(2, wire_bets(r.s()))), (WHEEL, Intent::Spin(2))]);
+    }
+
+    #[test]
+    fn exit_cancels_an_unsent_slip_and_finish() {
+        let mut r = Rig::new();
+        for cmd in [RouletteInput::Place, RouletteInput::Spin, RouletteInput::Exit] {
+            r.app.world_mut().write_message(cmd);
+        }
+        r.frame(0.1);
+        assert_eq!(r.asks(), [(WHEEL, Intent::Leave)]);
+        assert!(r.exiting());
+    }
+
+    #[test]
+    fn exit_waits_for_cancellation_even_without_finish() {
+        let mut r = Rig::new();
+        r.app.init_resource::<Time<Real>>().add_systems(Update, shared::pump.before(follow));
+        r.app.world_mut().write_message(RouletteInput::Place);
+        r.frame(0.1);
+        let slip = r.asks().pop().unwrap().1;
+        r.host.handle(0.0, ME, WHEEL, &slip, &|_| true, None);
+        r.app.world_mut().write_message(RouletteInput::Exit);
+        r.frame(0.1);
+        assert!(!r.exiting());
+        assert_eq!(r.asks(), [(WHEEL, Intent::Leave)]); // dropped by the rate guard
+        r.app.world_mut().write_message(RouletteInput::Spin);
+        r.frame(ASK_AGAIN + 0.1);
+        let retry = r.asks();
+        assert_eq!(retry, [(WHEEL, Intent::Leave)]);
+        r.host.handle(r.t, ME, WHEEL, &retry[0].1, &|_| true, None);
+        let cancelled = r.host.tells().pop().unwrap().1;
+        assert!(cancelled.seats.is_empty());
+        r.receive(cancelled);
+        r.frame(0.1);
+        assert!(r.exiting());
+        assert_eq!(r.app.world().resource::<RouletteStats>().spins, 0);
+    }
+
+    #[test]
+    fn exit_pays_a_locked_slip_once_before_close_on_either_side_of_the_broadcast() {
+        for (same_pump, pocket, balance) in [(true, rules::DOUBLE_ZERO, 275), (false, 17, 95)] {
+            let mut r = Rig::new();
+            let mut sim = nvf_play::sim::test_world::sim(vec![nvf_play::sim::test_world::item_base(43)], Vec::new());
+            sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
+            r.app.init_resource::<Time<Real>>().insert_resource(sim)
+                .add_systems(Update, (shared::pump.before(follow), step.after(apply)));
+            for cmd in [RouletteInput::Remove, RouletteInput::Place, RouletteInput::Spin] {
+                r.app.world_mut().write_message(cmd);
+            }
+            r.frame(0.1);
+            for (table, intent) in r.asks() {
+                r.host.handle(0.0, ME, table, &intent, &|_| true, Some(pocket));
+            }
+            let mut updates = if same_pump { Vec::new() } else { r.host.tells() };
+            // Escape before any reply, with another local edit still unsent.
+            r.app.world_mut().write_message(RouletteInput::Place);
+            r.app.world_mut().write_message(RouletteInput::Exit);
+            r.frame(0.1);
+            assert!(!r.exiting());
+            let leave = r.asks();
+            assert_eq!(leave, [(WHEEL, Intent::Leave)]);
+            r.host.handle(0.0, ME, WHEEL, &leave[0].1, &|_| true, None);
+            updates.extend(r.host.tells());
+            let spin = updates.remove(0).1;
+            assert!(spin.seats.iter().any(|seat| seat.player == ME && seat.in_spin));
+            r.receive(spin.clone());
+            r.receive(spin);
+            r.host.tick(shared::ROUND_SECONDS);
+            let removed = r.host.tells().pop().unwrap().1;
+            assert!(removed.seats.is_empty());
+            if same_pump {
+                r.receive(removed);
+            } // Otherwise the result alone should suffice while removal is in flight.
+            r.frame(0.1);
+            assert!(!r.exiting());
+            assert_eq!((r.s().chips, r.s().table.total()), (95, 5));
+            r.frame(SPIN_SECONDS + 0.1);
+            assert_eq!(carried(r.app.world().resource::<SimState>(), FormId(43)), balance);
+            r.frame(RESULT_SECONDS + 0.1);
+            r.frame(0.1);
+            assert!(r.exiting());
+            assert_eq!(r.app.world().resource::<RouletteStats>().spins, 1);
+            assert_eq!(r.s().chips, balance);
+            assert!(r.app.world().resource::<Tables>().actions_out.is_empty());
+        }
+    }
+
+    #[test]
     fn a_change_in_flight_cannot_change_the_bet_the_host_spun() {
         let mut r = Rig::new();
         let mut sim = nvf_play::sim::test_world::sim(vec![nvf_play::sim::test_world::item_base(43)], Vec::new());
         sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
         r.app.insert_resource(sim).add_systems(Update, step.after(apply));
         let locked = wire_bets(r.s());
-        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(locked), &|_| true, None);
-        r.host.handle(0.0, ME, WHEEL, &Intent::Spin, &|_| true, Some(rules::DOUBLE_ZERO));
+        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(0, locked), &|_| true, None);
+        r.host.handle(0.0, ME, WHEEL, &Intent::Spin(0), &|_| true, Some(rules::DOUBLE_ZERO));
         r.app.world_mut().write_message(RouletteInput::Place);
         r.frame(0.1);
         assert_eq!(r.s().table.total(), 10);
@@ -1332,7 +1492,7 @@ mod tests {
         let mut r = Rig::new();
         r.app.world_mut().write_message(RouletteInput::Spin);
         r.frame(0.1);
-        assert_eq!(r.asks(), vec![(WHEEL, Intent::Spin)], "asked, and lost before the host took it");
+        assert_eq!(r.asks(), vec![(WHEEL, Intent::Spin(0))], "asked, and lost before the host took it");
         r.frame(1.0);
         assert!(!r.s().can_finish(), "still waited on");
         assert!(r.asks().is_empty());
@@ -1351,8 +1511,8 @@ mod tests {
     fn reopening_betting_does_not_send_an_unpaid_spin_as_new_bets() {
         let mut r = Rig::new();
         let locked = wire_bets(r.s());
-        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(locked), &|_| true, None);
-        r.host.handle(0.0, ME, WHEEL, &Intent::Spin, &|_| true, Some(17));
+        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(0, locked), &|_| true, None);
+        r.host.handle(0.0, ME, WHEEL, &Intent::Spin(0), &|_| true, Some(17));
         r.host.tick(shared::ROUND_SECONDS);
         r.tell();
         let s = r.app.world_mut().resource_mut::<RouletteScreen>().into_inner().0.as_mut().unwrap();
@@ -1368,9 +1528,9 @@ mod tests {
         let mut r = Rig::new();
         // Another player has a bet down and has not finished.
         r.host.handle(r.t, 0, WHEEL, &Intent::Arrive { visit: 1, casino: 7, min: 1, max: 100 }, &|id| id == 7, None);
-        r.host.handle(r.t, 0, WHEEL, &Intent::Bets(vec![(0, 10)]), &|id| id == 7, None);
+        r.host.handle(r.t, 0, WHEEL, &Intent::Bets(0, vec![(0, 10)]), &|id| id == 7, None);
         let mine = wire_bets(r.s());
-        r.host.handle(r.t, ME, WHEEL, &Intent::Bets(mine), &|id| id == 7, None);
+        r.host.handle(r.t, ME, WHEEL, &Intent::Bets(0, mine), &|id| id == 7, None);
         r.tell();
         r.app.world_mut().write_message(RouletteInput::Spin);
         r.frame(0.1);
@@ -1392,8 +1552,9 @@ mod tests {
             .add_systems(Update, (shared::pump.before(follow), step.after(apply)));
         let bets = wire_bets(r.s());
         for (now, pocket) in [(0.0, rules::DOUBLE_ZERO), (shared::ROUND_SECONDS, 17)] {
-            r.host.handle(now, ME, WHEEL, &Intent::Bets(bets.clone()), &|_| true, None);
-            r.host.handle(now, ME, WHEEL, &Intent::Spin, &|_| true, Some(pocket));
+            let round = r.host.view(WHEEL).unwrap().round;
+            r.host.handle(now, ME, WHEEL, &Intent::Bets(round, bets.clone()), &|_| true, None);
+            r.host.handle(now, ME, WHEEL, &Intent::Spin(round), &|_| true, Some(pocket));
             let spin = r.host.view(WHEEL).unwrap();
             r.host.tick(now + shared::ROUND_SECONDS);
             for v in [spin.clone(), spin, r.host.view(WHEEL).unwrap()] {
@@ -1418,8 +1579,8 @@ mod tests {
         sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
         r.app.init_resource::<Time<Real>>().insert_resource(sim).add_systems(Update, shared::pump.before(follow));
         let bets = wire_bets(r.s());
-        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(bets), &|_| true, None);
-        r.host.handle(0.0, ME, WHEEL, &Intent::Spin, &|_| true, Some(17));
+        r.host.handle(0.0, ME, WHEEL, &Intent::Bets(0, bets), &|_| true, None);
+        r.host.handle(0.0, ME, WHEEL, &Intent::Spin(0), &|_| true, Some(17));
         let spin = r.host.view(WHEEL).unwrap();
         r.host.tick(shared::ROUND_SECONDS);
         for v in [spin.clone(), spin, r.host.view(WHEEL).unwrap()] {

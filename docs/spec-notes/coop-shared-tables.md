@@ -177,8 +177,15 @@ the world (its casino when the script gives none).
   for this player's current visit can advance the menu. A new visit starts
   with an empty slip even if the old seat is still there.
 - **Asks (guest to host).** Little-endian, a tag byte first: 1 walk up (visit, casino,
-  least bet, most bet), 2 bets (up to 24 pairs of bet-point index and stake: the player's whole set,
-  shown to the others), 3 spin, 4 get up.
+  least bet, most bet), 2 bets (u32 betting round, count byte and up to 24 pairs of
+  bet-point index and stake), 3 spin (u32 betting round), 4 get up.
+- [design] Send bets and Finish only for the betting round the menu has followed.
+  The host ignores both if that round has ended, even after betting reopens.
+- [design] Exit cancels unsent edits and Finish. When a slip has gone out this
+  round, keep listening for seat removal or the locked result on the ordered
+  stream. A seat already in the spin stays in the state through the throw, even if Leave came
+  in the same update. Pay the locked slip once before closing. Retry a Leave
+  that the rate limit may have dropped.
 - **Tells (host to every game).** State (tag 16): casino, limits, the round (counts up at
   the start and at the end of a spin), betting or spinning, the pocket and sequence, and each
   seat's player byte, visit, flags (in the spin and finished) and bets.
@@ -231,6 +238,8 @@ table (or the casino's).
   in its own game. The host leaves another seat's clock alone and folds a departed seat
   on its next turn, even if it could check. A hand can end before that turn, and an
   all-in seat has no more turns. An opponent can take the seat next hand [design].
+- [design] The first state of a visit must name this player as waiting or seated.
+  A retiring table can share its number with the next table, whose round starts at zero.
 - **Waiting for a seat.** A waiting player watches the board, pot, bets, stacks and folds
   in the host's seat order. The menu gets no hole cards, deck or hand values, even at
   showdown. Only leaving is offered. Watching costs nothing and counts as no hand. If
@@ -273,8 +282,9 @@ run had one shared roulette spin (§9) and one slot machine used in turn (§10).
 over a network, more than two players at a table, and the row turned off during a hand (a unit
 test covers that for the host's game and for a guest's).
 
-[design] Shared roulette, slots and poker require feature 5213 revision 2
+[design] Shared roulette, slots and poker require feature 5213 revision 3
 (`engine/nvf-coop/features/casino-tables.wire`, actions 2, 3 and 6). Revision 1
 lacked roulette visit numbers and the poker departure acknowledgement.
-A peer missing this feature or offering revision 1 is refused at join.
+Revision 2 lacked the round on roulette bets and Finish. A peer missing this
+feature or offering either older revision is refused at join.
 Blackjack and matches use the separate feature 7767 (actions 1, 15, 16, 20–23).

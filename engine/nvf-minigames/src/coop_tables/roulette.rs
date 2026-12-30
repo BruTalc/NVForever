@@ -50,11 +50,11 @@ pub type Bet = (u8, u32);
 pub enum Intent {
     /// Walk up to the wheel with the rules of the table's script.
     Arrive { visit: u16, casino: u32, min: u32, max: u32 },
-    /// The bets this player has down now (all of them: a state, not a change).
-    Bets(Vec<Bet>),
+    /// The betting round seen and the player's whole slip for that round.
+    Bets(u32, Vec<Bet>),
     /// Finish betting: the ball is thrown when every player with bets down has finished
     /// (or one has waited [`BET_WAIT`]).
-    Spin,
+    Spin(u32),
     /// Get up.
     Leave,
 }
@@ -156,14 +156,11 @@ impl Intent {
         let mut w = W::default();
         match self {
             Intent::Arrive { visit, casino, min, max } => w.u8(I_ARRIVE).u16(*visit).u32(*casino).u32(*min).u32(*max),
-            Intent::Bets(bets) => {
-                w.u8(I_BETS).u8(bets.len().min(255) as u8);
-                for &(p, a) in bets {
-                    w.u8(p).u32(a);
-                }
+            Intent::Bets(round, bets) => {
+                put_bets(w.u8(I_BETS).u32(*round), bets);
                 &mut w
             }
-            Intent::Spin => w.u8(I_SPIN),
+            Intent::Spin(round) => w.u8(I_SPIN).u32(*round),
             Intent::Leave => w.u8(I_LEAVE),
         };
         w.0
@@ -174,13 +171,14 @@ impl Intent {
         let i = match r.u8()? {
             I_ARRIVE => Intent::Arrive { visit: r.u16()?, casino: r.u32()?, min: r.u32()?, max: r.u32()? },
             I_BETS => {
+                let round = r.u32()?;
                 let n = r.u8()? as usize;
                 if n > MAX_BETS {
                     return None;
                 }
-                Intent::Bets((0..n).map(|_| Some((r.u8()?, r.u32()?))).collect::<Option<Vec<_>>>()?)
+                Intent::Bets(round, (0..n).map(|_| Some((r.u8()?, r.u32()?))).collect::<Option<Vec<_>>>()?)
             }
-            I_SPIN => Intent::Spin,
+            I_SPIN => Intent::Spin(r.u32()?),
             I_LEAVE => Intent::Leave,
             _ => return None,
         };
@@ -193,8 +191,8 @@ impl Intent {
     pub fn in_bounds(&self) -> bool {
         match self {
             Intent::Arrive { min, max, .. } => (1..=BET_MAX).contains(min) && (*min..=BET_MAX).contains(max),
-            Intent::Bets(bets) => bets_in_bounds(bets),
-            Intent::Spin | Intent::Leave => true,
+            Intent::Bets(_, bets) => bets_in_bounds(bets),
+            Intent::Spin(_) | Intent::Leave => true,
         }
     }
 }
@@ -299,6 +297,8 @@ struct Seat {
     bets: Vec<Bet>,
     in_spin: bool,
     done: bool,
+    // Leave cannot remove the locked slip before the spin has been told.
+    leaving: bool,
 }
 
 struct Wheel {
@@ -432,12 +432,12 @@ impl RouletteHost {
                 if w.seats.len() >= MAX_SEATS {
                     return Some(Why::Full);
                 }
-                w.seats.push(Seat { player: from, visit: *visit, bets: Vec::new(), in_spin: false, done: false });
+                w.seats.push(Seat { player: from, visit: *visit, bets: Vec::new(), in_spin: false, done: false, leaving: false });
                 w.dirty = true;
                 None
             }
-            Intent::Bets(bets) => {
-                if let Some(w) = self.tables.get_mut(&table) {
+            Intent::Bets(round, bets) => {
+                if let Some(w) = self.tables.get_mut(&table).filter(|w| w.round == *round) {
                     let max = w.max;
                     let within = bets.iter().all(|&(_, a)| a <= max);
                     if w.phase == Phase::Betting && !within {
@@ -456,8 +456,8 @@ impl RouletteHost {
                 }
                 None
             }
-            Intent::Spin => {
-                if let Some(w) = self.tables.get_mut(&table) {
+            Intent::Spin(round) => {
+                if let Some(w) = self.tables.get_mut(&table).filter(|w| w.round == *round) {
                     if w.phase == Phase::Betting {
                         if force.is_some() {
                             w.forced = force;
@@ -474,7 +474,11 @@ impl RouletteHost {
             }
             Intent::Leave => {
                 if let Some(w) = self.tables.get_mut(&table) {
-                    if w.seat(from).is_some() {
+                    if let Some(seat) = w.seat(from) {
+                        if seat.in_spin {
+                            seat.leaving = true;
+                            return None;
+                        }
                         w.seats.retain(|s| s.player != from);
                         w.dirty = true;
                         if !w.seats.iter().any(|s| s.done) {
@@ -512,6 +516,7 @@ impl RouletteHost {
             if w.phase == Phase::Spinning && now - w.thrown >= ROUND_SECONDS {
                 w.phase = Phase::Betting;
                 w.round += 1;
+                w.seats.retain(|s| !s.leaving);
                 for s in &mut w.seats {
                     if s.in_spin {
                         s.bets.clear();
@@ -553,6 +558,10 @@ pub struct RouletteNet {
     /// The wheel the menu is at.
     pub at: Option<u32>,
     visit: u16,
+    // An edit that clears the slip can still cross a throw in transit.
+    sent_round: Option<u32>,
+    // Time of the last Leave while waiting for the host to release our seat.
+    pub(crate) closing: Option<f32>,
     // A repeat of an excess result must not become payable after the queue drains.
     ignored_through: Option<u32>,
     /// The wheel as the host last told it.
@@ -572,6 +581,8 @@ impl RouletteNet {
     pub fn arrive(&mut self, table: u32, casino: u32, min: u32, max: u32) {
         self.at = Some(table);
         self.visit = self.visit.wrapping_add(1);
+        self.sent_round = None;
+        self.closing = None;
         self.ignored_through = None;
         self.view = None;
         self.spins.clear();
@@ -579,29 +590,75 @@ impl RouletteNet {
         self.out.push((table, Intent::Arrive { visit: self.visit, casino, min, max }));
     }
 
+    /// Only send changes for a betting view the menu has caught up with.
+    pub(crate) fn betting_round(&self, seen: Option<u32>) -> Option<u32> {
+        let v = self.view.as_ref()?;
+        (self.closing.is_none() && v.phase == Phase::Betting && seen == Some(v.round)).then_some(v.round)
+    }
+
     /// The menu asks the host for something at its wheel.
     pub fn ask(&mut self, intent: Intent) {
         if let Some(t) = self.at {
             // Only the last bets matter: a run of bets is one ask.
-            if matches!(intent, Intent::Bets(_)) {
-                self.out.retain(|(tb, i)| !(*tb == t && matches!(i, Intent::Bets(_))));
+            if matches!(intent, Intent::Bets(..)) {
+                self.out.retain(|(tb, i)| !(*tb == t && matches!(i, Intent::Bets(..))));
             }
             self.out.push((t, intent));
         }
     }
 
-    /// The menu leaves its wheel.
-    pub fn leave(&mut self) {
-        if let Some(t) = self.at.take() {
-            // No seat was taken if the Arrive has not gone out yet, or the table turned this player away: nothing to give up, and
-            // nothing more to send for this table.
+    pub(crate) fn take_out(&mut self) -> Vec<(u32, Intent)> {
+        let out = std::mem::take(&mut self.out);
+        for (_, intent) in &out {
+            if let Intent::Bets(round, bets) = intent {
+                if !bets.is_empty() {
+                    self.sent_round = Some(*round);
+                }
+            }
+        }
+        out
+    }
+
+    fn request_leave(&mut self) {
+        if let Some(t) = self.at {
             let unsent = self.out.iter().any(|(tb, i)| *tb == t && matches!(i, Intent::Arrive { .. }));
-            if unsent {
-                self.out.retain(|(tb, _)| *tb != t);
-            } else if self.refused.is_none() {
+            self.out.retain(|(tb, i)| *tb != t || matches!(i, Intent::Leave));
+            if !unsent && self.refused.is_none() {
                 self.out.push((t, Intent::Leave));
             }
         }
+    }
+
+    /// A slip already sent can be locked even without our Finish (the host's timer).
+    pub(crate) fn begin_leave(&mut self, now: f32) {
+        self.request_leave();
+        if self.view.as_ref().is_some_and(|v| v.phase == Phase::Betting && self.sent_round == Some(v.round)) {
+            self.closing = Some(now);
+        } else {
+            self.at = None;
+        }
+    }
+
+    /// Called only once the menu is back to betting, with any locked spin paid.
+    pub(crate) fn leave_complete(&mut self, now: f32, retry: f32) -> bool {
+        if self.at.is_none() {
+            return true;
+        }
+        // A burst of edits can exhaust the host's rate allowance for Leave too.
+        if self.closing.is_some_and(|sent| now - sent >= retry) {
+            self.request_leave();
+            self.closing = Some(now);
+        }
+        // The result also resolves the stake if the removal is still in flight.
+        self.view.as_ref().is_some_and(|v| v.phase == Phase::Spinning)
+    }
+
+    /// The menu leaves its wheel, including a forced close without an Exit.
+    pub fn leave(&mut self) {
+        if self.closing.take().is_none() {
+            self.request_leave();
+        }
+        self.at = None;
         self.view = None;
         self.spins.clear();
         self.refused = None;
@@ -624,7 +681,14 @@ impl RouletteNet {
             Tell::State(v) => {
                 // Reject broadcasts from before our arrival, including ones
                 // that still name our player number from a previous visit.
-                let Some(seat) = v.seats.iter().find(|s| s.player == me) else { return };
+                let Some(seat) = v.seats.iter().find(|s| s.player == me) else {
+                    // Only wait after a confirmed seat. On the ordered stream any
+                    // locked spin precedes this removal, even in the same batch.
+                    if self.closing.is_some() && self.view.as_ref().is_some_and(|held| not_older(held, &v)) {
+                        self.at = None;
+                    }
+                    return;
+                };
                 if seat.visit != self.visit || self.view.as_ref().is_some_and(|held| !not_older(held, &v))
                     || self.ignored_through.is_some_and(|round| v.round <= round)
                 {
@@ -679,9 +743,9 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
             }
         }
     }
-    for (table, intent) in std::mem::take(&mut net.out) {
+    for (table, intent) in net.take_out() {
         if host {
-            let force = if matches!(intent, Intent::Spin) { net.force.take() } else { None };
+            let force = if matches!(intent, Intent::Spin(_)) { net.force.take() } else { None };
             match net.host.handle(now, me, table, &intent, &known, force) {
                 Some(why) => {
                     let Intent::Arrive { visit, .. } = intent else { continue };
@@ -737,19 +801,19 @@ mod tests {
 
     #[test]
     fn every_intent_round_trips_and_nothing_else_parses() {
-        for i in [arrive(), Intent::Bets(vec![(0, 5), (150, 100)]), Intent::Bets(vec![]), Intent::Spin, Intent::Leave] {
+        for i in [arrive(), Intent::Bets(42, vec![(0, 5), (150, 100)]), Intent::Bets(0, vec![]), Intent::Spin(42), Intent::Leave] {
             assert_eq!(Intent::decode(&i.encode()), Some(i.clone()), "{i:?}");
         }
         assert_eq!(Intent::decode(&[]), None);
         assert_eq!(Intent::decode(&[99]), None);
-        let mut long = Intent::Spin.encode();
+        let mut long = Intent::Spin(0).encode();
         long.push(0);
         assert_eq!(Intent::decode(&long), None, "trailing bytes");
         let mut short = arrive().encode();
         short.pop();
         assert_eq!(Intent::decode(&short), None);
-        assert_eq!(Intent::decode(&[I_BETS, (MAX_BETS + 1) as u8]), None, "more bets than a player may show");
-        assert_eq!(Intent::decode(&[I_BETS, 2, 0, 5, 0, 0, 0]), None, "bets cut short");
+        assert_eq!(Intent::decode(&[I_BETS, 0, 0, 0, 0, (MAX_BETS + 1) as u8]), None, "more bets than a player may show");
+        assert_eq!(Intent::decode(&[I_BETS, 0, 0, 0, 0, 2, 0, 5, 0, 0, 0]), None, "bets cut short");
     }
 
     #[test]
@@ -758,12 +822,12 @@ mod tests {
         assert!(!Intent::Arrive { visit: 1, casino: 7, min: 0, max: 100 }.in_bounds(), "a least bet of nothing");
         assert!(!Intent::Arrive { visit: 1, casino: 7, min: 50, max: 10 }.in_bounds());
         assert!(!Intent::Arrive { visit: 1, casino: 7, min: 1, max: BET_MAX + 1 }.in_bounds());
-        assert!(Intent::Bets(vec![(0, 1), (POINTS as u8 - 1, BET_MAX)]).in_bounds());
-        assert!(!Intent::Bets(vec![(POINTS as u8, 1)]).in_bounds(), "no such point");
-        assert!(!Intent::Bets(vec![(0, 0)]).in_bounds(), "a stake of nothing");
-        assert!(!Intent::Bets(vec![(0, BET_MAX + 1)]).in_bounds());
-        assert!(!Intent::Bets(vec![(3, 5), (3, 5)]).in_bounds(), "a point twice");
-        assert!(!Intent::Bets((0..=MAX_BETS as u8).map(|p| (p, 1)).collect()).in_bounds(), "too many");
+        assert!(Intent::Bets(0, vec![(0, 1), (POINTS as u8 - 1, BET_MAX)]).in_bounds());
+        assert!(!Intent::Bets(0, vec![(POINTS as u8, 1)]).in_bounds(), "no such point");
+        assert!(!Intent::Bets(0, vec![(0, 0)]).in_bounds(), "a stake of nothing");
+        assert!(!Intent::Bets(0, vec![(0, BET_MAX + 1)]).in_bounds());
+        assert!(!Intent::Bets(0, vec![(3, 5), (3, 5)]).in_bounds(), "a point twice");
+        assert!(!Intent::Bets(0, (0..=MAX_BETS as u8).map(|p| (p, 1)).collect()).in_bounds(), "too many");
         assert!(point_of(POINTS as u8 - 1).is_some() && point_of(POINTS as u8).is_none());
         assert_eq!(point_index("d12").and_then(point_of).as_deref(), Some("D12"));
     }
@@ -850,27 +914,27 @@ mod tests {
         h.handle(0.0, 0, T, &arrive(), &known, None);
         h.handle(0.0, 1, T, &arrive(), &known, None);
         h.handle(0.0, 2, T, &arrive(), &known, None);
-        h.handle(0.0, 0, T, &Intent::Bets(vec![(5, 10)]), &known, None);
-        h.handle(0.0, 1, T, &Intent::Bets(vec![(6, 20), (7, 5)]), &known, None);
-        h.handle(0.0, 1, T, &Intent::Bets(vec![(6, 101)]), &known, None);
+        h.handle(0.0, 0, T, &Intent::Bets(0, vec![(5, 10)]), &known, None);
+        h.handle(0.0, 1, T, &Intent::Bets(0, vec![(6, 20), (7, 5)]), &known, None);
+        h.handle(0.0, 1, T, &Intent::Bets(0, vec![(6, 101)]), &known, None);
         assert_eq!(h.view(T).unwrap().seats[1].bets.len(), 2, "a stake over the wheel's maximum is not taken");
         // A player with nothing down cannot finish the betting.
-        h.handle(1.0, 2, T, &Intent::Spin, &known, Some(3));
+        h.handle(1.0, 2, T, &Intent::Spin(0), &known, Some(3));
         assert_eq!(h.view(T).unwrap().phase, Phase::Betting);
         assert!(!h.view(T).unwrap().seats[2].done);
         // The ball waits for everyone with bets down.
-        h.handle(1.0, 1, T, &Intent::Spin, &known, None);
+        h.handle(1.0, 1, T, &Intent::Spin(0), &known, None);
         let v = h.view(T).unwrap();
         assert_eq!((v.phase, v.seats[1].done, v.seats[0].done), (Phase::Betting, true, false));
-        h.handle(1.5, 0, T, &Intent::Spin, &known, Some(17));
+        h.handle(1.5, 0, T, &Intent::Spin(0), &known, Some(17));
         let v = h.view(T).unwrap();
         assert_eq!((v.phase, v.pocket, v.round), (Phase::Spinning, 17, 1));
         assert!((1..=3).contains(&v.clip));
         assert_eq!(v.seats.iter().map(|s| s.in_spin).collect::<Vec<_>>(), vec![true, true, false], "everyone with bets is in, the others watch");
         assert!(v.seats.iter().all(|s| !s.done), "finished for this spin only");
         // While it turns, nothing more is taken or thrown.
-        h.handle(2.0, 0, T, &Intent::Bets(vec![(9, 9)]), &known, None);
-        h.handle(2.0, 0, T, &Intent::Spin, &known, Some(1));
+        h.handle(2.0, 0, T, &Intent::Bets(0, vec![(9, 9)]), &known, None);
+        h.handle(2.0, 0, T, &Intent::Spin(0), &known, Some(1));
         let v2 = h.view(T).unwrap();
         assert_eq!((v2.round, v2.pocket, v2.seats[0].bets.clone()), (1, 17, vec![(5, 10)]));
         h.tick(1.5 + ROUND_SECONDS - 0.1);
@@ -886,13 +950,13 @@ mod tests {
         let mut h = host();
         for p in 0..2 {
             h.handle(0.0, p, T, &arrive(), &known, None);
-            h.handle(0.0, p, T, &Intent::Bets(vec![(4, 5)]), &known, None);
+            h.handle(0.0, p, T, &Intent::Bets(0, vec![(4, 5)]), &known, None);
         }
-        h.handle(1.0, 0, T, &Intent::Spin, &known, None);
+        h.handle(1.0, 0, T, &Intent::Spin(0), &known, None);
         assert!(h.view(T).unwrap().seats[0].done);
-        h.handle(2.0, 0, T, &Intent::Bets(vec![(4, 10)]), &known, None);
+        h.handle(2.0, 0, T, &Intent::Bets(0, vec![(4, 10)]), &known, None);
         assert!(!h.view(T).unwrap().seats[0].done, "new bets, not finished");
-        h.handle(3.0, 0, T, &Intent::Spin, &known, None);
+        h.handle(3.0, 0, T, &Intent::Spin(0), &known, None);
         h.tick(3.0 + BET_WAIT - 5.0);
         assert_eq!(h.view(T).unwrap().phase, Phase::Betting, "still waiting for the other player's bets");
         h.tick(3.0 + BET_WAIT);
@@ -901,9 +965,9 @@ mod tests {
         let mut h = host();
         for p in 0..2 {
             h.handle(0.0, p, T, &arrive(), &known, None);
-            h.handle(0.0, p, T, &Intent::Bets(vec![(4, 5)]), &known, None);
+            h.handle(0.0, p, T, &Intent::Bets(0, vec![(4, 5)]), &known, None);
         }
-        h.handle(1.0, 0, T, &Intent::Spin, &known, None);
+        h.handle(1.0, 0, T, &Intent::Spin(0), &known, None);
         h.handle(1.0, 1, T, &Intent::Leave, &known, None);
         assert_eq!(h.view(T).unwrap().phase, Phase::Spinning);
         // A player with no bets does not hold it either.
@@ -911,8 +975,8 @@ mod tests {
         for p in 0..3 {
             h.handle(0.0, p, T, &arrive(), &known, None);
         }
-        h.handle(0.0, 0, T, &Intent::Bets(vec![(4, 5)]), &known, None);
-        h.handle(1.0, 0, T, &Intent::Spin, &known, None);
+        h.handle(0.0, 0, T, &Intent::Bets(0, vec![(4, 5)]), &known, None);
+        h.handle(1.0, 0, T, &Intent::Spin(0), &known, None);
         assert_eq!(h.view(T).unwrap().phase, Phase::Spinning);
     }
 
@@ -921,8 +985,8 @@ mod tests {
         let mut h = host();
         h.handle(0.0, 0, T, &arrive(), &known, None);
         for round in 0..30 {
-            h.handle(0.0, 0, T, &Intent::Bets(vec![(1, 1)]), &known, None);
-            h.handle(0.0, 0, T, &Intent::Spin, &known, if round == 0 { Some(200) } else { None });
+            h.handle(0.0, 0, T, &Intent::Bets(round * 2, vec![(1, 1)]), &known, None);
+            h.handle(0.0, 0, T, &Intent::Spin(round * 2), &known, if round == 0 { Some(200) } else { None });
             let v = h.view(T).unwrap();
             assert!((v.pocket as usize) < rules::POCKETS, "{}", v.pocket);
             h.tick(f32::MAX / 2.0);
@@ -950,8 +1014,8 @@ mod tests {
         let mut n = RouletteNet::default();
         n.arrive(T, 7, 1, 100);
         h.handle(0.0, 1, T, &n.out.pop().unwrap().1, &known, None);
-        h.handle(0.0, 1, T, &Intent::Bets(vec![(1, 5)]), &known, None);
-        h.handle(0.0, 1, T, &Intent::Spin, &known, Some(17));
+        h.handle(0.0, 1, T, &Intent::Bets(0, vec![(1, 5)]), &known, None);
+        h.handle(0.0, 1, T, &Intent::Spin(0), &known, Some(17));
         let spin = h.tells().pop().unwrap().1;
         h.tick(ROUND_SECONDS);
         let seated = h.tells().pop().unwrap().1;
@@ -978,7 +1042,7 @@ mod tests {
     fn only_a_new_visit_releases_a_previous_slip() {
         let mut h = host();
         h.handle(0.0, 1, T, &arrive(), &known, None);
-        h.handle(0.0, 1, T, &Intent::Bets(vec![(1, 5)]), &known, None);
+        h.handle(0.0, 1, T, &Intent::Bets(0, vec![(1, 5)]), &known, None);
         h.handle(0.0, 1, T, &arrive(), &known, None);
         assert_eq!(h.view(T).unwrap().seats[0].bets, [(1, 5)]);
         let next = Intent::Arrive { visit: 2, casino: 7, min: 1, max: 100 };
@@ -995,8 +1059,8 @@ mod tests {
         n.arrive(T, 7, 1, 100);
         let mut h = host();
         h.handle(0.0, 1, T, &arrive(), &known, None);
-        h.handle(0.0, 1, T, &Intent::Bets(vec![(1, 5)]), &known, None);
-        h.handle(0.0, 1, T, &Intent::Spin, &known, Some(17));
+        h.handle(0.0, 1, T, &Intent::Bets(0, vec![(1, 5)]), &known, None);
+        h.handle(0.0, 1, T, &Intent::Spin(0), &known, Some(17));
         let mut v = h.view(T).unwrap();
         for i in 0..MAX_PENDING_SPINS * 4 {
             v.round = 2 * i as u32 + 1;
@@ -1048,10 +1112,10 @@ mod tests {
         h.host_limits(T, 5, 50);
         let v = h.view(T).unwrap();
         assert_eq!((v.min, v.max), (5, 50));
-        assert_eq!(h.handle(0.0, 1, T, &Intent::Bets(vec![(0, 60)]), &known, None), None);
+        assert_eq!(h.handle(0.0, 1, T, &Intent::Bets(0, vec![(0, 60)]), &known, None), None);
         assert!(h.view(T).unwrap().seats.iter().all(|s| s.bets.is_empty()), "a bet over the host's most is not taken");
         // Bets already above a lower most keep the wheel as it is.
-        h.handle(0.0, 1, T, &Intent::Bets(vec![(0, 40)]), &known, None);
+        h.handle(0.0, 1, T, &Intent::Bets(0, vec![(0, 40)]), &known, None);
         h.host_limits(T, 5, 30);
         assert_eq!(h.view(T).unwrap().max, 50);
     }
@@ -1059,12 +1123,12 @@ mod tests {
     #[test]
     fn a_run_of_bets_is_one_ask_and_leaving_is_told_once() {
         let mut n = RouletteNet::default();
-        n.ask(Intent::Spin);
+        n.ask(Intent::Spin(0));
         assert!(n.out.is_empty(), "no wheel, no ask");
         n.arrive(T, 7, 1, 100);
-        n.ask(Intent::Bets(vec![(1, 1)]));
-        n.ask(Intent::Bets(vec![(1, 1), (2, 2)]));
-        assert_eq!(n.out.iter().filter(|(_, i)| matches!(i, Intent::Bets(_))).count(), 1);
+        n.ask(Intent::Bets(0, vec![(1, 1)]));
+        n.ask(Intent::Bets(0, vec![(1, 1), (2, 2)]));
+        assert_eq!(n.out.iter().filter(|(_, i)| matches!(i, Intent::Bets(..))).count(), 1);
         n.out.clear(); // the Arrive and the bets have gone out: a seat is taken
         n.leave();
         n.leave();
@@ -1095,11 +1159,11 @@ mod tests {
         host.arrive(T, 7, 1, 100);
         guest.arrive(T, 7, 1, 100);
         let step = |host: &mut RouletteNet, guest: &mut RouletteNet, now: f32| {
-            for (t, i) in std::mem::take(&mut host.out) {
-                let force = matches!(i, Intent::Spin).then(|| host.force.take()).flatten();
+            for (t, i) in host.take_out() {
+                let force = matches!(i, Intent::Spin(_)).then(|| host.force.take()).flatten();
                 host.host.handle(now, 0, t, &i, &known, force);
             }
-            for (t, i) in std::mem::take(&mut guest.out) {
+            for (t, i) in guest.take_out() {
                 // Over the wire and the guard's own read.
                 let i = Intent::decode(&i.encode()).filter(Intent::in_bounds).unwrap();
                 host.host.handle(now, 1, t, &i, &known, None);
@@ -1114,12 +1178,12 @@ mod tests {
         };
         step(&mut host, &mut guest, 0.0);
         assert_eq!(host.view.as_ref().unwrap().seats.len(), 2);
-        guest.ask(Intent::Bets(vec![(14, 25)]));
-        host.ask(Intent::Bets(vec![(2, 5)]));
+        guest.ask(Intent::Bets(0, vec![(14, 25)]));
+        host.ask(Intent::Bets(0, vec![(2, 5)]));
         step(&mut host, &mut guest, 1.0);
         host.force = Some(14);
-        host.ask(Intent::Spin);
-        guest.ask(Intent::Spin);
+        host.ask(Intent::Spin(0));
+        guest.ask(Intent::Spin(0));
         step(&mut host, &mut guest, 2.0);
         for n in [&host, &guest] {
             let v = n.view.as_ref().unwrap();
