@@ -3887,16 +3887,19 @@ already talking takes over at once, same topic or another; nothing is queued or 
 266. **What does the Pip-Boy radio do to the music?** (P2; #3311, audio.md §13.2 item 9,
      radio.md §8.) A player's report says the place's music should stop while the radio
      is on. Ours: while the Pip-Boy plays its station (a line or song sounding now or
-     within 8 s) the place's music is turned down to silence over 3 s and plays on
-     unheard, battle music keeps its level over the radio, a placed radio leaves the
-     music alone, and the place's music fades back in over 3 s where it has got to when
-     the radio is turned off [hypothesis]. In Goodsprings at noon
+     within 8 s) the place's music and battle music are turned down to silence over 0.5 s
+     and play on unheard, in the Esc menu too, a placed radio leaves the music alone, and
+     the music fades back in over 3 s where it has got to when the radio is turned off
+     [hypothesis; for battle music, a second player's memory (#10983): until then
+     ours played it over the radio]. In Goodsprings at noon
      (`player.setpos x -69000`, `y 3500`, `z 8900`), with the music playing, turn the
      Pip-Boy radio on to Mojave Music Radio: does the music fade or cut, and how fast?
      Turn the radio off: does the music come back at once, after a wait, or only on the
      next place, and does it resume or start its track again? With the radio on, let
      Violet's dogs see the player (north of town): does the battle music play over the
-     radio, and does the radio go quiet under it? Then two cases apart, which ours
+     radio (ours: no, nor the short sounds as a fight begins and ends), and does the radio
+     go quiet under it? Open and close the Esc menu: is any other music heard in it or
+     after it (ours: no)? Then two cases apart, which ours
      treats differently: (a) at the edge of a Radius station's range, where the station
      is still received but heard as nearly all static (Black Mountain Radio near
      `x -47300`, `y 5300`, `z 9000`, radio.md §8), does the music stay away (ours: yes
