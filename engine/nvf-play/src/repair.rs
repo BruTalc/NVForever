@@ -502,7 +502,9 @@ impl RepairServices {
         let Body::Repair { cost, to, barter, .. } = request.body else { return };
         let Some(PendingRepair { rows, rest, .. }) = open.pending.take() else { return };
         open.drawn = None;
-        if let (Body::Granted(_), Some(rt)) = (&answer.body, script.rt.as_mut()) {
+        // A repair grants only the service. Never charge for a goods reply.
+        if let (Body::Granted(goods), Some(rt)) = (&answer.body, script.rt.as_mut()) {
+            if !goods.is_empty() { return; }
             let applied = crate::script::with_world(rt, sim, |rt| {
                 let Ok(inv) = rt.game.world.inventory_mut(FormId::PLAYER_REF) else { return false };
                 let mut after = inv.clone();

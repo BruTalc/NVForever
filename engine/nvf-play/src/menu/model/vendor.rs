@@ -55,7 +55,8 @@ impl Counter {
             if pocket.count_at(u.0, units_pick(&u)) < n { return "The item is gone".into(); }
             for (e, count) in pocket.take_at(u.0, n, units_pick(&u)) {
                 let mut l = line(u, -count);
-                l.data.magazine = e.magazine.and_then(|m| m.try_into().ok());
+                let Ok(magazine) = e.magazine.map(u16::try_from).transpose() else { return "Unsupported magazine".into() };
+                l.data.magazine = magazine;
                 l.data.owner = e.owner.map(|o| o.0);
                 lines.push(l);
             }
@@ -72,6 +73,15 @@ impl MenuModel {
     pub(crate) fn wait_for_vendor(&mut self) {
         self.counter = Some(Counter { side: Side::Container, items: Inventory::new(), caps: 0, id: next_id(), ready: false, pending: None });
         self.status = Some("Waiting for the vendor's stock".into());
+    }
+
+    /// The shop and the pending order belong to the previous host's world.
+    pub fn restart_vendor(&mut self) {
+        if self.vendor_watch().is_some() {
+            self.clear_offer();
+            self.quantity = None;
+            self.wait_for_vendor();
+        }
     }
 
     pub fn vendor_watch(&self) -> Option<(u32, u32)> {
@@ -131,21 +141,35 @@ impl MenuModel {
         let mut out = Applied::default();
         match &answer.body {
             Body::Granted(goods) => {
+                // The host splits purchases by source. Sales can split by owner
+                // or magazine. Compare menu rows, keeping the two directions apart.
+                let mut purchases = BTreeMap::new();
+                let mut sales = BTreeMap::new();
+                for l in lines {
+                    let rows = if l.count < 0 { &mut sales } else { &mut purchases };
+                    *rows.entry(units(l)).or_insert(0i32) += l.count.abs();
+                }
+                let mut delivered = BTreeMap::new();
+                for l in goods {
+                    *delivered.entry(units(l)).or_insert(0i32) += l.count;
+                }
+                if delivered != purchases {
+                    self.status = Some("The delivery did not match the order.".into());
+                    return None;
+                }
                 self.status = Some("Inventory changed. Trade could not be applied.".into());
                 let t = self.trade.as_ref()?;
                 let player = world.inventory_mut(PLAYER).ok()?;
                 let mut after = player.clone();
-                for l in lines {
-                    let (item, n) = (FormId(l.base), l.count.abs());
-                    let (seller, buyer) = if l.count < 0 {
-                        let pick = units_pick(&units(l));
-                        if after.count_at(item, pick) < n { return None; }
-                        after.take_at(item, n, pick);
-                        (PLAYER, t.stock)
-                    } else {
-                        (t.merchant, PLAYER)
-                    };
-                    out.sold.push(Sale { item, seller, buyer, count: n });
+                for (u, count) in sales {
+                    let item = u.0;
+                    let pick = units_pick(&u);
+                    if after.count_at(item, pick) < count { return None; }
+                    after.take_at(item, count, pick);
+                    out.sold.push(Sale { item, seller: PLAYER, buyer: t.stock, count });
+                }
+                for ((item, _, _), count) in purchases {
+                    out.sold.push(Sale { item, seller: t.merchant, buyer: PLAYER, count });
                 }
                 if *paid < 0 && after.remove(t.caps, -*paid) != -*paid { return None; }
                 if *paid > 0 {
@@ -154,6 +178,7 @@ impl MenuModel {
                 }
                 for l in goods { add(&mut after, l)?; }
                 *player = after;
+                world.prune_equip_locks(PLAYER);
                 out.traded = paid.unsigned_abs();
                 out.changed = true;
                 self.moved_items = true;
@@ -255,7 +280,10 @@ fn commit(world: &mut World<'_>, t: &Trade, lines: &[Line], paid: i32) -> Option
         }
     }
     // Each destination has just been resolved, with no scripts or other input between.
-    for (holder, inv) in stores { *world.inventory_mut(holder).ok()? = inv; }
+    for (holder, inv) in stores {
+        *world.inventory_mut(holder).ok()? = inv;
+        world.prune_equip_locks(holder);
+    }
     for &(r, left) in &loose {
         if left == 0 { world.set_deleted(r, true).ok()?; } else { world.get(r).ok()?.count = left; }
     }

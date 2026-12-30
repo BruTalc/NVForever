@@ -99,6 +99,22 @@ fn shared_vendor_repair_all_splits_a_large_stack_without_losing_units() {
     assert!(last.rest.is_empty());
 }
 
+#[test]
+fn shared_vendor_repair_rejects_a_delivery_of_goods() {
+    let mut app = vendor_app(false);
+    app.world_mut().run_system_once(|mut menu: ResMut<RepairServices>, mut sim: ResMut<SimState>, mut script: ResMut<ScriptState>| {
+        let open = menu.0.as_mut().unwrap();
+        let row = open.drawn.as_ref().unwrap().rows[0].clone();
+        let order = repair_request(VENDOR, 0.0, vec![row]).unwrap();
+        let goods = vec![Line { base: GEAR.0, count: 1, data: Default::default() }];
+        let wrong = Vendor { body: Body::Granted(goods), ..order.request.clone() };
+        open.pending = Some(order);
+        menu.vendor_answer(&mut script, &mut sim, &wrong);
+        assert_eq!(sim.world.item_count(FormId::PLAYER_REF, CAPS).unwrap(), 1000);
+        assert!(menu.vendor_request().is_none());
+    }).unwrap();
+}
+
 /// A co-op guest's repair (docs/spec-notes/coop-guest-services.md): the menu a guest's line
 /// opens runs in the guest's own game, so the repair mends the guest's own item and the
 /// caps come from the guest's own purse.

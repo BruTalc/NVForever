@@ -660,7 +660,8 @@ pub enum Loose {
     /// Host to guest: the guest's `Took` of `reference` was first and in reach: the pickup
     /// is the guest's, and only now does the item go into its inventory (the guest holds
     /// the units its game picked up until this or a [`Loose::Refused`] comes).
-    Granted { reference: u32 },
+    /// A vendor may already have sold part of a placed stack.
+    Granted { reference: u32, count: i32 },
 }
 
 pub fn pack_loose(l: &Loose) -> Vec<u8> {
@@ -695,9 +696,10 @@ pub fn pack_loose(l: &Loose) -> Vec<u8> {
             u(count as u32);
             data.write(&mut b);
         }
-        Loose::Granted { reference } => {
+        Loose::Granted { reference, count } => {
             u(4);
             u(reference);
+            u(count as u32);
         }
     }
     b
@@ -720,7 +722,7 @@ pub fn unpack_loose(item: &[u8]) -> Option<Loose> {
         1 => Loose::Made { local: r.u32()?, host: r.u32()? },
         2 => Loose::Took { reference: r.u32()? },
         3 => Loose::Refused { reference: r.u32()?, base: r.u32()?, count: r.i32()?, data: ItemData::read(&mut r)? },
-        4 => Loose::Granted { reference: r.u32()? },
+        4 => Loose::Granted { reference: r.u32()?, count: r.i32().filter(|n| *n > 0)? },
         _ => return None,
     };
     r.0.is_empty().then_some(l)
@@ -2046,7 +2048,7 @@ mod tests {
             Loose::Refused { reference: 0xFF00_0042, base: 0x15169, count: 3, data: ItemData::default() },
             Loose::Dropped { local: 3, base: 0x15169, count: 1, cell: 0x33, pos: [1.0; 3], rot: [0.0; 3], data: DAMAGED },
             Loose::Refused { reference: 0xFF00_0042, base: 0x15169, count: 1, data: DAMAGED },
-            Loose::Granted { reference: 0xFF00_0042 },
+            Loose::Granted { reference: 0xFF00_0042, count: 3 },
             // An empty magazine is a magazine of 0, not no magazine.
             Loose::Dropped { local: 4, base: 0x15169, count: 1, cell: 0, pos: [1.0; 3], rot: [0.0; 3], data: ItemData { magazine: Some(0), ..DAMAGED } },
         ];
@@ -2058,6 +2060,10 @@ mod tests {
             long.push(0);
             assert_eq!(unpack_loose(&long), None, "trailing bytes");
             assert!(unpack_carry(&b).is_none() && unpack_changes(&b).is_none());
+        }
+        for count in [0, -1] {
+            let grant = Loose::Granted { reference: 42, count };
+            assert!(unpack_loose(&pack_loose(&grant)).is_none());
         }
         for bad in [f32::NAN, f32::NEG_INFINITY] {
             let l = Loose::Dropped { local: 1, base: 2, count: 1, cell: 0, pos: [0.0, 0.0, bad], rot: [0.0; 3], data: ItemData::default() };

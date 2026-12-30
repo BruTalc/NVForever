@@ -474,7 +474,7 @@ impl Rule for VendorRule {
             Body::Trade { lines, .. } | Body::Repair { lines, .. } => lines,
             _ => return Verdict::Drop(Reason::HostOnly),
         };
-        if ctx.forms.is_some_and(|f| lines.iter().any(|l| !f.item(l.base) || !f.item_data(l.base, &l.data))) {
+        if ctx.forms.is_some_and(|f| lines.iter().any(|l| !f.vendor_item(l.base) || !f.item_data(l.base, &l.data))) {
             return Verdict::Drop(Reason::Bounds);
         }
         Verdict::Accept
@@ -540,6 +540,7 @@ mod tests {
     const GUN: u32 = 0x0E37;
     const KNIFE: u32 = 0x0E38;
     const BAD: u32 = 0x0BAD;
+    const CARD: u32 = 0x0C01;
 
     struct Forms;
 
@@ -554,7 +555,10 @@ mod tests {
             true
         }
         fn item(&self, form: u32) -> bool {
-            form != BAD
+            form != BAD && form != CARD
+        }
+        fn vendor_item(&self, form: u32) -> bool {
+            self.item(form) || form == CARD
         }
         /// A gun has mod slots 1 and 2 only; a knife none.
         fn item_data(&self, form: u32, data: &ItemData) -> bool {
@@ -774,7 +778,7 @@ mod tests {
         assert_eq!(check_loose(&c, &Loose::Took { reference: 0xFF00_0042 }), Verdict::Accept);
         assert_eq!(check_loose(&c, &Loose::Made { local: 1, host: 2 }), Verdict::Drop(Reason::HostOnly));
         assert_eq!(check_loose(&c, &Loose::Refused { reference: 1, base: 2, count: 3, data: ItemData::default() }), Verdict::Drop(Reason::HostOnly));
-        assert_eq!(check_loose(&c, &Loose::Granted { reference: 1 }), Verdict::Drop(Reason::HostOnly), "a guest cannot grant itself a pickup");
+        assert_eq!(check_loose(&c, &Loose::Granted { reference: 1, count: 1 }), Verdict::Drop(Reason::HostOnly), "a guest cannot grant itself a pickup");
     }
 
     #[test]
@@ -1012,6 +1016,10 @@ mod tests {
         let bytes = order(vec![line; vendor::LINES]);
         assert!(bytes.len() <= crate::rel::ITEM_MAX);
         assert_eq!(g.admit_item(1, &bytes, now), Verdict::Accept);
+        let card = Line { base: CARD, count: 1, data: ItemData::default() };
+        assert!(!Forms.item(CARD));
+        assert_eq!(g.admit_item(1, &order(vec![card]), now), Verdict::Accept);
+        assert_eq!(g.admit_item(1, &order(vec![Line { base: BAD, ..card }]), now), Verdict::Drop(Reason::Bounds));
         assert!(vendor::unpack(&bytes[..bytes.len() - 1]).is_none());
         assert!(vendor::unpack(&order(vec![line; vendor::LINES + 1])).is_none());
         assert!(vendor::unpack(&order(vec![Line { count: i32::MIN, ..line }])).is_none());

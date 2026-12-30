@@ -488,6 +488,9 @@ fn the_data_finds_the_doctors_service_lines_and_the_repair_line() {
 #[test]
 fn shared_vendor_checks_the_specific_menu_even_without_service_flags() {
     let mut f = fixture();
+    // The fixture normally assigns every INFO to this doctor. Force the
+    // store to be found through the links, independently of the speaker shortcut.
+    f.data.infos.get_mut(&FormId(I_STORE)).unwrap().speaker = None;
     {
         let mut host = game(&f, false);
         assert_eq!(host.services(doctor()), 0);
@@ -501,6 +504,9 @@ fn shared_vendor_checks_the_specific_menu_even_without_service_flags() {
         assert!(host.guest_barter_vendor(doctor()));
         assert!(!host.guest_repair_vendor(doctor()));
     }
+    f.data.infos.get_mut(&FormId(I_GUNS)).unwrap().add_topics.clear();
+    assert!(!game(&f, false).guest_barter_vendor(doctor()), "no path to the unassigned shop");
+    f.data.infos.get_mut(&FormId(I_GUNS)).unwrap().add_topics.push(FormId(T_STORE));
     f.data.infos.get_mut(&FormId(I_STORE)).unwrap().end = None;
     let mut host = game(&f, false);
     assert!(host.guest_can_talk(doctor()));

@@ -2860,7 +2860,7 @@ fn host_loose(link: &Link, r: &mut Repl, (host_checks, guest, phys): (&mut check
                     info!("replication: player {} took {name} x{count} {reference:#010X}: gone for every player", id + 1);
                     // Gone here: its collision and drawing go with it.
                     r.refreshed.push(reference);
-                    send_loose(link, &mut r.loose_out, Some(id), &Loose::Granted { reference });
+                    send_loose(link, &mut r.loose_out, Some(id), &Loose::Granted { reference, count });
                 }
                 Take::Refuse { base, count, data, why } => {
                     match why {
@@ -3053,6 +3053,12 @@ fn settle_pickup(sim: &mut nvf_play::sim::SimState, held: Held, granted: bool) -
     sim.world.add_item_extra(FormId::PLAYER_REF, held.base, held.count, held.extra).map_or(0, |_| held.count)
 }
 
+// The local placement can still have its original count after a partial sale.
+fn grant_pickup(sim: &mut nvf_play::sim::SimState, mut held: Held, count: i32) -> i32 {
+    held.count = held.count.min(count);
+    settle_pickup(sim, held, true)
+}
+
 /// The host's word that it took the item `c` names, heard after this player's own pickup of
 /// it: the item is already deleted here, so both took it.
 fn took_here_first(sim: &nvf_play::sim::SimState, c: &repl::Change) -> bool {
@@ -3075,11 +3081,11 @@ fn guest_loose(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, l: 
                 send_loose(link, &mut r.loose_out, None, &Loose::Took { reference: host });
             }
         }
-        Loose::Granted { reference } => {
+        Loose::Granted { reference, count } => {
             r.loose += 1;
             match r.held.remove(&reference) {
                 Some(held) => {
-                    let n = settle_pickup(sim, held, true);
+                    let n = grant_pickup(sim, held, count);
                     info!("replication: the host gave this player {reference:#010X}: {n} in the inventory now");
                 }
                 // A pickup this game did not hold (its own drop taken back before the host
@@ -5684,7 +5690,8 @@ mod tests {
     fn shared_world() -> nvf_play::sim::SimState {
         let mut forms = fnv_sim::forms::FormStore::default();
         let item = fnv_sim::forms::BaseData::Item(fnv_sim::forms::Item { kind: fnv_sim::forms::ItemKind::Misc, value: Some(1), money: None, auto_worth: None, weight: Some(0.5), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None });
-        for (id, sig, data) in [(0x30u32, *b"MISC", item), (0x31, *b"ACTI", fnv_sim::forms::BaseData::Activator)] {
+        let player = fnv_sim::forms::BaseData::Actor(fnv_sim::forms::ActorBase { entries: Vec::new(), attributes: None });
+        for (id, sig, data) in [(0x30u32, *b"MISC", item), (0x31, *b"ACTI", fnv_sim::forms::BaseData::Activator), (PLAYER_BASE, *b"NPC_", player)] {
             forms.bases.insert(FormId(id), fnv_sim::forms::BaseForm { id: FormId(id), sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data });
             forms.sigs.insert(FormId(id), sig);
         }
@@ -5777,6 +5784,25 @@ mod tests {
             None => Err(checks::why::TAKE_TARGET),
         };
         decide_take(host, hc, shared_items, reference, reach)
+    }
+
+    #[test]
+    fn shared_vendor_partial_sale_limits_a_later_shared_pickup() {
+        let (mut host, mut guest) = (shared_world(), shared_world());
+        let (rf, base) = (FormId(PLATE), FormId(0x30));
+        host.world.get(rf).unwrap().count = 3;
+        guest.world.get(rf).unwrap().count = 5;
+        assert!(!taken_there(&mut host, &mut guest, PLATE, true));
+        pick_up(&mut guest, rf);
+        let held = hold_pickup(&mut guest, base, &Extra::default(), 5, 0.0).unwrap();
+        assert_eq!(held.count, 5);
+        let mut checks = checks::HostChecks::default();
+        let Take::Grant { count } = take_world(&mut host, &mut checks, true, Some(&near()), None, PLATE) else { panic!() };
+        let answer = Loose::Granted { reference: PLATE, count };
+        let Some(Loose::Granted { count, .. }) = repl::unpack_loose(&repl::pack_loose(&answer)) else { panic!() };
+        assert_eq!(grant_pickup(&mut guest, held, count), 3);
+        assert_eq!(guest.world.item_count(FormId::PLAYER_REF, base).unwrap(), 3);
+        assert!(host.world.peek(rf).unwrap().deleted());
     }
 
     /// The host's decision on a guest's pickup of an item of the world.

@@ -173,6 +173,10 @@ The guest supplies its Barter skill (0–100), dialogue discount (−100 to 100)
 offered gear. The host recalculates the price. A smaller payout needs a new
 acceptance. A repair uses the host's repair skill, price and payment destination.
 Only a matching grant changes the guest's own items and caps.
+The guest checks the delivered rows and quantities against the request.
+A split sale still fires OnSell once per menu row, before purchases.
+A script that consumes the payment or changes repair gear in flight can
+still prevent local settlement after the host has committed.
 
 [design] Required feature 6396 revision 1 adds reliable kind 0x19
 (`engine/nvf-coop/src/vendor.rs`). After the kind come the merchant reference and
@@ -185,6 +189,16 @@ The guard uses the shared-loot rate on a separate bucket. The host checks open
 shops every quarter second and after requests. A guest waiting two seconds
 repeats the same number. The host keeps the last answer per connected guest
 across a stream reset. A full disconnect ends that protection.
+On a detected host restart the guest discards the old order and reopens
+the shop. An unanswered open is retried after two seconds. The host finishes
+a partially queued stock list before sending an update. The display limit
+is 8,192 rows. Larger shops get a refusal. Inventory Caravan cards and
+carryable lights are valid barter items.
+
+[design] Shared Loot revision 3 appends a positive little-endian i32 count
+to `Loose::Granted` (kind 0x12, tag 4). A placed stack can still show its
+original count after a partial sale. A guest receiving the grant gets at
+most the remaining host count and at most what it held.
 
 ## 5. Not covered here
 

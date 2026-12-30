@@ -248,6 +248,10 @@ pub trait FormCheck: Send + Sync {
         let _ = form;
         true
     }
+    /// Barter also lists inventory cards and carryable lights.
+    fn vendor_item(&self, form: u32) -> bool {
+        self.item(form)
+    }
     /// An impact record (IPCT). By default every form passes.
     fn impact(&self, form: u32) -> bool {
         let _ = form;
