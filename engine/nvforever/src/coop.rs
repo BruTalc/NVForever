@@ -3149,7 +3149,8 @@ pub(super) fn note_bad(coop: &mut Coop) {
 
 fn refresh_slots(host: bool, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
     use nvf_coop::action::{Action, ACTION};
-    use nvf_play::coop_tables::{game::SLOTS, slots::Tell};
+    use nvf_minigames::coop_tables::slots::Tell;
+    use nvf_play::coop_tables::game::SLOTS;
     tables.slot_refresh = true;
     if host {
         return;
@@ -3163,7 +3164,8 @@ fn refresh_slots(host: bool, tables: &mut nvf_play::coop_tables::Tables, inbox: 
 }
 
 fn forget_slots(id: u8, tables: Option<&mut nvf_play::coop_tables::Tables>, inbox: &mut Vec<(u8, Vec<u8>)>) {
-    use nvf_play::coop_tables::{game::SLOTS, slots::{Tell, View}};
+    use nvf_minigames::coop_tables::slots::{Tell, View};
+    use nvf_play::coop_tables::game::SLOTS;
     inbox.retain(|(from, item)| *from != id || !item.starts_with(&[nvf_coop::action::ACTION, SLOTS]));
     if let Some(t) = tables {
         t.slot_resets.insert(id);
@@ -8468,7 +8470,8 @@ mod tests {
     #[test]
     fn a_fresh_stream_discards_old_watcher_views_but_keeps_my_roll() {
         use nvf_coop::action::Action;
-        use nvf_play::coop_tables::{game::SLOTS, slots::{Tell, View}, Tables};
+        use nvf_minigames::coop_tables::slots::{Tell, View};
+        use nvf_play::coop_tables::{game::SLOTS, Tables};
         let mut tables = Tables::default();
         (tables.on, tables.me) = (true, Some(1));
         let mut inbox = Vec::new();
@@ -8488,7 +8491,8 @@ mod tests {
     #[test]
     fn a_reused_slot_hears_the_idle_machine_once_and_inherits_no_seat() {
         use nvf_coop::action::{Action, ANYONE};
-        use nvf_play::coop_tables::{game, slots::{pump, Intent, SlotsNet, Tell, Why}, Tables};
+        use nvf_minigames::coop_tables::slots::{pump, Intent, SlotsNet, Tell, Why};
+        use nvf_play::coop_tables::{game, Tables};
         let mut tables = Tables::default();
         tables.on = true;
         tables.host = true;

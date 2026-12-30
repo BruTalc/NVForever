@@ -1194,10 +1194,10 @@ mod tests {
         let mut screen = report_progress_fixture(0);
         screen.0.as_mut().unwrap().coop = Some(Coop { id: 42, seen: None, asked: None });
         let tables = Tables { on: true, me: Some(1), ..Default::default() };
-        let mut sim = crate::sim::test_world::sim(vec![crate::sim::test_world::item_base(43)], Vec::new());
+        let mut sim = nvf_play::sim::test_world::sim(vec![nvf_play::sim::test_world::item_base(43)], Vec::new());
         sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
         let mut app = App::new();
-        app.init_resource::<Time>().init_resource::<Time<Real>>().init_resource::<crate::pause::PlayClock>().init_resource::<NextState<PlayState>>()
+        app.init_resource::<Time>().init_resource::<Time<Real>>().init_resource::<nvf_play::pause::PlayClock>().init_resource::<NextState<PlayState>>()
             .init_resource::<SlotsStats>().init_resource::<SlotsNet>().insert_resource(screen).insert_resource(tables)
             .insert_resource(sim).add_message::<PlaySound>().add_message::<SlotsSpin>().add_systems(Update, (pump, follow).chain());
         app.world_mut().resource_mut::<SlotsNet>().arrive(42, 42, 1, 10);
@@ -1229,10 +1229,10 @@ mod tests {
             let v = View { casino: 42, player: Some(1), spins, stops: [0, 1, 0], bet };
             tables.actions_in.push((0, 42, game::SLOTS, Tell::State(v).encode().unwrap()));
         }
-        let mut sim = crate::sim::test_world::sim(vec![crate::sim::test_world::item_base(43)], Vec::new());
+        let mut sim = nvf_play::sim::test_world::sim(vec![nvf_play::sim::test_world::item_base(43)], Vec::new());
         sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
         let mut app = App::new();
-        app.init_resource::<Time>().init_resource::<Time<Real>>().init_resource::<crate::pause::PlayClock>()
+        app.init_resource::<Time>().init_resource::<Time<Real>>().init_resource::<nvf_play::pause::PlayClock>()
             .init_resource::<NextState<PlayState>>().init_resource::<SlotsStats>().insert_resource(net)
             .insert_resource(screen).insert_resource(tables).insert_resource(sim)
             .add_message::<PlaySound>().add_message::<SlotsSpin>().add_systems(Update, (pump, follow, step).chain());
@@ -1257,10 +1257,10 @@ mod tests {
         net.arrive(42, 42, 1, 10);
         net.out.clear();
         net.pending.push_back(View { casino: 42, player: Some(1), spins: 2, stops: [0, 1, 0], bet: 5 });
-        let mut sim = crate::sim::test_world::sim(vec![crate::sim::test_world::item_base(43)], Vec::new());
+        let mut sim = nvf_play::sim::test_world::sim(vec![nvf_play::sim::test_world::item_base(43)], Vec::new());
         sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
         let mut app = App::new();
-        app.init_resource::<Time>().init_resource::<crate::pause::PlayClock>().init_resource::<NextState<PlayState>>()
+        app.init_resource::<Time>().init_resource::<nvf_play::pause::PlayClock>().init_resource::<NextState<PlayState>>()
             .init_resource::<SlotsStats>().insert_resource(net).insert_resource(screen).insert_resource(sim)
             .insert_resource(Tables { on: true, me: Some(1), ..Default::default() })
             .add_message::<SlotsInput>().add_message::<PlaySound>().add_message::<SlotsSpin>()
@@ -1283,10 +1283,10 @@ mod tests {
         screen.0.as_mut().unwrap().coop = Some(Coop { id: 42, seen: None, asked: None });
         let mut net = SlotsNet::default();
         net.arrive(42, 42, 1, 10);
-        let mut sim = crate::sim::test_world::sim(vec![crate::sim::test_world::item_base(43)], Vec::new());
+        let mut sim = nvf_play::sim::test_world::sim(vec![nvf_play::sim::test_world::item_base(43)], Vec::new());
         sim.world.add_item(FormId::PLAYER_REF, FormId(43), 100).unwrap();
         let mut app = App::new();
-        app.init_resource::<Time>().init_resource::<Time<Real>>().init_resource::<crate::pause::PlayClock>()
+        app.init_resource::<Time>().init_resource::<Time<Real>>().init_resource::<nvf_play::pause::PlayClock>()
             .init_resource::<NextState<PlayState>>().init_resource::<SlotsStats>().insert_resource(net)
             .insert_resource(screen).insert_resource(sim).insert_resource(Tables { on: true, me: Some(1), ..Default::default() })
             .add_message::<PlaySound>().add_message::<SlotsSpin>().add_systems(Update, (pump, follow).chain());

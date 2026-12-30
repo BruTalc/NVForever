@@ -119,7 +119,7 @@ mod tests {
             d.casinos.insert(FormId(8), CasinoDef { reel_stops: [0, 2, 0, 0, 0, 0, 0], ..Default::default() });
         });
         let mut app = App::new();
-        app.init_resource::<Time>().init_resource::<Time<Real>>().init_resource::<crate::pause::PlayClock>()
+        app.init_resource::<Time>().init_resource::<Time<Real>>().init_resource::<nvf_play::pause::PlayClock>()
             .init_resource::<SlotsScreen>().init_resource::<SlotMachines>().init_resource::<SlotsNet>()
             .insert_resource(Tables { on: true, me: Some(3), ..Default::default() })
             .insert_resource(script).add_systems(Update, (pump, track).chain());
