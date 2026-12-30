@@ -43,7 +43,7 @@ queue. A UI-only change needs no wire declaration. Keep actual dependencies
   Story wait (6240, revision 1) carries the host's NPC (u32) and one guest ID
   byte per far player, at most five. An empty body clears the offer. Without
   agreement the scene is unchanged and no teleport is offered.
-  Spatial subtitles (draft ID 10741, revision 1) use one complete host snapshot
+  Spatial subtitles (10723, revision 1) use one complete host snapshot
   when agreed and at least one line needs extra data. It has the kind 17
   sequence (u32), count (u8, at most 24) and 23-byte records, each followed
   by a u32 activator reference (zero for the speaker, 0xFFFFFFFF for an

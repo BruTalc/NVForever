@@ -6033,8 +6033,12 @@ fn lines_out(speech: &[fnv_game::game::Speech], player: impl Fn(FormId) -> Optio
         .filter(|s| s.speaker != FormId::PLAYER_REF && player(s.speaker).is_none())
         .filter_map(|s| {
             let speaker = map(s.speaker).filter(|r| !is_puppet(*r))?;
+            let target = s.target.and_then(map).unwrap_or(0);
+            // [design] Losing a host-only listener must not turn a directed Say into
+            // an announcement. Only the in-range override survives on this line.
+            let local_force = s.force_subtitles && !s.say_to && s.target.is_some() && target == 0;
             let mut flags = 0;
-            for (on, f) in [(s.say_to, L::SAY_TO), (s.greeting, L::GREETING), (s.hello, L::HELLO), (s.force_subtitles, L::FORCE_SUBTITLES), (s.two_d, L::TWO_D)] {
+            for (on, f) in [(s.say_to, L::SAY_TO), (s.greeting, L::GREETING), (s.hello, L::HELLO), (s.force_subtitles && !local_force, L::FORCE_SUBTITLES), (s.two_d, L::TWO_D)] {
                 flags |= if on { f } else { 0 };
             }
             // Never resolve a host-created reference against the guest's dynamic IDs.
@@ -6042,8 +6046,8 @@ fn lines_out(speech: &[fnv_game::game::Speech], player: impl Fn(FormId) -> Optio
             let through = s.through.map_or(0, |t| {
                 if t.0 == 0 || t.0 >= 0xFF00_0000 || is_puppet(t.0) { u32::MAX } else { t.0 }
             });
-            let source = net::LineSource { through, local_subtitles: s.local_subtitles || actor_forced(s.speaker) };
-            Some(L { speaker, target: s.target.and_then(map).unwrap_or(0), topic: s.topic.0, info: s.info.0, remaining: s.remaining as f32, flags, conversation: s.conversation.unwrap_or(0).min(u16::MAX as u32) as u16, source })
+            let source = net::LineSource { through, local_subtitles: local_force || s.local_subtitles || actor_forced(s.speaker) };
+            Some(L { speaker, target, topic: s.topic.0, info: s.info.0, remaining: s.remaining as f32, flags, conversation: s.conversation.unwrap_or(0).min(u16::MAX as u32) as u16, source })
         })
         .take(net::LINES_MAX)
         .collect()
@@ -9002,6 +9006,26 @@ mod tests {
     fn an_older_hosts_player_is_not_taken_for_this_one() {
         let hit = hit_view(&RelayedHit { target: FormId(0xFF00_0000), dealt: 12.0, weapon: None, location: -1, critical: false, power: false, limb: None, more: HitMore::default() });
         assert_eq!(hit_on_me(FormId::PLAYER_REF.0, &hit, Some(1)).by, FormId(PUPPET_REF));
+    }
+
+    #[test]
+    fn a_forced_say_losing_its_host_only_target_stays_local_on_the_guest() {
+        use nvf_play::script_hud::overheard_for_test;
+        let mut directed = speech(0x700, Some(0xFF00_1234), 4.0);
+        directed.force_subtitles = true;
+        let mut announcement = speech(0x701, None, 4.0);
+        announcement.force_subtitles = true;
+        let out = lines_out(&[directed, announcement], |_| None, |_| false);
+        assert_eq!(out[0].target, 0);
+        assert!(!out[0].has(net::LineView::FORCE_SUBTITLES));
+        assert!(out[0].source.local_subtitles);
+        let lines = lines_in(&out, 0.0, Some(1));
+        let line = &lines[0];
+        assert!(line.remote && !line.say_to && line.target.is_none());
+        let heard = |distance| nvf_play::voice::subtitle_in_reach(distance, false, Some(500.0));
+        assert!(overheard_for_test(line, heard(100.0), false), "near, Overheard off");
+        assert!(!overheard_for_test(line, heard(900.0), true), "far, Overheard on");
+        assert!(overheard_for_test(&lines[1], heard(900.0), false), "a genuine announcement");
     }
 
     #[test]

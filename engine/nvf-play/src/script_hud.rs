@@ -349,6 +349,12 @@ fn select_subtitle(s: &Speech, coop_game: bool, actor_forced: bool, heard: Optio
     (heard.unwrap_or(!coop) || bypass || s.two_d).then_some(forced)
 }
 
+/// Exercise the HUD decision on a line converted by nvforever's co-op adapter.
+#[cfg(feature = "test-support")]
+pub fn overheard_for_test(line: &Speech, heard: bool, general: bool) -> bool {
+    select_subtitle(line, true, false, Some(heard)).is_some_and(|forced| crate::voice::overheard_drawn(general, forced))
+}
+
 fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Option<&crate::player::Player>) -> Subtitles {
     let t0 = crate::hud_probe::start();
     crate::hud_probe::add(crate::hud_probe::K::SubCalls, 1);
@@ -749,9 +755,12 @@ mod tests {
         actor.cell = Some(FormId(0x201));
         let mut intercom = placed(0x902, 0x802);
         intercom.cell = Some(FormId(0x202));
+        intercom.pos[0] = 2000.0;
         let mut sim = sim(vec![item_base(0x801), item_base(0x802)], vec![actor, intercom]);
         let mut script = ScriptState::over_no_plugins();
         let g = &mut script.rt.as_mut().unwrap().game;
+        // [design] A shared intercom ignores even an explicit distance limit in its own space.
+        g.tweaks.subtitle_distance = 500.0;
         let source = fnv_game::game::RemoteSource { through: Some(FormId(0x902)), local_subtitles: false };
         let line = Speech { speaker: FormId(0x901), remote_source: Some(source), target: None, ..forced_say_to() };
         let saved = serde_json::to_value(&line).unwrap();

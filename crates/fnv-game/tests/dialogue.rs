@@ -4008,18 +4008,45 @@ fn a_replacement_say_does_not_inherit_the_callers_force_flag() {
 }
 
 #[test]
-fn a_begin_script_renewing_the_same_info_gets_the_last_word() {
+fn a_begin_script_renewing_the_same_info_gets_the_last_word_only_in_co_op() {
     let mut f = fixture();
     // Have TestBeginSay's unforced Say renew that very line. A lookup by
     // place, topic and INFO after the callback would still find it.
     let begin = f.data.infos[&FormId(H_BEGIN_SAY)].begin;
     assert!(begin.is_some());
     f.data.infos.get_mut(&FormId(B_ASK)).unwrap().begin = begin;
-    let mut g = game(&f);
-    call(&mut g, 0x1033, NPC1_REF, &[ArgValue::Value(Value::Ref(T_ASK)), ArgValue::Value(Value::Num(1.0))]);
-    assert_eq!(g.speech.len(), 1);
-    assert_eq!(g.speech[0].info, FormId(B_ASK));
-    assert!(!g.speech[0].force_subtitles);
+    let r = |id| ArgValue::Value(Value::Ref(id));
+    let on = || ArgValue::Value(Value::Num(1.0));
+    for coop in [false, true] {
+        let mut g = game(&f);
+        g.coop_game = coop;
+        call(&mut g, 0x1033, NPC1_REF, &[r(T_ASK), on(), r(0), on()]);
+        assert_eq!(g.speech.len(), 1);
+        let line = &g.speech[0];
+        assert_eq!(line.info, FormId(B_ASK));
+        assert_eq!((line.force_subtitles, line.two_d), (!coop, !coop));
+        assert!(!line.local_subtitles);
+    }
+}
+
+#[test]
+fn only_solo_applies_the_outer_say_to_flags_to_a_replacement() {
+    use fnv_game::game::LineLook;
+    // The first line's begin script replaces it with an ordinary SayTo.
+    let f = closing_say_to_fixture(actor(), T_REPLY, true, false);
+    let r = |id| ArgValue::Value(Value::Ref(id));
+    let on = || ArgValue::Value(Value::Num(1.0));
+    for coop in [false, true] {
+        let mut g = game(&f);
+        g.coop_game = coop;
+        call(&mut g, 0x1034, NPC2_REF, &[r(NPC1_REF), r(T_LAST), on(), on()]);
+        assert_eq!(g.speech.len(), 1);
+        let line = &g.speech[0];
+        assert_eq!((line.topic, line.target), (FormId(T_REPLY), Some(actor())));
+        assert!(line.say_to && !line.local_subtitles);
+        assert_eq!(line.force_subtitles, !coop);
+        assert_eq!(line.look, if coop { LineLook::Both } else { LineLook::Speaker });
+    }
 }
 
 #[test]
