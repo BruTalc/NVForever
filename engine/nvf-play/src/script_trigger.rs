@@ -693,6 +693,8 @@ fn on_plates(t: &mut Triggers, game: &fnv_game::Game, phys: &mut PhysState) -> V
         }
     }
     on.extend(t.far.keys().copied());
+    // The host has the cells round every player loaded, and two places can share coordinates.
+    on.retain(|&(trap, o)| same_space(game, trap, o));
     on
 }
 
@@ -1849,6 +1851,34 @@ mod tests {
                 assert_eq!(look(rt, &mut phys, None), (1, 0));
                 assert_eq!(look(rt, &mut phys, Some([at[0] + 300.0, at[1], at[2]])), (0, 1), "carried off");
             }
+        }
+
+        /// The host has the cells round every player loaded: a body in another interior at the
+        /// same coordinates is not on this one's trap (#10933).
+        #[test]
+        fn an_item_in_another_interior_is_not_on_this_ones_trap() {
+            let (mut state, mut sim, play, mut phys) = build_harness();
+            let rt = state.rt.as_mut().unwrap();
+            assert_eq!(frame(rt, &mut sim, &play, &phys), (0, 0), "the volumes are built");
+            with_world(rt, &mut sim, |rt| rt.game.set_coop_cells(BTreeSet::from([CELL_B])));
+            rt.triggers.from_model.insert(TRIG_REF);
+            let mut look = |rt: &mut Runtime, phys: &mut PhysState, cell: FormId| {
+                let (e, l) = (rt.triggers.entered, rt.triggers.left);
+                let away = Capsule { feet: [TRIG_AT[0] + 900.0, TRIG_AT[1], TRIG_AT[2]], ..still_player() };
+                with_world(rt, &mut sim, |rt| {
+                    let item = rt.game.world.get(PLAIN_REFR).unwrap();
+                    (item.pos, item.cell) = (TRIG_AT, Some(cell));
+                    let objects = objects_on_traps(&mut rt.triggers, &rt.game, phys);
+                    update(rt, &play, phys, None, Some(away), false, &objects);
+                });
+                (rt.triggers.entered - e, rt.triggers.left - l)
+            };
+            assert_eq!(look(rt, &mut phys, CELL_B), (0, 0));
+            let at = fnv_phys::RefPose { form_id: PLAIN_REFR.0, position: TRIG_AT, rotation: fnv_collide::Iso::IDENTITY.rotation, scale: 1.0 };
+            phys.world.add_ref(&at, &[far_item()]);
+            phys.world.not_arrived(PLAIN_REFR.0);
+            assert_eq!(look(rt, &mut phys, CELL_B), (0, 0), "in the other interior");
+            assert_eq!(look(rt, &mut phys, CELL_A), (1, 0), "control: in this one it is");
         }
 
         /// #10116: an object that a placed trigger's block names enters the volume once a
