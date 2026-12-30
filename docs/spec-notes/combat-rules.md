@@ -24,7 +24,7 @@ them.
 | `bloom_max`, `bloom_recovery` | 1.0 (about 6° of deviation, 3° of cone), 2.0 /s | bloom cap; how fast it shrinks once settling |
 | `settle_delay` | 0.3 s | rest beyond the weapon's own time between shots before bloom shrinks; closer shots build on each other |
 | `jump_spread` | 0.3 | actor-spread penalty while airborne |
-| `recoil_base_deg`, `recoil_per_damage_deg`, `recoil_auto_mult` | 0.6°, 0.04°/damage, × 0.5 for automatics | view kick up per shot |
+| `recoil_base_deg`, `recoil_per_damage_deg`, `recoil_auto_mult` | 0.6°, 0.04°/damage, × 0.5 for automatics | view kick up per shot, with Camera Recoil on (off by default) |
 | `recoil_jitter`, `recoil_side_share`, `recoil_lean_flip` | ±25 %, up to 0.4 × the kick up, 30 % per shot | the climb's random pattern |
 | `melee_window`, `melee_rays`, `melee_arc_deg` | 0.1 s, 5, 35° | melee swing |
 | `explosion_edge` | 0.25 | blast damage at the edge of the radius |
@@ -164,7 +164,73 @@ each the identity by default. Reading PERK records is a later step.
     fast as the weapon allows keeps widening the cone, whatever its rate, and a short
     pause lets it close again. (A bare 0.35 s delay reset the 10mm Pistol, about 0.5 s
     between shots, after every shot [observed: smoke run 2026-10-24].)
-  - Recoil kicks the view up per shot (more for harder-hitting weapons, ±`recoil_jitter`)
+  - **Firing leaves the aim where it was**, and so does NVForever by default [observed:
+    recoil3b, 2026-12-29, Fallout: New Vegas 1.4.0.525 unmodified + xNVSE 6.4.8 + JIP LN
+    57.30 + JohnnyGuitar 5.28, game window in front, the fire control pressed by
+    `HoldControl 4`, `GetAngle X` and `Z` every frame; scripts and printed figures:
+    `tools/capture/camera_recoil/`, plan and output `recoil3b`]. Over 84 shots both angles
+    stayed at 0.00000: 10mm Pistol, .357 Magnum Revolver, Service Rifle, Hunting Shotgun,
+    Anti-Materiel Rifle, 10mm Submachine Gun and Laser Pistol from the hip, the 10mm
+    Pistol, Service Rifle and Hunting Shotgun aimed, the 10mm Pistol and Service Rifle in
+    third person. `player.FireWeapon` gave the same for 80 shots, 8 of them the Minigun's
+    [observed: `recoil2` in the same folder, same day and versions]; the Minigun did not
+    fire under the short trigger presses of `recoil3b`.
+  - **The picture itself nods for a moment with some guns**, and ends where it was
+    [observed: `recoil3b`, the place on the screen of a point straight ahead of the camera
+    (`WorldToScreen`), scaled by a 1° turn made by script]. It is the fire clip's own turn of
+    the first-person camera node, `Camera1st`: the extremes measured in the running game are
+    the clip's [observed: the `Camera1st` rotation track of `meshes\characters\_1stperson\*.kf`
+    in `Fallout - Meshes.bsa`, 2026-12-29, read with `fnvtool nif decode` and evaluated by
+    `tools/capture/camera_recoil/clip_turn.py`, output `clips`], degrees up / down:
+
+    | Gun | In the game | Clip | In the clip |
+    |---|---|---|---|
+    | 10mm Pistol, .357, Laser Pistol | 0 / 0 | `1hpattackright`, `1hpattack3`, `1hpattack5` | no turn |
+    | 10mm Submachine Gun | 0.59 / 0.05 | `1hpattackloop` | 0.59 / 0.06 |
+    | Service Rifle | 0.01 / 0.59 | `2haattack3` | 0.01 / 0.60 |
+    | Service Rifle, aimed | 0.77 / 0.25 | `2haattack3is` | 0.77 / 0.25 |
+    | Hunting Shotgun | 0.15 / 2.14 | `2hrattack7` | 0.14 / 2.15 |
+    | Hunting Shotgun, aimed | 0.31 / 2.11 | `2hrattack7is` | 0.32 / 2.11 |
+    | Anti-Materiel Rifle | 6.71 / 13.11 | `2hrattack9` | 6.72 / 13.11 |
+
+    Which clip belongs to which gun is read from the match [hypothesis for the pistols, whose
+    clips all leave the node still]. A reload turns the view the same way: the .357's
+    `1hpreloadxstart` 6.5° down, the Anti-Materiel Rifle's `2hrreloada` 15.3° down, seen as
+    6.6° and 15.5° [observed: `recoil2`, where the camera's small move is not taken out]. So
+    the first-person view takes the camera node's turn from whatever clip plays
+    (`player_body::clip_turn`), while the aim stays the heading and pitch's. Melee
+    blows do it too [observed: the plan `blows`, 2026-12-29, same versions, the aim at 0.00000
+    throughout], up / down: Brass Knuckles 0.43 / 0.10 (`h2hattackright_b` 0.42 / 0.10), Combat
+    Knife 0.74 / 0.12 (`1hmattackleft_a` 0.74 / 0.08), Baseball Bat and Super Sledge 1.08 up
+    (`2hmattackright_a` 1.08 / 0.99) and up to 1.4 down as one blow runs into the next; power
+    attacks: Brass Knuckles 2.31 / 1.08 (`h2hattackpower` 2.31 / 1.10), Baseball Bat and Super
+    Sledge 2.97 / 0.02 (`2hmattackpower` 2.97 / 0.02), Combat Knife 0.16 / 1.75 (clip not
+    found). For throws, jams and the perks' special moves this is the same rule, not measured
+    [hypothesis]. The rule reaches many clips: in `Fallout - Meshes.bsa` 88 of 103 attack
+    clips, 54 of 55 reloads and 48 of 49 jams with a readable track turn the node by more than 0.05°, the most a
+    sneaking power attack's 68° [observed: `clip_turn.py --count`, output `count`, which has
+    the add-ons too].
+  - **Aimed through a scope the fire clip is the down-the-sights one**, so the zoomed picture
+    is spared the hip clip's dip [observed: the plan `scopes` of the same folder, 2026-12-29,
+    same versions, 21 shots; a picture of the Sniper Rifle's case shows its scope up], degrees up / down:
+
+    | Gun | From the hip | Clip | Aimed | Clip |
+    |---|---|---|---|---|
+    | Anti-Materiel Rifle | 6.71 / 13.11 (`recoil3b`) | `2hrattack9` | 6.71 / 0.00 | `2hrattack9is` (6.72 / 0.00) |
+    | Sniper Rifle | 0.00 / 0.64 | `2haattackleft` (0.00 / 0.65) | 3.99 / 0.01 | `2haattackleftis` (3.99 / 0.02) |
+    | Hunting Revolver | 3.55 / 1.85 | `1hpattackleft` (3.55 / 1.86) | 5.45 / 0.07 | `1hpattackleftis` (5.45 / 0.07) |
+
+    All three have the flag "Don't Use 1st Person IS Animations" [observed: FalloutNV.esm,
+    WEAP DNAM flags 1 bit 6, `fnvtool esm decode --formid` 0008F21C, 00004353 and 0008F214], so the flag does not decide the fire clip here. NVForever plays
+    the down-the-sights fire clip while the scope's picture covers the view
+    (`Rig::sights_fire`). A flagged gun without a scope, such as the Laser Rifle, keeps the
+    hip one [hypothesis], and so does a gun with a 3D scope, whose arms stay in view [design].
+    Through a scope the original's aim sways (0.35° in pitch, 0.59° in heading, about every
+    3.6 s, before the first shot as after it). The shots add nothing to it: the aim is
+    within 0.06° of where it was one sway before [observed: `scopes`].
+  - NVForever's own climb, below, is the option Camera Recoil (Gameplay › Camera), off
+    unless the player turns it on; from 2026-10-24 (#690) until 2026-12-29 it was always on.
+  - Camera Recoil [design] kicks the view up per shot (more for harder-hitting weapons, ±`recoil_jitter`)
     and sideways by up to `recoil_side_share` of that. The sideways part leans to one
     side for a few shots and swaps with `recoil_lean_flip` per shot, so each burst
     climbs in a different pattern. Nothing brings the view back: pulling it down is the
@@ -469,6 +535,12 @@ between them in the original [observed: owner playtest, #2739].
     settles; a thrown grenade (a fuse, no proximity, not Detonates) rolls instead, below. It explodes when its timer runs out, or, when it has a proximity radius,
     once armed (after the timer) when an actor other than the thrower comes within
     the radius.
+  - **A hit that is not finite** [design, #10431]. A grenade that meets a surface whose
+    place or normal is no number stays where it last was and goes off there on its fuse; a
+    mine or a remote charge settles there; a round that goes off where it lands takes a
+    surface with only its normal missing as facing it, and otherwise goes off where it last
+    was. A blast at a place that is not finite reaches nobody and pushes nothing. The log
+    names the object and the surface of such a hit (`combat: a ray from … met …`).
   - **A thrown grenade rolls** (issue #1785; owner 2026-11-06: only thrown grenades
     roll, launcher rounds go off where they first land). At a contact the speed into the
     surface keeps `fGrenadeRestitution` of itself, out of it (0.01 in FalloutNV.esm
@@ -556,17 +628,18 @@ and target options:
   - Output: `interval`, `actor_spread`, `cone_deg_first_shot`, `shots`, `projectiles`,
     `hits`, `hit_rate`, `criticals`, `reloads`, `damage`, `time_to_kill`.
 
-Examples [observed, seed 1, skill 50, 100 HP target]:
+Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 1, skill 50,
+100 HP target, the aim left where it was (§3)]:
 
 | Weapon | Setup | Hits | Time to kill |
 |---|---|---|---|
-| 9mm pistol | hip fire at 1000 units | 8 of 9 | 2.7 s |
-| 9mm pistol | aimed and crouched | 9 of 9 | 2.7 s |
-| sawed-off shotgun | at 400 units | 17 of 28 pellets | 2.5 s (with a reload) |
-| 10mm SMG | hip fire at 1000 | 19 % | 6.6 s |
-| 10mm SMG | aimed at 600 | 8 of 8 | 0.85 s |
-| laser rifle | aimed, DT 12 | 12 of 12 | 3.7 s |
-| hunting rifle | skill 75, aimed at 3000 units, DT 6 | 3 of 3 | 2.2 s |
+| 9mm pistol (`WeapNV9mmPistol`) | hip fire at 1000 units | 7 of 12 | 3.7 s |
+| 9mm pistol | aimed and crouched | 9 of 14 | 6.4 s (with a reload) |
+| sawed-off shotgun (`0000434C`) | at 400 units | 28 of 28 pellets | 2.5 s (with a reload) |
+| 10mm SMG (`00004321`) | hip fire at 1000 | 7 of 11 | 1.15 s |
+| 10mm SMG | aimed at 600 | 7 of 7 | 0.75 s |
+| laser rifle (`00004336`) | aimed, DT 12 | 11 of 24 | not in 10 s (71.5 damage) |
+| hunting rifle (`00004333`) | skill 75, aimed at 3000 units, DT 6 | 3 of 3 | 2.2 s |
 
 ## 7. Hit volumes (step C3)
 
@@ -658,7 +731,8 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   - The skill, Strength and Luck are the player's actor values
     (docs/spec-notes/actor-values.md): the skill from its attribute and Luck by the
     documented formula, plus anything a script changed.
-  - Recoil turns the view's pitch.
+  - With Camera Recoil on, recoil turns the view's pitch and heading; off (the default),
+    no shot moves the view (§3).
 - **The world.** Projectiles fly against the physics world (`PhysView`):
   - rays skip the player's capsule and the layers the character passes;
   - actor hit volumes (§7) report the actor;
@@ -1018,6 +1092,28 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   targets retain 24; widened low creatures can be hit with a short weapon at the
   blocking stop, looking level or down. Candidate lookup expands by the same margin;
   the arc, height limits and first-hit obstruction rays remain unchanged.
+  [observed: 2026-12-26, #10187, original Steam Fallout: New Vegas 1.4.0.525 + xNVSE
+  6.4.9 + JIP LN 57.30, `FalloutNV.esm` only, `GSGasStation`, isolated disposable
+  session, global AI off, god mode on, combat stopped, two restrained actors, committed
+  probe `tools/capture/probes/melee_ordinary_target/` (`gr_melee.txt`, `meleeHit.gek`,
+  `meleeKey.gek`, `meleeTick.gek`, `extra.gek`, `strike.gek`) and printed output
+  `tools/capture/probes/melee_ordinary_target/summary.txt`] 18 standing ordinary lead-pipe swings (12 centered
+  across `±25`/`±32`/`±48` and reversed `±32`, plus 6 aimed `±18°` directly at either
+  actor) each produced one player `OnHit` event and damaged one actor. [observed: p126a_ordinary_swing_two_targets_10187,
+  original base game, maintainer's measurements in #10190] Ordinary super sledge
+  and machete swings also hit one of the two living actors per swing.
+  In the same measurements a super sledge's power attack (4) and a punch (6) at two people
+  side by side each hit one of them; the other lost no health and got no `OnHit` (#10289).
+  [design, #10187, #10289: `projectile::primary_swing_target`,
+  `nvf_play::combat::strikes_one_target`]
+  The player's swings, power attacks and unarmed attacks narrow `swing_reaching`'s eligible
+  hits to one primary target — living actors before dead bodies, then the actor met by the
+  straight-ahead crosshair ray, then most aligned horizontally across the ground with the
+  look direction, then nearest hit distance, then deterministic `ActorId` tie-break —
+  before impacts, weapon wear, `OnHit`, and damage. Not measured in the original, and
+  left as they were (each may strike everyone in reach): unarmed special moves, held
+  automatic melee weapons, and a V.A.T.S. swing that falls back to an ordinary one. NPCs'
+  blows were not measured either and are not changed.
   Measured 2026-11-01 (campaign o14_reach, `nvfairport` runway, god-mode player standing
   still, NCR troopers of the leveled list given one weapon each, every game loop) [observed]:
   the centre-to-centre distance at which a swing starts (GetAnimAction entering 2 or 3;
@@ -1329,6 +1425,11 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   - is the hit of whoever set it off, with that weapon: the shooter of the projectile
     that exploded, the actor who detonated a placed charge, the attacker whose hit
     reached a destruction stage. A stage reached by burning down has no attacker
+    [design]. In a co-op game it has: burning down is the doing of the hit that took the
+    object to the stage it burns in, and what a hit's scripts do to an object (a gas
+    cloud's OnHitWith) is that hit's, so that the friendly fire setting covers these
+    blasts and their kills have an owner [design, co-op only, #5574]. There too, one a
+    script set burning, or that burned already when the save was made, has no attacker
     [design]. Until 2026-10-19 every blast was the player's, with the player's weapon:
     an NPC's Incinerator or grenade on another NPC gave the player XP and a hit marker,
     ran OnHit with the player as the attacker, and was left out of the `npc hits
@@ -1494,6 +1595,11 @@ the player puts down. Code: `fnv_combat::mine` (rules), `nvf_play::mines` (in pl
     its speed at each bounce [hypothesis: Bouncy Mult multiplies]. It used to keep the
     Bouncy Mult itself, 1.0 for the frag grenade and the frag mine, so they bounced at
     full speed until the fuse ran out (§11 "Checked") or, a mine, for ever.
+- **Placed mines float in the original** [observed: p137_do_placed_mines_settle_8593]: the
+  three frag mines on the bridge north of Primm (0x00172DB5, 0x00172DDA, 0x00172DDC) read
+  6.05 units above their placed height from the first moment they are loaded. They stay there
+  for the 20 s watched, with a gap under them that shows in the pictures. Nothing puts them
+  down. Where the 6.05 comes from, and whether other mines get it too, is not known.
 - **Drawn**: render streaming draws PGRE references (PROJ bases) with their projectile's
   model. The drawing code marks the light meshes (`MineLight`).
 - **Checked** [observed 2026-10-19, smoke `mines-placed` and `mines-thrown`]:
@@ -1684,6 +1790,7 @@ From the ESM audit (gap 5). Code: `fnv_combat::data::ProjectileStats::lands_as_w
   - The clip is the one for where the hit landed: `mt_hithead`, `mt_hittorso`,
     `mt_hitarmleft`/`right` or `mt_hitlegleft`/`right` (`idleanims`, the `_male`
     folder) [observed: the clips exist; design: which location plays which].
+  - Its clip moves the actor, and a wall stops it (#10463; actors.md §8.14).
   - The log names each one ("hit reaction: … staggers").
 - **Power attacks break blocks** (`damage::against_block`) [design: the owner's
   request, 2026-10-16; no page documents the original's rule]: a power attack (the
