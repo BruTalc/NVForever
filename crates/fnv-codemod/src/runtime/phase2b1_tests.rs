@@ -463,6 +463,60 @@ end
 }
 
 #[test]
+fn spatial_radio_waits_for_the_registered_return_type_before_commit() {
+    use crate::phase4b::{Phase4bCommand, RecordingPhase4bHost};
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = script_pkg(
+        tmp.path(),
+        "radio-function",
+        "0.4",
+        "luau",
+        "luau",
+        r#""script.functions", "audio.radio""#,
+        r#"
+local first = true
+function on_init()
+    script.register_function("P2b1T_Play", {}, "int")
+end
+function on_call()
+    local s = {station=1, pos={x=1, y=2, z=3}, range=90, volume=0.5}
+    assert(radio_audio.set_source("speaker", s))
+    if first then
+        first = false
+        return "text"
+    end
+    return 1
+end
+"#,
+    );
+    let world = WorldFixture::combat();
+    let mut game = world.game();
+    let mut h = host();
+    let rec = Arc::new(RecordingPhase4bHost::default());
+    h.set_phase4b_host(rec.clone()).unwrap();
+    h.load_package_in_game(&pkg, tmp.path(), None, &mut game)
+        .unwrap();
+    let ctx = Ctx {
+        unit: "radio".into(),
+        opcode: 0,
+        on: None,
+        self_ref: None,
+        action_ref: None,
+        quest: None,
+        inst: None,
+        in_condition: false,
+    };
+    let mut call = || h.call_function(&mut game, "P2b1T_Play", &ctx, vec![]);
+    assert_eq!(call().unwrap_err().code, ErrorCode::WrongType);
+    assert!(rec.commands().is_empty());
+    assert_eq!(call().unwrap(), XVal::Num(1.0));
+    assert!(matches!(
+        rec.commands().as_slice(),
+        [Phase4bCommand::SetRadioSource { key, spec: Some(_), .. }] if key == "speaker"
+    ));
+}
+
+#[test]
 fn radio_reads_and_stops_require_audio_radio() {
     let tmp = tempfile::tempdir().unwrap();
     let pkg = script_pkg(

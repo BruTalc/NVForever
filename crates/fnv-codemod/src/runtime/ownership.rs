@@ -209,6 +209,8 @@ type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 /// restores the registries and drops the events.
 #[derive(Default)]
 struct Transaction {
+    // Audio callbacks share a transaction. Only the current callback can be discarded.
+    callback_start: usize,
     radio_writes: u8,
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
@@ -1864,7 +1866,8 @@ impl ScopeState {
         let mut keys: BTreeSet<_> = host.radio_source_keys().into_iter().collect();
         let mut reserved = 0;
         for (who, pending) in &self.open {
-            if pending.radio_writes == 0 {
+            // The per-callback counter can be zero with earlier writes still pending.
+            if pending.actions.is_empty() {
                 continue;
             }
             // A nested call may commit before its caller. Reserve the caller's
@@ -1902,8 +1905,12 @@ impl ScopeState {
 
     pub(super) fn discard_sources(&mut self, owner: &OwnerScope) {
         if let Some(tx) = self.open.get_mut(owner) {
+            // A guest can request this itself. Never refund its callback's write budget.
             tx.actions
-                .retain(|a| !matches!(a, ScopeAction::RadioSource { .. }));
+                .extract_if(tx.callback_start.., |a| {
+                    matches!(a, ScopeAction::RadioSource { .. })
+                })
+                .for_each(drop);
         }
     }
 
@@ -2707,6 +2714,14 @@ impl TierScope {
 
     pub(super) fn begin(&self) {
         self.state().begin(&self.owner);
+    }
+
+    /// A fresh transaction starts at zero. Advance only between exports in a batch.
+    pub(super) fn next_callback(&self) {
+        if let Some(tx) = self.state().open.get_mut(&self.owner) {
+            tx.callback_start = tx.actions.len();
+            tx.radio_writes = 0;
+        }
     }
 
     pub(super) fn commit(&self) {

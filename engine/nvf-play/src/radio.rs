@@ -451,6 +451,17 @@ enum Track {
     Injected { seq: u64, path: String },
 }
 
+impl Track {
+    fn start_offset(&self, into: f64) -> f64 {
+        // A supplied line hands off an explicit position, even just after it started.
+        if matches!(self, Self::Given(..)) || into > JOIN {
+            into.max(0.0)
+        } else {
+            0.0
+        }
+    }
+}
+
 /// An ITR-injected audio file currently playing on the Pip-Boy radio (`PlayRadioFile` /
 /// `QueueRadioTrack`, `SetRadioQueueLoop`, `ChangeRadioTrack`) [design].
 #[derive(Debug, Clone, PartialEq)]
@@ -1837,7 +1848,7 @@ fn play(
             radio.fetch(&data.vfs, &w.path)
         };
         let crate::file_bytes::Got::Ready(Some(bytes)) = got else { continue };
-        let from = if w.into > JOIN { w.into } else { 0.0 };
+        let from = w.track.start_offset(w.into);
         let Some((sound, level)) = RadioSound::new(bytes, from, looping) else {
             if given {
                 radio.given_files.mark_broken(w.path.clone());
@@ -2612,6 +2623,18 @@ mod tests {
     mod transmitter_tests;
 
     use super::*;
+
+    #[test]
+    fn supplied_lines_seek_even_within_the_normal_join_threshold() {
+        let given = Track::Given("sample.wav".into(), false);
+        let ordinary = Track::Line { info: FormId(1), part: 0 };
+        for into in [0.2, JOIN] {
+            assert_eq!(given.start_offset(into), into);
+            assert_eq!(ordinary.start_offset(into), 0.0);
+        }
+        assert_eq!(given.start_offset(-0.1), 0.0);
+        assert_eq!(ordinary.start_offset(JOIN + 0.1), JOIN + 0.1);
+    }
 
     /// The first line of a station heard for the first time plays from its beginning; a
     /// later one starts where the pause before it ended.
