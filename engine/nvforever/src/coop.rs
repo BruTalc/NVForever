@@ -3156,8 +3156,8 @@ fn forget_station(id: u8, host: bool, audio: &mut nvf_play::coop_audio::SharedAu
 
 /// The host can see the same slot reused before the party system runs again.
 fn forget_quest_blast(id: u8, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
-    use nvf_play::{coop_party::Msg, coop_tables::game};
-    let blast = |kind, blob: &[u8]| kind == game::PARTY && matches!(Msg::decode(blob), Some(Msg::Blast { .. }));
+    use nvf_play::{coop_party::is_blast, coop_tables::game};
+    let blast = |kind, blob: &[u8]| kind == game::PARTY && is_blast(blob);
     tables.quest_blasts.remove(&id);
     tables.actions_in.retain(|a| a.0 != id || !blast(a.2, &a.3));
     tables.actions_out.retain(|a| a.0 != u32::from(id) || !blast(a.1, &a.2));

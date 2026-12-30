@@ -193,6 +193,11 @@ fn get_choice(r: &mut R) -> Option<Choice> {
     Some(Choice { topic, info, chars: usize::from(chars), prompt: flags & C_PROMPT != 0, goodbye: flags & C_GOODBYE != 0, darkened: flags & C_DARKENED != 0, challenge, dumb: flags & C_DUMB != 0 })
 }
 
+/// Recognize a quest strike without decoding other party messages.
+pub fn is_blast(blob: &[u8]) -> bool {
+    blob.first() == Some(&T_BLAST) && matches!(Msg::decode(blob), Some(Msg::Blast { .. }))
+}
+
 impl Msg {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = W::default();
@@ -989,6 +994,7 @@ mod tests {
         ];
         for m in msgs {
             assert_eq!(Msg::decode(&m.encode()), Some(m.clone()), "{m:?}");
+            assert_eq!(is_blast(&m.encode()), matches!(m, Msg::Blast { .. }));
         }
     }
 
@@ -1614,7 +1620,7 @@ mod tests {
         assert!(host.world().resource::<Tables>().quest_blasts.is_empty());
         assert!(play(&mut host, |g| g.combat_requests.is_empty()));
         assert_eq!(deliver_messages(&mut host, 0, &mut guest), asked);
-        assert!(play(&mut guest, |g| matches!(g.combat_requests.as_slice(), [fnv_game::combat::CombatRequest::Explode { explosion: FormId(BLAST), .. }])));
+        assert_eq!(play(&mut guest, |g| std::mem::take(&mut g.combat_requests)), [fnv_game::combat::CombatRequest::ShowBlast { explosion: FormId(BLAST), at: [100.0, 0.0, 0.0] }]);
         assert!(guest.world().resource::<Tables>().actions_out.is_empty());
     }
 
