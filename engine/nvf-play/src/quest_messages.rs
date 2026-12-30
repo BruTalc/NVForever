@@ -234,9 +234,8 @@ impl QuestMessages {
             || self.waiting.iter().any(|(line, source)| source.is_none() && line == n)
     }
 
-    /// Add a line behind those waiting. Objectives join a list of their own quest's that
-    /// waits last; a line
-    /// that says what the last one says is left out, and so is any when too many wait.
+    /// Add a native line behind those waiting. Objectives join the last list for the
+    /// same quest. At capacity a new line can displace a waiting mod notice.
     pub fn push(&mut self, n: QuestNotice) {
         self.push_from(n, None);
     }
@@ -299,10 +298,21 @@ impl QuestMessages {
             Some((last, prior)) => repeats(last, prior),
             None => self.showing().is_some_and(|last| repeats(last, &self.showing_source)),
         };
-        if !duplicate && self.waiting.len() < MAX_WAITING {
-            self.mod_waiting |= source.is_some();
-            self.waiting.push_back((n, source));
+        if duplicate {
+            return;
         }
+        if self.waiting.len() == MAX_WAITING {
+            if source.is_some() || !self.mod_waiting {
+                return;
+            }
+            // Keep the oldest lines and make room for a native or host result.
+            let Some(index) = self.waiting.iter().rposition(|(_, src)| src.is_some()) else {
+                return;
+            };
+            self.waiting.remove(index);
+        }
+        self.mod_waiting |= source.is_some();
+        self.waiting.push_back((n, source));
     }
 
     /// Let `dt` seconds pass; `true` when another line (or none) is now on screen.
@@ -713,6 +723,46 @@ mod tests {
         assert!(hud.step(0.0));
         assert!(hud.holds(&end));
         assert_eq!(hud.waiting(), 0);
+    }
+
+    #[test]
+    fn a_native_result_survives_a_full_mixed_queue_and_mod_retirement() {
+        use std::sync::Arc;
+        let owner = Arc::new(("salvage".to_string(), "repair".to_string()));
+        let mut hud = QuestMessages::default();
+        let first = QuestNotice::Added("First".into());
+        let last = QuestNotice::Added("Last".into());
+        let result = QuestNotice::Completed("Scrap Run".into());
+        hud.push(first.clone());
+        for i in 0..MAX_WAITING - 2 {
+            hud.push_from(QuestNotice::Added(format!("Mod {i}")), Some(Arc::downgrade(&owner)));
+        }
+        hud.push(last.clone());
+        hud.push(last.clone());
+        assert_eq!(hud.waiting(), MAX_WAITING);
+        assert!(!hud.holds(&result));
+        hud.push(result.clone());
+        assert_eq!(hud.waiting(), MAX_WAITING);
+        assert!(hud.holds(&result));
+
+        drop(owner);
+        for expected in [first, last, result] {
+            assert!(hud.step(10.0));
+            assert_eq!(hud.showing(), Some(&expected));
+        }
+        assert_eq!(hud.waiting(), 0);
+    }
+
+    #[test]
+    fn a_full_native_queue_keeps_its_original_lines() {
+        let mut hud = QuestMessages::default();
+        for i in 0..MAX_WAITING {
+            hud.push(QuestNotice::Added(i.to_string()));
+        }
+        let overflow = QuestNotice::Failed("Overflow".into());
+        hud.push(overflow.clone());
+        assert_eq!(hud.waiting(), MAX_WAITING);
+        assert!(!hud.holds(&overflow));
     }
 
     /// Letters 14 wide and lines of 36, about font 7; capitals 22 wide, about font 8.
