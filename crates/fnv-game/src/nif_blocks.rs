@@ -129,6 +129,10 @@ pub enum SceneEdit {
     ChildFlags { r: FormId, node: String, child: usize, flags: u32 },
     Rename { r: FormId, node: String, to: String },
     Remove { r: FormId, node: String },
+    /// Remove a runtime helper created by `InsertNode`: restores any children (e.g. the
+    /// original target of a `^` parent helper) to the helper's parent before despawning
+    /// the helper itself, and ignores any pre-existing model node lacking `InsertedNode`.
+    RemoveInserted { r: FormId, node: String, as_parent: bool },
     /// A new empty node under `target`, or (`as_parent`) between `target` and its parent.
     Insert { r: FormId, target: String, name: String, as_parent: bool },
     /// A model's nodes under `target` (`model` under meshes).
@@ -165,7 +169,7 @@ impl SceneEdit {
             Self::ForModel { edit, .. } => edit.reference(),
             Self::Translation { r, .. } | Self::Rotation { r, .. } | Self::Scale { r, .. }
             | Self::Flags { r, .. } | Self::ChildFlags { r, .. } | Self::Rename { r, .. }
-            | Self::Remove { r, .. } | Self::Insert { r, .. } | Self::Attach { r, .. } | Self::Light { r, .. }
+            | Self::Remove { r, .. } | Self::RemoveInserted { r, .. } | Self::Insert { r, .. } | Self::Attach { r, .. } | Self::Light { r, .. }
             | Self::Material { r, .. } | Self::AlphaProperty { r, .. } | Self::StencilProperty { r, .. }
             | Self::Particle { r, .. } => *r,
         }
@@ -222,10 +226,21 @@ pub struct SceneMirror {
     /// game runs did): the engine then tells the player's tree and those of created
     /// references every frame, before any script asks (#2133, #5247).
     nif_scripts: bool,
+    /// When `true`, no script in the load order (or compiled at runtime) calls
+    /// JohnnyGuitar's `GetNiBound`, so the engine skips computing per-node bounding
+    /// spheres (`NodeInfo::bound`) every frame. Defaults to `false` (bounds enabled) so
+    /// standalone/test mirrors keep full bounds unless opted out [design, #10864].
+    skip_bounds: bool,
     edits: Vec<TargetedSceneEdit>,
     attachment_changes: Vec<AttachmentChange>,
     attachment_session: std::sync::Arc<()>,
     identified: HashMap<(FormId, ModelView), Option<u64>>,
+    /// `(ref, view)` entries whose `trees` `Vec<SceneNode>` still matches the exact node
+    /// list last published by [`Self::set_tree_inner`] with a concrete model identity and
+    /// no subsequent mirror-side structural or property mutation, enabling in-place
+    /// transform/bound/flag/material updates without reallocating `Vec`/`String`/`Box`
+    /// [design, #10864].
+    in_place_ready: HashSet<(FormId, ModelView)>,
     /// The shapes whose vertices a script asked for (SUP's NifBlockGetVerticles), by
     /// reference and lower-case name, and what the engine told of them.
     vert_wanted: HashSet<(FormId, String)>,
@@ -239,7 +254,7 @@ pub struct SceneMirror {
     /// same model is not given a second copy while the host has not shown the first, nor
     /// one a script took out of it; a model drawn anew gets the node again, told by its
     /// new identity or, without one, by a tree that showed the node and then lacked it.
-    inserted: HashMap<(FormId, ModelView, String), (Option<u64>, RuntimeNodeState)>,
+    inserted: HashMap<InsertedNodeKey, InsertedNodeEntry>,
     /// The nodes of model files AttachModel attaches, as the engine read them from the
     /// files (by [`model_key`]): roots without a parent, the rest by index in the list.
     /// With them AttachModel shows the model's nodes in the mirror at once so scripts can
@@ -250,6 +265,12 @@ pub struct SceneMirror {
     /// attachment on [design].
     wanted_models: HashSet<String>,
 }
+
+/// Lookup key for [`SceneMirror::inserted`]: `(reference, player/ref view, lowercase node name)`.
+type InsertedNodeKey = (FormId, ModelView, String);
+
+/// Bookkeeping entry for [`SceneMirror::inserted`]: `(model identity, state, as_parent)`.
+type InsertedNodeEntry = (Option<u64>, RuntimeNodeState, bool);
 
 /// A runtime node in one drawn model ([`SceneMirror::inserted`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,6 +286,7 @@ enum RuntimeNodeState {
 impl SceneMirror {
     pub(crate) fn track_code_mod_transitions(&mut self, track: bool) {
         self.code_mod_3d = track.then(CodeMod3d::default);
+        self.in_place_ready.clear();
     }
 
     /// Whether a code-mod host is currently attached and listening for 3D transitions
@@ -491,6 +513,7 @@ impl SceneMirror {
         for n in nodes {
             t.push(SceneNode { name: format!("{}{suffix}", n.name), parent: Some(n.parent.map_or(at, |p| base + p)), ..n });
         }
+        self.in_place_ready.remove(&(r, view));
         true
     }
 
@@ -536,6 +559,7 @@ impl SceneMirror {
             n.parent = n.parent.and_then(|p| remap.get(p).copied().flatten());
         }
         *t = next;
+        self.in_place_ready.remove(&(r, view));
     }
 
     /// Whether the engine should tell the player's tree and those of the references
@@ -551,6 +575,17 @@ impl SceneMirror {
     /// file, CompileScript, the console): created trees are told from now on.
     pub fn set_nif_scripts(&mut self) {
         self.nif_scripts = true;
+    }
+
+    /// Whether any script may read per-node bounding spheres (`GetNiBound`); when `false`,
+    /// the engine skips computing `NodeInfo::bound` each frame [design, #10864].
+    pub fn needs_bounds(&self) -> bool {
+        !self.skip_bounds
+    }
+
+    /// Enable or disable per-node bounding sphere computation in the engine mirror [design, #10864].
+    pub fn set_needs_bounds(&mut self, needs: bool) {
+        self.skip_bounds = !needs;
     }
 
     /// Have the engine tell `r`'s trees from now on, before any script asks (the player:
@@ -654,6 +689,46 @@ impl SceneMirror {
         self.set_tree_inner(r, view, nodes, Some(Some(model)));
     }
 
+    /// Update an already-published identified model tree in place when no mirror-side
+    /// structural or property mutation has occurred since the last [`Self::set_tree_inner`]
+    /// publication for the same `model` identity, avoiding per-frame `Vec`/`String`/`Box`
+    /// reallocation on animated rigs [design, #10864].
+    ///
+    /// Returns `true` when `f` succeeded on the existing tree, or `false` when the caller
+    /// must fall back to a full [`Self::set_identified_model_for`] rebuild.
+    pub fn update_identified_tree_in_place(
+        &mut self,
+        r: FormId,
+        view: ModelView,
+        model: u64,
+        expected_len: usize,
+        f: impl FnOnce(&mut [SceneNode]) -> bool,
+    ) -> bool {
+        let view = self.resolve_view(r, view);
+        let key = (r, view);
+        if !self.in_place_ready.contains(&key)
+            || self.identified.get(&key) != Some(&Some(model))
+        {
+            return false;
+        }
+        let Some(tree) = self.trees.get_mut(&key) else {
+            self.in_place_ready.remove(&key);
+            return false;
+        };
+        if tree.len() != expected_len {
+            self.in_place_ready.remove(&key);
+            return false;
+        }
+        if !f(tree.as_mut_slice()) {
+            self.in_place_ready.remove(&key);
+            return false;
+        }
+        if !self.missing.is_empty() {
+            self.missing.remove(&key);
+        }
+        true
+    }
+
     fn set_tree_inner(
         &mut self,
         r: FormId,
@@ -672,7 +747,7 @@ impl SceneMirror {
                 self.identified.insert((r, view), model);
             }
         }
-        for ((ir, iv, name), (_, state)) in self.inserted.iter_mut() {
+        for ((ir, iv, name), (_, state, _)) in self.inserted.iter_mut() {
             if *ir == r && *iv == view && *state == RuntimeNodeState::Waiting && find(&nodes, name).is_some() {
                 *state = RuntimeNodeState::Shown;
             }
@@ -685,6 +760,11 @@ impl SceneMirror {
             }
         }
         self.trees.insert((r, view), nodes);
+        if identified.flatten().is_some() {
+            self.in_place_ready.insert((r, view));
+        } else {
+            self.in_place_ready.remove(&(r, view));
+        }
         self.note_code_mod_loaded(r, view, identified.flatten());
     }
 
@@ -714,11 +794,12 @@ impl SceneMirror {
     /// The reference's 3D is gone.
     pub fn forget(&mut self, r: FormId) {
         self.trees.retain(|(reference, _), _| *reference != r);
+        self.in_place_ready.retain(|(reference, _)| *reference != r);
         if let Some(cm) = &mut self.code_mod_3d {
             cm.forget(r);
         }
         // What scripts took out was out of that 3D only (ext-jippp.md §1).
-        self.inserted.retain(|(ir, _, _), (_, state)| *ir != r || *state != RuntimeNodeState::Taken);
+        self.inserted.retain(|(ir, _, _), (_, state, _)| *ir != r || *state != RuntimeNodeState::Taken);
     }
 
     /// One model of the reference is gone. The engine calls it every frame for each watched
@@ -728,6 +809,7 @@ impl SceneMirror {
     /// [`SceneMirror::forget`], so a model with no tree has none to drop [design].
     pub fn forget_model(&mut self, r: FormId, view: ModelView) {
         let view = self.resolve_view(r, view);
+        self.in_place_ready.remove(&(r, view));
         if self.trees.remove(&(r, view)).is_none() {
             return;
         }
@@ -740,22 +822,23 @@ impl SceneMirror {
                 cm.forget(r);
             }
         }
-        self.inserted.retain(|(ir, iv, _), (_, state)| *ir != r || *iv != view || *state != RuntimeNodeState::Taken);
+        self.inserted.retain(|(ir, iv, _), (_, state, _)| *ir != r || *iv != view || *state != RuntimeNodeState::Taken);
     }
 
     /// A script took these names out of one drawn model (RemoveNifBlock, with what was
     /// under the block; RenameNifBlock): the runtime node list leaves them out of it.
     fn taken_out(&mut self, r: FormId, view: ModelView, names: Vec<String>) {
         let view = self.resolve_view(r, view);
+        self.in_place_ready.remove(&(r, view));
         let model = self.identified.get(&(r, view)).copied().flatten();
         for name in names {
-            self.inserted.insert((r, view, name.to_ascii_lowercase()), (model, RuntimeNodeState::Taken));
+            self.inserted.insert((r, view, name.to_ascii_lowercase()), (model, RuntimeNodeState::Taken, false));
         }
     }
 
     /// A new InsertNode call asks again for what a script took out.
     fn asked_again(&mut self, r: FormId, name: &str) {
-        self.inserted.retain(|(ir, _, n), (_, state)| *ir != r || *state != RuntimeNodeState::Taken || !n.eq_ignore_ascii_case(name));
+        self.inserted.retain(|(ir, _, n), (_, state, _)| *ir != r || *state != RuntimeNodeState::Taken || !n.eq_ignore_ascii_case(name));
     }
 
     /// The changes made since the last call, for the engine.
@@ -793,6 +876,7 @@ impl SceneMirror {
             SceneEdit::Translation { node, .. } | SceneEdit::Rotation { node, .. }
             | SceneEdit::Scale { node, .. } | SceneEdit::Flags { node, .. }
             | SceneEdit::ChildFlags { node, .. } | SceneEdit::Remove { node, .. }
+            | SceneEdit::RemoveInserted { node, .. }
             | SceneEdit::Material { node, .. } | SceneEdit::AlphaProperty { node, .. }
             | SceneEdit::StencilProperty { node, .. } | SceneEdit::Particle { node, .. } => node,
             SceneEdit::ForModel { .. } => return SceneTarget::Missing,
@@ -808,7 +892,9 @@ impl SceneMirror {
     }
 
     fn queue_targeted(&mut self, view: ModelView, edit: SceneEdit, target: SceneTarget) {
-        let view = self.resolve_view(edit.reference(), view);
+        let r = edit.reference();
+        let view = self.resolve_view(r, view);
+        self.in_place_ready.remove(&(r, view));
         let edit = if view == ModelView::Reference { edit }
             else { SceneEdit::ForModel { view, edit: Box::new(edit) } };
         self.edits.push(TargetedSceneEdit { edit, target });
@@ -841,7 +927,7 @@ impl SceneMirror {
             }
             let model = self.identified.get(&(r, view)).copied().flatten();
             let key = (r, view, name.to_ascii_lowercase());
-            if self.inserted.get(&key).is_some_and(|&(m, state)| m == model && state != RuntimeNodeState::Shown) {
+            if self.inserted.get(&key).is_some_and(|&(m, state, _)| m == model && state != RuntimeNodeState::Shown) {
                 continue;
             }
             let node = SceneNode { name: name.to_string(), parent: if as_parent { t[i].parent } else { Some(i) }, translation: [0.0; 3], rotation: [0.0; 3], scale: 1.0, flags: 0, material: None, info: None };
@@ -850,10 +936,58 @@ impl SceneMirror {
                 let new = t.len() - 1;
                 t[i].parent = Some(new);
             }
-            self.inserted.insert(key, (model, RuntimeNodeState::Waiting));
+            self.inserted.insert(key, (model, RuntimeNodeState::Waiting, as_parent));
             self.queue_for(view, SceneEdit::Insert { r, target: target.to_string(), name: name.to_string(), as_parent });
         }
         any
+    }
+
+    /// Remove a runtime helper previously created by [`SceneMirror::insert_node`] from one
+    /// drawn model (`view`), restoring any children (such as the original target reparented
+    /// under a `^` parent helper) to the helper's previous parent before removing the helper.
+    /// Pre-existing model nodes with the same name (not recorded in `self.inserted` with the
+    /// matching insertion kind) are never touched [design].
+    pub(crate) fn remove_inserted_node(&mut self, r: FormId, view: ModelView, name: &str, as_parent: bool) -> bool {
+        let view = self.resolve_view(r, view);
+        let key = (r, view, name.to_ascii_lowercase());
+        let current_model = self.identified.get(&(r, view)).copied().flatten();
+        let Some(&(rec_model, st, rec_parent)) = self.inserted.get(&key) else {
+            return false;
+        };
+        if rec_model != current_model {
+            // Replacement model published with a different identity: drop stale
+            // insertion bookkeeping and never mutate a native same-name node.
+            self.inserted.remove(&key);
+            return false;
+        }
+        if st == RuntimeNodeState::Taken || rec_parent != as_parent {
+            return false;
+        }
+        let Some(idx) = self.trees.get(&(r, view)).and_then(|t| find(t, name)) else {
+            self.inserted.remove(&key);
+            return false;
+        };
+        let edit = SceneEdit::RemoveInserted { r, node: name.to_string(), as_parent };
+        let target = self.target_for(view, &edit);
+        if let Some(tree) = self.trees.get_mut(&(r, view)) {
+            let parent_of_idx = tree[idx].parent;
+            for node in tree.iter_mut() {
+                if node.parent == Some(idx) {
+                    node.parent = parent_of_idx;
+                }
+            }
+            tree.remove(idx);
+            for node in tree.iter_mut() {
+                if let Some(p) = node.parent {
+                    if p > idx {
+                        node.parent = Some(p - 1);
+                    }
+                }
+            }
+        }
+        self.inserted.remove(&key);
+        self.queue_targeted(view, edit, target);
+        true
     }
 
     /// A node of a reference's tree as the mirror holds it now (the reference watched
@@ -961,6 +1095,96 @@ impl Game<'_> {
     /// ClearRuntimeNodes); the mirror forgets it at once.
     pub fn remove_node_now(&mut self, r: FormId, node: &str) {
         crate::nif_blocks::call(self, "removenifblock", Some(r), &[XVal::Str(node.to_string())]);
+    }
+
+    /// Symmetrically remove an inserted runtime node (`what`, with optional leading `^`
+    /// for parent insertion) from `r` (when `r` is a placed reference) and from
+    /// `PLAYER_REF` (both player views when separate models are active) when `r` is the
+    /// player's currently equipped weapon [design].
+    ///
+    /// Safety invariants:
+    /// - Uses [`SceneMirror::remove_inserted_node`] + `SceneEdit::RemoveInserted`: only
+    ///   helpers actually created by `InsertNode` with the matching insertion kind are
+    ///   removed (pre-existing same-name model nodes are never touched).
+    /// - When removing a `^` parent helper (or any helper with children), every child
+    ///   subtree is restored to the helper's previous parent before despawning the helper.
+    /// - Nodes still owned by another active runtime-node entry on `r` or `PLAYER_REF` are
+    ///   preserved.
+    pub fn remove_runtime_insert(&mut self, r: FormId, what: &str) {
+        let (as_parent, nm) = match what.strip_prefix('^') {
+            Some(n) => (true, n),
+            None => (false, what),
+        };
+        if nm.is_empty() {
+            return;
+        }
+        let still_owned = |g: &Game, form: FormId| {
+            g.jippp.nodes.get(&form).is_some_and(|list| {
+                list.iter().any(|n| {
+                    !n.attached
+                        && crate::ext_state::nvse_jippp::added_name(&n.spec)
+                            .is_some_and(|other| other.eq_ignore_ascii_case(nm))
+                })
+            })
+        };
+        if crate::functions::base_of(self, r).is_some() && !still_owned(self, r) {
+            if r == FormId::PLAYER_REF && self.scene.uses_separate_player_models() {
+                self.scene.remove_inserted_node(r, ModelView::ThirdPerson, nm, as_parent);
+                self.scene.remove_inserted_node(r, ModelView::FirstPerson, nm, as_parent);
+            } else {
+                self.scene.remove_inserted_node(r, ModelView::Reference, nm, as_parent);
+            }
+        }
+        if r != FormId::PLAYER_REF
+            && crate::functions::items::equipped_weapon(self, FormId::PLAYER_REF) == Some(r)
+            && !still_owned(self, r)
+            && !still_owned(self, FormId::PLAYER_REF)
+        {
+            if self.scene.uses_separate_player_models() {
+                self.scene.remove_inserted_node(FormId::PLAYER_REF, ModelView::ThirdPerson, nm, as_parent);
+                self.scene.remove_inserted_node(FormId::PLAYER_REF, ModelView::FirstPerson, nm, as_parent);
+            } else {
+                self.scene.remove_inserted_node(FormId::PLAYER_REF, ModelView::Reference, nm, as_parent);
+            }
+        }
+    }
+
+    /// Whether `block` (plain name or sparse `"Ancestor\\...\\Leaf"` path) exists in `r`'s
+    /// published scene tree for the selected `pc_model` (`1` = 3rd person, `2` = 1st person,
+    /// other = active view) [design].
+    pub fn has_scene_block(&mut self, r: FormId, block: &str, pc_model: i64) -> bool {
+        if block.is_empty() {
+            return false;
+        }
+        let view = match pc_model {
+            1 => ModelView::ThirdPerson,
+            2 => ModelView::FirstPerson,
+            _ if r == FormId::PLAYER_REF && self.scene.uses_separate_player_models() => {
+                if self.senses.first_person { ModelView::FirstPerson } else { ModelView::ThirdPerson }
+            }
+            _ => ModelView::Reference,
+        };
+        self.scene.tree_for(r, view).is_some_and(|t| find(t, block).is_some())
+    }
+
+    /// Replay a runtime `InsertNode` entry (`target`, `what` with optional leading `^`)
+    /// onto drawn models of `r` (and onto `PLAYER_REF` when `r` is the player's equipped
+    /// weapon) [design].
+    pub fn replay_runtime_insert(&mut self, r: FormId, target: &str, what: &str) -> bool {
+        let (as_parent, nm) = match what.strip_prefix('^') {
+            Some(n) => (true, n),
+            None => (false, what),
+        };
+        if nm.is_empty() {
+            return false;
+        }
+        self.scene.asked_again(r, nm);
+        let mut ok = self.scene.insert_node(r, target, nm, as_parent);
+        if r != FormId::PLAYER_REF && crate::functions::items::equipped_weapon(self, FormId::PLAYER_REF) == Some(r) {
+            self.scene.asked_again(FormId::PLAYER_REF, nm);
+            ok |= self.scene.insert_node(FormId::PLAYER_REF, target, nm, as_parent);
+        }
+        ok
     }
 }
 
@@ -1159,10 +1383,51 @@ pub fn attach_model_literals(table: &fnv_script::FunctionTable, p: &fnv_script::
     stmts(table, &p.top, out);
 }
 
-/// The node of that name: exactly, else without regard to case [observed:
-/// "bip01 head|…" still inserted; ModelHasBlock is exact].
+/// Match a JIP PP LN sparse node path (`"Ancestor\\...\\Leaf"`): the leaf matches the
+/// candidate node and each preceding segment appears in order along its parent chain
+/// [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+/// `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+/// (`jippp_03_sparse_nif_paths_and_translation_modes`)].
+fn find_sparse(t: &[SceneNode], path: &str, exact: bool) -> Option<usize> {
+    let segs: Vec<&str> = path.split('\\').filter(|s| !s.is_empty()).collect();
+    let (&leaf, ancestors) = segs.split_last()?;
+    let eq = |a: &str, b: &str| if exact { a == b } else { a.eq_ignore_ascii_case(b) };
+    'cand: for (idx, n) in t.iter().enumerate() {
+        if !eq(&n.name, leaf) {
+            continue;
+        }
+        let mut cur = n.parent;
+        let mut steps = 0usize;
+        for &want in ancestors.iter().rev() {
+            loop {
+                let Some(p) = cur else { continue 'cand };
+                if steps >= t.len() {
+                    continue 'cand;
+                }
+                steps += 1;
+                cur = t[p].parent;
+                if eq(&t[p].name, want) {
+                    break;
+                }
+            }
+        }
+        return Some(idx);
+    }
+    None
+}
+
+/// The node of that name (literal name first, exact case then case-insensitive; falling
+/// back to JIP PP LN sparse `"Ancestor\\...\\Leaf"` path only when no literal node holds
+/// that name) [observed: "bip01 head|…" still inserted; ModelHasBlock is exact;
+/// 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, `jippp_03_sparse_nif_paths_and_translation_modes`].
 fn find(t: &[SceneNode], name: &str) -> Option<usize> {
-    t.iter().position(|n| n.name == name).or_else(|| t.iter().position(|n| n.name.eq_ignore_ascii_case(name)))
+    if let Some(i) = t.iter().position(|n| n.name == name).or_else(|| t.iter().position(|n| n.name.eq_ignore_ascii_case(name))) {
+        return Some(i);
+    }
+    if name.contains('\\') {
+        return find_sparse(t, name, true).or_else(|| find_sparse(t, name, false));
+    }
+    None
 }
 
 /// Every node under `i`, depth first in order.
@@ -1357,6 +1622,54 @@ pub fn model_of(g: &Game, f: FormId) -> Option<String> {
     }
 }
 
+enum ModlFieldMatch {
+    Absent,
+    Value(bool),
+}
+
+fn record_modl_field_matches(g: &Game, form: FormId, path: &str, expected: Option<&str>) -> ModlFieldMatch {
+    if let Some(v) = crate::live_reads::field_override(g, form, "MODL", path) {
+        let actual = match &v {
+            XVal::Str(s) if !s.is_empty() => Some(s.as_str()),
+            _ => None,
+        };
+        return ModlFieldMatch::Value(actual == expected);
+    }
+    let Some(field) = g.data.record_field(g.unclone(form), "MODL", path) else {
+        return ModlFieldMatch::Absent;
+    };
+    match field {
+        serde_json::Value::Number(n) => match n.as_f64() {
+            Some(_) => ModlFieldMatch::Value(expected.is_none()),
+            None => ModlFieldMatch::Absent,
+        },
+        serde_json::Value::String(s) if s.starts_with("0x") => {
+            match u32::from_str_radix(&s[2..], 16) {
+                Ok(_) => ModlFieldMatch::Value(expected.is_none()),
+                Err(_) => ModlFieldMatch::Absent,
+            }
+        }
+        serde_json::Value::String(s) => {
+            let actual = (!s.is_empty()).then_some(s.as_str());
+            ModlFieldMatch::Value(actual == expected)
+        }
+        _ => ModlFieldMatch::Absent,
+    }
+}
+
+/// Whether [`model_of`]`(g, f)` equals `expected`, without cloning the record's `MODL`
+/// string on the common un-overridden path [design, #10864].
+pub fn model_of_matches(g: &Game, f: FormId, expected: Option<&str>) -> bool {
+    let b = crate::functions::base_of(g, f).unwrap_or(f);
+    match record_modl_field_matches(g, b, "", expected) {
+        ModlFieldMatch::Value(matched) => matched,
+        ModlFieldMatch::Absent => match record_modl_field_matches(g, b, "model", expected) {
+            ModlFieldMatch::Value(matched) => matched,
+            ModlFieldMatch::Absent => expected.is_none(),
+        },
+    }
+}
+
 /// The script functions that read or change a reference's tree in the mirror by node
 /// name, in lower case by their catalogue names (and SynchronizePosition's alias
 /// `syncpos`): this file's, and those of the extenders' other modules that ask the mirror
@@ -1394,10 +1707,16 @@ pub const NIF_BLOCK_FUNCTIONS: &[&str] = &[
     "movetonode",
     "fireweaponex",
     "playsound3dnode",
-    // JIP++'s runtime nodes (`crate::nvse_jippp`), added to trees each frame.
+    // JIP++'s runtime nodes & sync/nif helpers (`crate::nvse_jippp`), added to trees each frame.
     "attachformmodel",
     "copyruntimenodes",
     "clearruntimenodes",
+    "synchronizepositionalt",
+    "syncposalt",
+    "modsynchronizedposition",
+    "modsyncedpos",
+    "updatenifblock",
+    "reloadnifblock",
     // SUP (`crate::nvse_sup7`).
     "nifblockinterpolatetranslation",
     "nifblockinterpolaterotation",
@@ -1425,23 +1744,39 @@ pub fn is_nif_block_function(name: &str) -> bool {
     NIF_BLOCK_FUNCTIONS.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
 
-/// Finds calls of [`NIF_BLOCK_FUNCTIONS`] in compiled programs: by opcode where the
+/// Finds calls of a set of script functions in compiled programs: by opcode where the
 /// function table numbers the function, else by name, an alias read as the catalogue
 /// name it stands for (`FunctionTable::unnumbered`).
 pub struct NifCallFinder<'t> {
     table: &'t fnv_script::FunctionTable,
+    names: &'static [&'static str],
     opcodes: HashSet<u16>,
 }
 
 impl<'t> NifCallFinder<'t> {
     pub fn new(table: &'t fnv_script::FunctionTable) -> Self {
+        Self::for_names(table, NIF_BLOCK_FUNCTIONS)
+    }
+
+    /// Finder for calls of JohnnyGuitar's `GetNiBound`, the sole consumer of per-node
+    /// bounding spheres in [`SceneMirror`] [design, #10864].
+    pub fn for_bounds(table: &'t fnv_script::FunctionTable) -> Self {
+        Self::for_names(table, &["getnibound"])
+    }
+
+    fn for_names(table: &'t fnv_script::FunctionTable, names: &'static [&'static str]) -> Self {
+        let matches = |n: &str| names.iter().any(|target| target.eq_ignore_ascii_case(n));
         let opcodes = table
             .functions
             .iter()
-            .filter(|(_, f)| std::iter::once(&f.name).chain(&f.aliases).any(|n| is_nif_block_function(n)))
+            .filter(|(_, f)| std::iter::once(&f.name).chain(&f.aliases).any(|n| matches(n)))
             .map(|(&op, _)| op)
             .collect();
-        NifCallFinder { table, opcodes }
+        NifCallFinder { table, names, opcodes }
+    }
+
+    fn matches_name(&self, name: &str) -> bool {
+        self.names.iter().any(|target| target.eq_ignore_ascii_case(name))
     }
 
     fn opcode(&self, op: u16) -> bool {
@@ -1449,11 +1784,12 @@ impl<'t> NifCallFinder<'t> {
     }
 
     fn name(&self, name: &str) -> bool {
-        if is_nif_block_function(name) {
+        if self.matches_name(name) {
             return true;
         }
         let low = name.to_ascii_lowercase();
-        self.table.unnumbered.get(&low).is_some_and(|u| is_nif_block_function(&u.name)) || self.table.by_name(&low).is_some_and(|op| self.opcode(op))
+        self.table.unnumbered.get(&low).is_some_and(|u| self.matches_name(&u.name))
+            || self.table.by_name(&low).is_some_and(|op| self.opcode(op))
     }
 
     /// Whether the program calls one anywhere: in its blocks' statements (user-defined
@@ -1603,12 +1939,71 @@ pub fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) ->
         }
         "setnifblocktranslation" | "setnifblockrotation" => {
             let node = text(args, 0);
-            let v = [num(args, 1, 0.0) as f32, num(args, 2, 0.0) as f32, num(args, 3, 0.0) as f32];
+            let mut v = [num(args, 1, 0.0) as f32, num(args, 2, 0.0) as f32, num(args, 3, 0.0) as f32];
+            // JIP PP LN 6th arg `mode` on SetNifBlockTranslation: 0 local (default), 1
+            // additive local, 2 world [documented: SetNifBlockTranslation; observed:
+            // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+            // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+            // (`jippp_03_sparse_nif_paths_and_translation_modes`)].
+            let trans_mode = if name == "setnifblocktranslation" { num(args, 5, 0.0) as i64 } else { 0 };
+            let ref_place = (trans_mode == 2).then(|| g.ref_pos_rot(r)).flatten();
+            if trans_mode == 2 && ref_place.is_none() {
+                return Some(Ok(zero));
+            }
             if let Some(t) = g.scene.tree_for(r, view) {
                 if let Some(i) = find(t, &node) {
-                    if name == "setnifblocktranslation" { t[i].translation = v } else { t[i].rotation = v }
+                    if name == "setnifblocktranslation" {
+                        if trans_mode == 1 {
+                            let cur = t[i].translation;
+                            v = [cur[0] + v[0], cur[1] + v[1], cur[2] + v[2]];
+                        } else if trans_mode == 2 {
+                            let Some((rp, ra)) = ref_place else { return Some(Ok(zero)) };
+                            let mut p_pos = [0.0f32; 3];
+                            let mut p_rot: Mat = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                            let mut p_scale = 1.0f32;
+                            let mut cur_p = t[i].parent;
+                            let mut steps = 0usize;
+                            while let Some(p) = cur_p {
+                                if steps >= t.len() {
+                                    break;
+                                }
+                                steps += 1;
+                                let pr = drawn(t[p].rotation.map(f32::to_radians));
+                                let ps = t[p].scale;
+                                p_pos = apply(&pr, p_pos.map(|x| x * ps));
+                                p_pos = [p_pos[0] + t[p].translation[0], p_pos[1] + t[p].translation[1], p_pos[2] + t[p].translation[2]];
+                                p_rot = mul(&pr, &p_rot);
+                                p_scale *= ps;
+                                cur_p = t[p].parent;
+                            }
+                            if !p_scale.is_finite() || p_scale.abs() <= 1e-6 {
+                                return Some(Ok(zero));
+                            }
+                            let rr = drawn(ra);
+                            let wp = apply(&rr, p_pos);
+                            p_pos = [wp[0] + rp[0], wp[1] + rp[1], wp[2] + rp[2]];
+                            p_rot = mul(&rr, &p_rot);
+                            let diff = [v[0] - p_pos[0], v[1] - p_pos[1], v[2] - p_pos[2]];
+                            let inv_rot: Mat = [
+                                [p_rot[0][0], p_rot[1][0], p_rot[2][0]],
+                                [p_rot[0][1], p_rot[1][1], p_rot[2][1]],
+                                [p_rot[0][2], p_rot[1][2], p_rot[2][2]],
+                            ];
+                            v = apply(&inv_rot, diff).map(|x| x / p_scale);
+                        }
+                        t[i].translation = v;
+                    } else {
+                        t[i].rotation = v;
+                    }
+                } else if trans_mode == 2 {
+                    return Some(Ok(zero));
                 }
+            } else if trans_mode == 2 {
+                return Some(Ok(zero));
             }
+            // Keep the caller's sparse path intact so `SceneMirror::target_for` resolves
+            // exact `SceneIdentity`, `HeldModels` keys stay distinct per branch, and
+            // `nif_mirror::find` resolves ancestor-qualified leaves cleanly.
             g.scene.queue_for(view, if name == "setnifblocktranslation" { SceneEdit::Translation { r, node, v } } else { SceneEdit::Rotation { r, node, v } });
             zero
         }
@@ -1871,7 +2266,17 @@ pub fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) ->
                 ModelView::Reference
             };
             let published = if reference {
-                g.scene.tree_for(f, block_view).map(|nodes| !want.is_empty() && nodes.iter().any(|node| node.name == want))
+                g.scene.tree_for(f, block_view).map(|nodes| {
+                    if want.is_empty() {
+                        false
+                    } else if nodes.iter().any(|node| node.name == want) {
+                        true
+                    } else if want.contains('\\') {
+                        find_sparse(nodes, &want, true).is_some()
+                    } else {
+                        false
+                    }
+                })
             } else {
                 None
             };
