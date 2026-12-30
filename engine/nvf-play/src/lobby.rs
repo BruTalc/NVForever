@@ -1280,6 +1280,8 @@ fn input(
                 Key::Backspace => {
                     text_of(&mut screen, to).pop();
                 }
+                // Holding Enter on Use last code must not also submit the filled box.
+                Key::Enter if k.repeat && to == Sink::Code => {}
                 Key::Enter => match enter_in(&screen, to) {
                     Some(act) => chosen = Some(act),
                     None => screen.selected = (screen.selected + 1) % list.len(),
@@ -2739,6 +2741,43 @@ mod tests {
         assert_eq!(run_take(&mut screen, &idle, &[Act::Join]), vec![LobbyRequest::Find { code: "K7Q-M2X".into(), password: String::new() }]);
         run_take(&mut screen, &idle, &[Act::RememberCode]);
         assert!(!acts(&screen, &idle).contains(&Act::UseLastCode));
+    }
+
+    #[test]
+    fn holding_enter_on_use_last_code_does_not_join() {
+        use bevy::input::{ButtonState, InputPlugin};
+
+        let mut screen = opened(Mode::Join);
+        screen.remember = Remember::Last(nvf_coop::online::Code::parse("K7Q-M2X").unwrap());
+        screen.selected = acts(&screen, &LobbyState::default()).iter().position(|a| *a == Act::UseLastCode).unwrap();
+        let mut app = App::new();
+        app.add_plugins(InputPlugin)
+            .insert_resource(screen)
+            .insert_resource(CoopSwitch { on: true })
+            .init_resource::<LobbyState>()
+            .init_resource::<LobbyAid>()
+            .init_resource::<Time<Real>>()
+            .add_message::<bevy::window::CursorMoved>()
+            .add_message::<LobbyRequest>()
+            .add_systems(Update, input);
+        app.update(); // Skip the opening frame.
+        let enter = |state, repeat| KeyboardInput {
+            key_code: KeyCode::Enter, logical_key: Key::Enter, state,
+            text: None, repeat, window: Entity::PLACEHOLDER,
+        };
+        app.world_mut().write_message(enter(ButtonState::Pressed, false));
+        app.update();
+        assert_eq!(app.world().resource::<LobbyScreen>().typed, "K7Q-M2X");
+        assert!(app.world().resource::<Messages<LobbyRequest>>().is_empty());
+        app.world_mut().write_message(enter(ButtonState::Pressed, true));
+        app.update();
+        assert!(app.world().resource::<Messages<LobbyRequest>>().is_empty());
+        app.world_mut().write_message(enter(ButtonState::Released, false));
+        app.update();
+        app.world_mut().write_message(enter(ButtonState::Pressed, false));
+        app.update();
+        let mut asks = app.world_mut().resource_mut::<Messages<LobbyRequest>>();
+        assert_eq!(asks.drain().collect::<Vec<_>>(), vec![LobbyRequest::Find { code: "K7Q-M2X".into(), password: String::new() }]);
     }
 
     /// The join screen: the code, then the search, then the lobby joined.
