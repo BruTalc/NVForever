@@ -1828,13 +1828,43 @@ scenario's mutant is the same base. An earlier single fight of 8 blows with a sl
 gave 1.87 s [observed: campaign `o38_melee_pace`, 2026-12-11, observer check
 6083-melee-attack-pace]; the 1.9 s of the ruling is that one. **Ruled by the owner on
 2026-12-27: the pace stays as built, 2.2 to 2.4 s, as the longer measurement.** Whether the
-weapon or the short run makes the difference is not known. The original's long pauses, and the mole rat's
-and the gecko's slow pace, are not reproduced: what sets them was not found.
+weapon or the short run makes the difference is not known.
+
+Since #9452 this section is about people and creatures that fight with a weapon (super mutants).
+A creature with its own attack follows §15.2.
 
 Log: `npc combat: … recovers from its blows for … s after its swing's last … s`, the swing line's `…; N s
 after its last blow`, and the summary `npc melee pace: N blows began a new run (median …,
 least …), M went on a combo (…); K recoveries after a run of blows`. Smoke scenario
-`melee-pace-recovery` (a super mutant on a standing god-mode player) and `melee-pace-recovery-gecko`.
+`melee-pace-recovery` (a super mutant on a standing god-mode player).
+
+### 15.2 A creature's pace (#9452)
+
+For a creature that fights with its own attack (`Arm::Creature`: 1,030 of FalloutNV.esm's 1,578
+CREA records have a damage of their own, 79 of HonestHearts.esm's 96; those that carry a weapon use it
+and keep §15.1). What was measured is in [combat-rules.md](../spec-notes/combat-rules.md) §10.2.1.
+
+1. **At its clip's `a:` key**, its target in reach, it makes the melee decision with its style's
+   attack chance (§10.4). A blow that follows cuts the clip short, may be a power attack, and
+   the run has no longest length (`in_combo_window`).
+2. **Otherwise it holds** for one Hold Timer: when the roll fails, when its target is out of reach at the key,
+   and always after a power attack or a clip without a key (`creature_holds`). The hold runs from the key, or
+   from the clip's end.
+3. **After the hold it attacks** once in reach, without a roll. A style whose attack chance is 0 never does
+   (`creature_attacks`).
+4. **No blow begins** between its clip's end and 0.2 s after it (`CREATURE_SETTLE`).
+5. **It stands until the key** (or the clip's end), then comes back to a target its blow pushed away: at its
+   walk up to 85 units beyond its strike distance, at its run from farther (`NpcSwing::plants`, `comes_back`,
+   `Awareness::walking_back`) [hypothesis]. For 1 s after a blow landed, a target moving away counts as
+   pushed [design: as long as the push lasts]; after that a target that walks off is chased as before (§14.4, #6101).
+
+Before, a creature ran after its target from its `Hit` key on and was back in reach by the `a:` key.
+On main 5fff421f6 the gecko struck every 0.98 s in the mean against 2.36 s in the original, with nearly the same
+push (82 and 87 units); the green gecko every 1.91 s against 1.23
+([counts](../../tools/capture/creature_pace/counts/free-before-the-fix.txt)).
+
+Smoke scenario: `melee-pace-recovery-gecko`. Its god-mode player is not pushed (combat-rules.md §9), so it checks
+points 1 to 4 only.
 
 ## 16. A gun's reach and the distance it fights from (owner request 2026-10-18)
 

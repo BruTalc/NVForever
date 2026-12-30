@@ -1269,7 +1269,7 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
 - **The pace is not steady.** Between blows comes a pause that varies from blow to blow, up
   to several seconds, on top of the attack itself (action 2 and 3 together 0.34 s in the
   median for the gecko, 0.94 for the radscorpion, 0.78 for the mutant). What chooses its
-  length was not found. In NVForever the mutant strikes like a clock, and the mole rat,
+  length: §10.2.1. In NVForever v0.10.2 the mutant strikes like a clock, and the mole rat,
   the giant rat, the gecko and the mutant land 1.7 to 2.7 times as many blows a second as in
   the original; the night stalker's pace is the same, the deathclaw's nearly.
 - **Damage of a hit.** Every blow that was no critical did the same amount: for a creature
@@ -1297,6 +1297,58 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
 - **Seen once in NVForever:** one of its three night stalkers ran up and never struck in
   45 s; the log's last distance for it is 144 units. Not looked into.
 - Not measured: a player who moves or fights back, several creatures at once, other levels.
+
+#### 10.2.1 What sets the pause between a creature's blows
+
+[observed unless tagged otherwise: 2026-12-29 and 2026-12-30, Fallout: New Vegas 1.4.0.525
+from Steam, unmodified, FalloutNV.esm and HonestHearts.esm, xNVSE and JIP LN with
+`bIgnoreDTDRFix`, `bProjImpactDmgFix` and `bLocalizedDTDR` at 0, 99 to 103 frames a second]
+One creature at a time on the Searchlight Airport runway, a level 1 player standing still
+with nothing worn, Normal difficulty; 50 s a case, 90 s in job `chance`. Times are by the
+game's clock (GetCurrentTime), which ran about 1.35 times as fast as real time. The scripts,
+how to repeat it and the printed results are in
+[tools/capture/creature_pace](../../tools/capture/creature_pace/README.md). A creature was
+also given another's combat style (SetCombatStyle), and the player was put back on the same
+spot every frame in some cases ("held in reach").
+
+- **An attack outlasts its clip.** GetAnimAction leaves 2, 3 and 4 a constant time after the
+  clip's end, 0.21 s on every body measured; 0.12 s after a mole rat's and a giant rat's power
+  attack. No blow began in it.
+- **At the `a:` key, only in reach.** A gecko whose hit pushes the player from 84 to 123 units
+  or more never struck at its key (0.53 s): 77 attacks in three cases, a mean of 2.36 to 2.78 s
+  apart, whatever its style. Held in reach, the same gecko struck again before the end of
+  all 47 of its left and right attacks: 0.99 s apart. The mole rat went from 3.64 s to 1.47 s.
+- **The way back.** The creature stands through the first half of its attack, then goes after the
+  player: the gecko, the mole rat and the giant rat at their walk (50, 42 and 61 units/s).
+  Fire and green geckos, deathclaws, radscorpions and night stalkers mostly ran, cazadors did either. One split, 85 units beyond
+  the distance it strikes from, is right in 83 % of 424 gaps [hypothesis: chosen after the
+  measurement; the gecko, the rats and the mole rat lie on one side of it, and the cazador fits it badly].
+- **The Hold Timer runs from the key.** A blow that did not come at the key came a Hold Timer
+  after it (green gecko, 0.5 to 1.5 s: 20 of its 22 by 2.03 s after the blow's start), and could
+  still cut the clip short. After a power attack, which is never cut short, it ran from the clip's
+  end, also with an attack chance of 100 (deathclaw: 1.45 to 1.82 s).
+- **After the hold it mostly attacks.** With the attack chance rolled again after every hold, the slow
+  styles come out much too slow (below). A mole rat with an attack chance of 0
+  (VCSUnaggressive) stood in combat 110 units from the player and struck no blow in 20 s.
+
+**The rule** [hypothesis]: at the key, in reach, the creature attacks with its style's attack
+chance. Otherwise, and after a power attack, it waits one Hold Timer, then attacks; an attack
+chance of 0 is never. It was chosen after job `pin` and tested on job `chance`, whose
+prediction for the style with a chance of 0 (that it would attack) failed and was corrected.
+Over the 18 cases held in reach with blows (`rule.py`,
+[counts/rule.txt](../../tools/capture/creature_pace/counts/rule.txt)) the mean gap is off by 0.21 s
+(root mean square) with the chance of the [GECK wiki](https://geckwiki.com), 0.16 s without its
+hand-to-hand bonus and skill modifier, and 0.32 s when the chance is rolled again after every hold.
+The rule keeps the documented chance [design].
+
+**Not explained.** The share of blows at the key follows the attack chance only loosely: 56 % at
+40, 71 to 73 % at 90. About one power attack in five was followed at once, without a hold. A few
+gaps are longer than one Hold Timer. A cazador's and a radscorpion's own movements
+between blows (backing off, lunging from 450 units) were not looked into.
+
+**Not measured:** a player who moves or fights back, companions and creatures fighting each other,
+several at once, other difficulties, creatures of the DLCs other than Honest Hearts' green
+gecko. The spore carrier did not wake when free. The super mutant fights with a weapon and is not covered.
 
 ## 11. Explosives and destructible objects (step C7)
 

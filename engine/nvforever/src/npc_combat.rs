@@ -126,7 +126,8 @@
 //!   fists alternating hands), as the player's swings do, cutting the clip short. A blow
 //!   decided later, after a hold, a block or a recoil starts again from the weapon's own
 //!   attack group. **A creature's** next decision waits for its clip: at the `a:` key,
-//!   and without one for both the clip's end and the base [`STRIKE_SECONDS`] pace
+//!   (a power attack: at its end), and without one for both the clip's end and the base
+//!   [`STRIKE_SECONDS`] pace
 //!   [observed: capture run15b_b2, 2026-11-15, radscorpions; #2535]. **A person's** keeps
 //!   the base pace (over its attack speed), brought forward to an earlier `a:` key at
 //!   the clip's own time, and a power attack's waits for its clip's length [design; owner
@@ -139,6 +140,11 @@
 //!   time drawn from its style's Hold Timer, as a hold (with the maneuver decision);
 //!   a blow decided in its clip's `a:` window goes on the combo without one [design: a
 //!   style whose Attack % reaches 100 otherwise struck every 1.2 s while in reach].
+//! - **A creature's pace** (docs/design/combat-ai.md §15.2, #9452): one with its own
+//!   attack rolls at its clip's `a:` key while its target is in reach; otherwise, and after
+//!   a power attack, it waits one Hold Timer from there and attacks without a roll. It
+//!   stands until the key, then walks back to a target its blow pushed a short way
+//!   [hypothesis: fitted to captures of nine kinds, combat-rules.md §10.2.1].
 //!
 //! - **Swimming** (#7535): a melee fighter whose character swims strikes no blow, power
 //!   attacks and lunges included, and blocks none, until it wades or stands again
@@ -262,6 +268,19 @@ pub const STRIKE_SECONDS: f32 = 1.2;
 /// its next melee decision ([`owes_recovery`], #6083) [design: right, left, right; the
 /// original's rule for how long an NPC chains is not documented].
 pub const MAX_COMBO_BLOWS: u32 = 3;
+/// Seconds a creature stays in its attack after the clip's end (its GetAnimAction: 2, 3 or
+/// 4), when no blow cut the clip short: no blow of its begins in them [observed: 0.21 s on
+/// nine kinds of creature, 0.12 s after a mole rat's and a giant rat's power attack;
+/// combat-rules.md §10.2.1].
+const CREATURE_SETTLE: f32 = 0.2;
+/// How far beyond its strike distance a creature still walks back to a target its blow
+/// pushed away, game units; farther, it runs [hypothesis: this split tells walk from run in
+/// 83 % of 424 gaps measured in the original, chosen after they were measured;
+/// combat-rules.md §10.2.1].
+const WALK_BACK_MAX: f32 = 85.0;
+/// Seconds after its blow landed in which a target moving away counts as pushed, not as
+/// walking away [design: as long as a hit's push lasts, combat-rules.md §9].
+const PUSH_SECONDS: f32 = 1.0;
 /// The hold and the recovery of a fighter without a combat style, seconds [design].
 const DEFAULT_HOLD: (f32, f32) = (0.5, 1.5);
 
@@ -283,11 +302,44 @@ fn owes_recovery(recover: bool, swing: Option<&NpcSwing>) -> bool {
     recover && !in_combo_window(swing)
 }
 
+/// Whether a creature's next blow first waits its style's Hold Timer, without a roll
+/// (docs/design/combat-ai.md §15.2): after a power attack or a clip without an `a:` key,
+/// or when the target is out of its reach as the key comes. In reach at the key it rolls
+/// its attack chance [hypothesis: fits the pace of 18 pairs of creature and style measured
+/// in the original, combat-rules.md §10.2.1].
+fn creature_holds(recover: bool, swing: Option<&NpcSwing>, in_reach: bool) -> bool {
+    recover && !(in_reach && in_combo_window(swing))
+}
+
+/// Whether a creature attacks now: by its attack chance, or without a roll once it has
+/// waited its Hold Timer (`held`). A style whose Attack % Chance is 0 never attacks, its
+/// skill modifier and bonuses aside [observed: a mole rat with VCSUnaggressive stood in
+/// combat for 20 s without a blow; hypothesis: for every creature].
+fn creature_attacks(attack_percent: f32, chance: f32, held: bool, roll: f32) -> bool {
+    attack_percent > 0.0 && (held || roll * 100.0 < chance)
+}
+
+/// How a creature comes back to a target its blow pushed out of reach: `None` when it is
+/// not coming back, else whether it runs. It walks a short way ([`WALK_BACK_MAX`]); once
+/// farther off, it runs until it is within reach again. A target that walks off by itself
+/// (`leaves`) it chases as before.
+fn comes_back(now: Option<bool>, beyond: f32, leaves: bool) -> Option<bool> {
+    match now {
+        None => None,
+        Some(_) if leaves => None,
+        Some(_) if beyond <= 0.0 => Some(false),
+        Some(runs) => Some(runs || beyond > WALK_BACK_MAX),
+    }
+}
+
 /// Whether a blow decided now goes on its last swing's combo: the clip's `a:` window is
-/// open and the run is shorter than [`MAX_COMBO_BLOWS`]. Such a blow is never a power
-/// attack (#6083: a power attack cut in at the key began a new run without a recovery).
+/// open and a person's run is shorter than [`MAX_COMBO_BLOWS`]. A person's such blow is
+/// never a power attack (#6083: a power attack cut in at the key began a new run without a
+/// recovery). A creature's run has no end of its own, and its next blow may be a power
+/// attack [observed: a gecko held in reach struck 16 times in a row, 10 of its 38 blows at
+/// the key were power attacks; combat-rules.md §10.2.1].
 fn in_combo_window(swing: Option<&NpcSwing>) -> bool {
-    swing.is_some_and(|s| !s.power && s.run < MAX_COMBO_BLOWS && s.next().is_some())
+    swing.is_some_and(|s| !s.power && (s.creature || s.run < MAX_COMBO_BLOWS) && s.next().is_some())
 }
 
 /// Seconds of its last swing still to play before its recovery begins (#6083): to the
@@ -295,9 +347,11 @@ fn in_combo_window(swing: Option<&NpcSwing>) -> bool {
 /// so a run cut off at a creature's early `a:` key does not recover from mid-swing. A
 /// swing whose clip is not known (none reported yet, or a power attack's left unused)
 /// plays to the base pace only: not to [`NpcSwing::ends_at`]'s fallback of twice it,
-/// which would add a base pace of rest no clip asked for (peer review on #7297).
+/// which would add a base pace of rest no clip asked for (peer review on #7297). None for
+/// a creature: its hold runs from the `a:` key, or from the clip's end without one
+/// (combat-ai.md §15.2).
 fn swing_rest(swing: Option<&NpcSwing>) -> f32 {
-    swing.map_or(0.0, |s| {
+    swing.filter(|s| !s.creature).map_or(0.0, |s| {
         let base = STRIKE_SECONDS / if s.speed > 0.0 { s.speed } else { 1.0 };
         let end = s.clip.map_or(base, |c| c.end_at(s.rate()).max(base));
         (end - s.t).max(0.0)
@@ -719,6 +773,13 @@ struct Fighter {
     /// It has struck since its last hold, block or recoil: its next melee decision that
     /// does not go on a combo first waits out its recovery ([`owes_recovery`], #6083).
     recover: bool,
+    /// A creature has waited its Hold Timer since its last blow: it attacks without a roll
+    /// ([`creature_attacks`]).
+    held: bool,
+    /// When (clock) its last blow landed ([`PUSH_SECONDS`]).
+    hit_at: Option<f32>,
+    /// Coming back to a target its blow pushed away, and whether at a run ([`comes_back`]).
+    back: Option<bool>,
     /// When (clock) its last melee blow began, for the pace summary.
     last_blow_at: Option<f32>,
     /// Its feet last frame and its horizontal velocity (units/s, game space), for a power
@@ -879,6 +940,8 @@ impl NpcSwing {
     /// brought forward by an earlier `a:` key (`SwingClip::person_ready_in`).
     fn ready_in(&self, base_left: f32) -> f32 {
         match self.clip {
+            // A creature's power attack is never cut short, whatever keys its clip has.
+            Some(c) if self.creature && self.power => (c.end_at(self.speed) - self.t).max(0.0),
             Some(c) if self.creature => c.ready_in(self.t, base_left, self.speed),
             Some(c) => c.person_ready_in(self.t, base_left),
             None => base_left,
@@ -905,6 +968,22 @@ impl NpcSwing {
             return None;
         }
         self.clip?.next_at(self.t, self.rate())
+    }
+
+    /// Whether a creature stands where it struck: until its clip's `a:` key, or its end for a
+    /// power attack or a clip without one.
+    fn plants(&self) -> bool {
+        self.creature && self.t < self.clip.map_or(self.ends_at(), |c| c.chain.filter(|_| !self.power).map_or(c.end_at(self.rate()), |(at, _)| at / self.rate().max(0.01)))
+    }
+
+    /// Whether a creature's clip has ended but its attack has not ([`CREATURE_SETTLE`]).
+    fn settles(&self) -> bool {
+        self.creature && self.t > self.ends_at()
+    }
+
+    /// Seconds into the swing after which nothing of it is left.
+    fn gone_at(&self) -> f32 {
+        self.ends_at() + if self.creature { CREATURE_SETTLE } else { 0.0 }
     }
 
     /// Seconds into the swing after which it is over: its clip's end at its rate, or
@@ -2329,6 +2408,7 @@ fn hold_for_use(x: &mut Fighter) {
     x.blows.clear();
     x.swing = None;
     x.recover = false;
+    (x.held, x.back) = (false, None);
     // The pause is not a gap between its blows (the pace summary's).
     x.last_blow_at = None;
     x.block = None;
@@ -2488,6 +2568,7 @@ pub(crate) fn fight(
                 x.blows.clear();
                 x.swing = None;
                 x.recover = false;
+                (x.held, x.back) = (false, None);
                 x.last_blow_at = None;
                 f.stats.recoils += 1;
                 info!("npc combat: {} recoils: its blow was blocked by {}", tactics::who(g, b.attacker), tactics::who(g, b.blocker));
@@ -2756,6 +2837,9 @@ pub(crate) fn fight(
                         approach,
                         swing: None,
                         recover: false,
+                        held: false,
+                        hit_at: None,
+                        back: None,
                         last_blow_at: None,
                         walk_feet: None,
                         velocity: [0.0, 0.0],
@@ -2976,7 +3060,10 @@ pub(crate) fn fight(
                     let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
                     let chase = chase(stop, bodies, ahead);
                     keep_off = Some(chase.keep_off);
-                    let backs = backs_away(target_away(fighter.target_velocity, to));
+                    // (Not one its own blow is pushing back: that one it walks back to.)
+                    let pushed = fighter.hit_at.is_some_and(|at| (0.0..PUSH_SECONDS).contains(&(clock - at)));
+                    let backs = backs_away(target_away(fighter.target_velocity, to)) && !pushed;
+                    fighter.back = comes_back(fighter.back, away - strike, backs || fleeing);
                     // The chase over, it steps back to its usual distance, once.
                     if backs || fleeing || !g.fighter_sees(me, target) {
                         fighter.step_back = None;
@@ -2999,7 +3086,16 @@ pub(crate) fn fight(
                 Some((_, strike)) => f.own_strike.insert(id, strike),
                 None => f.own_strike.remove(&id),
             };
-            g.awareness.engage.insert(me, want);
+            // A creature whose blow pushed its target away stands until its swing lets it go
+            // (`NpcSwing::plants`), then comes back, at a walk when it is not far.
+            let creature = matches!(arm, Arm::Creature(..));
+            let plants = creature && fighter.back.is_some() && fighter.swing.is_some_and(|s| s.plants());
+            g.awareness.engage.insert(me, if plants { (f32::INFINITY, f32::INFINITY) } else { want });
+            if creature && fighter.back == Some(false) {
+                g.awareness.walking_back.insert(me);
+            } else {
+                g.awareness.walking_back.remove(&me);
+            }
             match keep_off {
                 Some(k) => g.awareness.keep_off.insert(me, k),
                 None => g.awareness.keep_off.remove(&me),
@@ -4256,7 +4352,7 @@ pub(crate) fn fight(
                             }
                             fighter.strike_in = sw.ready_in(fighter.strike_in);
                         }
-                        if sw.t > sw.ends_at() {
+                        if sw.t > sw.gone_at() {
                             fighter.swing = None;
                         }
                     }
@@ -4269,6 +4365,7 @@ pub(crate) fn fight(
                     fighter.blows = wait;
                     for (_, b) in due {
                         if near {
+                            fighter.hit_at = Some(clock);
                             strike.write(ActorStrike { point: tchest, ..b });
                         } else {
                             f.stats.missed += 1;
@@ -4282,12 +4379,15 @@ pub(crate) fn fight(
                     // (peer review on #7297).
                     let in_reach = near && (feet[2] - tfeet[2]).abs() < 128.0;
                     let decides_near = ready && in_reach;
-                    let recovering = fighter.strike_in <= 0.0 && owes_recovery(fighter.recover, fighter.swing.as_ref());
+                    let creature = matches!(arm, Arm::Creature(..));
+                    let recovering = fighter.strike_in <= 0.0
+                        && if creature { creature_holds(fighter.recover, fighter.swing.as_ref(), in_reach) } else { owes_recovery(fighter.recover, fighter.swing.as_ref()) };
                     if recovering && !in_reach {
                         let (rest, held) = (swing_rest(fighter.swing.as_ref()), hold_seconds(style.map_or(DEFAULT_HOLD, |s| s.hold_timer), next_unit(&mut f.rng)));
                         fighter.strike_in = rest + held;
                         fighter.recover = false;
-                        fighter.swing = None;
+                        fighter.held = creature;
+                        fighter.swing = fighter.swing.filter(|_| creature);
                         f.stats.recoveries += 1;
                         info!("npc combat: {me_name} recovers from its blows for {held:.2} s after its swing's last {rest:.2} s (its target out of reach)");
                     }
@@ -4352,7 +4452,7 @@ pub(crate) fn fight(
                             fighter.lunge_rolled = false;
                         }
                         fighter.run_up.see(away > strike_at + RUN_ATTACK_MAX, in_reach, clock);
-                        let in_band = !near && band > 0.0 && away <= strike_at + band;
+                        let in_band = !near && fighter.back != Some(false) && band > 0.0 && away <= strike_at + band;
                         if in_band && !fighter.lunge_rolled && ready && !fleeing && fighter.strike_in <= 0.0 && (feet[2] - tfeet[2]).abs() < 128.0 {
                             fighter.lunge_rolled = true;
                             fighter.lunge_at = clock;
@@ -4379,11 +4479,13 @@ pub(crate) fn fight(
                             }
                         }
                     }
-                    let decide = ready && (near || early.is_some()) && (feet[2] - tfeet[2]).abs() < 128.0 && fighter.strike_in <= 0.0;
+                    // (A creature's swing plays out first, once its clip has ended.)
+                    let settles = fighter.swing.is_some_and(|s| s.settles());
+                    let decide = ready && !settles && (near || early.is_some()) && (feet[2] - tfeet[2]).abs() < 128.0 && fighter.strike_in <= 0.0;
                     // Near its target and nothing decided for a while: what keeps it (#9837).
                     // Not one that flees, hides or waits for its next blow.
                     let (stall_before, strike_at) = (fighter.no_blow_for, f.own_strike.get(&id).copied().unwrap_or(want.1));
-                    let waits = decide || fleeing || fighter.strike_in > 0.0 || fighter.reach_hide.is_some() || away > strike_at + STALL_LOG_NEAR;
+                    let waits = decide || settles || fleeing || fighter.strike_in > 0.0 || fighter.reach_hide.is_some() || away > strike_at + STALL_LOG_NEAR;
                     fighter.no_blow_for = if waits { 0.0 } else { stall_before + dt };
                     if stall_due(stall_before, fighter.no_blow_for) {
                         let up = (feet[2] - tfeet[2]).abs();
@@ -4425,9 +4527,12 @@ pub(crate) fn fight(
                             guarding.insert(me, heading(global));
                         }
                     }
+                    // (An attack chance of 0 is never for a creature, on the run too: `creature_attacks`.)
+                    let never = creature && style.is_some_and(|s| s.attack_chance <= 0.0);
                     let attack = decide
                         && !blocks
                         && !recovering
+                        && !never
                         && (early.is_some() || rushing || style.is_none_or(|s| {
                             let (skill_name, h2h) = match &arm {
                                 Arm::Melee(Some(w)) => (c.forms.weapons.get(w).and_then(|ws| ws.skill.clone()).unwrap_or_else(|| "Melee Weapons".into()), false),
@@ -4435,7 +4540,8 @@ pub(crate) fn fight(
                                 _ => ("Melee Weapons".to_string(), true),
                             };
                             let skill = fnv_game::functions::av_by_name(&skill_name).map_or(50.0, |code| fnv_game::functions::actor_value_capped(g, me, code)) as f32;
-                            next_unit(&mut f.rng) * 100.0 < melee_attack_chance(s, skill, h2h, opponent)
+                            let (roll, chance) = (next_unit(&mut f.rng), melee_attack_chance(s, skill, h2h, opponent));
+                            if creature { creature_attacks(s.attack_chance, chance, fighter.held, roll) } else { roll * 100.0 < chance }
                         }));
                     if decide && rushing && !recovering {
                         fighter.rush = Some(false);
@@ -4456,7 +4562,8 @@ pub(crate) fn fight(
                             f.stats.holds += 1;
                         }
                         fighter.recover = false;
-                        fighter.swing = None;
+                        fighter.held = creature;
+                        fighter.swing = fighter.swing.filter(|_| creature);
                         // The maneuver decision (§17.1): dodge or idle, unless the last one
                         // still runs.
                         if let (Some(s), true) = (style, clock >= fighter.maneuver_until && !fleeing) {
@@ -4511,10 +4618,10 @@ pub(crate) fn fight(
                         // With a crippled leg it does not leap: no forward power attack
                         // (crippled-limbs.md §4).
                         let lame = g.is_crippled(me, fnv_game::combat::LEFT_MOBILITY) || g.is_crippled(me, fnv_game::combat::RIGHT_MOBILITY);
-                        // A blow on a combo is never a power attack (`in_combo_window`).
+                        // A person's blow on a combo is never a power attack (`in_combo_window`).
                         let combo = early.is_none() && in_combo_window(fighter.swing.as_ref());
                         let power = match (&arm, times.powers.get(&id)) {
-                            (Arm::Creature(..), Some(have)) if !have.is_empty() && !combo => {
+                            (Arm::Creature(..), Some(have)) if !have.is_empty() => {
                                 let (u, v) = (next_unit(&mut f.power_rng), next_unit(&mut f.power_rng));
                                 // On the run: a lunge or nothing of the power attacks; a lunge
                                 // alone was rolled already.
@@ -4567,7 +4674,7 @@ pub(crate) fn fight(
                         fighter.blows.push((delay, ActorStrike { attacker: me, target, weapon, creature_damage, point: tchest, dir, anim }));
                         // Going on a combo, or the first swing of one (module notes); a power attack
                         // plays its own clip and starts a new run [design].
-                        let next = fighter.swing.filter(|s| power.is_none() && s.run < MAX_COMBO_BLOWS).and_then(|s| s.next());
+                        let next = fighter.swing.filter(|s| power.is_none() && (creature || s.run < MAX_COMBO_BLOWS)).and_then(|s| s.next());
                         let run = next.map_or(1, |_| fighter.swing.map_or(0, |s| s.run) + 1);
                         if let Some(n) = next {
                             f.stats.chained += 1;
@@ -4575,9 +4682,10 @@ pub(crate) fn fight(
                         }
                         f.stats.longest_combo = f.stats.longest_combo.max(run);
                         times.swings.remove(&id);
-                        let creature = matches!(arm, Arm::Creature(..));
                         fighter.swing = Some(NpcSwing { t: 0.0, clip: None, run, power: power.is_some(), speed, creature });
                         fighter.recover = true;
+                        fighter.held = false;
+                        fighter.back = creature.then_some(false);
                         let since = fighter.last_blow_at.replace(clock).map(|at| clock - at);
                         if let Some(gap) = since {
                             (if next.is_some() { &mut f.stats.combo_gaps } else { &mut f.stats.run_gaps }).push(gap);
@@ -4615,6 +4723,7 @@ pub(crate) fn fight(
             g.awareness.engage.remove(&FormId(id));
             g.awareness.keep_off.remove(&FormId(id));
             g.awareness.aiming.remove(&FormId(id));
+            g.awareness.walking_back.remove(&FormId(id));
             g.awareness.pace.remove(&FormId(id));
             g.awareness.tactics.posts.remove(&FormId(id));
             g.awareness.crouching.remove(&FormId(id));
@@ -5547,7 +5656,71 @@ mod tests {
         }
         let power = NpcSwing { t: 0.7, clip: Some(clip), run: 1, power: true, speed: 1.0, creature: true };
         assert_eq!(power.next(), None);
-        assert_eq!(power.ready_in(0.5), 0.0);
+        // A creature's power attack plays to its clip's end, past the key (#9452).
+        assert!((power.ready_in(0.5) - 0.73).abs() < 1e-5);
+    }
+
+    /// A creature's clip with the gecko's times: `a:` key 0.53 s, end 1.0 s [observed:
+    /// Fallout - Meshes.bsa].
+    fn gecko_swing(t: f32, power: bool) -> NpcSwing {
+        let clip = crate::attack_anims::SwingClip { hit: 0.27, chain: Some((0.53, fnv_combat::melee::NextAttack::Left)), len: 1.0 };
+        NpcSwing { t, clip: Some(clip), run: 7, power, speed: 1.0, creature: true }
+    }
+
+    /// #9452: at its key a creature rolls for its next blow when its target is in reach;
+    /// out of reach, after a power attack or a keyless clip, it holds first.
+    #[test]
+    fn a_creature_strikes_again_at_its_key_only_in_reach() {
+        let key = gecko_swing(0.54, false);
+        assert!(!creature_holds(true, Some(&key), true), "in reach at the key: it rolls, however long its run");
+        assert!(creature_holds(true, Some(&key), false), "pushed out of reach");
+        assert!(creature_holds(true, Some(&gecko_swing(1.0, true)), true), "after a power attack");
+        let keyless = NpcSwing { clip: Some(crate::attack_anims::SwingClip { chain: None, ..key.clip.unwrap() }), ..key };
+        assert!(creature_holds(true, Some(&keyless), true));
+        assert!(creature_holds(true, None, true), "its swing over");
+        // Nothing struck since its last hold.
+        assert!(!creature_holds(false, None, true) && !creature_holds(false, Some(&key), false));
+    }
+
+    /// #9452: one hold, then the blow comes without a roll; an attack chance of 0 is never.
+    #[test]
+    fn a_creature_attacks_after_one_hold() {
+        assert!(creature_attacks(40.0, 53.0, false, 0.52));
+        assert!(!creature_attacks(40.0, 53.0, false, 0.54));
+        assert!(creature_attacks(40.0, 53.0, true, 0.99));
+        for held in [false, true] {
+            assert!(!creature_attacks(0.0, 13.0, held, 0.0));
+        }
+    }
+
+    /// #9452: a creature stands until its key (its clip's end for a power attack), and once
+    /// its clip has ended its swing plays out before its next blow.
+    #[test]
+    fn a_creatures_swing_plays_out() {
+        assert!(gecko_swing(0.5, false).plants() && !gecko_swing(0.54, false).plants());
+        assert!(gecko_swing(0.9, true).plants() && !gecko_swing(1.01, true).plants());
+        assert!(NpcSwing { clip: None, ..gecko_swing(0.1, false) }.plants());
+        assert!(!gecko_swing(0.9, false).settles() && gecko_swing(1.05, false).settles());
+        assert!((gecko_swing(0.0, false).gone_at() - 1.2).abs() < 1e-6);
+        // Twice as fast, half as long.
+        let fast = NpcSwing { speed: 2.0, ..gecko_swing(0.3, false) };
+        assert!(!fast.plants() && !fast.settles());
+        // A person neither stands nor waits for it.
+        let person = NpcSwing { creature: false, ..gecko_swing(0.1, false) };
+        assert!(!person.plants() && !NpcSwing { t: 1.1, ..person }.settles());
+        assert_eq!(person.gone_at(), person.ends_at());
+    }
+
+    /// #9452: a short way back is walked, a long one run to its end; a target that leaves by
+    /// itself is chased as before.
+    #[test]
+    fn a_creature_walks_back_a_short_way_and_runs_a_long_one() {
+        assert_eq!(comes_back(None, 40.0, false), None, "its first approach");
+        assert_eq!(comes_back(Some(false), 50.0, false), Some(false));
+        assert_eq!(comes_back(Some(false), WALK_BACK_MAX + 1.0, false), Some(true));
+        assert_eq!(comes_back(Some(true), 30.0, false), Some(true), "it runs until it is there");
+        assert_eq!(comes_back(Some(true), -1.0, false), Some(false), "within reach");
+        assert_eq!(comes_back(Some(false), 50.0, true), None);
     }
 
     /// #9836: a fire gecko stood at its flame's own distance, where its own attack was
@@ -5601,10 +5774,11 @@ mod tests {
         // A blow on a combo is never a power attack; a power swing has no combo window.
         assert!(in_combo_window(Some(&swing(1.2, 1))));
         assert!(!in_combo_window(Some(&NpcSwing { power: true, ..swing(1.2, 1) })));
-        // The recovery starts once the swing has played out: a creature's run cut at its
-        // `a:` key at 0.63 s waits for the clip's end (1.43) and the base 1.2 s first.
+        // A creature's hold runs from its `a:` key (combat-ai.md §15.2), and its run has no
+        // end of its own.
         let creature = NpcSwing { creature: true, ..swing(0.63, MAX_COMBO_BLOWS) };
-        assert!((swing_rest(Some(&creature)) - 0.80).abs() < 1e-5);
+        assert_eq!(swing_rest(Some(&creature)), 0.0);
+        assert!(in_combo_window(Some(&creature)));
         // A person deciding at the base 1.2 s, its clip ended at 1.0: nothing left.
         let short = NpcSwing { clip: Some(crate::attack_anims::SwingClip { len: 1.0, ..clip }), ..swing(1.2, 1) };
         assert_eq!(swing_rest(Some(&short)), 0.0);
@@ -5618,7 +5792,7 @@ mod tests {
         let unclipped = NpcSwing { clip: None, ..swing(STRIKE_SECONDS, 1) };
         assert_eq!(swing_rest(Some(&unclipped)), 0.0);
         assert!((swing_rest(Some(&NpcSwing { t: 0.5, ..unclipped })) - (STRIKE_SECONDS - 0.5)).abs() < 1e-5);
-        assert!((swing_rest(Some(&NpcSwing { t: 0.2, speed: 2.0, creature: true, ..unclipped })) - (STRIKE_SECONDS / 2.0 - 0.2)).abs() < 1e-5);
+        assert!((swing_rest(Some(&NpcSwing { t: 0.2, speed: 2.0, ..unclipped })) - (STRIKE_SECONDS / 2.0 - 0.2)).abs() < 1e-5);
     }
 
     /// #6083: the recovery and the hold last the combat style's Hold Timer, so a style
@@ -6333,6 +6507,9 @@ mod tests {
             approach: Default::default(),
             swing: None,
             recover: false,
+            held: false,
+            hit_at: None,
+            back: None,
             last_blow_at: None,
             walk_feet: None,
             velocity: [0.0, 0.0],

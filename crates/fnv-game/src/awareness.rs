@@ -968,6 +968,10 @@ pub struct Awarenesses {
     /// Actors aiming down their sights now (the engine's combat AI says): the AI that
     /// moves actors has them walk, not run (`fnv_ai::alert`).
     pub aiming: std::collections::BTreeSet<FormId>,
+    /// Creatures walking back to a target their blow pushed out of reach (the engine's
+    /// combat AI says, docs/design/combat-ai.md §15.2): the AI that moves actors has them
+    /// close in at a walk (`fnv_ai::alert`).
+    pub walking_back: std::collections::BTreeSet<FormId>,
     /// Fighters crouched to fire (the engine's combat AI says, docs/design/combat-ai.md
     /// §14.2): `Game::sneaks` reads it while they are in Combat; the AI that moves actors
     /// stands them up when it sets off (`fnv_ai::alert`).

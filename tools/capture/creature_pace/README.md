@@ -1,0 +1,34 @@
+# How often creatures attack
+
+What sets the pause between a creature's blows in the original (#9452). What came out is in
+[combat-rules.md](../../../docs/spec-notes/combat-rules.md) §10.2.1; the rule built from it in
+[combat-ai.md](../../../docs/design/combat-ai.md) §15.2.
+
+| File | What it is |
+|---|---|
+| `make_scripts.py` | writes the in-game scripts of a job, and says what the log's lines mean |
+| `fights.py` | per case and attack clip: the gaps, the swing's length, where the player is when it ends |
+| `pinned.py` | the same for a player held in reach: which blows came at the `a:` key, which later |
+| `threshold.py` | the distance that best splits walking back from running back |
+| `rule.py` | the rule beside the measured gaps, and two other readings of it |
+| `counts/free.txt` | `fights.py` on jobs `swap` and `rest`, 2026-12-29 |
+| `counts/free-before-the-fix.txt` | `fights.py` on NVForever 5fff421f6, jobs `swap` (without its last case) and `rest`, 2026-12-29 and 2026-12-30 |
+| `counts/pinned-before-the-fix.txt` | `pinned.py` on NVForever 5fff421f6, job `pin`, 2026-12-30 |
+| `counts/pinned.txt`, `counts/chance.txt` | `pinned.py` on job `pin`, 2026-12-29, and `chance`, 2026-12-30 |
+| `counts/walk-or-run.txt` | `threshold.py` on `swap` and `rest` |
+| `counts/rule.txt` | `rule.py --again` on `pin` and `chance` |
+
+Jobs: `trial` (2 cases, 1 minute), `swap` and `rest` (free player, own and swapped combat
+styles), `pintrial`, `pin` (held in reach), `chance` (one body, many styles, held in reach).
+`swap` and `rest` as they ran held two cases called "damage 1": SetAttackDamage was meant to weaken
+the push, changed nothing, and was taken out, so those are repeats. In `rest` the spore carrier slept.
+
+To repeat one: a copy of the game with only FalloutNV.esm and HonestHearts.esm loaded, xNVSE and
+JIP LN NVSE with every patch of its INI off (its defaults change how DT and DR add up).
+`python make_scripts.py OUT pin`, copy `OUT/Data` over the copy's `Data`, start it and leave
+it alone: the scripts load the place, run the cases, write `creaturepace.log` in the game's
+folder and quit. `CHECK` lines must have 1 in the fourth field, and the log must end with `DONE`.
+A `MSG` line means that a message box stopped the game for a moment; the readers leave such gaps out.
+
+The scripts use documented script functions only. They read and patch no game program or memory.
+The raw logs are not in the repository.

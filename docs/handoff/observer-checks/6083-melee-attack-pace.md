@@ -55,5 +55,9 @@ Goodsprings, god-mode player standing still, each creature placed 300 units off,
 There a super mutant with a super sledge struck every 2.24 s in the median (1.64-6.81), a
 deathclaw every 1.63, a gecko 2.56, a mole rat 3.39.
 
-**Still open:** what sets the length of the pauses, and whether the two mutants differ by
+**What sets a creature's pauses** [observed and hypothesis: 2026-12-29 and 2026-12-30, #9452]: the way back
+after its blow pushed the player out of reach, and its style's Hold Timer
+([combat-rules.md](../../spec-notes/combat-rules.md) §10.2.1).
+
+**Still open:** the same for a mutant with a weapon, and whether the two mutants differ by
 their weapons.

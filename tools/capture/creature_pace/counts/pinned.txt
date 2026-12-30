@@ -1,0 +1,40 @@
+Gecko, pinned: 66 gaps, mean 0.99, median 0.55, dist 67
+   (1,) 19 of 19 without a break, gaps [0.53, 0.54, 0.54]..[0.55, 0.55, 0.71] 
+   (2,) 28 of 28 without a break, gaps [0.41, 0.53, 0.54]..[0.85, 0.85, 0.86] 
+   (23,) 3 of 19 without a break, gaps [1.71, 1.71, 1.71]..[1.71, 1.71, 1.71] ; swing 1.71, then waits [0.02, 0.02, 0.05, 0.1, 0.11, 0.12, 0.15, 0.16, 0.18, 0.19, 0.2, 0.22, 0.23, 0.24, 1.84, 1.89]
+Green Gecko, pinned: 75 gaps, mean 0.88, median 0.55, dist 84
+   (1,) 21 of 33 without a break, gaps [0.53, 0.54, 0.54]..[0.55, 0.55, 1.2] ; swing 1.21, then waits [0.01, 0.09, 0.3, 0.44, 0.48, 0.52, 0.72, 0.79, 0.79, 0.81, 0.82, 1.3]
+   (2,) 34 of 42 without a break, gaps [0.53, 0.54, 0.54]..[0.55, 0.55, 1.21] ; swing 1.21, then waits [0.01, 0.02, 0.04, 0.23, 0.38, 0.39, 0.71, 2.0]
+Deathclaw, pinned: 50 gaps, mean 1.34, median 1.46, dist 119
+   (1,) 8 of 8 without a break, gaps [0.97, 0.97, 0.97]..[0.98, 0.98, 0.98] 
+   (2,) 13 of 15 without a break, gaps [0.75, 0.97, 0.97]..[0.98, 0.98, 0.98] ; swing 1.21, then waits [0.02, 0.12]
+   (23,) 1 of 27 without a break, gaps [1.45]..[1.45] ; swing 1.45, then waits [0.01, 0.01, 0.02, 0.02, 0.02, 0.02, 0.18, 0.19, 0.19, 0.2, 0.21, 0.21, 0.25, 0.25, 0.25, 0.26, 0.26, 0.26, 0.29, 0.29, 0.31, 0.34, 0.34, 0.35, 0.36, 0.38]
+Deathclaw, mole rat style, pinned: 35 gaps, mean 1.88, median 0.98, dist 286
+   (1,) 9 of 16 without a break, gaps [0.97, 0.97, 0.97]..[0.98, 0.98, 0.98] ; swing 1.21, then waits [0.46, 0.72, 1.46, 1.65, 1.73, 3.11, 3.32]
+   (2,) 10 of 16 without a break, gaps [0.97, 0.97, 0.97]..[0.97, 0.97, 0.98] ; swing 1.21, then waits [0.72, 0.75, 0.89, 1.39, 2.29, 2.89]
+   (23,) 0 of 3 ; swing 1.62, then waits [1.42, 1.46, 2.46]
+Giant Radscorpion, pinned: 29 gaps, mean 2.20, median 2.16, dist 195
+   (1,) 1 of 2 without a break, gaps [1.27]..[1.27] ; swing 1.71, then waits [0.45]
+   (2,) 5 of 11 without a break, gaps [1.31, 1.31, 1.31]..[1.31, 1.31, 1.48] ; swing 1.71, then waits [0.04, 0.19, 0.28, 0.29, 0.31, 0.73]
+   (23,) 1 of 16 without a break, gaps [1.88]..[1.88] ; swing 1.48, then waits [0.48, 0.65, 0.76, 0.8, 0.84, 0.9, 0.91, 0.91, 0.94, 1.13, 1.18, 1.22, 1.25, 1.36, 1.67]
+Cazador, pinned: 52 gaps, mean 1.29, median 1.01, dist 154
+   (1,) 13 of 17 without a break, gaps [0.87, 0.87, 0.87]..[1.0, 1.28, 1.29] ; swing 1.28, then waits [0.04, 0.04, 0.13, 0.18]
+   (2,) 20 of 25 without a break, gaps [1.0, 1.0, 1.0]..[1.01, 1.02, 1.02] ; swing 1.41, then waits [0.01, 0.1, 0.19, 0.2, 0.37]
+   (23,) 0 of 10 ; swing 1.82, then waits [0.02, 0.08, 0.17, 0.19, 0.22, 0.3, 0.35, 0.45, 0.52, 0.6]
+Mole Rat, pinned: 45 gaps, mean 1.47, median 0.82, dist 108
+   (2,) 25 of 37 without a break, gaps [0.8, 0.8, 0.8]..[0.82, 0.82, 0.82] ; swing 1.21, then waits [0.32, 0.38, 0.54, 0.6, 0.71, 0.78, 0.79, 0.85, 1.04, 1.08, 1.11, 1.52]
+   (23,) 0 of 8 ; swing 1.12, then waits [0.81, 0.96, 1.17, 1.34, 1.35, 1.75, 1.83, 3.56]
+Mole Rat, spore carrier style, pinned: 69 gaps, mean 0.93, median 0.83, dist 90
+   (2,) 44 of 44 without a break, gaps [0.81, 0.81, 0.81]..[0.84, 0.84, 0.84] 
+   (23,) 0 of 25 ; swing 1.12, then waits [0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.04]
+Giant Rat, pinned: 32 gaps, mean 2.05, median 1.40, dist 89
+   (1,) 5 of 7 without a break, gaps [0.84, 0.84, 0.84]..[0.84, 0.85, 0.86] ; swing 1.21, then waits [0.45, 1.58]
+   (2,) 9 of 17 without a break, gaps [0.94, 0.94, 0.94]..[0.95, 0.95, 0.97] ; swing 1.22, then waits [0.59, 0.84, 0.86, 1.33, 2.55, 2.72, 3.16, 3.26]
+   (23,) 0 of 8 ; swing 1.12, then waits [0.01, 0.02, 1.01, 1.05, 2.58, 2.83, 2.94, 4.04]
+Night Stalker, pinned: 35 gaps, mean 1.85, median 1.44, dist 110
+   (1,) 5 of 14 without a break, gaps [1.41, 1.41, 1.41]..[1.41, 1.44, 1.45] ; swing 1.69, then waits [0.3, 0.4, 0.59, 0.62, 0.65, 0.67, 0.81, 1.14, 1.2]
+   (2,) 14 of 21 without a break, gaps [1.37, 1.38, 1.38]..[1.39, 1.39, 1.39] ; swing 1.78, then waits [0.28, 0.39, 0.48, 0.62, 0.62, 0.95, 1.03]
+Spore Carrier, pinned: 57 gaps, mean 1.10, median 1.00, dist 179
+   (1,) 10 of 10 without a break, gaps [0.97, 0.97, 0.97]..[0.98, 0.98, 1.0] 
+   (2,) 20 of 23 without a break, gaps [0.97, 0.97, 0.97]..[0.98, 0.99, 1.0] ; swing 1.21, then waits [0.01, 0.02, 0.02]
+   (23,) 18 of 24 without a break, gaps [1.21, 1.21, 1.21]..[1.22, 1.23, 1.23] ; swing 1.22, then waits [0.02, 0.03, 0.03, 0.03, 0.03, 0.03]

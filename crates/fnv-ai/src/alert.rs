@@ -767,7 +767,7 @@ impl Ai {
             let (walk, run) = (own.walk, own.run * game.awareness.pace_of(actor));
             let a = self.agents.get_mut(&actor).expect("listed");
             if let Some(Search::Closing { target, drift, .. }) = a.search {
-                let speed = if aiming { walk } else { run };
+                let speed = if aiming || game.awareness.walking_back.contains(&actor) { walk } else { run };
                 // One with a distance to keep off (`Awareness::keep_off`) keeps its
                 // target's pace once within its own, and comes no nearer than that.
                 let keep_off = game.awareness.keep_off.get(&actor).copied().filter(|k| *k > 0.0);
@@ -1062,7 +1062,7 @@ impl Ai {
         let params = if in_combat { within(params, FIGHT_SEARCH_LIMIT) } else { params };
         let aiming = game.awareness.aiming.contains(&actor);
         let own = self.alert_speeds(actor);
-        let speed = if aiming { own.walk } else { own.run * game.awareness.pace_of(actor) };
+        let speed = if aiming || game.awareness.walking_back.contains(&actor) { own.walk } else { own.run * game.awareness.pace_of(actor) };
         let now = game.time;
         // A way that ends short of an actor the AI walks does not count it out of reach,
         // only no way at all (§24): such an actor stands on the navmesh or where a script

@@ -1,0 +1,67 @@
+== creaturepace-nightly-swap-creaturepace.log
+Gecko: 34 gaps, mean 0.98, median 0.54
+   clip [1]: 16, from 71; chained 10; swing 1.00, own move 137, player at 69 at its end, next 0.47 s later (moved 8) from 69
+   clip [2]: 15, from 71; chained 9; swing 1.00, own move 136, player at 70 at its end, next 0.50 s later (moved 13) from 69
+   clip [23]: 3, from 72; chained 0; swing 1.50, own move 78, player at 71 at its end, next 0.22 s later (moved 0) from 73
+Gecko, deathclaw style: 38 gaps, mean 1.29, median 1.53
+   clip [23]: 15, from 69; chained 0; swing 1.70, own move 1, player at 167 at its end, next 0.28 s later (moved 103) from 71
+   clip [1]: 12, from 74; chained 8; swing 1.00, own move 142, player at 69 at its end, next 0.53 s later (moved 8) from 70
+   clip [2]: 11, from 71; chained 8; swing 0.99, own move 133, player at 69 at its end, next 0.55 s later (moved 12) from 69
+Gecko, spore carrier style: 53 gaps, mean 0.94, median 0.54
+   clip [1]: 23, from 72; chained 15; swing 1.00, own move 140, player at 69 at its end, next 0.31 s later (moved 8) from 70
+   clip [2]: 22, from 71; chained 15; swing 1.00, own move 137, player at 70 at its end, next 0.31 s later (moved 13) from 69
+   clip [23]: 8, from 70; chained 0; swing 1.59, own move 46, player at 117 at its end, next 0.12 s later (moved 20) from 72
+Green Gecko: 26 gaps, mean 1.91, median 2.22
+   clip [23]: 11, from 227; chained 0; swing 1.70, own move 130, player at 330 at its end, next 1.13 s later (moved 77) from 255
+   clip [1]: 8, from 176; chained 5; swing 1.00, own move 308, player at 141 at its end, next 1.31 s later (moved 48) from 211
+   clip [2]: 7, from 194; chained 5; swing 0.99, own move 307, player at 136 at its end, next 1.08 s later (moved 2) from 169
+Green Gecko, gecko style: 15 gaps, mean 0.82, median 0.54
+   clip [1]: 8, from 134; chained 5; swing 1.00, own move 344, player at 137 at its end, next 0.39 s later (moved 14) from 142
+   clip [2]: 7, from 143; chained 5; swing 0.99, own move 311, player at 138 at its end, next 0.34 s later (moved 39) from 129
+Deathclaw: 33 gaps, mean 1.47, median 1.53
+   clip [23]: 13, from 237; chained 0; swing 1.50, own move 154, player at 338 at its end, next 0.34 s later (moved 147) from 278
+   clip [1]: 10, from 117; chained 8; swing 1.00, own move 262, player at 87 at its end, next 0.57 s later (moved 42) from 83
+   clip [2]: 10, from 106; chained 6; swing 1.00, own move 260, player at 86 at its end, next 0.53 s later (moved 40) from 82
+Deathclaw, spore carrier style: 44 gaps, mean 1.11, median 0.98
+   clip [1]: 21, from 73; chained 17; swing 1.00, own move 0, player at 83 at its end, next 0.31 s later (moved 0) from 78
+   clip [2]: 20, from 83; chained 11; swing 1.00, own move 0, player at 82 at its end, next 0.31 s later (moved 0) from 82
+   clip [23]: 3, from 82; chained 0; swing 1.50, own move 6, player at 73 at its end, next 0.11 s later (moved 0) from 73
+Deathclaw, mole rat style: 17 gaps, mean 1.99, median 1.98
+   clip [1]: 10, from 153; chained 6; swing 1.00, own move 302, player at 89 at its end, next 2.00 s later (moved 85) from 232
+   clip [2]: 5, from 114; chained 2; swing 1.00, own move 258, player at 94 at its end, next 1.28 s later (moved 63) from 197
+   clip [23]: 2, from 200; chained 0; swing 1.49, own move 111, player at 333 at its end, next 1.34 s later (moved 108) from 226
+== creaturepace-nightly-rest-creaturepace.log
+Mole Rat: 21 gaps, mean 1.84, median 2.01
+   clip [2]: 11, from 74; chained 4; swing 1.00, own move 123, player at 73 at its end, next 1.34 s later (moved 19) from 72
+   clip [1]: 7, from 72; chained 4; swing 0.99, own move 83, player at 73 at its end, next 1.78 s later (moved 22) from 72
+   clip [23]: 3, from 72; chained 0; swing 0.99, own move 3, player at 128 at its end, next 1.39 s later (moved 80) from 72
+Mole Rat, spore carrier style: 41 gaps, mean 1.08, median 1.30
+   clip [2]: 21, from 75; chained 13; swing 1.00, own move 123, player at 73 at its end, next 0.30 s later (moved 18) from 72
+   clip [23]: 15, from 72; chained 0; swing 0.99, own move 76, player at 74 at its end, next 0.31 s later (moved 26) from 72
+   clip [1]: 5, from 72; chained 5
+Giant Rat: 14 gaps, mean 2.55, median 1.92
+   clip [2]: 6, from 82; chained 3; swing 1.00, own move 70, player at 80 at its end, next 1.03 s later (moved 9) from 82
+   clip [1]: 5, from 82; chained 3; swing 1.00, own move 48, player at 82 at its end, next 5.27 s later (moved 12) from 82
+   clip [23]: 3, from 82; chained 0; swing 0.99, own move 43, player at 81 at its end, next 1.48 s later (moved 18) from 82
+Cazador: 28 gaps, mean 1.30, median 1.01
+   clip [1]: 13, from 85; chained 9; swing 1.16, own move 123, player at 84 at its end, next 0.56 s later (moved 48) from 84
+   clip [2]: 12, from 93; chained 8; swing 1.20, own move 222, player at 84 at its end, next 0.56 s later (moved 64) from 148
+   clip [23]: 3, from 136; chained 0; swing 1.83, own move 75, player at 237 at its end, next 0.59 s later (moved 106) from 145
+Cazador, spore carrier style: 29 gaps, mean 1.29, median 1.01
+   clip [1]: 13, from 84; chained 9; swing 1.16, own move 18, player at 190 at its end, next 0.84 s later (moved 100) from 151
+   clip [2]: 12, from 88; chained 8; swing 1.20, own move 218, player at 86 at its end, next 0.11 s later (moved 0) from 86
+   clip [23]: 4, from 153; chained 0; swing 1.83, own move 77, player at 241 at its end, next 0.11 s later (moved 89) from 162
+Night Stalker: 20 gaps, mean 2.41, median 1.88
+   clip [1]: 9, from 123; chained 6; swing 1.56, own move 142, player at 123 at its end, next 1.97 s later (moved 0) from 123
+   clip [2]: 8, from 123; chained 4; swing 1.56, own move 216, player at 118 at its end, next 1.22 s later (moved 10) from 124
+   clip [23]: 3, from 124; chained 0; swing 1.33, own move 26, player at 128 at its end, next 2.30 s later (moved 162) from 123
+Fire Gecko: 41 gaps, mean 1.21, median 1.41
+   clip [23]: 15, from 123; chained 0; swing 1.70, own move 180, player at 293 at its end, next 0.22 s later (moved 93) from 192
+   clip [1]: 13, from 139; chained 8; swing 0.99, own move 275, player at 130 at its end, next 0.41 s later (moved 23) from 122
+   clip [2]: 13, from 131; chained 9; swing 0.99, own move 268, player at 133 at its end, next 0.44 s later (moved 34) from 123
+Super Mutant, sledge: 21 gaps, mean 2.29, median 2.28
+   clip [2]: 21, from 148; chained 0; swing 1.66, own move 194, player at 148 at its end, next 0.62 s later (moved 0) from 148
+Spore Carrier: 43 gaps, mean 1.10, median 0.97
+   clip [1]: 20, from 95; chained 13; swing 1.00, own move 167, player at 95 at its end, next 0.30 s later (moved 5) from 95
+   clip [2]: 19, from 96; chained 12; swing 0.99, own move 166, player at 95 at its end, next 0.30 s later (moved 5) from 95
+   clip [23]: 4, from 95; chained 0; swing 0.99, own move 82, player at 141 at its end, next 0.31 s later (moved 52) from 109

@@ -4905,6 +4905,28 @@ fn a_fighter_goes_to_its_post_and_faces_its_target() {
 }
 
 #[test]
+fn a_creature_walks_back_to_a_target_it_pushed_away() {
+    // `Awareness::walking_back` (combat-ai.md §15.2): it closes in at its walk, also on a
+    // way already under way, and at its run again without it.
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.run(1.0);
+    let me = FormId(R_SB_NOTHING);
+    let own = s.ai.alert_speeds(me);
+    assert!(own.walk < own.run, "{} {}", own.walk, own.run);
+    fighting(&mut s, R_SB_NOTHING, POST_TARGET);
+    s.game.awareness.engage.insert(me, (50.0, 60.0));
+    fight_on(&mut s, 0.5, &mut OnFoot);
+    assert_eq!(s.ai.agents[&me].walker.speed, own.run);
+    s.game.awareness.walking_back.insert(me);
+    fight_on(&mut s, 0.5, &mut OnFoot);
+    assert_eq!(s.ai.agents[&me].walker.speed, own.walk);
+    s.game.awareness.walking_back.remove(&me);
+    fight_on(&mut s, 0.5, &mut OnFoot);
+    assert_eq!(s.ai.agents[&me].walker.speed, own.run);
+}
+
+#[test]
 fn a_fighter_running_to_its_post_walks_once_it_raises_its_sights() {
     // Aiming down the sights slows it to a walk (alert.rs module notes), also on a run to
     // a post already under way.
