@@ -306,6 +306,8 @@ impl super::Device {
                         log::error!("Function '{translated_ep_name}' does not exist");
                         crate::PipelineError::EntryPoint(naga_stage)
                     })?;
+                #[cfg(target_os = "macos")]
+                super::nvf_shader_folder::mark(&library, &function);
 
                 // collect sizes indices, immutable buffers, and work group memory sizes
                 let ep_info = &module_info.get_entry_point(ep_index);
@@ -431,6 +433,7 @@ impl super::Device {
             #[cfg(target_os = "macos")]
             super::nvf_shader_folder::compiled(
                 &self.shared.device,
+                &library,
                 source,
                 self.shared.private_caps.msl_version,
             );

@@ -15,7 +15,9 @@
 //!   for the next launch. Metal has no public way to save a library compiled at run time.
 //! - **Archives** (`gpu-<key>-<run>-<n>-<file hash>.bin`): the GPU code of the pipelines this player made,
 //!   in `NVF_METAL_SHADERS`, for one GPU and macOS version. New pipelines are added on the
-//!   worker, never on the thread that asked.
+//!   worker, never on the thread that asked. Code archived from a library compiled at run time
+//!   is not found for the same library made offline [observed 2026-12-30: 0 of 26], so once the
+//!   offline one exists the worker archives the pipeline with that one's functions.
 //!
 //! A file's name carries a hash of its contents, checked before Metal gets it: a damaged archive
 //! does not fail, it hangs the driver [observed 2026-12-30, macOS 27.3.1, M5 Pro: 5,000 bytes
@@ -42,10 +44,10 @@ use objc2::{
     rc::{autoreleasepool, Retained},
     runtime::ProtocolObject,
 };
-use objc2_foundation::{NSArray, NSProcessInfo, NSURL};
+use objc2_foundation::{NSArray, NSProcessInfo, NSString, NSURL};
 use objc2_metal::{
     MTLBinaryArchive, MTLBinaryArchiveDescriptor, MTLComputePipelineDescriptor, MTLDevice,
-    MTLLanguageVersion, MTLLibrary, MTLRenderPipelineDescriptor,
+    MTLFunction, MTLLanguageVersion, MTLLibrary, MTLRenderPipelineDescriptor,
 };
 
 type Archive = Retained<ProtocolObject<dyn MTLBinaryArchive>>;
@@ -318,13 +320,58 @@ pub(super) fn find(
 }
 
 /// A library was compiled from source: have the offline compiler make it for the next launch.
-pub(super) fn compiled(device: &ProtocolObject<dyn MTLDevice>, source: &str, version: MTLLanguageVersion) {
+/// The library's label then names its source, for [`mark`].
+pub(super) fn compiled(
+    device: &ProtocolObject<dyn MTLDevice>,
+    library: &ProtocolObject<dyn MTLLibrary>,
+    source: &str,
+    version: MTLLanguageVersion,
+) {
     let Some(folder) = folder(device) else { return };
     folder.counts.source.fetch_add(1, Relaxed);
     let Some((std, min_os)) = std_flag(version) else { return };
     let key = hash(&[&std, source]);
+    library.setLabel(Some(&NSString::from_str(&key)));
     if folder.queued.lock().is_ok_and(|mut q| q.insert(key.clone())) {
         send(folder, Job::Library { key, std, min_os, source: source.to_owned() });
+    }
+}
+
+/// A function of a library compiled at run time carries that library's name, so the worker can
+/// take the same function from the library made offline.
+pub(super) fn mark(library: &ProtocolObject<dyn MTLLibrary>, function: &ProtocolObject<dyn MTLFunction>) {
+    if let Some(key) = library.label() {
+        function.setLabel(Some(&key));
+    }
+}
+
+/// The libraries the worker made this run, by source hash.
+type MadeLibraries = HashMap<String, Retained<ProtocolObject<dyn MTLLibrary>>>;
+
+/// The function to archive instead of `function`: the same one from a library made offline.
+fn offline(
+    function: Option<Retained<ProtocolObject<dyn MTLFunction>>>,
+    made: &MadeLibraries,
+) -> Option<Retained<ProtocolObject<dyn MTLFunction>>> {
+    let function = function?;
+    made.get(&function.label()?.to_string())?.newFunctionWithName(&function.name())
+}
+
+fn use_offline(pipeline: &Made, made: &MadeLibraries) {
+    match pipeline {
+        Made::Render(d) => {
+            if let Some(f) = offline(d.vertexFunction(), made) {
+                d.setVertexFunction(Some(&f));
+            }
+            if let Some(f) = offline(d.fragmentFunction(), made) {
+                d.setFragmentFunction(Some(&f));
+            }
+        }
+        Made::Compute(d) => {
+            if let Some(f) = offline(d.computeFunction(), made) {
+                d.setComputeFunction(Some(&f));
+            }
+        }
     }
 }
 
@@ -391,6 +438,7 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
         .ok();
     let (mut unsaved, mut saves, mut libraries) = (0_u32, 0_u32, 0_u32);
     let mut compiler = None;
+    let mut made_libraries = MadeLibraries::new();
     loop {
         let job = if unsaved > 0 || libraries > 0 {
             jobs.recv_timeout(QUIET)
@@ -400,6 +448,8 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
         match job {
             Ok(Job::Pipeline(Shared(made))) => {
                 let Some(archive) = &archive else { continue };
+                // Its libraries were queued before it, so they are made by now.
+                autoreleasepool(|_| use_offline(&made, &made_libraries));
                 let added = autoreleasepool(|_| match &made {
                     Made::Render(d) => archive.addRenderPipelineFunctionsWithDescriptor_error(d),
                     Made::Compute(d) => archive.addComputePipelineFunctionsWithDescriptor_error(d),
@@ -410,10 +460,14 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
                 }
             }
             Ok(Job::Library { key, std, min_os, source }) => {
-                if *compiler.get_or_insert_with(has_compiler)
-                    && compile(dir, &key, &std, min_os, &source)
-                {
+                if !*compiler.get_or_insert_with(has_compiler) {
+                    continue;
+                }
+                if let Some(path) = compile(dir, &key, &std, min_os, &source) {
                     libraries += 1;
+                    let library = NSURL::from_file_path(&path)
+                        .and_then(|url| device.newLibraryWithURL_error(&url).ok());
+                    made_libraries.extend(library.map(|l| (key, l)));
                 }
             }
             Err(end) => {
@@ -483,10 +537,10 @@ fn has_compiler() -> bool {
     found
 }
 
-fn compile(dir: &Path, key: &str, std: &str, min_os: &str, source: &str) -> bool {
+fn compile(dir: &Path, key: &str, std: &str, min_os: &str, source: &str) -> Option<PathBuf> {
     let text = dir.join(format!("{key}.tmp.metal"));
     let made = dir.join(format!("{key}.tmp.metallib-part"));
-    let done = std::fs::write(&text, source).is_ok()
+    let compiled = std::fs::write(&text, source).is_ok()
         && Command::new("nice")
             .args(["-n", "10", "xcrun", "-sdk", "macosx", "metal"])
             .arg(format!("-std={std}"))
@@ -503,8 +557,8 @@ fn compile(dir: &Path, key: &str, std: &str, min_os: &str, source: &str) -> bool
                     log::warn!(target: "nvf_metal_shaders", "metal shaders: the offline compiler failed: {}", first.join(" | "));
                 }
                 o.status.success()
-            })
-        && name_whole(&made, key, "metallib").is_ok();
+            });
+    let done = compiled.then(|| name_whole(&made, key, "metallib").ok()).flatten();
     let _ = std::fs::remove_file(&text);
     let _ = std::fs::remove_file(&made);
     done
