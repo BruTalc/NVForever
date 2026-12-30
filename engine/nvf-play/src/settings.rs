@@ -1324,7 +1324,7 @@ pub struct StartChoices(pub Vec<(usize, String)>);
 
 /// The rows whose state now is not the player's choice on the page, so not written: those a
 /// test run kept at the command line's state over the INI's ([`apply_stored`]) and those a
-/// console toggle changed ([`keep_saved`]): (row, the INI's text for it). Until the player changes such a row on the page, the INI
+/// console toggle or a key changed ([`keep_saved`]): (row, the INI's text for it). Until the player changes such a row on the page, the INI
 /// keeps its text, not the command line's state: a run in the player's own home with
 /// `--log-frame-times 10 --msaa 8` does not write 8x over his stored 4x when he flips
 /// another row.
@@ -1339,7 +1339,7 @@ fn own(world: &mut World, i: usize) {
 }
 
 /// Switch row `key` was changed by something other than the settings page (a console
-/// toggle), and was `was` before it: until the player changes the row on the page, the INI
+/// toggle, a key), and was `was` before it: until the player changes the row on the page, the INI
 /// keeps what it was, not the toggle's state ([`KeptRows`]) [design: a console toggle lasts
 /// for the run, docs/design/console.md]. Without this the next change of any other row
 /// wrote the toggle's state too, and every later start and load took it from there. Rows
