@@ -2267,17 +2267,16 @@ impl<'a> Game<'a> {
     /// script runs again when it is said again.
     fn keep_unanswered_line(&mut self, speaker: FormId) {
         let Some(info) = self.last_line_said else { return };
-        self.keep_unanswered_info(speaker, info);
-    }
-
-    /// A stored Party conversation has its own last offer, independent of the host's line.
-    pub(crate) fn keep_unanswered_info(&mut self, speaker: FormId, info: FormId) {
-        let dv = self.dialogue_view();
-        let unanswered = dv.info(&info).is_some_and(|d| d.say_once && !d.choices.is_empty() && !d.has(info_flag::GOODBYE));
-        if unanswered && self.said.contains(&(speaker, info)) {
+        if self.unanswered_info(speaker, info) {
             self.said.remove_info(info);
             tracing::info!("dialogue: {} {info} was cut off before its choices were answered: it may be said again", self.data.name(speaker));
         }
+    }
+
+    /// A stored Party offer has its own last line and keeps its completed results.
+    pub(crate) fn unanswered_info(&self, speaker: FormId, info: FormId) -> bool {
+        self.dialogue_view().info(&info).is_some_and(|d| d.say_once && !d.choices.is_empty() && !d.has(info_flag::GOODBYE))
+            && self.said.contains(&(speaker, info))
     }
 
     /// The conversation ends for `reason`. A line being said is cut: its end script does not

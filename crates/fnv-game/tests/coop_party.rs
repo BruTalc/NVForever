@@ -175,7 +175,7 @@ struct Opts {
     /// No repair topic. A guest may use a repairer's line on its own game (`Game::guest_lines`),
     /// so a fixture with one always has a line for the guest.
     no_repair: bool,
-    /// A top-level farewell of the clerk's own: flagged Goodbye, no script, no choices.
+    /// A top-level farewell of the clerk's own: flagged Goodbye, no choices.
     farewell: bool,
     /// The clerk is a companion: a hire line whose result is `ClerkREF.SetPlayerTeammate 1`.
     companion: bool,
@@ -212,7 +212,7 @@ fn source_script(fid: u32, edid: &str, source: &str) -> Vec<u8> {
     record(b"SCPT", 0, fid, &[vec![sub(b"EDID", z(edid))], subs].concat())
 }
 
-fn plugin_bytes(o: Opts) -> Vec<u8> {
+fn plugin_bytes(o: Opts, hello_end: Vec<Subrecord>, farewell_end: Vec<Subrecord>) -> Vec<u8> {
     let Opts { hello_flags, trade, goodbye_trade, trade_is_goodbye_topic, submenu, hello_needs_key, intercom, no_repair, farewell, companion, intro_hire, intro_needs_key, intro_before_stage, intro_follow_up, hello_story, boxes, delivery_rewards, speech_in_cell } = o;
     let misc = |id: u32, edid: &str| record(b"MISC", 0, id, &[sub(b"EDID", z(edid)), sub(b"DATA", [1i32.to_le_bytes(), 0f32.to_le_bytes()].concat())]);
     let reward = |value: i32| st(0x1204, &[le16(1), vec![b'n'], value.to_le_bytes().to_vec()].concat());
@@ -273,13 +273,13 @@ fn plugin_bytes(o: Opts) -> Vec<u8> {
         Vec::new()
     };
     let top_level = 2u8;
-    let farewell = if farewell { topic(T_FAREWELL, "TestFarewell", topic_type::TOPIC, top_level, info(I_FAREWELL, info_flag::GOODBYE, "See you", vec![], unit(0, &[], &[], &[]))) } else { Vec::new() };
+    let farewell = if farewell { topic(T_FAREWELL, "TestFarewell", topic_type::TOPIC, top_level, info(I_FAREWELL, info_flag::GOODBYE, "See you", vec![], farewell_end)) } else { Vec::new() };
     let mut speech_conds = vec![speaks_well()];
     if speech_in_cell {
         speech_conds.push(on_speaker(0x00, 1.0, GET_IN_SAME_CELL, FormId::PLAYER_REF.0));
     }
     let dial = [
-        topic(GREETING, "GREETING", topic_type::TOPIC, 0, [intro, info(I_HELLO, hello_flags, "Welcome", hello_conds(hello_needs_key, hello_story), unit(0, &[], &[], &[]))].concat()),
+        topic(GREETING, "GREETING", topic_type::TOPIC, 0, [intro, info(I_HELLO, hello_flags, "Welcome", hello_conds(hello_needs_key, hello_story), hello_end)].concat()),
         topic(GOODBYE, "GOODBYE", topic_type::CONVERSATION, 0, goodbye_line),
         topic(T_DELIVER, "TestDeliver", topic_type::TOPIC, top_level, info(I_DELIVER, 0, "Here is the key", vec![carries(KEY)], deliver)),
         topic(T_CHAT, "TestChat", topic_type::TOPIC, top_level, info(I_CHAT, 0, "Nice weather", vec![], unit(0, &[], &[], &[]))),
@@ -337,7 +337,11 @@ fn fixture_with(hello_flags: u16, trade: bool) -> Fixture {
 }
 
 fn fixture_opts(o: Opts) -> Fixture {
-    let plugins = vec![Plugin::parse(&plugin_bytes(o), "Party.esm".into()).unwrap()];
+    fixture_with_ends(o, unit(0, &[], &[], &[]), unit(0, &[], &[], &[]))
+}
+
+fn fixture_with_ends(o: Opts, hello_end: Vec<Subrecord>, farewell_end: Vec<Subrecord>) -> Fixture {
+    let plugins = vec![Plugin::parse(&plugin_bytes(o, hello_end, farewell_end), "Party.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
@@ -443,12 +447,18 @@ fn interrupted_guest_delivery_cannot_run_a_new_line() {
 
 #[test]
 fn combat_restores_only_the_guests_unanswered_say_once_offer() {
-    let mut f = fixture_with(info_flag::SAY_ONCE, false);
+    // The greeting itself takes a key and pays. Enough keys remain to do both again.
+    let exchange = [item_call(REMOVE_ITEM, 2, 1), item_call(ADD_ITEM, 3, 5)].concat();
+    let hello = unit(0, &exchange, &[], &[FormId::PLAYER_REF.0, KEY, CASH]);
+    let opts = Opts { hello_flags: info_flag::SAY_ONCE, no_repair: true, ..Opts::default() };
+    let mut f = fixture_with_ends(opts, hello, unit(0, &[], &[], &[]));
     f.data.infos.get_mut(&FormId(I_HELLO)).unwrap().choices = vec![FormId(T_DELIVER)];
     let (mut host, guest) = host_with_guest(&f, 100.0);
     host.coop_game = true;
-    let carried = [(KEY, 1)];
-    assert_eq!(choices(&open(&mut host, guest, &carried)), [FormId(I_DELIVER)]);
+    let first = open(&mut host, guest, &[(KEY, 3)]);
+    assert_eq!(choices(&first), [FormId(I_DELIVER)]);
+    assert_eq!(first.items, [(FormId(KEY), -1), (FormId(CASH), 5)]);
+    let carried = [(KEY, 2), (CASH, 5)];
     assert!(host.said_once(FormId(I_HELLO)));
     host.party_echo_tick();
     assert!(host.speech.iter().any(|s| s.info == FormId(I_HELLO)));
@@ -462,11 +472,58 @@ fn combat_restores_only_the_guests_unanswered_say_once_offer() {
     assert_eq!(host.dialogue.as_ref().unwrap().actor, other);
     assert!(!host.speech.iter().any(|s| s.speaker == clerk()));
     assert_eq!(stage(&host), 0);
-    assert!(!host.said_once(FormId(I_HELLO)));
     host.stop_combat(clerk());
+    let resumed = open(&mut host, guest, &carried);
+    assert_eq!(choices(&resumed), [FormId(I_DELIVER)]);
+    assert_eq!([first.items, refused.items, resumed.items].concat(), [(FormId(KEY), -1), (FormId(CASH), 5)]);
+    assert!(resumed.lines.is_empty(), "only the unanswered choices come back");
+
+    // A second interruption leaves the question recoverable, but a missing key
+    // must still hide the answer. A voluntary Leave ends the offer for good.
+    host.awareness.actors.entry(clerk()).or_default().state = fnv_game::awareness::State::Combat;
+    assert!(host.party_leave(1));
+    assert!(host.said_once(FormId(I_HELLO)), "the completed line stays spent");
+    host.stop_combat(clerk());
+    assert_eq!(open(&mut host, guest, &[(CASH, 5)]).then, Then::Refused(Refusal::NothingToSay));
     assert_eq!(choices(&open(&mut host, guest, &carried)), [FormId(I_DELIVER)]);
     assert!(host.party_leave(1));
-    assert!(host.said_once(FormId(I_HELLO)), "leaving voluntarily spends it");
+    assert_eq!(open(&mut host, guest, &carried).then, Then::Refused(Refusal::NothingToSay));
+}
+
+#[test]
+fn a_scripted_handoff_checks_the_actor_now_offering_the_choices() {
+    // player.StartConversation ClerkREF, from the first speaker's closing line.
+    let call = [le16(0x1C), le16(1), st(0x1056, &[le16(1), vec![b'r'], le16(2)].concat())].concat();
+    let handoff = unit(0, &call, &[], &[FormId::PLAYER_REF.0, CLERK_REF]);
+    let opts = Opts { farewell: true, companion: true, ..Opts::default() };
+    let mut f = fixture_with_ends(opts, unit(0, &[], &[], &[]), handoff);
+    let delivery = f.data.infos.get_mut(&FormId(I_DELIVER)).unwrap();
+    delivery.begin = delivery.end.take();
+    for clerk_fights in [true, false] {
+        let (mut host, guest, _) = host_with_two_guests(&f);
+        host.coop_game = true;
+        let first = host.world.place(FormId(CLERK), Some(FormId(CELL)), [0.0; 3], [0.0; 3], 1).unwrap();
+        let carried = items(&[(KEY, 1)]);
+        let r = host.party_open_topic(1, Some(guest), &carried, first, Some(FormId(T_FAREWELL)));
+        let at = choices(&r).iter().position(|&i| i == FormId(I_DELIVER)).unwrap();
+        assert_eq!(host.party.talks[&1].conv.actor, clerk());
+        let hire = FormId(I_HIRE);
+        let lead = host.party_led_to(HIRER, clerk(), hire);
+        let fighting = if clerk_fights { clerk() } else { first };
+        host.awareness.actors.entry(fighting).or_default().state = fnv_game::awareness::State::Combat;
+        let reply = host.party_pick(1, Some(guest), &carried, at, FormId(I_DELIVER));
+        if clerk_fights {
+            assert_eq!(reply.then, Then::Refused(Refusal::NoTalk));
+            assert!(reply.items.is_empty() && reply.lines.is_empty());
+            assert_eq!(stage(&host), 0);
+            host.stop_combat(clerk());
+            assert!(host.coop_companion_line(HIRER, clerk(), hire).is_err(), "the late hire is refused too");
+        } else {
+            assert_eq!(reply.lines, [(FormId(T_DELIVER), FormId(I_DELIVER))]);
+            assert_eq!(stage(&host), 10);
+        }
+        assert_eq!(lead, Some(hire), "the new speaker owns the hire offer");
+    }
 }
 
 #[test]

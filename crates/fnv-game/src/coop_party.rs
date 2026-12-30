@@ -530,6 +530,9 @@ pub struct PartyState {
     pub talks: BTreeMap<u8, HostTalk>,
     /// The last direct offer per guest, kept across Leave like the hire leads.
     direct: BTreeMap<u8, DirectOffer>,
+    /// Interrupted Say Once offers by (guest, direct speaker). Only the topic and
+    /// line are needed to rebuild the choices without running either result again.
+    unanswered: BTreeMap<(u8, FormId), (FormId, FormId)>,
     /// The host: the line whose choices the last guest run offered ([`HostTalk::listen_offered`]),
     /// from [`Game::party_swap`] to [`HostTalk`].
     pub(crate) listen_offered: Option<(FormId, FormId, FormId)>,
@@ -614,12 +617,14 @@ impl PartyState {
     pub fn clear_hires(&mut self) {
         self.hires.clear();
         self.direct.clear();
+        self.unanswered.clear();
     }
 
-    /// A departing guest takes both the open talk and any pending companion pick with it.
+    /// A departing guest takes its open talk, unanswered questions and pending companion pick with it.
     pub fn retain_talks(&mut self, present: impl Fn(&u8) -> bool) {
         self.talks.retain(|id, _| present(id));
         self.direct.retain(|id, _| present(id));
+        self.unanswered.retain(|(id, _), _| present(id));
     }
 
     fn forget_direct(&mut self, guest: u8) {
@@ -1004,7 +1009,7 @@ impl Game<'_> {
     }
 
     /// The reply for a conversation after its lines: the choices, or the end.
-    fn party_then(&mut self, guest: u8, at: Option<FormId>, conv: Option<Conversation>, speaker: FormId) -> Then {
+    fn party_then(&mut self, guest: u8, at: Option<FormId>, conv: Option<Conversation>, mut speaker: FormId) -> Then {
         let conv = conv.map(|mut c| {
             let hidden = self.party_host_only();
             c.choices.retain(|ch| !hidden.contains(&ch.info));
@@ -1012,7 +1017,9 @@ impl Game<'_> {
         });
         self.party.forget_direct(guest);
         let leader = self.party_leader(at);
-        if conv.as_ref().is_some_and(|c| c.through.is_none() && !c.choices.is_empty()) {
+        // A closing line's script may have opened another actor's conversation.
+        if let Some(c) = conv.as_ref().filter(|c| c.through.is_none() && !c.choices.is_empty()) {
+            speaker = c.actor;
             self.party.direct.insert(guest, DirectOffer { speaker, leader, interrupted: false });
         }
         if let Some(leader) = leader {
@@ -1261,6 +1268,11 @@ impl Game<'_> {
         let mut why = None;
         self.party.acting_at = at;
         let (started, conv, items_after) = self.party_swap(guest, items, None, |g| {
+            if through.is_none() {
+                if let Some(info) = g.party_resume_offer(guest, speaker, topic) {
+                    return Ok(info);
+                }
+            }
             // A script's scene is not held by the story gate, nor is a guest's talk: the
             // guest is where the NPC is.
             let r = g.start_script_dialogue(actor, topic);
@@ -1308,6 +1320,25 @@ impl Game<'_> {
                 Reply::refused(Refusal::NothingToSay)
             }
         }
+    }
+
+    /// Inside [`Game::party_swap`], after the opening checks. A plain talk can resume a
+    /// question reached partway through a conversation. A forced topic must match.
+    fn party_resume_offer(&mut self, guest: u8, actor: FormId, requested: Option<FormId>) -> Option<FormId> {
+        let (topic, info) = *self.party.unanswered.get(&(guest, actor))?;
+        if requested.is_some_and(|t| t != topic) || !self.party_could_talk(actor) || self.talk_fight(actor).is_some() {
+            return None;
+        }
+        let dv = self.dialogue_view();
+        let def = dv.info(&info).filter(|d| !d.choices.is_empty())?;
+        let choices = self.build_choices(actor, topic, def);
+        if choices.is_empty() {
+            return None;
+        }
+        self.party.unanswered.remove(&(guest, actor));
+        self.listen_offered = Some((actor, topic, info));
+        self.dialogue = Some(Conversation { actor, through: None, line: None, choices, topic_list: false, lines: 1, then: None, ending: false });
+        Some(info)
     }
 
     /// Why the host's `actor` opened no conversation of `topic` (none: the greeting) for the
@@ -1579,8 +1610,10 @@ impl Game<'_> {
         }
         self.party_echo_stop(guest);
         let Some(talk) = self.party.talks.remove(&guest) else { return };
-        if let Some((actor, _, info)) = talk.listen_offered.filter(|_| !self.is_dead(talk.speaker)) {
-            self.keep_unanswered_info(actor, info);
+        if let Some((actor, topic, info)) = talk.listen_offered {
+            if talk.conv.through.is_none() && actor == talk.speaker && !self.is_dead(actor) && self.unanswered_info(actor, info) {
+                self.party.unanswered.insert((guest, actor), (topic, info));
+            }
         }
         if !self.offer_cut_talk_again(talk.conv.actor, talk.conv.through, crate::ai::CutTalk::Guest) {
             self.let_go_talked_package(talk.conv.actor, talk.conv.through);
