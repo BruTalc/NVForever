@@ -1,4 +1,4 @@
-//! The drinking contest's sips and win shot (nvf-play `drink_world`, `fnv_game::drink_table::stage`):
+//! The drinking contest's sips and win shot (nvf-minigames `drink_world`, `fnv_game::drink_table::stage`):
 //! while a player's win is danced, every drinker at the table sees it through the stage's
 //! one camera, and a soft fill light by that camera lights the winner's front.
 //!
@@ -32,9 +32,9 @@ use fnv_game::idles::{IdlePov, IdleSource};
 use fnv_sim::FormId;
 use nvf_assets::actor::{bind_clip, ActorCtx, ActorParts};
 use nvf_assets::model::ModelCtx;
+use nvf_minigames::drink_contest::{Drink, DrinkEvent, DrinkScreen, Page};
+use nvf_minigames::drink_world::DrinkWorld;
 use nvf_play::combat::{ActorHit, CombatStats, ForcedHitReaction};
-use nvf_play::drink_contest::{Drink, DrinkEvent, DrinkScreen, Page};
-use nvf_play::drink_world::DrinkWorld;
 use nvf_play::extra_games::{self, ExtraGames};
 use nvf_play::loading::{CoverRequest, Loading, TravelRequest};
 use nvf_play::{space, Location, PlayerCamera};
@@ -71,7 +71,7 @@ impl Plugin for DrinkStagePlugin {
                 Update,
                 sips.after(nvf_play::PlaySet::Ui)
                     .after(idles::drive)
-                    .after(crate::handoff::leave)
+                    .after(crate::handoff::leave::<crate::coop::HoldLeave>)
                     .before(crate::anim_objects::hold)
                     .before(crate::locomotion::drive),
             );
@@ -331,7 +331,7 @@ mod tests {
     use super::*;
     use fnv_game::drink_contest::{Drinker, Why};
     use fnv_game::drink_table::BARS;
-    use nvf_play::drink_contest::{DrinkLink, DrinkStart};
+    use nvf_minigames::drink_contest::{DrinkLink, DrinkStart};
 
     #[test]
     fn a_known_bottle_only_allows_sips_in_its_own_interior() {
