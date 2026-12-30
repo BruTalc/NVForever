@@ -103,18 +103,32 @@ fn publish_virtual_controls(
 ) {
     if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
         rt.game.input.virtual_controls = admitted_virtual_controls(&input);
+        if play.is_some_and(|s| *s.get() != crate::PlayState::Playing) {
+            // The pause screen and console can leave Game::menu empty. The first
+            // mod enabled here can already poll input in its init callback.
+            rt.game.senses.any_prompt_shown = Some(false);
+            rt.game.input.played_controls = Some(Default::default());
+            return;
+        }
         // A continuing script hold is already in the event mask. Read the hardware
         // buttons directly so a mod can still see a control it consumed.
         rt.game.input.played_controls = rt.codemods.as_ref().and_then(|mods| {
             mods.host.as_ref()?;
-            let playing = play.is_none_or(|s| *s.get() == crate::PlayState::Playing)
-                && !input.suppressed()
-                && windows.single().map_or(true, |w| w.focused);
-            if !playing {
-                return Some(0);
+            if input.suppressed() || windows.single().is_ok_and(|w| !w.focused) {
+                return Some(Default::default());
             }
             let snapshot = &rt.game.input;
-            let mut mask = snapshot.pad_controls;
+            let mut mask = fnv_game::script_input::PlayedControls {
+                pad: snapshot.pad_controls,
+                ..Default::default()
+            };
+            if let Some(blocked) = input.blocked.as_deref().filter(|b| !b.pad_latched.is_empty()) {
+                for (i, (control, ..)) in GAME_CONTROLS[..GAME_INI_CONTROLS].iter().enumerate() {
+                    if blocked.pad_latched.contains(control) {
+                        mask.pad &= !(1 << i);
+                    }
+                }
+            }
             if input.bindings.device == crate::bindings::InputDevice::Controller
                 && !crate::bindings::keys_with_pad()
             {
@@ -132,9 +146,11 @@ fn publish_virtual_controls(
                 if down.is_some_and(|k| {
                     input.keys.physical_pressed(k)
                         && !console.as_ref().is_some_and(|c| c.captures_key(k))
-                }) || button.is_some_and(|m| input.mouse.physical_pressed(m))
-                {
-                    mask |= 1 << i;
+                }) {
+                    mask.keys |= 1 << i;
+                }
+                if button.is_some_and(|m| input.mouse.physical_pressed(m)) {
+                    mask.mouse |= 1 << i;
                 }
             }
             Some(mask)
@@ -1398,6 +1414,56 @@ mod pad_trigger_event_tests {
             });
             assert_eq!(held(&mut app), state.is_pressed());
         }
+        keyboard(&mut app, true);
+        assert!(held(&mut app));
+        {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            let input = &mut script.rt.as_mut().unwrap().game.input;
+            input.script_held.clear();
+            input.disabled_keys.insert(key_code(KeyCode::KeyF).unwrap());
+        }
+        assert!(held(&mut app), "ReleaseKey cannot release the hardware key");
+    }
+
+    #[test]
+    fn first_live_enable_in_pause_cannot_see_a_key_or_the_last_prompt() {
+        let mut app = setup_app(false);
+        app.add_systems(PreUpdate, publish_virtual_controls.after(script_input))
+            .insert_resource(State::new(crate::PlayState::Menu));
+        app.world_mut().resource_mut::<Bindings>().device = InputDevice::KeyboardMouse;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
+        {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut script.rt.as_mut().unwrap().game;
+            game.senses.activation_prompt_shown = Some(true);
+            game.senses.any_prompt_shown = Some(true);
+            assert!(!game.in_menu());
+        }
+        app.update();
+        let mut script = app.world_mut().resource_mut::<ScriptState>();
+        crate::codemods::m3b_tests::load_hooks(&mut script);
+        let game = &mut script.rt.as_mut().unwrap().game;
+        assert!(!game.in_menu());
+        assert_ne!(game.input.event_controls.unwrap() & (1 << 5), 0);
+        assert_eq!(game.senses.activation_prompt_shown, Some(true));
+        let ctx = fnv_game::functions::Ctx {
+            unit: "mod".into(),
+            opcode: 0,
+            on: None,
+            self_ref: None,
+            action_ref: None,
+            quest: None,
+            inst: None,
+            in_condition: false,
+        };
+        assert_eq!(
+            game.invoke_gameplay_extender("IsControlPressed", &ctx, &[XVal::Num(5.0)]),
+            Some(Ok(XVal::Num(0.0)))
+        );
+        assert_eq!(
+            game.invoke_gameplay_extender("GetIsActivationPromptShown", &ctx, &[]),
+            Some(Ok(XVal::Num(0.0)))
+        );
     }
 
     #[test]
@@ -1483,6 +1549,25 @@ mod pad_trigger_event_tests {
             .unwrap()
             .digital_mut()
             .press(GamepadButton::West);
+        assert!(held(&mut app));
+        let disable = |app: &mut App, closed| {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            let input = &mut script.rt.as_mut().unwrap().game.input;
+            if closed {
+                input.disabled_controls.insert(9);
+            } else {
+                input.disabled_controls.remove(&9);
+            }
+        };
+        disable(&mut app, true);
+        assert!(!held(&mut app));
+        disable(&mut app, false);
+        assert!(!held(&mut app), "a disabled press stays closed until release");
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().release(GamepadButton::West);
+        assert!(!held(&mut app));
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+        assert!(!held(&mut app));
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(GamepadButton::West);
         assert!(held(&mut app));
     }
 

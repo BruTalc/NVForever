@@ -653,6 +653,16 @@ fn a_waiting_teammate_stays_behind_on_any_package() {
     assert!(waiting(&mut g, Some(c), &[XVal::Num(1.0)]).is_err());
     assert!(waiting(&mut g, None, &[]).is_err());
     assert!(waiting(&mut g, Some(FormId(QUEST)), &[]).is_err());
+    // Polling must leave a pending package for the AI to start.
+    let state = g.extra.get_mut(&c).unwrap();
+    state.current_package = None;
+    state.script_package = Some(FormId(FOLLOW));
+    state.waiting = None;
+    assert_eq!(waiting(&mut g, Some(c), &[]), Ok(XVal::Num(0.0)));
+    assert_eq!(g.extra[&c].current_package, None);
+    assert_eq!(g.extra[&c].script_package, Some(FormId(FOLLOW)));
+    assert!(!g.told_to_wait(c));
+    assert_eq!(g.extra[&c].current_package, Some(FormId(FOLLOW)));
     g.coop_guest = true;
     assert!(waiting(&mut g, Some(c), &[]).is_err());
 }

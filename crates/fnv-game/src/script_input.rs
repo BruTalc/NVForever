@@ -54,6 +54,14 @@ impl std::fmt::Debug for KeyLayoutQuery {
     }
 }
 
+/// Keep each source separate so a blocked button cannot mask another device.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlayedControls {
+    pub keys: u32,
+    pub mouse: u32,
+    pub pad: u32,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ScriptInput {
     /// Keys and mouse buttons held this frame, as the player pressed them.
@@ -68,7 +76,7 @@ pub struct ScriptInput {
     pub event_controls: Option<u32>,
     /// Selected-device holds during gameplay, before scripts inject taps or holds.
     /// Headless callers can still derive them from the event snapshot.
-    pub played_controls: Option<u32>,
+    pub played_controls: Option<PlayedControls>,
     /// The controls the controller holds this frame, a bit each, while it is the selected
     /// device and no menu has the button for its own (IsControlPressed reads them;
     /// ext-input.md §2, #9280). The key and button functions do not.
@@ -157,10 +165,14 @@ impl ScriptInput {
         if control >= CONTROLS || self.disabled_controls.contains(&(control as u8)) {
             return false;
         }
-        let mask = self
-            .played_controls
-            .unwrap_or_else(|| self.controls_for_events());
         let bit = 1 << control;
+        if let Some(played) = self.played_controls {
+            let (key, mouse) = self.binding(control as i64);
+            return played.pad & bit & !self.pad_closed != 0
+                || (played.keys & bit != 0 && key.is_some_and(|k| !self.key_disabled(k)))
+                || (played.mouse & bit != 0 && mouse.is_some_and(|m| !self.key_disabled(m)));
+        }
+        let mask = self.controls_for_events();
         if mask & bit == 0 {
             return false;
         }

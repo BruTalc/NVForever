@@ -319,6 +319,20 @@ fn call(g: &mut Game, name: &str, on: Option<FormId>, args: &[XVal]) -> Result<X
 }
 
 #[test]
+fn companion_queries_cannot_be_shadowed_by_mod_functions() {
+    use crate::functions::codemod::{ParamKind, Registry, Signature};
+
+    let (_, _, data) = fixture();
+    let mut registry = Registry::default();
+    let signature = || Signature { params: Vec::new(), returns: ParamKind::Number };
+    for (prefix, name) in [("Get", "gEtCoopLeader"), ("Is", "IsToldToWAIT")] {
+        let error = registry.register(&data.table, 0, prefix, name, signature()).unwrap_err();
+        assert!(error.contains("already defined"));
+    }
+    registry.register(&data.table, 0, "Get", "GetDemoLeader", signature()).unwrap();
+}
+
+#[test]
 fn code_mod_controls_read_bindings_and_only_physical_holds() {
     let (forms, refs, data) = fixture();
     let mut g = Game::new(
@@ -357,7 +371,10 @@ fn code_mod_controls_read_bindings_and_only_physical_holds() {
     assert_eq!(held(&mut g), Ok(XVal::Num(0.0)));
     g.input.held.clear();
     g.input.pad_controls = 1 << 5;
-    g.input.played_controls = Some(1 << 5);
+    g.input.played_controls = Some(crate::script_input::PlayedControls {
+        pad: 1 << 5,
+        ..Default::default()
+    });
     assert_eq!(held(&mut g), Ok(XVal::Num(1.0)));
     g.menu = Some(menus::INVENTORY);
     assert_eq!(held(&mut g), Ok(XVal::Num(0.0)));
@@ -367,6 +384,17 @@ fn code_mod_controls_read_bindings_and_only_physical_holds() {
     assert_eq!(held(&mut g), Ok(XVal::Num(0.0)));
     g.input.disabled_controls.clear();
     g.input.pad_closed = 1 << 5;
+    assert_eq!(held(&mut g), Ok(XVal::Num(0.0)));
+    // A blocked pad must leave the other devices available in mixed input mode.
+    g.input.disabled_keys.clear();
+    g.input.held.insert(33);
+    g.input.played_controls.as_mut().unwrap().keys = 1 << 5;
+    assert_eq!(held(&mut g), Ok(XVal::Num(1.0)));
+    g.input.disabled_keys.insert(33);
+    assert_eq!(held(&mut g), Ok(XVal::Num(0.0)));
+    g.input.played_controls.as_mut().unwrap().mouse = 1 << 5;
+    assert_eq!(held(&mut g), Ok(XVal::Num(1.0)));
+    g.input.disabled_keys.insert(257);
     assert_eq!(held(&mut g), Ok(XVal::Num(0.0)));
     assert!(g.input.taps.is_empty() && g.input.rebinds.is_empty());
 }

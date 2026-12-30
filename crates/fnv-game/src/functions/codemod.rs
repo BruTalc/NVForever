@@ -133,6 +133,7 @@ impl Registry {
         if lookup_name(name).is_some()
             || table.by_name(name).is_some()
             || table.unnumbered.contains_key(&lower)
+            || matches!(lower.as_str(), "istoldtowait" | "getcoopleader")
             || self.by_name.contains_key(&lower)
         {
             return Err(format!("function {name} is already defined"));
@@ -301,7 +302,7 @@ impl Game<'_> {
                     return Some(Err(format!("{name} requires the host's game")));
                 }
                 if name == "istoldtowait" {
-                    return flag(self.told_to_wait(actor));
+                    return flag(self.waiting_now(actor));
                 }
                 let leader = self.follow_target(actor);
                 return Some(Ok(XVal::Num(if leader == FormId::PLAYER_REF {

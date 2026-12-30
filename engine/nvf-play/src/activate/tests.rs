@@ -649,6 +649,7 @@ fn restored_unloaded_changes_are_summarised_while_live_and_drawn_changes_log_ind
 #[test]
 fn e_on_a_mods_own_prompt_activates_nothing() {
     let mut app = scene(&[]);
+    app.insert_resource(crate::script::ScriptState::over_no_plugins());
     let mods_prompt = |mut target: ResMut<Target>| {
         target.0 = Some(Targeted {
             form_id: 0,
@@ -663,6 +664,10 @@ fn e_on_a_mods_own_prompt_activates_nothing() {
     };
     app.add_systems(Update, mods_prompt.after(find_target).before(activate));
     press_e(&mut app);
+    let script = app.world().resource::<crate::script::ScriptState>();
+    let senses = &script.rt.as_ref().unwrap().game.senses;
+    assert_eq!(senses.any_prompt_shown, Some(true));
+    assert_eq!(senses.activation_prompt_shown, Some(false));
     assert_eq!(app.world().resource::<HudMessage>().text, "");
     assert!(drain::<RefChanged>(&mut app).is_empty());
     assert!(drain::<crate::world_sounds::Activated>(&mut app).is_empty());

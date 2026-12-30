@@ -545,6 +545,10 @@ extender functions listed here. It does not reach the rest of the extender libra
 answers `not-found`, "unknown gameplay function". The typed interfaces above are the fast
 and convenient path for the common verbs.
 
+Two host-only companion queries use the same gate [design]. `IsToldToWait`
+and `GetCoopLeader` are NVForever names outside the extender catalogue.
+See the [examples and argument rules](../codemods/api-0.3.md#gameplay-functions-through-scriptcall).
+
 Extender functions that `script.call` reaches [design; the test
 `script_call_reaches_the_extender_functions_that_the_design_lists` holds this table to
 the code]:
@@ -562,10 +566,6 @@ the code]:
 | References | `GetFirstRef`, `GetFirstRefInCell`, `GetNextRef`, `GetNumRefs`, `GetNumRefsInCell`, `GetRefs`, `GetRefsInCell`, `GetParentWorldspace`, `IsPersistent`, `GetOwner` |
 | Leveled lists | `AddNPCToLeveledList`, `AddCreatureToLeveledList`, `GetNumLevItems`, `GetNthLevItem`, `GetNthLevItemCount`, `GetNthLevItemLevel`, `GetLevItemIndexByLevel`, `GetLevItemIndexByForm`, `LeveledListHasFormDeep`, `GetChanceNone`, `SetChanceNone`, `SetChanceNoneGlobal`, `GetLeveledListFlags`, `SetLeveledListFlags`, `LeveledListAddForm`, `LeveledListRemoveForm`, `RemoveFormFromLeveledList`, `LeveledListReplaceForm`, `LeveledListClear`, `RemoveNthLevItem`, `SetNthLevItem`, `SetNthLevItemCount`, `SetNthLevItemLevel` |
 <!-- script-call-extenders: end -->
-
-Two host-only companion queries use the same gate [design]. `IsToldToWait`
-and `GetCoopLeader` are NVForever names outside the extender catalogue.
-See the [examples and argument rules](../codemods/api-0.3.md#gameplay-functions-through-scriptcall).
 
 The gate is `Game::invoke_gameplay_extender`: the unrestricted dispatcher also has disk
 and script-loading commands. Which more to let through is an open question (#10036).

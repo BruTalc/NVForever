@@ -692,6 +692,12 @@ fn a_mod_sees_its_own_prompt_outside_menus_and_game_scripts_do_not() {
             .unwrap()
             .unwrap()
     };
+    // Grab and release handlers can already run between picking and activation.
+    let check_pick = |script: Res<ScriptState>, target: Res<Target>| {
+        let senses = &script.rt.as_ref().unwrap().game.senses;
+        assert_eq!(senses.any_prompt_shown, Some(target.0.as_ref().is_some_and(Targeted::prompted)));
+    };
+    app.add_systems(Update, check_pick.after(find_target).before(activate));
     app.update();
     assert_eq!(target(&app).map(|t| t.0), Some(id));
     assert_eq!(ask(&mut app, None), XVal::Num(1.0));
@@ -708,6 +714,39 @@ fn a_mod_sees_its_own_prompt_outside_menus_and_game_scripts_do_not() {
     app.world_mut().resource_mut::<Player>().heading += std::f32::consts::PI;
     app.update();
     assert_eq!(ask(&mut app, None), XVal::Num(0.0));
+}
+
+#[test]
+fn a_mod_crosshair_handler_reads_the_new_pick_before_activation() {
+    use fnv_game::functions::{codemod::Runtime, Ctx};
+    use std::sync::{Arc, Mutex};
+
+    struct Probe(Mutex<Vec<XVal>>);
+    impl Runtime for Probe {
+        fn call(&self, game: &mut fnv_game::Game<'_>, _: &str, ctx: &Ctx, _: Vec<XVal>) -> Result<XVal, String> {
+            // script.call with nil uses the local player even inside a reference event.
+            let local = Ctx { on: None, self_ref: None, ..ctx.clone() };
+            let shown = game.invoke_gameplay_extender("GetIsActivationPromptShown", &local, &[]).unwrap()?;
+            self.0.lock().unwrap().push(shown);
+            Ok(XVal::Num(0.0))
+        }
+    }
+
+    let mut app = scene(&[]);
+    let probe = Arc::new(Probe(Mutex::new(Vec::new())));
+    let mut script = ScriptState::over_no_plugins();
+    script.rt.as_mut().unwrap().game.set_code_mod_runtime(Some(probe.clone()));
+    app.insert_resource(script);
+    app.insert_resource(State::new(PlayState::Playing));
+    app.insert_resource(crate::codemod_p3b::Phase3bBridge::new());
+    query(&mut app, r#"SetEventHandler "OnCrosshairOn" "Demo_Prompt""#);
+    query(&mut app, r#"SetEventHandler "OnCrosshairOff" "Demo_Prompt""#);
+    app.update();
+    set_ray_target(&mut app, None, Some(CHEST_REF));
+    app.update();
+    set_ray_target(&mut app, Some(CHEST_REF), None);
+    app.update();
+    assert_eq!(*probe.0.lock().unwrap(), [XVal::Num(1.0), XVal::Num(0.0)]);
 }
 
 /// Dynamic Interaction Prompts asks GetIsActivationPromptShown inside its OnCrosshairOn
