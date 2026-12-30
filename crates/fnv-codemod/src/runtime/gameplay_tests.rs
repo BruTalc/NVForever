@@ -342,6 +342,13 @@ fn typed_imports_operate_on_a_real_game_and_enforce_stage_and_budget() {
     );
     assert_eq!(run!(forms::Host::form_type(data, ITEM)).unwrap(), "MISC");
     assert_eq!(run!(forms::Host::value(data, ITEM)), Some(12));
+    data.in_audio_decide = true;
+    let weight = Bridge::without_game(forms::Host::weight(data, ITEM)).unwrap_err();
+    assert!(weight.to_string().contains("no game access during audio callbacks"));
+    let flags = Bridge::without_game(forms::Host::keywords_or_flags(data, ITEM)).unwrap_err();
+    assert!(flags.to_string().contains("no game access during audio callbacks"));
+    data.in_audio_decide = false;
+    assert_eq!(run!(forms::Host::weight(data, ITEM)), Some(2.0));
     assert_eq!(run!(refs::Host::base(data, PLAYER)).unwrap(), ACTOR);
     run!(refs::Host::set_position(
         data,

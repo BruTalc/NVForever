@@ -354,6 +354,8 @@ Repeated entries count toward the limit. Results skip disabled and runtime-creat
 references and list each match once, with `ref`, `base` and `pos` ordered by
 distance then reference ID. Radius is 0–100,000 game units.
 The default limit is 64 rows, with 1–256 allowed. No matches gives an empty list.
+Use the gameplay tick for a live search. A callback without the world or physics
+returns `not-loaded`. Audio, motion and visual callbacks return `wrong-stage`.
 
 With `anim.rig` (0.3+), use `local pose, err = anim_ik.actor_bone(actor, "Hand")`
 each gameplay frame. The first request schedules a sample after transforms propagate.

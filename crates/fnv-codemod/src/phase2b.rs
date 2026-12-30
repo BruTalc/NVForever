@@ -669,6 +669,9 @@ pub enum Phase2bAction {
     Scope(ScopeEvent),
 }
 
+/// Reference ID, base ID and live position of a loaded placement.
+pub type PlacedRefHit = (u32, u32, [f32; 3]);
+
 /// Engine bridge for Phase 2B (`physics-movement`, `input-camera`, `animations`,
 /// `spatial-query`, `events-v02`).
 pub trait Phase2bHost: Send + Sync {
@@ -754,8 +757,8 @@ pub trait Phase2bHost: Send + Sync {
         _center: [f32; 3],
         _radius: f32,
         _max: u32,
-    ) -> Vec<(u32, u32, [f32; 3])> {
-        Vec::new()
+    ) -> Result<Vec<PlacedRefHit>, &'static str> {
+        Err("placement query unavailable")
     }
 
     fn refs_in_radius(
@@ -781,8 +784,8 @@ pub trait Phase2bHost: Send + Sync {
     }
 
     /// The surface of the water a point is in or over.
-    fn water_surface_at(&self, _point: [f32; 3]) -> Option<f32> {
-        None
+    fn water_surface_at(&self, _point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        Err("water query unavailable")
     }
 
     fn get_biome(&self, _pos: [f32; 3]) -> Option<String> {
@@ -1104,6 +1107,16 @@ impl Phase2bHost for RecordingPhase2bHost {
         Ok(out)
     }
 
+    fn find_refs(
+        &self,
+        _bases: &[u32],
+        _center: [f32; 3],
+        _radius: f32,
+        _max: u32,
+    ) -> Result<Vec<PlacedRefHit>, &'static str> {
+        Ok(Vec::new())
+    }
+
     fn refs_in_radius(
         &self,
         _pos: [f32; 3],
@@ -1141,11 +1154,11 @@ impl Phase2bHost for RecordingPhase2bHost {
             .terrain_height
     }
 
-    fn water_surface_at(&self, _point: [f32; 3]) -> Option<f32> {
-        self.state
+    fn water_surface_at(&self, _point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        Ok(self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .water_surface
+            .water_surface)
     }
 
     fn get_biome(&self, _pos: [f32; 3]) -> Option<String> {

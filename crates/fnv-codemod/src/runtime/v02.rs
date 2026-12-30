@@ -2278,11 +2278,14 @@ impl spatial_query::Host for Data {
         }
         bases.sort_unstable();
         bases.dedup();
-        let Some(host) = self.phase2b_host() else {
-            return Ok(Vec::new());
-        };
+        if self.motion || self.visual_state.is_some() || self.in_audio_decide {
+            return Err(gameplay::error(ErrorCode::WrongStage, "find-refs needs the gameplay stage"));
+        }
+        let host = self.phase2b_host()
+            .ok_or_else(|| gameplay::error(ErrorCode::NotLoaded, "no spatial host"))?;
         Ok(host
             .find_refs(&bases, center, radius, max)
+            .map_err(|msg| gameplay::error(ErrorCode::NotLoaded, msg))?
             .into_iter()
             .map(|(reference, base, pos)| spatial_query::PlacedRef {
                 reference,

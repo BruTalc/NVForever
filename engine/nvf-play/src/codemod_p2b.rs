@@ -29,7 +29,7 @@ use fnv_codemod::owned_handles::{HandleKind, HandleToken};
 pub use fnv_codemod::phase2b::BodyVisibility;
 use fnv_codemod::phase2b::{
     AxisKind, CameraLayerPatch, ControlState, EventKindV02, EventV02, FalloffMode, GroundInfo as HostGroundInfo,
-    LedgeHit as HostLedgeHit, PadSnapshot, Phase2bAction, Phase2bCommand, Phase2bHost, RayFilter,
+    LedgeHit as HostLedgeHit, PadSnapshot, Phase2bAction, Phase2bCommand, Phase2bHost, PlacedRefHit, RayFilter,
     RayHit as HostRayHit, RaySegment, SweepHit as HostSweepHit, SwingMode, MAX_RAYCAST_BATCH,
 };
 use fnv_codemod::ScopeEvent;
@@ -2802,8 +2802,8 @@ pub trait LivePhase2bQueries {
         _pos: [f32; 3],
         _radius: f32,
         _max: u32,
-    ) -> Vec<(u32, u32, [f32; 3])> {
-        Vec::new()
+    ) -> Option<Vec<PlacedRefHit>> {
+        None
     }
     fn actors_in_radius(&self, pos: [f32; 3], radius: f32, max_count: u32) -> Vec<u32>;
     fn refs_in_radius(
@@ -2814,8 +2814,8 @@ pub trait LivePhase2bQueries {
         max_count: u32,
     ) -> Vec<u32>;
     fn sample_terrain_height(&self, x: f32, y: f32) -> Option<f32>;
-    fn water_surface_at(&self, _point: [f32; 3]) -> Option<f32> {
-        None
+    fn water_surface_at(&self, _point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        Err("water query unavailable")
     }
     fn get_biome(&self, pos: [f32; 3]) -> Option<String>;
     fn raycast(&self, from: [f32; 3], to: [f32; 3]) -> Option<HostRayHit>;
@@ -3065,8 +3065,8 @@ impl LivePhase2bQueries for AudioDecidePhase2bQueries<'_> {
         sample_terrain_height(&self.phys.borrow(), x, y)
     }
 
-    fn water_surface_at(&self, point: [f32; 3]) -> Option<f32> {
-        self.phys.borrow().world.water_surface_for(point)
+    fn water_surface_at(&self, point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        Ok(self.phys.borrow().world.water_surface_for(point))
     }
 
     fn get_biome(&self, _pos: [f32; 3]) -> Option<String> {
@@ -3169,9 +3169,9 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_> {
         origin: [f32; 3],
         radius: f32,
         max: u32,
-    ) -> Vec<(u32, u32, [f32; 3])> {
+    ) -> Option<Vec<PlacedRefHit>> {
         if let Some(candidates) = self.candidates {
-            return placed_refs(candidates, bases, origin, radius, max);
+            return Some(placed_refs(candidates, bases, origin, radius, max));
         }
         fnv_codemod::with_active_codemod_world(|world| {
             query_loaded_spatial_on_world(
@@ -3191,7 +3191,6 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_> {
             .filter_map(|hit| Some((hit.form_id.0, hit.base_id?.0, hit.pos)))
             .collect()
         })
-        .unwrap_or_default()
     }
 
     fn refs_in_radius(
@@ -3212,8 +3211,8 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_> {
         sample_terrain_height(&self.lock_phys(), x, y)
     }
 
-    fn water_surface_at(&self, point: [f32; 3]) -> Option<f32> {
-        self.lock_phys().world.water_surface_for(point)
+    fn water_surface_at(&self, point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        Ok(self.lock_phys().world.water_surface_for(point))
     }
 
     fn get_biome(&self, pos: [f32; 3]) -> Option<String> {
@@ -3481,8 +3480,10 @@ impl Phase2bHost for Phase2bBridge {
         pos: [f32; 3],
         radius: f32,
         max: u32,
-    ) -> Vec<(u32, u32, [f32; 3])> {
-        with_lent_queries(|q| q.find_refs(bases, pos, radius, max)).unwrap_or_default()
+    ) -> Result<Vec<PlacedRefHit>, &'static str> {
+        with_lent_queries(|q| q.find_refs(bases, pos, radius, max))
+            .flatten()
+            .ok_or("no loaded reference query in this callback")
     }
 
     fn refs_in_radius(
@@ -3511,8 +3512,9 @@ impl Phase2bHost for Phase2bBridge {
         })
     }
 
-    fn water_surface_at(&self, point: [f32; 3]) -> Option<f32> {
-        with_lent_queries(|q| q.water_surface_at(point)).flatten()
+    fn water_surface_at(&self, point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        with_lent_queries(|q| q.water_surface_at(point))
+            .unwrap_or(Err("no water query in this callback"))
     }
 
     fn get_biome(&self, pos: [f32; 3]) -> Option<String> {
@@ -5326,15 +5328,38 @@ mod tests {
     }
 
     #[test]
+    fn missing_spatial_context_is_distinct_from_dry_or_empty() {
+        let bridge = Phase2bBridge::default();
+        let pos = [0.0; 3];
+        assert!(bridge.find_refs(&[7], pos, 10.0, 1).is_err());
+        assert!(bridge.water_surface_at(pos).is_err());
+        let mut phys = PhysState::default();
+        {
+            let cell = std::cell::RefCell::new(&mut phys);
+            let audio = AudioDecidePhase2bQueries::new(&cell);
+            with_live_phase2b_queries(&audio, || {
+                assert!(bridge.find_refs(&[7], pos, 10.0, 1).is_err());
+                assert_eq!(bridge.water_surface_at(pos), Ok(None));
+            });
+        }
+        let phys = std::sync::Mutex::new(&mut phys);
+        let queries = ScriptTickPhase2bQueries::new(&phys, &[], 0, None);
+        with_live_phase2b_queries(&queries, || {
+            assert_eq!(bridge.find_refs(&[7], pos, 10.0, 1), Ok(Vec::new()));
+            assert_eq!(bridge.water_surface_at(pos), Ok(None));
+        });
+    }
+
+    #[test]
     fn the_water_surface_is_the_one_characters_swim_at() {
         let mut phys = PhysState::default();
         phys.world
             .set_water(fnv_phys::WaterArea::Exterior(0, 0), Some(64.0));
         let phys = std::sync::Mutex::new(&mut phys);
         let queries = ScriptTickPhase2bQueries::new(&phys, &[], 0, None);
-        assert_eq!(queries.water_surface_at([512.0, 512.0, -300.0]), Some(64.0));
-        assert_eq!(queries.water_surface_at([512.0, 512.0, 900.0]), Some(64.0));
-        assert_eq!(queries.water_surface_at([-512.0, 512.0, 0.0]), None);
+        assert_eq!(queries.water_surface_at([512.0, 512.0, -300.0]), Ok(Some(64.0)));
+        assert_eq!(queries.water_surface_at([512.0, 512.0, 900.0]), Ok(Some(64.0)));
+        assert_eq!(queries.water_surface_at([-512.0, 512.0, 0.0]), Ok(None));
     }
 
     #[test]
@@ -5669,10 +5694,12 @@ mod tests {
             vec![FormId::PLAYER_REF, FormId(0x101), FormId(0x200), FormId(0x100)]
         );
 
-        // Lazy ScriptTickPhase2bQueries returns empty cleanly when no code-mod world is lent.
+        // A placement search distinguishes a missing world from a successful empty query.
         let phys_cell = std::sync::Mutex::new(&mut phys);
         let lazy = ScriptTickPhase2bQueries::new_lazy(&phys_cell, 0, None);
-        assert!(lazy.find_refs(&[0x10], [0.0; 3], 200.0, 10).is_empty());
+        with_live_phase2b_queries(&lazy, || {
+            assert!(Phase2bBridge::default().find_refs(&[0x10], [0.0; 3], 200.0, 10).is_err());
+        });
         assert!(lazy.actors_in_radius([0.0; 3], 200.0, 10).is_empty());
         assert!(lazy.refs_in_radius([0.0; 3], 200.0, &[], 10).is_empty());
         assert_eq!(lazy.estimate_radial_count([0.0; 3], 200.0, true), 0);

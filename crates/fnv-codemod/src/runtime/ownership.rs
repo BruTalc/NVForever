@@ -203,7 +203,7 @@ type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 /// restores the registries and drops the events.
 #[derive(Default)]
 struct Transaction {
-    callback_failed: bool,
+    callback_start: usize,
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
@@ -1479,7 +1479,22 @@ impl ScopeState {
 
     pub(super) fn callback_failed(&mut self, owner: &OwnerScope) {
         if let Some(tx) = self.open.get_mut(owner) {
-            tx.callback_failed = true;
+            // Audio callbacks share a transaction. Keep earlier requests and all
+            // unrelated actions, and free the failed callback's sample slots.
+            if tx.staged_bones.is_empty() {
+                return;
+            }
+            for action in tx.actions.split_off(tx.callback_start) {
+                match action {
+                    ScopeAction::Phase3e {
+                        command: Phase3eCommand::SampleBone { actor, name },
+                        ..
+                    } => {
+                        tx.staged_bones.remove(&(actor, name));
+                    }
+                    other => tx.actions.push(other),
+                }
+            }
         }
     }
 
@@ -1547,10 +1562,6 @@ impl ScopeState {
                             phase3c.apply_actions(&[Phase3cAction::Command { owner, command }]);
                         }
                     }
-                    ScopeAction::Phase3e {
-                        command: Phase3eCommand::SampleBone { .. },
-                        ..
-                    } if transaction.callback_failed => {}
                     ScopeAction::Phase3e { owner, command } => {
                         if let Some(phase3e) = &self.phase3e {
                             phase3e.apply_actions(&[Phase3eAction::Command { owner, command }]);
@@ -2652,6 +2663,12 @@ impl TierScope {
 
     pub(super) fn begin(&self) {
         self.state().begin(&self.owner);
+    }
+
+    pub(super) fn next_callback(&self) {
+        if let Some(tx) = self.state().open.get_mut(&self.owner) {
+            tx.callback_start = tx.actions.len();
+        }
     }
 
     pub(super) fn commit(&self) {

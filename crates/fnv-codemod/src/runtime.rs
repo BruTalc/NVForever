@@ -3530,6 +3530,7 @@ impl Host {
                     }
                     if !stopped.is_empty() {
                         if let Some(func) = tier.on_sounds_stop {
+                            tier.store.data().scope.next_callback();
                             Bridge::without_game(
                                 func.call_async(&mut tier.store, (stopped.to_vec(),)),
                             )?;
@@ -3537,6 +3538,7 @@ impl Host {
                     }
                     if dt > 0.0 && dt.is_finite() {
                         if let Some(func) = tier.on_audio_tick {
+                            tier.store.data().scope.next_callback();
                             Bridge::without_game(func.call_async(&mut tier.store, (dt,)))?;
                         }
                     }

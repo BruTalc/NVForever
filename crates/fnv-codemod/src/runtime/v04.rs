@@ -2592,8 +2592,20 @@ impl coop_players::Host for Data {
         if let Err(e) = self.v04_read_stage("coop-players", "net.sync") {
             return Ok(Err(e));
         }
+        use crate::phase3a::FriendlyFirePolicy;
+        let bridge = self.scope.state().phase3a();
         Ok(self
-            .game("net.sync", |g| Ok(!g.coop_no_friendly_fire))
+            .game("net.sync", move |g| {
+                let policy = bridge.map(|host| host.friendly_fire_policy()).unwrap_or_default();
+                match policy {
+                    FriendlyFirePolicy::FromGame => Ok(!g.coop_no_friendly_fire),
+                    FriendlyFirePolicy::WaitingForHost => Err(gameplay::error(
+                        ErrorCode::NotLoaded,
+                        "waiting for the host's rules",
+                    )),
+                    FriendlyFirePolicy::Known(on) => Ok(on),
+                }
+            })
             .await)
     }
 }
@@ -2603,7 +2615,9 @@ impl water::Host for Data {
         self.v04_read_stage("water", "game.read")?;
         let point = [point.x, point.y, point.z];
         crate::phase2a::validate_vec3(point, "point").map_err(invalid_arg)?;
-        Ok(self.phase2b_host().and_then(|h| h.water_surface_at(point)))
+        let host = self.phase2b_host()
+            .ok_or_else(|| gameplay::error(ErrorCode::NotLoaded, "no spatial host"))?;
+        host.water_surface_at(point).map_err(|msg| gameplay::error(ErrorCode::NotLoaded, msg))
     }
 }
 

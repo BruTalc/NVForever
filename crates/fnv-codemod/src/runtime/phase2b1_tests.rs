@@ -440,9 +440,29 @@ end
 "#,
     );
     let world = WorldFixture::new();
-    host()
-        .load_package_in_game(&pkg, tmp.path(), None, &mut world.game())
+    let mut h = host();
+    h.set_phase2b_host(Arc::new(crate::phase2b::RecordingPhase2bHost::default())).unwrap();
+    h.load_package_in_game(&pkg, tmp.path(), None, &mut world.game())
         .unwrap();
+}
+
+#[test]
+fn spatial_reads_report_a_missing_backend() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = script_pkg(
+        tmp.path(), "no-spatial", "0.4", "luau", "luau", r#""game.read""#,
+        r#"
+function on_init()
+    local p = {x=0, y=0, z=0}
+    local rows, err = world.find_refs{base_ids={1}, center=p, radius=10}
+    assert(rows == nil and err.code == "not-loaded")
+    local z, why = spatial.water_height(p)
+    assert(z == nil and why.code == "not-loaded")
+end
+"#,
+    );
+    let world = WorldFixture::new();
+    host().load_package_in_game(&pkg, tmp.path(), None, &mut world.game()).unwrap();
 }
 
 #[test]
@@ -475,6 +495,94 @@ end
         let seen = String::from_utf8(h.snapshot()["coop-policy"].storage["seen"].clone()).unwrap();
         assert_eq!(seen, (!off).to_string());
     }
+}
+
+#[test]
+fn friendly_fire_waits_for_the_host_even_during_init() {
+    use crate::phase3a::{EventV03, FriendlyFirePolicy, PeerInfo, Phase3aAction, Phase3aHost};
+    use std::sync::Mutex;
+
+    struct Rules(Mutex<FriendlyFirePolicy>);
+    impl Phase3aHost for Rules {
+        fn apply_actions(&self, _: &[Phase3aAction]) {}
+
+        fn friendly_fire_policy(&self) -> FriendlyFirePolicy {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = script_pkg(
+        tmp.path(), "joining", "0.4", "luau", "luau",
+        r#""net.sync", "events", "save""#,
+        r#"
+function on_init()
+    local on, err = coop_net.friendly_fire()
+    assert(on == nil and err.code == "not-loaded")
+    events_v03.subscribe("peer-joined")
+end
+function on_event_v03(event)
+    assert(event.kind == "peer-joined")
+    local on, err = coop_net.friendly_fire()
+    assert((on == nil) == (err ~= nil))
+    storage.set("seen", err and err.code or tostring(on))
+end
+"#,
+    );
+    let world = WorldFixture::combat();
+    let mut game = world.game();
+    let mut h = host();
+    let rules = Arc::new(Rules(Mutex::new(FriendlyFirePolicy::WaitingForHost)));
+    h.set_phase3a_host(rules.clone()).unwrap();
+    h.load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
+    for (policy, expected) in [
+        (FriendlyFirePolicy::WaitingForHost, "not-loaded"),
+        (FriendlyFirePolicy::Known(false), "false"),
+        (FriendlyFirePolicy::WaitingForHost, "not-loaded"),
+        (FriendlyFirePolicy::Known(true), "true"),
+    ] {
+        *rules.0.lock().unwrap() = policy;
+        h.dispatch_event_v03(
+            Some(&mut game),
+            EventV03::PeerJoined {
+                peer: PeerInfo { peer_id: 0, name: "Host".into(), is_host: true, ping_ms: 5 },
+            },
+        );
+        assert_eq!(h.snapshot()["joining"].storage["seen"], expected.as_bytes());
+    }
+}
+
+#[test]
+fn friendly_fire_in_audio_returns_wrong_stage_and_keeps_gameplay_alive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = script_pkg(
+        tmp.path(), "audio-policy", "0.4", "luau", "luau",
+        r#""net.sync", "audio.control", "events", "save", "game.read""#,
+        r#"
+local seen
+function on_init() events.subscribe("tick") end
+function on_audio_tick(dt)
+    local on, err = coop_net.friendly_fire()
+    local rows, why = world.find_refs{base_ids={1}, center={x=0,y=0,z=0}, radius=10}
+    assert(on == nil and err.code == "wrong-stage")
+    assert(rows == nil and why.code == "wrong-stage")
+    seen = err.code
+end
+function on_event()
+    assert(coop_net.friendly_fire() == true)
+    storage.set("seen", seen)
+end
+"#,
+    );
+    let world = WorldFixture::combat();
+    let mut game = world.game();
+    let mut h = host();
+    h.disable_audio_epoch_limit();
+    h.load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
+    h.run_audio_decide(0.016, Vec::new(), Vec::new());
+    assert!(h.has_audio_control_mods());
+    h.gameplay_stage(&mut game, Some(0.016));
+    assert_eq!(h.snapshot()["audio-policy"].storage["seen"], b"wrong-stage");
 }
 
 #[test]

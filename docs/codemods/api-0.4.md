@@ -474,7 +474,10 @@ with no mod at all. A mod can do two things around it.
 With `game.read`, `local z, err = spatial.water_height(point)` reads the swimming
 surface at a finite point. Nil without an error means no water. Zero is a valid
 height. Compare with ground height because a dry bank may share a water cell.
+A callback without access to physics returns `not-loaded`. Retry on a gameplay tick.
 
 With `net.sync`, `local allowed, err = coop_net.friendly_fire()` reads the host's
-policy. It returns true outside co-op. Apply a scripted hit to a teammate only
-when `allowed == true`, since permission errors also give nil.
+policy. It returns true outside co-op. While a guest waits for the host's rules
+on a new or restarted stream, it returns `nil, err` with code `not-loaded`.
+Audio callbacks get `wrong-stage`. Apply a scripted hit to a teammate only
+when `allowed == true`.
