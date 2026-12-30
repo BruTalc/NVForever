@@ -154,16 +154,16 @@ pub const KICK_BACK: f32 = 0.5;
 /// The top of the arm that shows over the stock down the sights, from the right hand's bone:
 /// this far on along the barrel and this far up, units [observed: NVForever, measured in
 /// pictures of the Caravan Shotgun, the Hunting Shotgun and the Cowboy Repeater with the hand
-/// 1.5 to 12 units ahead of the eye; the three give 5.4 to 6.2 and 4.1 to 4.2, and the
+/// 1.5 to 12 units ahead of the eye; the three give 5.4 to 6.2 and 3.6 to 3.8, and the
 /// Lever-Action Shotgun and the Trail Carbine come out where the pictures have them. All hold
 /// the pose of `2hraimis.kf`].
-const ARM_TOP: (f32, f32) = (6.0, 4.15);
+const ARM_TOP: (f32, f32) = (6.0, 3.7);
 
 /// Where the top of the arm lies below the middle of the view, as a share of half the view's
 /// height, from which on it is at the bottom edge and left alone, and up to which the hand comes
 /// all the way nearer; eased between [design: the Cowboy Repeater and the Trail Carbine lie at
-/// 0.87, the four shotguns of #10924 at 0.5 to 0.7].
-const ARM_LOW: (f32, f32) = (0.85, 0.75);
+/// 0.85 and 0.87, the four shotguns of #10924 at 0.49 to 0.68].
+const ARM_LOW: (f32, f32) = (0.82, 0.72);
 
 /// The same share for an arm brought out of the view: past the edge (1) by enough for a sleeve
 /// [design: checked with bare arms, Reinforced Leather Armor and Lightweight Metal Armor].
@@ -361,24 +361,24 @@ mod tests {
             tan(55.0) * 0.75 * tan(sight_fov) / tan(75.0)
         };
         // Low zoom or low sights: the Caravan, Hunting, Lever-Action and Single Shotguns.
-        for (drop, fov) in [(6.0, 64.0), (5.4, 51.0), (5.5, 61.0), (5.4, 46.0)] {
+        for (drop, fov) in [(5.6, 64.0), (4.9, 51.0), (5.0, 61.0), (5.0, 46.0)] {
             let half = half(fov);
-            assert!(arm_seen_at(MIN_GRIP_AHEAD, drop, half) < 0.75, "shows at 3 units: {drop} {fov}");
+            assert!(arm_seen_at(MIN_GRIP_AHEAD, drop, half) < ARM_LOW.1, "shows at 3 units: {drop} {fov}");
             let ahead = grip_ahead(drop, half);
             assert!(ahead < 0.0, "{drop} {fov}: {ahead}");
             assert!((arm_seen_at(ahead, drop, half) - ARM_CLEAR).abs() < 1e-3);
         }
         // The Cowboy Repeater and the Trail Carbine stay as they were tuned.
-        for drop in [5.9, 6.0] {
+        for drop in [5.4, 5.45] {
             assert_eq!(grip_ahead(drop, half(46.5)), MIN_GRIP_AHEAD);
         }
         // A pose with the hand near the line of sight, and a view not known, as before.
         assert_eq!(grip_ahead(2.5, half(65.0)), MIN_GRIP_AHEAD);
-        assert_eq!(grip_ahead(6.0, 0.0), MIN_GRIP_AHEAD);
+        assert_eq!(grip_ahead(5.6, 0.0), MIN_GRIP_AHEAD);
         // No step on the way, as the clips cross over or the zoom changes.
         let mut last: Option<f32> = None;
         for i in 0..=400 {
-            let ahead = grip_ahead(4.2 + i as f32 * 0.01, half(55.0));
+            let ahead = grip_ahead(3.75 + i as f32 * 0.01, half(55.0));
             if let Some(l) = last {
                 assert!((ahead - l).abs() < 0.6, "{l} -> {ahead} at {i}");
             }
@@ -391,7 +391,7 @@ mod tests {
         let (eye, view) = (Vec3::new(0.0, 0.0, 118.0), Vec3::new(0.0, 1.0, 0.1).normalize());
         let barrel = Vec3::new(0.05, 1.0, 0.0).normalize();
         let sight = Vec3::new(4.0, 10.0, 110.0);
-        let grip = sight - barrel * 4.3 - Vec3::Z.reject_from(barrel).normalize() * 6.0;
+        let grip = sight - barrel * 4.3 - Vec3::Z.reject_from(barrel).normalize() * 5.6;
         let relief = eye_relief(sight, barrel, view, grip, 0.324);
         assert!(relief > 0.0 && relief < eye_relief(sight, barrel, view, grip, 0.0) - 3.0, "{relief}");
         let m = correction(eye + view * relief, view, sight, barrel, 1.0);
