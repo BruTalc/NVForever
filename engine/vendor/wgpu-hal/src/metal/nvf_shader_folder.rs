@@ -53,7 +53,8 @@ use objc2_metal::{
 type Archive = Retained<ProtocolObject<dyn MTLBinaryArchive>>;
 type Device = Retained<ProtocolObject<dyn MTLDevice>>;
 
-/// The most archive files opened; the oldest beyond it are removed.
+/// The most archive files opened; the smallest beyond it are removed (a first launch's holds
+/// hundreds of pipelines, one written later in play a few).
 const MAX_ARCHIVES: usize = 48;
 /// The worker starts once no shader was asked for this long, so it does not compete with a
 /// loading screen's compiles for the processor and Apple's compiler service [observed
@@ -64,6 +65,10 @@ const LONGEST_WAIT: Duration = Duration::from_secs(90);
 /// While there is work left an archive is written this often, so a short session keeps what
 /// it made.
 const SAVE_EVERY: Duration = Duration::from_secs(30);
+/// With no work left, fewer new pipelines than this wait for [`FEW_WAIT`], so play does not
+/// write a file for each one or two it meets.
+const FEW: u32 = 20;
+const FEW_WAIT: Duration = Duration::from_secs(120);
 
 /// A Metal object moved to, or read from, another thread. Metal devices and archives opened
 /// for lookups may be used from any thread; a descriptor is handed over after its last change.
@@ -243,21 +248,29 @@ fn archive_name(name: &str, prefix: &str) -> Option<(String, u32)> {
     Some((run.to_owned(), n.parse().ok()?))
 }
 
-/// Of the archive files in a folder: those to open, newest first, and those beyond the cap.
-fn keep_archives(names: impl IntoIterator<Item = String>, prefix: &str) -> (Vec<String>, Vec<String>) {
-    let mut all: Vec<_> =
-        names.into_iter().filter_map(|f| archive_name(&f, prefix).map(|k| (k, f))).collect();
-    all.sort_by(|a, b| b.0.cmp(&a.0));
-    let mut keep: Vec<_> = all.into_iter().map(|(_, file)| file).collect();
-    let drop = keep.split_off(keep.len().min(MAX_ARCHIVES));
-    (keep, drop)
+/// Of the archive files in a folder, with their sizes: those to open, newest first, and the
+/// smallest beyond the cap.
+fn keep_archives(files: impl IntoIterator<Item = (String, u64)>, prefix: &str) -> (Vec<String>, Vec<String>) {
+    let mut all: Vec<_> = files
+        .into_iter()
+        .filter_map(|(f, size)| archive_name(&f, prefix).map(|k| (size, k, f)))
+        .collect();
+    all.sort_by(|a, b| b.cmp(a));
+    let drop = all.split_off(all.len().min(MAX_ARCHIVES));
+    all.sort_by(|a, b| b.1.cmp(&a.1));
+    let names = |v: Vec<(u64, (String, u32), String)>| v.into_iter().map(|(.., f)| f).collect();
+    (names(all), names(drop))
 }
 
 fn open_archives(device: &ProtocolObject<dyn MTLDevice>, dir: &Path, key: &str) -> Vec<Archive> {
-    let names = std::fs::read_dir(dir)
-        .map(|r| r.flatten().filter_map(|e| e.file_name().into_string().ok()).collect::<Vec<_>>())
+    let files = std::fs::read_dir(dir)
+        .map(|r| {
+            r.flatten()
+                .filter_map(|e| Some((e.file_name().into_string().ok()?, e.metadata().ok()?.len())))
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
-    let (keep, old) = keep_archives(names, &format!("gpu-{key}-"));
+    let (keep, old) = keep_archives(files, &format!("gpu-{key}-"));
     for file in old {
         let _ = std::fs::remove_file(dir.join(file));
     }
@@ -474,7 +487,12 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
             continue;
         }
         let job = waiting.pop_front();
-        if job.is_none() || saved.elapsed() > SAVE_EVERY {
+        let due = if job.is_some() {
+            saved.elapsed() > SAVE_EVERY
+        } else {
+            !open || unsaved >= FEW || saved.elapsed() > FEW_WAIT
+        };
+        if due {
             if let Some(full) = archive.as_ref().filter(|_| unsaved > 0) {
                 save(full, dir, &format!("{prefix}{run}-{saves}"), unsaved);
                 saves += 1;
@@ -513,7 +531,11 @@ fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Devi
                     log::info!(target: "nvf_metal_shaders", "metal shaders: {libraries} libraries kept for the next launch");
                     libraries = 0;
                 }
-                report();
+                if due {
+                    report();
+                } else {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
             }
         }
     }
@@ -625,15 +647,18 @@ mod tests {
     }
 
     #[test]
-    fn archives_are_kept_newest_first_up_to_the_cap() {
+    fn archives_open_newest_first_and_the_smallest_go() {
         let f = |run: u32, n: u32| format!("gpu-k-{run:04}-{n}-0123.bin");
         let (keep, drop) = keep_archives(
-            [f(1, 9), f(1, 10), f(2, 0), "gpu-other-0003-0-0123.bin".into(), "a.metallib".into()],
+            [(f(1, 9), 5), (f(1, 10), 5), (f(2, 0), 1), ("gpu-other-0003-0-0123.bin".into(), 9), ("a.metallib".into(), 9)],
             "gpu-k-",
         );
         assert_eq!(keep, [f(2, 0), f(1, 10), f(1, 9)]);
         assert!(drop.is_empty());
-        let (keep, drop) = keep_archives((0..50).map(|r| f(r, 0)), "gpu-k-");
-        assert_eq!((keep.len(), drop), (MAX_ARCHIVES, vec![f(1, 0), f(0, 0)]));
+        // The first, large one stays however many small ones follow.
+        let (keep, drop) =
+            keep_archives((0..50).map(|r| (f(r, 0), if r == 0 { 900 } else { 100 + u64::from(r) })), "gpu-k-");
+        assert_eq!((keep.len(), drop), (MAX_ARCHIVES, vec![f(2, 0), f(1, 0)]));
+        assert_eq!(keep.last(), Some(&f(0, 0)));
     }
 }
