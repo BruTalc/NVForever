@@ -25,6 +25,7 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `counts/powers.txt` | `powers.py` on `swap`, `rest`, `pin` and `chance` |
 | `counts/hits.txt`, `counts/hits-before-the-fix.txt` | `hits.py` on `swap`, `rest` and `pin`, the original and NVForever 5fff421f6 |
 | `counts/replay.txt` | `replay.py` on `swap` and `rest` |
+| `counts/powers-before-the-fix.txt` | `powers.py` on NVForever 5fff421f6, `swap` (without its last case), `rest` and `pin` |
 | `counts/chain.txt` | `chain.py` on `swap`, `rest` and `pin` |
 | `counts/walkback.txt` | `walkback.py` on `swap` and `rest` |
 | `counts/walk-or-run.txt` | `threshold.py` on `swap` and `rest` |
