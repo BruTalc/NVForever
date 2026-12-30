@@ -42,7 +42,8 @@ pub(super) struct Shared {
     /// The host's quest, level and story, for the guests.
     pub(super) views: HostViews,
     forward: SaveForward,
-    pub(super) renew_join: bool,
+    renew_join: bool,
+    renewed_on_welcome: bool,
     /// A guest's: the host's level and XP as last heard.
     pub(super) host_level: Option<LevelView>,
     /// A guest's: the host's active quest as last heard, and the one last told (its
@@ -54,6 +55,20 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    /// A quick host restart can change the stream before the guest even reports a lost
+    /// host. When a Welcome already renewed the join, the first frame confirms it.
+    pub(super) fn host_stream(&mut self, event: &Event) {
+        match event {
+            Event::HostBack => {
+                self.renew_join = true;
+                self.renewed_on_welcome = true;
+            }
+            Event::HostNewRun if !self.renewed_on_welcome => self.renew_join = true,
+            Event::RelReset { id: 0 } => self.renewed_on_welcome = false,
+            _ => {}
+        }
+    }
+
     /// A lobby opened or closed: nothing of the last one is kept.
     pub(super) fn reset(&mut self) {
         *self = Shared::default();
@@ -418,8 +433,14 @@ mod tests {
         assert!(!p.joint_sent);
         assert_eq!(p.my_id, Some(1));
         p.joint_sent = true;
+        coop.progress.host_stream(&Event::HostNewRun);
+        coop.progress.host_stream(&Event::RelReset { id: 0 });
         take_heard(&mut coop, &mut p, now);
         assert!(p.joint_sent, "one introduction per return");
+        coop.progress.host_stream(&Event::HostNewRun);
+        coop.progress.host_stream(&Event::RelReset { id: 0 });
+        take_heard(&mut coop, &mut p, now);
+        assert!(!p.joint_sent, "a restart detected only by the new stream");
     }
 
     #[test]
