@@ -722,10 +722,11 @@ is the top left 85 × 92 of `head.dds`) [observed].
     #1898] The middle hint uses `sSwitchLimbs` through `ui_loading::game_string`,
     with the repository's string table as fallback (NVForever's own label) [design:
     `crates/fnv-ui/src/strings.rs`, entry `sSwitchLimbs`]. Its labels follow the other
-    hints: keyboard X, Xbox X, PlayStation Square. Pressing it or clicking its hint
-    cycles body → head → torso → left arm → right arm → left leg → right leg → body
-    (with the keyboard and mouse; a controller has the limb mode below).
-    A pointer still on a limb is cleared when cycling so the chosen limb takes effect,
+    hints: keyboard X, Xbox X, PlayStation Square. It is a controller's only (the limb mode below): with
+    the keyboard and mouse there is no hint, the Doctor's Bag keeps its place under the gap
+    [observed: the original's CND, `tools/capture/menu_words`, 2026-12-31] and X does nothing
+    [hypothesis] (#11160).
+    A pointer still on a limb is cleared when a key chooses one, so the chosen limb takes effect,
     and a limb's bar redrawn under the unmoved pointer right after does not take it
     back; other redraws leave a limb under the unmoved pointer hovered.
     **The controller's limb mode** (#10068): the hint reads "Limbs X)"; X goes into the limbs
@@ -1232,7 +1233,8 @@ hold whole numbers, observer check 9273-meter-figure-rounding].
 | `stats_no_effects/visible` | true on EFF with no rows [observed: the runs] | words the file's |
 
 The arrow's place is the file's from the root's two values [observed: the runs: the zero-to-full span
-over `user2`]. `stats_healing_mode` is the file's, a controller's only [documented: the file]; hidden, it
+over `user2`]. `stats_healing_mode` is a controller's only: the file shows it by its console flag, which is off on a
+PC, so the page's code writes `visible`, 1 on CND with a controller (#11160) [design]; hidden, it
 keeps a box's height over the bag's hint [observed: the runs, the bag's y 114], so with no words of its own
 its text holds a space to be measured, or `sSwitchLimbs` when present so it displays and cycles limbs
 (`StatsTile::SwitchLimbs`) when shown with a controller [design: #3431]; on a controller it says
