@@ -3540,8 +3540,7 @@ impl Host {
                     let mut ran_export = false;
                     let mut begin_export = |tier: &Tier| {
                         if ran_export {
-                            let scope = &tier.store.data().scope;
-                            scope.state().callback_savepoint(&scope.owner);
+                            tier.store.data().scope.next_callback();
                         }
                         ran_export = true;
                     };

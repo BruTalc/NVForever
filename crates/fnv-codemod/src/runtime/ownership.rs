@@ -148,6 +148,10 @@ enum Undo {
 }
 
 enum ScopeAction {
+    RadioSource {
+        key: String,
+        spec: Option<crate::phase4b::RadioSource>,
+    },
     Phase2a(Phase2aCommand),
     Phase2b(Phase2bCommand),
     Phase2b1(Phase2b1Command),
@@ -209,6 +213,7 @@ struct Transaction {
     radio_picks: Vec<HandleToken>,
     /// Writes of the current callback. A failed callback does not get them back.
     container_writes: u8,
+    radio_writes: u8,
     // Only the final prompt matters. Resolve its bindings after the other commands.
     prompt: Option<(u32, Box<crate::phase2b::PromptSpec>)>,
     undo: Vec<Undo>,
@@ -1547,6 +1552,17 @@ impl ScopeState {
             }
             for action in transaction.actions {
                 match action {
+                    ScopeAction::RadioSource { key, spec } => {
+                        if let Some(host) = &self.phase4b {
+                            if let Err(err) = host.execute(Phase4bCommand::SetRadioSource {
+                                owner: owner.clone(),
+                                key,
+                                spec,
+                            }) {
+                                tracing::warn!("codemod[{owner}]: {err}");
+                            }
+                        }
+                    }
                     ScopeAction::Phase2a(command) => {
                         if let Some(phase2a) = &self.phase2a {
                             phase2a.apply_action(Phase2aAction::Command(command));
@@ -1823,6 +1839,7 @@ impl ScopeState {
     pub(super) fn callback_savepoint(&mut self, owner: &OwnerScope) {
         if let Some(tx) = self.open.get_mut(owner) {
             tx.container_writes = 0;
+            tx.radio_writes = 0;
             tx.savepoint = Some(Box::new(CallbackSavepoint {
                 undo_len: tx.undo.len(),
                 actions_len: tx.actions.len(),
@@ -1852,7 +1869,8 @@ impl ScopeState {
             tx.actions.extend(failed.into_iter().filter(|action| {
                 !matches!(
                     action,
-                    ScopeAction::Phase3e { command: Phase3eCommand::SampleBone { .. }, .. }
+                    ScopeAction::RadioSource { .. }
+                        | ScopeAction::Phase3e { command: Phase3eCommand::SampleBone { .. }, .. }
                 )
             }));
             return;
@@ -1958,6 +1976,73 @@ impl ScopeState {
     pub(super) fn discard_prompt(&mut self, owner: &OwnerScope) {
         if let Some(tx) = self.open.get_mut(owner) {
             tx.prompt = None;
+        }
+    }
+
+    pub(super) fn stage_radio_source(
+        &mut self,
+        owner: &OwnerScope,
+        key: String,
+        spec: Option<crate::phase4b::RadioSource>,
+    ) -> Result<(), String> {
+        let host = self.phase4b.as_ref().ok_or("radio host unavailable")?;
+        let tx = self.open.get(owner).ok_or("no active callback")?;
+        if tx.actions.len() >= MAX_TRANSACTION_ACTIONS {
+            return Err("per-call command queue full".into());
+        }
+        if tx.radio_writes >= 32 {
+            return Err("too many radio writes in one callback".into());
+        }
+        // Replay pending stops and starts in order before promising a free slot.
+        let mut keys: BTreeSet<_> = host.radio_source_keys().into_iter().collect();
+        let mut reserved = 0;
+        for (who, pending) in &self.open {
+            // The per-callback counter can be zero with earlier writes still pending.
+            if pending.actions.is_empty() {
+                continue;
+            }
+            // A nested call may commit before its caller. Reserve the caller's
+            // peak demand, without depending on a stop it could roll back.
+            let mut live = keys.clone();
+            let mut peak = live.len();
+            for action in &pending.actions {
+                if let ScopeAction::RadioSource { key, spec } = action {
+                    let id = (who.clone(), key.clone());
+                    if spec.is_some() {
+                        live.insert(id);
+                        peak = peak.max(live.len());
+                    } else {
+                        live.remove(&id);
+                    }
+                }
+            }
+            if who == owner {
+                keys = live;
+            } else {
+                reserved += peak - keys.len();
+            }
+        }
+        if spec.is_some()
+            && keys.len() + reserved >= crate::phase4b::MAX_RADIO_SOURCES
+            && !keys.contains(&(owner.clone(), key.clone()))
+        {
+            return Err("too many radio sources".into());
+        }
+        let tx = self.open.get_mut(owner).expect("active callback");
+        tx.radio_writes += 1;
+        tx.actions.push(ScopeAction::RadioSource { key, spec });
+        Ok(())
+    }
+
+    pub(super) fn discard_sources(&mut self, owner: &OwnerScope) {
+        if let Some(tx) = self.open.get_mut(owner) {
+            // A guest can request this itself. Never refund its callback's write budget.
+            let start = tx.savepoint.as_ref().map_or(0, |saved| saved.actions_len);
+            tx.actions
+                .extract_if(start.., |a| {
+                    matches!(a, ScopeAction::RadioSource { .. })
+                })
+                .for_each(drop);
         }
     }
 
@@ -2916,6 +3001,11 @@ impl TierScope {
         self.state().begin(&self.owner);
     }
 
+    /// A fresh transaction starts at zero. Advance only between exports in a batch.
+    pub(super) fn next_callback(&self) {
+        self.state().callback_savepoint(&self.owner);
+    }
+
     pub(super) fn commit(&self) {
         self.state().commit(&self.owner);
     }
@@ -3457,6 +3547,53 @@ mod tests {
         state.commit(&m);
         assert!(matches!(host.commands().as_slice(),
             [Phase2bCommand::Prompt { spec, .. }] if spec.action == "4096"));
+    }
+
+    #[test]
+    fn nested_radio_calls_respect_reservations_and_discard_keeps_the_write_limit() {
+        let mut state = ScopeState::new(Box::new(RecordingScopeAdapter::default()));
+        state.set_phase4b(Arc::new(crate::phase4b::RecordingPhase4bHost::default()));
+        let outer = owner(1);
+        let inner = OwnerScope::new(
+            SessionEpoch::FIRST,
+            "inner",
+            InstanceGeneration(1),
+            TierKind::Gameplay,
+        );
+        let source = crate::phase4b::RadioSource {
+            station: 1,
+            pos: [0.0; 3],
+            range: 100.0,
+            volume: 1.0,
+            listener_inside: false,
+            line: None,
+        };
+        for who in [&outer, &inner] {
+            state.register(who);
+        }
+        state.begin(&outer);
+        for i in 0..crate::phase4b::MAX_RADIO_SOURCES {
+            state
+                .stage_radio_source(&outer, i.to_string(), Some(source.clone()))
+                .unwrap();
+        }
+        state.stage_radio_source(&outer, "0".into(), None).unwrap();
+        state.begin(&inner);
+        assert!(state
+            .stage_radio_source(&inner, "new".into(), Some(source.clone()))
+            .is_err());
+        state.rollback(&inner);
+        state.rollback(&outer);
+        state.begin(&inner);
+        for _ in 0..32 {
+            state
+                .stage_radio_source(&inner, "new".into(), Some(source.clone()))
+                .unwrap();
+            state.discard_sources(&inner);
+        }
+        assert!(state
+            .stage_radio_source(&inner, "new".into(), None)
+            .is_err());
     }
 
     #[test]

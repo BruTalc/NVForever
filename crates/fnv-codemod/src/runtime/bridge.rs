@@ -288,6 +288,25 @@ pub(super) enum GuestCall<'a> {
     },
 }
 
+// Guest errors are recoverable. Validate the WIT result while the callback's
+// writes are still pending, without turning a rejected result into a trap.
+fn function_result(
+    scope: &super::ownership::TierScope,
+    returns: ParamKind,
+    value: Result<types::Value, String>,
+) -> Result<XVal, GuestError> {
+    let error = match value.map(from_wit) {
+        Ok(value) if returns.accepts(&value) => return Ok(value),
+        Ok(_) => GuestError::new(
+            ErrorCode::WrongType,
+            "code-mod return value does not match its signature",
+        ),
+        Err(message) => GuestError::from(message),
+    };
+    scope.state().discard_failed_callback(&scope.owner);
+    Err(error)
+}
+
 impl GuestCall<'_> {
     pub(super) fn is_exported(&self, tier: &Tier) -> bool {
         match self {
@@ -399,20 +418,8 @@ impl GuestCall<'_> {
                 let (value,) = f
                     .call_async(&mut tier.store, (id, args.to_vec(), context.clone()))
                     .await?;
-                // Validate before run_gameplay commits this callback's staged changes.
-                let value = match value.map(from_wit) {
-                    Ok(value) if returns.accepts(&value) => Ok(value),
-                    Ok(_) => Err(GuestError::new(
-                        ErrorCode::WrongType,
-                        "code-mod return value does not match its signature",
-                    )),
-                    Err(message) => Err(GuestError::from(message)),
-                };
-                if value.is_err() {
-                    let scope = &tier.store.data().scope;
-                    scope.state().discard_failed_callback(&scope.owner);
-                }
-                return Ok(GuestOutput::Function(value));
+                let result = function_result(&tier.store.data().scope, returns, value);
+                return Ok(GuestOutput::Function(result));
             }
             Self::InteropCall {
                 caller_mod_id,
@@ -435,6 +442,47 @@ impl GuestCall<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_wit_function_results_discard_only_their_radio_writes() {
+        use super::super::ownership::TierScope;
+        use crate::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
+        use crate::phase4b::{Phase4bCommand, RecordingPhase4bHost};
+
+        let owner = OwnerScope::new(
+            SessionEpoch::FIRST,
+            "radio",
+            InstanceGeneration(1),
+            TierKind::Gameplay,
+        );
+        let scope = TierScope::new(Default::default(), owner);
+        let rec = Arc::new(RecordingPhase4bHost::default());
+        scope.state().set_phase4b(rec.clone());
+        // Supply the raw component results without a Luau error handler.
+        for (value, expected) in [
+            (Err("rejected".to_owned()), ErrorCode::Failed),
+            (Ok(types::Value::Text("bad".into())), ErrorCode::WrongType),
+        ] {
+            scope.begin();
+            scope
+                .state()
+                .stage_radio_source(&scope.owner, "keep".into(), None)
+                .unwrap();
+            function_result(&scope, ParamKind::Int, Ok(types::Value::Int(1))).unwrap();
+            scope.next_callback();
+            scope
+                .state()
+                .stage_radio_source(&scope.owner, "drop".into(), None)
+                .unwrap();
+            let err = function_result(&scope, ParamKind::Int, value).unwrap_err();
+            assert_eq!(err.code, expected);
+            scope.commit();
+            assert!(matches!(
+                rec.take_commands().as_slice(),
+                [Phase4bCommand::SetRadioSource { key, spec: None, .. }] if key == "keep"
+            ));
+        }
+    }
 
     async fn cooperative_yield_once() {
         let mut yielded = false;
