@@ -28,7 +28,8 @@ pub(super) const PARTY_BOX_VARS: u32 = 8621;
 pub(super) const REWARD_EARLY: u32 = 8652;
 /// Real-time V.A.T.S. and its co-op style lock (#5257).
 const VATS_STYLE_LOCK: u32 = 5257;
-/// Revision 3 leaves nested script XP to the host and sends no payment on the choice.
+/// A guest's terminal choice (#9684). Revision 4 names the item by its original TERM slot.
+/// Nested script XP stays with the host, and the choice carries no payment.
 pub(super) const TERMINAL_CHOICE: u32 = 9684;
 /// What an attack or a reload was (#6398, [`crate::acts`]). A peer without it plays plain ones.
 pub(super) const ACTS: u32 = 6398;

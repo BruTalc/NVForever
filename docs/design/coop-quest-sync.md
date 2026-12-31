@@ -567,5 +567,16 @@ host's player; an item listed by the guest's own quest variables but not by the 
 (no stage a terminal sets in the masters gives one [observed: the same read]).
 
 Tests: `crates/fnv-game/tests/coop_terminal.rs`, `engine/nvf-play/src/coop_party.rs`,
-`engine/nvforever/src/coop/social.rs`, `engine/nvf-coop/src/net/tests/negotiation.rs`. Needs a
-two-player run to prove.
+`engine/nvforever/src/coop/social.rs`, `engine/nvf-coop/src/net/tests/negotiation.rs`.
+
+[observed: three two-player runs, 2026-12-30, two copies of the game on one PC, a build of this
+change joined with others, quest sync off]
+
+- With the host about 810 units from the guest, the guest's choice at a wall terminal (0x000E85F7)
+  unlocked its door (0x000E5F55) in both games, and the host opened it.
+- The guest's choice at the Vault 34 terminal (0x0013E318) completed VES34Vault in both games, and
+  each player got its XP once. A second pick of the same item was refused by the host.
+- A door the guest unlocked stayed unlocked for the host after the guest had left.
+
+Not tried in a game yet: a hacked or password terminal, sub menus, caps and items from a stage,
+quest sync or Shared faction standing on, and a second guest.
