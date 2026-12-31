@@ -6490,11 +6490,10 @@ impl<'a> Game<'a> {
         self.cover_result(|| c.key());
         // What it gives the player is its quest's co-op reward (`crate::coop_rewards`).
         let before = self.coop_rewards.paying(ctx.quest);
-        let caps = |g: &Self| g.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map_or(0, |i| i.count(crate::coop_rewards::CAPS));
-        let caps_before = if self.coop_rewards.on { caps(self) } else { 0 };
+        let money_before = if self.coop_rewards.on { self.coop_money() } else { Vec::new() };
         self.exec_at(c, &c.program.top, Locals::Temp(BTreeMap::new()), ctx, None);
         if self.coop_rewards.on && before.is_none() {
-            let bought = caps(self) < caps_before;
+            let bought = self.coop_paid(&money_before);
             self.coop_rewards.handed_out(bought);
             self.coop_settle_run();
         }
