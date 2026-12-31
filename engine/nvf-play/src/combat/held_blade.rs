@@ -114,7 +114,7 @@ mod tests {
     /// where a whole blow would throw the target out of reach at once.
     #[test]
     fn a_held_blade_pushes_as_one_hit_does() {
-        let rules = Rules::default();
+        let rules = Rules::defaults();
         let blow = HeldBlow { per_second: 35.5, critical: 5.0, chance: 10.0 };
         let push = held_push(&rules, &blow, 5.0);
         assert!((25.0..45.0).contains(&push), "{push}");
