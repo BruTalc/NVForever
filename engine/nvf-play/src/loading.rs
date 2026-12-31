@@ -291,7 +291,7 @@ impl Plugin for LoadingPlugin {
                 key: "loading-screen-brightness",
                 group: "Interface",
                 label: "Loading screen brightness",
-                note: "How bright loading screens are: 100% as the original. Lower dims the picture, its tip and the emblem, for screens much brighter than the dark places a door leads from (most of all with HDR).",
+                note: "How bright loading screens are: 100% as the original. Lower dims them, for pictures much brighter than the dark place you came from (most of all with HDR).",
                 switches: "",
                 get: |_| false,
                 set: |_, _| {},
