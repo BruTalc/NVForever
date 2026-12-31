@@ -978,12 +978,24 @@ impl PhysWorld {
         Ok(feet)
     }
 
+    /// Whether `c` at `feet`, a place [`PhysWorld::character_spot_but`] gave, has room at the
+    /// gap it rests at too, but for the ground under it, which may be uneven: with its slim
+    /// bottom over a table's edge it fits a step up and would hang there [design, #10995].
+    fn stands_down(&mut self, c: &Character, feet: [f32; 3], passes: &dyn Fn(&crate::world::Owner) -> bool) -> bool {
+        let filter = crate::world::Filter { exclude_layers: c.ignore_layers, no_dynamic: true, no_actors: true, ..Default::default() };
+        let q = self.queries();
+        let Some(ground) = q.ray([feet[0], feet[1], feet[2] + 0.5], [0.0, 0.0, -1.0], c.params.step_height + SPOT_DOWN, &filter) else { return false };
+        let rest = [feet[0], feet[1], ground.point[2] + c.params.rest_gap(ground.shell)];
+        q.character_overlap(c, rest).iter().all(|o| *o == ground.owner || passes(o))
+    }
+
     /// [`PhysWorld::character_way`] from a place `c` may not fit at: the ground `from` under
     /// a body that lies against a wall, under a table or on a slope too steep to stand on
     /// [design, #10995]. The way starts with a body as slim as [`WAY_OUT_WIDTHS`] begins,
     /// and no taller than the room over `from`. It grows as soon as there is room and never
     /// shrinks again, so it comes out from beside or under a thing but does not go through
-    /// one. Once it is `c` itself the rest is a walk. Until then it goes down ground
+    /// one. A place where it only fits lifted off the ground by something else, as at a
+    /// table's edge, is none ([`PhysWorld::stands_down`]). Once it is `c` itself the rest is a walk. Until then it goes down ground
     /// too steep for `c`, but up it no more than a step in all. Its feet at the end, or `None` where it cannot get there whole.
     pub fn character_way_out(&mut self, c: &Character, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
         use crate::world::Owner;
@@ -993,7 +1005,10 @@ impl PhysWorld {
             return None;
         }
         // Most places refused are refused here, before anything is walked.
-        self.character_spot(c, to).ok()?;
+        let end = self.character_spot(c, to).ok()?;
+        if !self.stands_down(c, end, &|_| false) {
+            return None;
+        }
         let own = c.params;
         let mut sizes: Vec<Character> = Vec::new();
         let slim = WAY_OUT_WIDTHS[0] * own.radius;
@@ -1018,7 +1033,7 @@ impl PhysWorld {
         loop {
             let t = if len > 0.0 { gone / len } else { 0.0 };
             let at = [from[0] + dx * t, from[1] + dy * t, feet[2]];
-            let mut stands = |i: usize| {
+            let mut stands = |i: usize, grown: bool| {
                 let body = &sizes[i];
                 let spot = match self.character_spot_but(body, at, &walker) {
                     Err(SpotRefused::NoSupport) if i < whole => {
@@ -1028,15 +1043,16 @@ impl PhysWorld {
                     }
                     spot => spot.ok(),
                 };
-                spot.filter(|s| (s[2] - at[2]).abs() <= riser)
+                let spot = spot.filter(|s| (s[2] - at[2]).abs() <= riser)?;
+                (!grown || self.stands_down(body, spot, &walker)).then_some(spot)
             };
-            let mut here = stands(size)?;
+            let mut here = stands(size, false)?;
             while size < whole {
-                let Some(larger) = stands(size + 1) else { break };
+                let Some(larger) = stands(size + 1, true) else { break };
                 (size, here) = (size + 1, larger);
             }
             if size == whole {
-                return self.character_way(c, here, to).ok();
+                return self.character_way(c, here, to).ok().filter(|&end| self.stands_down(c, end, &|_| false));
             }
             if gone >= len {
                 return None;
