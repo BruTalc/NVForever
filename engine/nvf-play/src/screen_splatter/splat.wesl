@@ -1,8 +1,11 @@
-// One blood splat on the screen (docs/spec-notes/screen-splatter.md §6): it darkens the
-// shown picture by the square of what its shape leaves, and leaves a dark red.
+// One blood splat on the screen (docs/spec-notes/screen-splatter.md §6). The blend multiplies
+// what this returns with the picture under it: `under * (1 - alpha) + under * rgb`.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
-// x: the splat's opacity now; y: the power of `1 - alpha`; z: the red's strength.
+// The original's rule holds for the shown (sRGB) values; the interface blends linear light.
+const SHOWN: f32 = 2.2;
+
+// x: the splat's opacity now; y: its red's tint at its place on the screen.
 @group(1) @binding(0)
 var<uniform> splat: vec4<f32>;
 @group(1) @binding(1)
@@ -15,7 +18,9 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     // The original draws the atlas's cell turned by half a turn.
     let texel = textureSample(picture, picture_sampler, vec2<f32>(1.0) - in.uv);
     let alpha = clamp(texel.a * splat.x, 0.0, 1.0);
-    // Only the colour's hue: the original's splats are about equally dark red all over.
-    let hue = texel.rgb / max(max(texel.r, max(texel.g, texel.b)), 1e-3);
-    return vec4<f32>(hue * splat.z, 1.0 - pow(1.0 - alpha, splat.y));
+    let left = (1.0 - alpha) * (1.0 - alpha);
+    let tint = alpha * splat.y * pow(texel.rgb, vec3<f32>(1.0 / SHOWN));
+    let dark = pow(left, SHOWN);
+    let kept = pow(min(vec3<f32>(left) + tint, vec3<f32>(1.0)), vec3<f32>(SHOWN));
+    return vec4<f32>(kept - dark, 1.0 - dark);
 }

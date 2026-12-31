@@ -50,7 +50,7 @@ variant's int `fade`]. Its real effect cannot be observed: the call quits the or
 | fBloodSplatterDuration | 20 | seconds of the game's clock: the hurt blood's time [observed, §6]; when a call gives none [hypothesis]; a call's own duration [observed, §5] |
 | fBloodSplatterFadeStart | 0.4 | the share of its time a splat stays as it is before it fades [observed, §6] |
 | iBloodSplatterMaxCount | 25 | not a cap on a call: 100 darkens far more than 25 would [observed, §5]; the most splats hits put on the screen [observed, §6] |
-| fBloodSplatterFlareSize / FlareMult / FlareOffsetScale | 0.065 / 0.95 / 0.45 | the flare's side, strength threshold and offset (§4) [hypothesis] |
+| fBloodSplatterFlareSize / FlareMult / FlareOffsetScale | 0.065 / 0.95 / 0.45 | not used: no flare was seen (§4, §6) |
 
 `[ScreenSplatter] bScreenSplatterEnabled=1` is the INI's only splatter key.
 
@@ -58,14 +58,14 @@ Textures under `textures\gore\`: `screenbloodalpha01opt.dds` (256², DXT5, four 
 shapes in its alpha, 2×2) and `screenbloodcolor01opt.dds` (256², DXT1, four red blobs,
 2×2); single-splat versions `screenbloodalpha01`–`03.dds` and `screenbloodcolor01.dds`
 (128²); `screenblooddot01.dds` (DXT5) and `screenblooddot02.dds` (DXT1), single round
-dots, perhaps the flare. A splat here is one atlas cell: the colour cell's RGB with the
+dots, use not known. A splat here is one atlas cell: the colour cell's RGB with the
 shape cell's alpha, turned by half a turn [observed for the "opt" shape atlas, §6; hypothesis
 for the color atlas].
 
 Placement: uniform over the screen [hypothesis]; no rotation but the half turn [observed, §6]. The splats lie under the
 HUD and every menu [hypothesis].
 
-## 4. Blood when the player is hurt, and the flare (built 2026-10-20, queue item 16)
+## 4. Blood when the player is hurt (built 2026-10-20, queue item 16)
 
 What is known [documented: GECK wiki, owner export]: ClearScreenBlood (console only)
 "clears all blood present on the screen after taking damage", so the original does put
@@ -96,23 +96,12 @@ iBloodSplatterMaxCount)` splats, a guess):
 - ClearScreenBlood and TriggerScreenBlood have no opcode in the function table and no shipped
   script calls them [observed: the catalogue has no opcode or calls].
 
-**The flare** [hypothesis, fitted where said]: the JohnnyGuitar page's flare texture is
-"the lens flare when vision is blocked/blurred by the splatter" (§2), and the original's
-splats showed bright red-white glints at their cores only with the opacity factor 2
-(§5). Built: each splat carries a flare, the dot `textures\gore\screenblooddot02.dds`
-(128², DXT1: a red glow peaking at its centre on black [observed]; the other dot,
-`screenblooddot01`, a dark red with soft alpha, is not a glow);
-
-- side `fBloodSplatterFlareSize` (0.065) in the splats' unit (§6: twice it, of the screen's
-  height) times the call's size factor;
-- centre off the splat's by a random direction and a random length up to
-  `fBloodSplatterFlareOffsetScale` (0.45) of the splat's half-side (near the core);
-- strength the splat's opacity now beyond `fBloodSplatterFlareMult` (0.95), at most 1:
-  nothing at the factor 1 (opacity at most 1, so at most 0.05), up to full at factor 2
-  [fitted to "glints only at factor 2"]; it fades with its splat and is gone before it.
-- drawn over all splats as the dot's red with the glow as alpha (over the dark splat
-  that is about the dot added) [engineering choice: the UI draws by alpha]. The white in
-  the original's glints is not reproduced.
+**No flare.** The JohnnyGuitar page's flare texture is "the lens flare when vision is
+blocked/blurred by the splatter" (§2), and §5's pictures showed bright red-white glints at the
+cores with the opacity factor 2. Until 2026-12-30 each splat carried a glowing dot for that, a
+guess. The original's splats have no light of their own (§6), so it is gone, and
+`fBloodSplatterFlareSize`, `FlareMult` and `FlareOffsetScale` are not used; what they do is not
+known.
 
 Log: `screen splatter: <n> splats on the screen (hurt: <lost> of <max> health)`. Smoke
 `screen-splatter-hurt`: the hit aid hurts the player for 30 and 8 of the starting 105
@@ -130,7 +119,7 @@ Log: `screen splatter: <n> splats on the screen (hurt: <lost> of <max> health)`.
 
 Unit tests: `nvf_play::screen_splatter` (ranges, no cap, fade, alpha gain, settings, atlas cells),
 `fnv-game` `functions.rs` `films_splatter_and_cell_image_space`; hurt counts and the
-flare's strength, size and offset. Smokes `screen-splatter`, `screen-splatter-hurt`. Capture job `tools/capture/jobs/fx_screen_splatter_look.steps.json`
+red's tint. Smokes `screen-splatter`, `screen-splatter-hurt`. Capture job `tools/capture/jobs/fx_screen_splatter_look.steps.json`
 (save nvfstrip), one call per step with a picture after each: counts 1 and 10, stage
 36's call (50 25 2 2), count 100, stage 50's call (100 20 2 2) through its 20 s, the size
 and opacity factors, ClearScreenSplatter, the screen after `player.DamageActorValue
@@ -259,11 +248,25 @@ as stored or mirrored), with an error under 0.8% of the brightness: sides 0.250 
 picture's height, opacities 0.33 to 0.96, all four shapes about equally often. The settings
 give 2 × (0.12 to 0.18) = 0.24 to 0.36 and 0.3 to 1.0. The other 9 lie on a missed splat.
 
-**Strength** [observed at this place]. A splat leaves `(1 - alpha)²` of the shown green and blue
-value, not `1 - alpha`; of the red, a little more (about 6 to 12 of 255 where the splat is
-strongest). Why the square is not known. The interface here blends in linear light, so the
-shader raises `1 - alpha` to 4.4 and leaves a dark red of 0.006 (linear), which gives about the
-same picture [engineering choice]; the original adds slightly more red over a bright background.
+**Strength** [observed at this place]. A splat leaves `(1 - a)²` of the shown green and blue value,
+not `1 - a` (a: the shape's alpha times the opacity, at most 1). Why the square is not known.
+
+**The red** [observed at this place]. Of the shown red a splat leaves `0.58 (x + y) a c` more: c is
+the red of `screenbloodcolor01opt.dds` at that point (0 to 1), x and y the splat's middle, from 0 at
+the screen's left and top to 1. So a splat's core is dark at the top left and nearly keeps the red
+behind it at the bottom right, and it never glows: with size and opacity factors up to 2 no pixel's
+red, green or blue rose by more than 2 of 255, the sky's own noise, and `100 20 2 2` left the picture
+0.85 and 0.89 darker (job `flare`). The glints of §5 were then bright scenery kept in red
+[hypothesis]. Why the place counts is not known.
+
+The rule was made from splats of the jobs `amount` and `flare` (65 with a looser limit for the fit;
+`red.py` as committed takes 37 of them, factors 0.58 and 0.56). Then 0.58 was fixed, and the
+limits for a test on the pictures of `fresh2`: what is left under 5 of 255, and seen over rule
+between 0.9 and 1.15 on average. It passed on 105 splats: 4.3 and 1.09 (`red.py`,
+`counts/original-red.txt`; without the place 10.9 is left).
+
+The interface here blends in linear light, so the shader takes both shares to the power 2.2, and its
+blend multiplies the picture under it instead of adding a color [engineering choice].
 
 **Fade** [observed]. Steady for 8 s, then evenly down to nothing at 20 s **of the game's clock**,
 for a hit's blood and for `TriggerScreenSplatter 10 20 1 1` alike:
@@ -304,5 +307,5 @@ darken more in the model than in the original's picture (0.22 against 0.13): tha
 only, so its splats were probably fading when the picture was taken [hypothesis].
 
 **Not measured**: other resolutions of this build of the scripts (the 16:9 size rests on the
-table above), night or indoor backgrounds, the opacity factor 2 with splats that stand alone,
-the flare, co-op (each player's own game draws its own screen).
+table above), night or indoor backgrounds, brighter scenery, what
+the flare settings do, co-op (each player's own game draws its own screen).

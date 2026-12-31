@@ -16,4 +16,4 @@ expect = [
   { re = 'screen splatter: \S+: ', count = 0, label = "the gore textures are read" },
   { text = "console: > setscreensplatterfade 0.5 1", label = "SetScreenSplatterFade runs (it quits the original)" },
 ]
-manual = "splatter_t0_5.png to splatter_t15_5.png against the original's fx_screen_splatter_look s100_20_2_2_t0.5 to _t15.5 (C:/fnv-private/capture/shots): the view nearly black under dark soft blobs with red cores, as dark at 5.5 s, then lighter at each step; splatter_small.png ten blobs like the original's before_fade; splatter_gone.png the clean view"
+manual = "splatter_t0_5.png to splatter_t15_5.png against the original's fx_screen_splatter_look s100_20_2_2_t0.5 to _t15.5 (C:/fnv-private/capture/shots): the view nearly black under dark soft blobs, nothing glowing red, as dark at 5.5 s, then lighter at each step; splatter_small.png ten blobs like the original's before_fade; splatter_gone.png the clean view"
