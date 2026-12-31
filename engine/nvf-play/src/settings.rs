@@ -1336,12 +1336,19 @@ fn own(world: &mut World, i: usize) {
     if let Some(mut k) = world.get_resource_mut::<KeptRows>() {
         k.0.retain(|(r, _)| *r != i);
     }
+    let Some(key) = world.get_resource::<Settings>().and_then(|s| s.list().get(i)).map(|s| s.key) else { return };
+    if let Some(mut s) = world.get_resource_mut::<crate::console_carry::Switched>() {
+        s.page_took(key);
+    }
+    if let Some(mut c) = world.get_resource_mut::<crate::console_carry::Carried>() {
+        c.page_took(key);
+    }
 }
 
 /// Switch row `key` was changed by something other than the settings page (a console
 /// toggle, a key), and was `was` before it: until the player changes the row on the page, the INI
 /// keeps what it was, not the toggle's state ([`KeptRows`]) [design: a console toggle lasts
-/// for the run, docs/design/console.md]. Without this the next change of any other row
+/// until the game is closed, docs/design/console.md]. Without this the next change of any other row
 /// wrote the toggle's state too, and every later start and load took it from there. Rows
 /// that are not switches, and keys not registered in this run, are left alone.
 pub fn keep_saved(world: &mut World, key: &str, was: bool) {

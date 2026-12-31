@@ -1560,12 +1560,14 @@ impl Plugin for ConsolePlugin {
             .insert_resource(ConsoleAid(aid))
             .init_resource::<SearchIndex>()
             .init_resource::<RenderToggles>()
+            .init_resource::<crate::console_carry::Switched>()
             .init_resource::<ShowFirstPerson>()
             .add_systems(PreUpdate, capture_tab
                 .after(bevy::input::InputSystems)
                 .after(crate::pad::PlatformInputSystems::Remember)
                 .before(crate::script_input::ScriptInputSet))
             .add_systems(Update, (feed_observe_job, toggle, typing, search_ready, replies, script_lines, panel_pointer, click, draw, outline).chain().in_set(PlaySet::Ui).in_set(ConsoleSet))
+            .add_systems(Update, crate::console_carry::new_game.after(PlaySet::Sync).run_if(resource_exists::<crate::console_carry::Carried>))
             .add_systems(OnExit(PlayState::Menu), close_on_exit);
     }
 }
@@ -2267,9 +2269,10 @@ mod itr_console_tests;
 #[derive(Resource)]
 struct AidClicks(Vec<Vec2>, i32);
 
-/// `tgm`: god mode on or off; the new state. On lasts for this run and is not saved with
-/// the settings page's rows ([`crate::settings::keep_saved`]); off also takes a saved "on"
-/// out of the INI ([`crate::settings::save_off`]), or the next load would bring it back
+/// `tgm`: god mode on or off; the new state. On lasts until the game is closed, through
+/// loads (`crate::console_carry`), and is not saved with the settings page's rows
+/// ([`crate::settings::keep_saved`]); off also takes a saved "on" out of the INI
+/// ([`crate::settings::save_off`]), or the next load would bring it back
 /// [design: docs/design/console.md].
 fn switch_god_mode(commands: &mut Commands) -> bool {
     let on = !crate::combat::god_mode();
@@ -2302,7 +2305,12 @@ fn replies(
         MessageWriter<AppExit>,
     ),
     (mut next, mut commands, roots): (ResMut<NextState<PlayState>>, Commands, Query<Entity, With<ConsoleRoot>>),
-    (mut noclip, mut render, mut practice): (ResMut<crate::player::NoClip>, ResMut<RenderToggles>, Option<ResMut<crate::lockpick::PracticeLock>>),
+    (mut noclip, mut render, mut practice, mut switched): (
+        ResMut<crate::player::NoClip>,
+        ResMut<RenderToggles>,
+        Option<ResMut<crate::lockpick::PracticeLock>>,
+        Option<ResMut<crate::console_carry::Switched>>,
+    ),
     (mut markers, location, mut phys, mut knocks, mut first): (
         ResMut<crate::location_markers::LocationMarkers>,
         Option<Res<crate::Location>>,
@@ -2317,6 +2325,10 @@ fn replies(
         use fnv_game::functions::toggles::Toggle;
         let state = |off: bool| if off { "off" } else { "on" };
         for t in std::mem::take(&mut rt.game.toggles.asked) {
+            // For a load's new run (console_carry.rs).
+            if let Some(s) = switched.as_deref_mut() {
+                s.flip(t);
+            }
             match t {
                 Toggle::Collision => {
                     noclip.0 = !noclip.0;
@@ -2329,6 +2341,7 @@ fn replies(
                 Toggle::ActorsAI => c.print(format!("Actors' AI {}", state(rt.game.toggles.actors_ai_off))),
                 Toggle::Detection => c.print(format!("Detection of the player {}", state(rt.game.toggles.detection_off))),
                 Toggle::Scripts => c.print(format!("Scripts {}", state(rt.game.toggles.scripts_off))),
+                Toggle::Menus => c.print(format!("HUD {}", if rt.game.ui.camera.menus_hidden { "hidden" } else { "shown" })),
                 t => render.0.push(t),
             }
         }
