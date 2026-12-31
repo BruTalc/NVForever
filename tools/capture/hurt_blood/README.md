@@ -34,6 +34,7 @@ otherwise. Difficulty Normal, level 1, nothing worn.
 | `fresh` | 49 | `original-fresh-1.txt`, `original-fresh-2.txt` | two starts; the test that the first rule for the amount failed |
 | `fresh2` | 48 | `original-fresh2-1.txt`, `original-fresh2-2.txt`, `rule-fresh2.txt` | two starts (7:15 to 7:35 PM); the test that the rule with chance in it passed. A third finished run isn't used: another program was open in its last seconds |
 | `flare` | 24 | `original-red.txt` (`red.py`, with `amount` and `fresh2`) | 7:37 PM; TriggerScreenSplatter with size and opacity factors up to 2 |
+| `view`, `flare` in NVForever | 5, 24 | `nvforever.txt` | December 31, build 9033b2220, 1000x750 (`make_scripts.py` with `moveto`); the look up and the hidden HUD came from its own test aids |
 | `clock` | 4 | `original-clock-fade.txt` (`measure.py ... fade`) | |
 
 `rule.txt` is `rule.py`'s output for the jobs before `fresh2` and `model-darkening.txt` is `darkening.py`'s; they need no run of

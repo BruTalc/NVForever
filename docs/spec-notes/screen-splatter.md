@@ -306,6 +306,24 @@ in most rows, and a fade from the start is too light at 5.5 to 15.5 s. 100 splat
 darken more in the model than in the original's picture (0.22 against 0.13): that call lasted 1 s
 only, so its splats were probably fading when the picture was taken [hypothesis].
 
+**NVForever beside it** (2026-12-31, build 9033b2220, 1000×750, no mods, the same place, hour and
+view, jobs `view` and `flare`; `counts/nvforever.txt`) [observed]:
+
+| | The original | NVForever |
+|---|---|---|
+| radscorpion, 60 lost | 7 or 8 splats | 8 and 7 |
+| gecko, 30 lost | 4 or 5 | 5 |
+| still full, gone (game's clock) | 8 s, 20 s | 8 s, 20 s |
+| lone splats that fit the model | sides 0.250 to 0.369 of the height, half a turn | 0.242 to 0.324, half a turn (4) |
+| `10 20 2 2` darkens by | 0.21, 0.32 | 0.22 |
+| `100 20 2 2` darkens by | 0.85, 0.89 | 0.91, 0.93 |
+| the same after 10 s | 0.67, 0.71 (14 s of the game's clock) | 0.90, 0.88 (10 s) |
+
+The splats fall at random places, so the last three rows differ from call to call. The sky is not the
+same: NVForever's sun glow at the top right is wider and more orange. In NVForever the earlier `flare`
+cases run into each other (the job waits for the splats to fade at ten times the
+game's speed, and NVForever's session clock runs at that speed too), so only the last three are used.
+
 **Not measured**: other resolutions of this build of the scripts (the 16:9 size rests on the
 table above), night or indoor backgrounds, brighter scenery, what
 the flare settings do, co-op (each player's own game draws its own screen).
