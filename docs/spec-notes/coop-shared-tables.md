@@ -54,6 +54,9 @@ every seat, and each seat's table settles against them. The dealer draws when at
 has a hand standing that is not a lone natural; a hand where every seat busted, surrendered or
 holds a natural is paid without a draw, as at the single table [observed: `blackjack.md` §3
 for the single table]. A natural is paid, with the others', when the hand is settled [design].
+A dealer's natural ends the hand at the deal, as at the single table (blackjack.md §3): the
+host stands for every seat and settles at once [design]. The seats' logs hold those stands, so
+a game of a build that lets the player choose first follows them too.
 
 The shoe is shuffled between hands when the casino's share is dealt, as for one player
 (`blackjack.md` §3), and a deal that follows a shuffle says so (the menu plays the shuffle).
@@ -146,6 +149,8 @@ pool, arm wrestling, the drinking contest and fillet. Pool, darts and fillet are
 mods' own scripts when those are installed, not by native code [design].
 
 ## 9. Roulette (shared wheel)
+
+[design] Shared roulette and slots (§10) run at 1x for players and spectators regardless of Casino Speed, so the host sets the pace for each round.
 
 NVForever's own addition, on the same layer. Code: nvf-minigames `coop_tables/roulette.rs` (the
 messages and the host's wheels), `roulette.rs` (the menu), nvforever `coop/casino_tables.rs`
