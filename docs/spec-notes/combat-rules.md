@@ -1390,10 +1390,10 @@ with the critical's damage added (a creature's own attack: its damage again). Wh
 - **DR 30** [observed: radscorpion]: 42 at DT 0, **22** at DT 20 (a critical on Hard 96), 12 at
   DT 200. So DR came off before DT, and it did not cut the 20 % minimum. With 40 DR and armor on:
   31 at DT 5, 21 at DT 15, 12 at DT 25 and 40, the same rule. Both
-  NVForever versions took **28** at DT 20 (Hard 42, critical 105), the rest the same: they follow
-  damage-armour.md §2, whose rows with both do not state JIP's settings. A branch with DR first
-  (a5c59519ec, the same scripts, 2026-12-30) took 22, on Hard 33 and 96, a 10mm Pistol's 6.24 and a
-  Laser Rifle's 5.86. Which order is the target is open in #10893.
+  NVForever versions took **28** at DT 20 (Hard 42, critical 105), the rest the same: they still took
+  DT first. Since #10929 NVForever takes DR first (damage-armour.md; owner decision 2026-12-31: the
+  game without JIP's patches is the target). With that change it took 22, on Hard 33 and 96
+  (a5c59519ec, the same scripts, 2026-12-30).
 - **With JIP's defaults** (no settings file) the original took 28 at DR 30 and DT 20, on seven of
   seven hits in two runs: DT first [observed]. Its rows without DR were the same as with the patches off. The defaults
   switch several patches together. A 10mm Pistol on 40 DR and armor: 6.64 at DT 5 with the
@@ -1402,13 +1402,14 @@ with the critical's damage added (a creature's own attack: its damage again). Wh
   first with the defaults. That `bIgnoreDTDRFix` is the one is a [hypothesis].
 - **Guns** [observed: an NCR trooper with a 10mm Pistol and with a Laser Rifle, Normal; body hits]:
 
-  | DR, DT | 10mm, original | 10mm, NVForever | Laser, original | Laser, NVForever |
+  | DR, DT | 10mm, original | 10mm, NVForever before #10929 | Laser, original | Laser, NVForever before #10929 |
   |---|---|---|---|---|
   | 0, 0 | 16.06 | 16.06 | 12.65 | 12.65 |
   | 0, 5 | 11.06 | 11.06 | 9.65 | 9.65 |
   | 30, 0 | 11.24 | 11.24 | 8.86 | 8.86 |
   | 30, 5 | **6.24** | **7.74** | **5.86** | **6.75** |
 
+  Since #10929 NVForever's last row is the original's, 6.24 and 5.86 (a5c59519ec and 11bb7890c, 2026-12-30).
   At DT 5 the laser lost 3, not 5: its Microfusion Cell takes DT down (damage-armour.md §5). A head hit was twice the
   body's, after armor (12.48 and 11.71 at DR 30, DT 5). A second run on the 30th gave the same. A deathclaw's blow that landed
   on the head was not doubled (three hits in the wear runs below). The original's gun criticals added
@@ -1454,8 +1455,8 @@ with the critical's damage added (a creature's own attack: its damage again). Wh
   the defaults, and each run followed its own rule (two hits show extra wear from hits before the
   log began: README.md). Without DR the second is the rule NVForever has. So §17's 1.75, 1.12, 6.30 and 1.50 are what
   the original gives with JIP's defaults, measured again; its 2.116 fits too, but the game crashed before that case.
-  With the patches off the same five hits wore 1.75, 0, 4.36, 2.75 and 7.08. Which is the target is open,
-  as in #10893. Not covered: blasts, energy weapons, other armor, NPCs' armor.
+  With the patches off the same five hits wore 1.75, 0, 4.36, 2.75 and 7.08. NVForever's wear
+  rule is not changed yet (#6157). Not covered: blasts, energy weapons, other armor, NPCs' armor.
 - **GetAV and SetAV DamageThreshold** [observed]: in the original GetAV counts the worn armor (25), in
   NVForever it read 0. SetAV to 0 before the armor went on left the original's player with no DT
   from it (60 a hit, no wear); NVForever's kept it (35).
