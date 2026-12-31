@@ -680,6 +680,50 @@ impl ChangedCellIndex {
     }
 }
 
+/// Lazy incremental set of the open ones among the materialised references, so that an
+/// actor's path planning does not look through every one of them ([`World::open_refs`])
+/// [design].
+#[derive(Default)]
+struct OpenIndex {
+    built: bool,
+    open: BTreeSet<FormId>,
+    dirty: Vec<FormId>,
+}
+
+impl OpenIndex {
+    /// `id` was reached for writing, made or taken away, of `held` materialised references.
+    /// Once as many are noted as there are, the set is given up and built again when next
+    /// asked for: it never costs more than looking through them all [engineering choice].
+    #[inline]
+    fn mark_dirty(&mut self, id: FormId, held: usize) {
+        if !self.built || self.dirty.last() == Some(&id) {
+            return;
+        }
+        if self.dirty.len() >= held {
+            self.built = false;
+            self.dirty.clear();
+            return;
+        }
+        self.dirty.push(id);
+    }
+
+    fn sync(&mut self, refs: &FormMap<RefState>) {
+        if !self.built {
+            self.dirty.clear();
+            self.open = refs.iter().filter(|(_, s)| s.open).map(|(&id, _)| id).collect();
+            self.built = true;
+            return;
+        }
+        for id in self.dirty.drain(..) {
+            if refs.get(&id).is_some_and(|s| s.open) {
+                self.open.insert(id);
+            } else {
+                self.open.remove(&id);
+            }
+        }
+    }
+}
+
 pub struct World<'a> {
     pub forms: &'a FormStore,
     pub placed: &'a RefTable,
@@ -694,6 +738,8 @@ pub struct World<'a> {
     sorted_refs: std::collections::BTreeSet<FormId>,
     /// Lazy incremental cell -> materialised-refs index synced on demand [design].
     cell_index: std::sync::Mutex<ChangedCellIndex>,
+    /// Lazy incremental set of the open materialised refs synced on demand [design].
+    open_index: std::sync::Mutex<OpenIndex>,
     temporary_scene_bases: BTreeMap<FormId, TemporarySceneBase>,
     /// The model each placed reference of a temporary scene base was placed with:
     /// SetModelPath on a placed clone changes what
@@ -872,6 +918,7 @@ impl<'a> World<'a> {
             refs: FormMap::default(),
             sorted_refs: std::collections::BTreeSet::new(),
             cell_index: std::sync::Mutex::new(ChangedCellIndex::default()),
+            open_index: std::sync::Mutex::new(OpenIndex::default()),
             temporary_scene_bases: BTreeMap::new(),
             temporary_scene_ref_models: BTreeMap::new(),
             globals: BTreeMap::new(),
@@ -1140,6 +1187,22 @@ impl<'a> World<'a> {
         }
     }
 
+    /// The materialised references that stand open, in FormID order: those of
+    /// [`World::changed`] whose state is open, without looking through all of it [design].
+    pub fn open_refs(&self) -> Vec<FormId> {
+        let mut idx = self.open_index.lock().unwrap_or_else(|e| e.into_inner());
+        idx.sync(&self.refs);
+        idx.open.iter().copied().collect()
+    }
+
+    /// `id` was reached for writing, made or taken away in `refs`: the indexes over it look
+    /// at it again.
+    #[inline]
+    fn mark_dirty(&mut self, id: FormId) {
+        self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+        self.open_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id, self.refs.len());
+    }
+
     /// [design, #2538] The applicable lock (`World::lock_source`), from runtime state
     /// or its placed XLOC at `World::lock_read_level`, without materialising it.
     pub fn lock_of(&self, id: FormId) -> Option<LockState> {
@@ -1225,7 +1288,7 @@ impl<'a> World<'a> {
             }
         }
         self.touched_refs.insert(id);
-        self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+        self.mark_dirty(id);
         Ok(self.refs.get_mut(&id).expect("inserted above"))
     }
 
@@ -2134,7 +2197,7 @@ impl<'a> World<'a> {
             self.touch(id);
             self.touched_refs.insert(id);
             self.sorted_refs.insert(id);
-            self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+            self.mark_dirty(id);
             self.refs.insert(
                 id,
                 RefState {
@@ -2919,7 +2982,7 @@ impl<'a> World<'a> {
             self.refs.remove(id);
             self.touched_refs.insert(*id);
             self.sorted_refs.remove(id);
-            self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(*id);
+            self.mark_dirty(*id);
             self.non_actor_created.remove(id);
             self.note_presence(Some(*id));
             // Made anew: its level is fixed again when the cell is entered.
@@ -3225,7 +3288,7 @@ impl<'a> World<'a> {
         self.refs.remove(&id);
         self.touched_refs.insert(id);
         self.sorted_refs.remove(&id);
-        self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+        self.mark_dirty(id);
         self.non_actor_created.remove(&id);
         self.note_presence(Some(id));
         self.ref_levels.remove(&id);
@@ -3246,7 +3309,7 @@ impl<'a> World<'a> {
         self.touch(id);
         self.touched_refs.insert(id);
         self.sorted_refs.remove(&id);
-        self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+        self.mark_dirty(id);
         self.non_actor_created.remove(&id);
         self.note_dynamic_touch(id, None);
         // What is kept by reference beside its state.
@@ -3281,7 +3344,7 @@ impl<'a> World<'a> {
         self.touch(id);
         self.touched_refs.insert(id);
         self.sorted_refs.insert(id);
-        self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+        self.mark_dirty(id);
         self.refs.insert(
             id,
             RefState {
@@ -3356,7 +3419,7 @@ impl<'a> World<'a> {
         self.refs.remove(&id);
         self.sorted_refs.remove(&id);
         self.touched_refs.insert(id);
-        self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+        self.mark_dirty(id);
         self.note_presence(Some(id));
         self.note_dynamic_touch(id, None);
         if last {
