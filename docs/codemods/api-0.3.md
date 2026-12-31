@@ -194,7 +194,8 @@ and the [Render FX design](../design/code-mods-0.3.md) for the budgets and
   `input.bind` and `vehicles.control` in addition to `ui.menus`.
   While playing, the first visible shot with a vehicle root and transform
   uses the game camera, hides the player body and holds movement. Releasing
-  that vehicle lets the next available shot take over. The base path must
+  that vehicle lets the next available shot take over. While the player is
+  dead or knocked down the shot is dropped. The base path must
   still be valid. A non-modal panel loads that path as an isolated model
   without looking up the vehicle. Hosts predating framing reject queries.
   Retry with a plain path there.

@@ -325,6 +325,9 @@ pub struct LiveVehicleCamera {
     /// The last laid-out area, kept over the frame in which a panel is rebuilt.
     area: Option<ScreenArea>,
     layer_set: bool,
+    /// The game's own camera under the shot, as it was placed in the last frame the shot
+    /// was drawn over it.
+    placed: Option<Transform>,
 }
 
 impl LiveVehicleCamera {
@@ -363,6 +366,19 @@ impl LiveVehicleCamera {
 
     pub fn has_shot(&self) -> bool {
         self.key.is_some()
+    }
+
+    /// The game's own camera of the last frame while a shot is drawn over it.
+    pub fn placed_camera(&self) -> Option<Transform> {
+        self.placed
+    }
+
+    /// A shot at `pose`, as the last frame left it.
+    #[cfg(test)]
+    pub(crate) fn show_for_test(&mut self, pose: Transform) {
+        self.key = Some("shot".into());
+        self.last_out = Some((pose, 1.0));
+        self.from = self.last_out;
     }
 }
 fn local_bounds(
@@ -542,6 +558,7 @@ pub fn live_vehicle_camera_system(
     match out {
         Some((pose, fov)) => {
             *cam_tf = pose;
+            cam_state.placed = Some(normal.0);
             let holding = cam_state.has_shot();
             if let Some(l) = layers.as_deref_mut() {
                 l.set_layer(
@@ -563,6 +580,7 @@ pub fn live_vehicle_camera_system(
             }
         }
         None => {
+            cam_state.placed = None;
             if cam_state.layer_set {
                 if let Some(l) = layers.as_deref_mut() {
                     l.set_preview_fov(None);
@@ -576,7 +594,8 @@ pub fn live_vehicle_camera_system(
 
 /// Drops the shot and its camera layer (movement lock, hidden body) when the game leaves
 /// Playing: the live camera is a menu's view of the world and runs only while playing,
-/// so a pause menu, a dialogue or a loading screen gets the normal camera back.
+/// so a pause menu, a dialogue or a loading screen gets the normal camera back. The same
+/// while the player is dead or knocked down ([`fall_has_camera`]).
 pub fn reset_live_vehicle_camera(
     mut cam_state: ResMut<LiveVehicleCamera>,
     mut layers: Option<ResMut<CameraLayerState>>,
@@ -588,6 +607,15 @@ pub fn reset_live_vehicle_camera(
         }
     }
     *cam_state = LiveVehicleCamera::default();
+}
+
+/// The death camera or the player's knockdown has the camera. The game runs on behind a
+/// modal panel, so either can start with a live view open: it wins, and needs the body shown.
+fn fall_has_camera(
+    death: Option<Res<crate::death_cam::DeathCam>>,
+    knockdown: Option<Res<crate::player_knockdown::PlayerKnockdown>>,
+) -> bool {
+    death.is_some_and(|d| d.down()) || knockdown.is_some_and(|k| k.active())
 }
 
 // Observe the camera after the zoom and cosmetic systems have written its projection.
@@ -605,7 +633,10 @@ fn report_settled_preview(
     }
 }
 
-/// The live vehicle camera: after the normal camera is placed, while playing only.
+/// The live vehicle camera: after the normal camera is placed, while playing only, and not
+/// while the player is dead or knocked down. A fall is noticed first (`watch`), then the shot
+/// is dropped, before the body and the camera are placed. The falls' cameras (`follow`) are
+/// placed before the live view's turn, which it then does not take.
 pub fn install(app: &mut App) {
     app.init_resource::<LiveVehicleCamera>()
         .add_systems(Last, report_settled_preview)
@@ -616,7 +647,18 @@ pub fn install(app: &mut App) {
                 .after(crate::codemod_vehicles::drive_vehicles)
                 .before(nvf_play::PlaySet::Sync)
                 .after(nvf_play::control::place_camera)
-                .run_if(in_state(nvf_play::PlayState::Playing)),
+                .after(crate::death_cam::follow)
+                .after(crate::player_knockdown::follow)
+                .run_if(in_state(nvf_play::PlayState::Playing))
+                .run_if(not(fall_has_camera)),
+        )
+        .add_systems(
+            Update,
+            reset_live_vehicle_camera
+                .after(crate::death_cam::watch)
+                .after(crate::player_knockdown::watch)
+                .before(nvf_play::player::BodySet)
+                .run_if(fall_has_camera),
         )
         .add_systems(OnExit(nvf_play::PlayState::Playing), reset_live_vehicle_camera);
 }
@@ -838,5 +880,42 @@ mod tests {
         assert!(!layers.locks_player_movement());
         let cam = app.world().resource::<LiveVehicleCamera>();
         assert!(!cam.has_shot() && cam.last_out.is_none());
+    }
+
+    /// Dead with a live view open: the shot and its layer go, and the camera is left as the
+    /// game placed it for the death camera.
+    #[test]
+    fn the_death_camera_drops_the_live_shot() {
+        use bevy::state::app::StatesPlugin;
+        let (eye, shot) = (Transform::from_xyz(1.0, 2.0, 3.0), Transform::from_xyz(5.0, 1.0, 0.0));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin))
+            .init_state::<nvf_play::PlayState>()
+            .init_resource::<CameraLayerState>()
+            .init_resource::<crate::death_cam::DeathCam>();
+        install(&mut app);
+        let place = move |mut cams: Query<&mut Transform, With<PlayerCamera>>| *cams.single_mut().unwrap() = eye;
+        app.add_systems(Update, place.in_set(nvf_play::player::BodySet).before(live_vehicle_camera_system));
+        let camera = app
+            .world_mut()
+            .spawn((PlayerCamera, eye, Projection::Perspective(PerspectiveProjection::default())))
+            .id();
+        app.update();
+        app.world_mut().resource_mut::<LiveVehicleCamera>().show_for_test(shot);
+        app.update();
+        assert_ne!(*app.world().get::<Transform>(camera).unwrap(), eye, "the shot is drawn");
+        assert!(!app.world().resource::<CameraLayerState>().is_empty());
+
+        // The panel still asks for its shot.
+        app.world_mut().resource_mut::<LiveVehicleCamera>().show_for_test(shot);
+        app.insert_resource(crate::death_cam::DeathCam::down_for_test());
+        for _ in 0..2 {
+            app.update();
+            assert_eq!(*app.world().get::<Transform>(camera).unwrap(), eye);
+            let layers = app.world().resource::<CameraLayerState>();
+            assert!(layers.is_empty() && !layers.locks_player_movement());
+            assert_eq!(layers.resolved_body_visibility(), BodyVisibility::Inherit);
+            assert!(!app.world().resource::<LiveVehicleCamera>().has_shot());
+        }
     }
 }
