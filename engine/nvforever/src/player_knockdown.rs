@@ -301,7 +301,7 @@ fn tell_view(kd: Res<PlayerKnockdown>, mut control: ResMut<PlayerControl>) {
 }
 
 /// Start, carry on and end the player's knockdown.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn watch(
     mut commands: Commands,
     real: Res<Time<Real>>,
