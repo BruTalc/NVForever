@@ -3425,7 +3425,11 @@ fn take_events(
     let is_host = link.is_host();
     let mut notes = Vec::new();
     let mut refusal: Option<nvf_coop::join_error::JoinError> = None;
-    for e in link.events() {
+    let mut events = link.events();
+    if is_host {
+        coop.repl.take_guest_perks(&mut events, &coop.peers, rt.as_deref_mut().map(|rt| &mut rt.game));
+    }
+    for e in events {
         if let Event::Left(id) | Event::Restarted { id } = &e {
             use nvf_play::coop_tables::game::LISTEN;
             // A new player in the slot has lent no skill and cast no vote.
