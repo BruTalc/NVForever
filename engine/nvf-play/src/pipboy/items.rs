@@ -787,7 +787,7 @@ pub fn draw(
         let chosen = s.selected.checked_sub(1).and_then(|i| s.offer.choices.get(i));
         let desc = chosen.zip(forms.as_mut()).map(|(ch, f)| f.text(ch.item.0).description.clone());
         let mut c = Ctx::new(&mut kit, data.as_deref(), &mut images, formats.as_deref(), &glyphs);
-        let line = format!("mod menu: {}", frame::hints_line(&super::item_mod::menu_hints(s)));
+        let line = format!("mod menu: {}", frame::hints_line(&super::item_mod::menu_hints()));
         if *logged != line {
             info!("pipboy hints: {line}");
             *logged = line;

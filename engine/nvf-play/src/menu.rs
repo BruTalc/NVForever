@@ -1481,7 +1481,8 @@ fn pipboy_sub_menu_picks(
     let item_mod = modding
         .and_then(|r| r.0.as_ref())
         .map(|s| {
-            let chosen = s.selected.checked_sub(1).and_then(|i| s.offer.choices.get(i)).map_or(s.offer.item, |c| c.item);
+            // The weapon with no mod to list [design: as when it had a row of its own].
+            let chosen = crate::pipboy::item_mod::chosen(s).map_or(s.offer.item, |c| c.item);
             MenuPicks { target: item(s.offer.item), selected: item(chosen) }
         })
         .unwrap_or_default();
