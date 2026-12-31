@@ -1,7 +1,7 @@
 [[scenario]]
 name = "zion-bear-trap-under-water"
-source = "#10996: a bear trap lying in Zion's river (ACTI NVDLC02BearTrap 0x0100CC84, reference 0x0100FB00) gives its own prompt to a player looking down at it from above the surface; before, the water took the crosshair and Activate drank [hypothesis: which one the original takes, observer check 10996-usable-thing-under-water]"
-note = "the player is dropped from 120 over the river 45 units south of the trap, so that wading is said again there; the eye is then about 128 from the trap if both stand level (the reach is 150); the player looks at it (aimref), then presses E; the wading line shows that the river covers the ground there. To be seen failing on main before #10996 (the target there is the water, E drinks)"
+source = "#10996: a bear trap lying in Zion's river (ACTI NVDLC02BearTrap 0x0100CC84, reference 0x0100FB00) gives its own prompt to a player looking down at it from above the surface; before, the water took the crosshair and Activate drank [observed: the original gives the trap's prompt and opens its box, 2026-12-31, docs/spec-notes/activators.md §9.1]"
+note = "the player is dropped from 120 over the river 45 units south of the trap, so that wading is said again there; the eye is then about 128 from the trap if both stand level (the reach is 150); the player looks at it (aimref), then presses E; the wading line shows that the river covers the ground there, and the trap lies 19 units under its surface [observed: the original]. To be seen failing on main before #10996 (the target there is the water, E drinks)"
 areas = ["activation", "water"]
 paths = ["engine/nvf-play/src/activate.rs", "crates/fnv-phys/src/water.rs"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "8:moveto:player:0x0100FB00:0:-45:120", NVF_PLAY_TEST_CONTROL = "11:aimref=0100FB00", NVF_PLAY_TEST_KEYS = "13:e" }
