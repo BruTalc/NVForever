@@ -355,7 +355,10 @@ fn a_hit_on_this_player_wears_the_armour_it_wears_here() {
 
 /// The Health this player loses to `hit` with DR 30 and the vest's DT 5.
 fn lost_through_dr_and_dt(hit: RelayedHit) -> f64 {
-    let mut a = app();
+    lost_in(app(), hit)
+}
+
+fn lost_in(mut a: App, hit: RelayedHit) -> f64 {
     query(&mut a, "ref r\nlet r := StringToRef \"00000014\"\nr.SetAV Health 1000\nr.SetAV DamageResist 30");
     equip_armor(&mut a, VEST);
     let health = |a: &mut App| {
@@ -376,6 +379,32 @@ fn a_relayed_shot_takes_dr_off_before_dt() {
     near(lost_through_dr_and_dt(player_relay(20.0, 0)), 9.0);
     // 5 x 0.7 - 5 is under the floor's fifth of 5, which DR leaves whole.
     near(lost_through_dr_and_dt(player_relay(5.0, 0)), 1.0);
+}
+
+/// The ammunition's multiplier is in the damage sent. It multiplies what DR and DT leave,
+/// and the floor is of the damage without it, as in `damage::hit`.
+#[test]
+fn a_relayed_shots_ammunition_multiplies_what_the_armour_leaves() {
+    const AMMO: FormId = FormId(0xb70);
+    const DOUBLE: FormId = FormId(0xb71);
+    let lost = |sent: f32, blast: bool| {
+        let mut a = app();
+        let mut c = a.world_mut().resource_mut::<Combat>();
+        let forms = &mut c.forms;
+        forms.ammo_effects.insert(DOUBLE, AmmoEffect::from_numeric(0, 1, 2.0));
+        forms.ammo.insert(AMMO, AmmoStats { effects: vec![DOUBLE], ..Default::default() });
+        let mut hit = player_relay(sent, 0);
+        hit.more.ammo = Some(AMMO);
+        hit.more.blast = blast.then_some(FormId(0xb62));
+        lost_in(a, hit)
+    };
+    let near = |lost: f64, v: f64| assert!((lost - v).abs() < 1e-3, "{lost} of {v}");
+    // (20 x 0.7 - 5) x 2; the multiplier before DT would be 23.
+    near(lost(40.0, false), 18.0);
+    // The floor: a fifth of 5, not of 10.
+    near(lost(10.0, false), 1.0);
+    // A blast's damage is its own: 40 x 0.7 - 5.
+    near(lost(40.0, true), 23.0);
 }
 
 /// A relayed blast meets it as a blast of this game's own (`damage::blast_hit`): DR, then

@@ -6846,9 +6846,12 @@ fn remote_hits(
             // Of the place struck where DT and DR are localized, as a hit of this game's own.
             let (dt, dr) = target_armor_for_zone(c, script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, Some(relayed_zone(&hit)));
             let dr = dr.clamp(0.0, c.rules.max_armor_rating);
-            // DR first, then DT, and DR does not cut the floor.
+            // DR first, then DT, and DR does not cut the floor. The damage sent holds the
+            // ammunition's multiplier: it counts for DT, and not for the floor.
+            let times = relayed_ammo_multiplier(c, script.as_deref(), &hit);
             let mitigate = |damage: f32| {
-                let (left, floor) = damage::dr_then_dt(damage, damage, dt, dr, c.tuning.dt_floor);
+                let base = if times > 0.0 { damage / times } else { damage };
+                let (left, floor) = damage::dr_then_dt(damage, base, dt * times, dr, c.tuning.dt_floor);
                 left.max(floor)
             };
             dealt = mitigate(hit.dealt);
@@ -6952,6 +6955,15 @@ fn relayed_part_multiplier(c: &Combat, parts: Option<&ActorParts>, hit: &Relayed
         (Some(part), None) => part.hit_part().damage_mult,
         _ => 1.0,
     }
+}
+
+/// The ammunition's damage multiplier that the relayed damage holds, from this game's own
+/// records and scripts [design]. 1 for a blow, a blast, and ammunition not sent or not known.
+fn relayed_ammo_multiplier(c: &Combat, script: Option<&ScriptState>, hit: &RelayedHit) -> f32 {
+    let Some(ammo) = hit.more.ammo.filter(|_| hit.more.blast.is_none()).and_then(|a| c.forms.ammo.get(&a)) else { return 1.0 };
+    let game = script.and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+    let effects = session_effects::ammo_effects(&c.forms, &ammo.effects, game);
+    damage::ammo_damage_mult(&effects.iter().collect::<Vec<_>>())
 }
 
 /// The magic items a hit from another game applies here ([`remote_hits`]), read from this

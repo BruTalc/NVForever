@@ -11,11 +11,11 @@ in [counts/](counts/).
 | `make_scripts.py` | writes the in-game scripts of a job; its header explains every log line |
 | `run_original.py` | plays them in a copy of the original |
 | `analyze.py` | reads a log and prints the hits beside the rule, and the pace |
-| `make_targets.py` | writes the scripts of the jobs `aim` and `blasts`: a shot trooper, and explosions; it takes the way to the runway and the main loop from `make_scripts.py` |
+| `make_targets.py` | writes the scripts of the jobs `aim`, `targets`, `ammo`, `creature` and `blasts`: a shot trooper or nightkin, and explosions; it takes the way to the runway and the main loop from `make_scripts.py` |
 | `analyze_targets.py` | reads their logs and prints the hits beside the orders of DR and DT |
 | `analyze_wear.py` | reads a log of the `worn` and `wear` jobs and prints the armor's loss per hit beside two rules |
 | `jip-all-off.ini` | JIP LN's game patches, all switched off |
-| `counts/` | the output for each run: of `analyze_wear.py` for `original-worn-wear-rule`, `-wear2` and `-wear3`, of `analyze_targets.py` for `original-aim` and the two `-blasts`, of `analyze.py` for the others |
+| `counts/` | the output for each run: of `analyze_wear.py` for `original-worn-wear-rule`, `-wear2` and `-wear3`, of `analyze_targets.py` for `original-aim`, `-targets`, `-ammo`, `-ammo-jip-defaults`, `-creature` and the two `-blasts`, of `analyze.py` for the others |
 
 The scripts use script functions only. They read and patch no game program, nor its memory. The
 raw logs hold paths of the PC they were made on and are not here.
@@ -47,6 +47,10 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `original-extra-2` | original | off | `extra`, today's | 3.5 min | the same script, 1:17 AM; every case valid |
 | `original-aim` | original | off | `aim` | 0.5 min | December 31, 1:28 PM |
 | `original-blasts` | original | off | `blasts`, three starts | 9.6 min | December 31, 1:32 to 1:41 PM, see "Blasts" |
+| `original-creature` | original | off | `creature` | 0.8 min | December 31, 3:11 PM, see "Shots at a trooper and a nightkin" |
+| `original-targets` | original | off | `targets`, two starts | 1.6 min | the same scripts, 3:12 PM |
+| `original-ammo` | original | off | `ammo`, four starts | 2.8 min | the same scripts, 3:13 to 3:15 PM |
+| `original-ammo-jip-defaults` | original | defaults | `ammo`, four starts | 2.8 min | the same scripts, 3:16 to 3:18 PM |
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
 | `nvforever-7655952bbd-blasts` | our branch with blasts' DR before DT at 7655952bbd | not applicable | `blasts` | 9.2 min | December 31, see "Blasts" |
@@ -162,9 +166,26 @@ blasts took less than the original's, the mine most of all (damage-armour.md §2
 `<home>\overwrite\GameRoot`, no longer in `<home>\mods\GameRoot`.
 Two starts before it were stopped from outside, by a script that watched the PC, and are not used.
 
-Those runs of the original had no plugin but JIP LN: not the one that logs the frame rate. The same session also ran cases with
-other ammunition and a nightkin. They are about shots, not blasts, and are not here.
+Those runs of the original had no plugin but JIP LN: not the one that logs the frame rate. They used
+`make_targets.py` as it was at 7655952bbd: since then it sets DR and DT with a check of what they read.
 Not covered: a grenade that is thrown or fired, other explosions, a creature or robot as the target, and several targets at once.
+
+## Shots at a trooper and a nightkin
+
+```
+python tools/capture/creature_dt/run_original.py C:\CreatureDT creature targets ammo
+python tools/capture/creature_dt/run_original.py C:\CreatureDT ammo --jip-defaults
+```
+
+About 11 minutes. Read the logs with `analyze_targets.py`. **What counts as agreement**: at DR 30 and DT 5 Hollow
+Point takes 10.38 with JIP's patches off and 26.13 with its defaults. The rest is in damage-armour.md §2.
+
+- All eleven cases were valid. Hits on another body part than most are listed as left out; they lost the same.
+- For 12 Gauge the loss is JIP's `GetHitHealthDamage` of the last pellet, because several land in one frame.
+- The nightkin's fourth step should have used its own DR but read 0, so it repeats the second. It keeps its AI
+  and is restrained. With its AI turned off, an earlier try slid away, and in another the shots stopped landing after a while.
+- An earlier run of `ammo` set DR 29 and DT 4 in place of 30 and 5, because `ModAV` dropped fractions on the trooper. Its
+  hits fit the same orders. It isn't used here.
 
 ## Repeating it in NVForever
 

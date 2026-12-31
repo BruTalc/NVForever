@@ -406,6 +406,20 @@ class Blasts(unittest.TestCase):
                     words = [x.split()[0] for x in text.splitlines() if x.split()]
                     self.assertEqual(words.count("if"), words.count("endif"), name)
 
+    def test_the_saved_ammunition_runs_each_fit_one_order_with_both(self):
+        for name, order in (("original-ammo", "DR first, ammo last"), ("original-ammo-jip-defaults", "DT first")):
+            text = (FOLDER / f"counts/{name}.txt").read_text()
+            lines = [x for x in text.splitlines() if re.match(r"  DR 30 DT (5|20|2): ", x)]
+            self.assertEqual(len(lines), 4, name)
+            for x in lines:
+                fits = x.split("fits: ")[1]
+                self.assertIn(fits, (order, order + ", DR first, ammo last, minimum checked first"), x)
+            self.assertEqual([x for x in lines if x.endswith("fits: " + order)][0], lines[0], "Hollow Point tells where the minimum is compared")
+
+    def test_the_other_targets_show_dr_first(self):
+        text = "".join((FOLDER / f"counts/original-{x}.txt").read_text() for x in ("targets", "creature"))
+        self.assertEqual(len(re.findall(r"^  DR 30 DT (?:5|10): .*fits: DR first$", text, re.M)), 3)
+
     def test_the_saved_runs_show_dr_first_and_the_minimum_whole(self):
         text = (FOLDER / "counts/original-blasts.txt").read_text()
         self.assertEqual(text.count("bIgnoreDTDRFix 0"), 3)
