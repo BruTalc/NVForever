@@ -3420,6 +3420,48 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_callback_undoes_its_requests_and_keeps_those_of_the_one_before() {
+        let mut state = ScopeState::new(Box::new(NullScopeAdapter));
+        state.set_phase4b(Arc::new(crate::phase4b::RecordingPhase4bHost::default()));
+        let m = owner(1);
+        state.register(&m);
+        // The last action of each callback stands for one that a plain error leaves alone.
+        let stage = |state: &mut ScopeState, name: &str| {
+            state.stage_radio_source(&m, name.into(), None).unwrap();
+            state.record_phase3e_command(
+                &m,
+                Phase3eCommand::SampleBone { actor: 1, name: name.into() },
+            );
+            state.open.get_mut(&m).unwrap().actions.push(ScopeAction::Scope(
+                ScopeEvent::HandlesReleased { owner: m.clone(), released: Vec::new() },
+            ));
+        };
+        for (whole, left) in [(false, 4), (true, 3)] {
+            state.begin(&m);
+            stage(&mut state, "first");
+            state.callback_savepoint(&m);
+            stage(&mut state, "failed");
+            state.record_phase2b_command(
+                &m,
+                Phase2bCommand::Prompt {
+                    owner: m.clone(),
+                    load_ordinal: 0,
+                    spec: Box::default(),
+                },
+            );
+            state.open.get_mut(&m).unwrap().pending.rollback_on_script_error = whole;
+            state.discard_failed_callback(&m);
+            let tx = &state.open[&m];
+            assert_eq!(tx.actions.len(), left);
+            assert_eq!(tx.pending.staged_bones, BTreeSet::from([(1, "first".to_owned())]));
+            assert!(tx.prompt.is_none());
+            assert_eq!(tx.radio_writes, 1, "a failed callback keeps its write count");
+            assert!(!tx.pending.rollback_on_script_error);
+            state.rollback(&m);
+        }
+    }
+
+    #[test]
     fn donor_definition_needs_one_free_command_slot() {
         let mut state = ScopeState::new(Box::new(NullScopeAdapter));
         let m = owner(1);
