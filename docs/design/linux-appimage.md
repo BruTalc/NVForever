@@ -106,21 +106,21 @@ covered.
   `APPDIR` resolves to that tree, otherwise unpacked (an `APPIMAGE` inherited from another
   AppImage leaves an unpacked tree unpacked). `check_install` refuses both (an unpacked tree
   inside the game folder says so), and the start's `resume_interrupted` leaves the tree
-  alone before it reads any update journal,
-  so every updater entry point (the update window, Roll back) is off and the update window
-  says to download the new file from its Release page button (R2). The page is the
-  release's own (`html_url` from the release list), never `/releases/latest`, which leaves
-  pre-releases out (news.rs).
+  alone before it reads any update journal. The mounted one is updated as a file instead
+  ("Self-update" below); an unpacked one is not updated, and the update window says so (R2).
+  Its Release page button opens the release's own page (`html_url` from the release list),
+  never `/releases/latest`, which leaves pre-releases out (news.rs).
 - The DLSS card needs nothing of its own: the DLSS folder is an error off Windows, so there is
   no **Open dlss folder** button (install-layout.md).
 - **Add Source** links (`nvforever://`, protocol.rs): the launcher registers the AppImage file as
   the program that opens them, never its own path in the mount, which goes away at exit and
   could later hold another user's program. A launcher in a mount without a known file registers
   nothing. As with two release folders, the launcher started last is the one links open.
-- The Stable / Nightly switch is off and says why: a nightly is installed beside the launcher
-  (nightly-channel.md), which the mount cannot take, and nightly.yml publishes no AppImage. When
-  a `.tar.gz` launcher has written `Channel=Nightly` in the shared INI, the AppImage's launcher
-  has no nightly beside it to hand over to, so it opens itself, Stable.
+- The Stable / Nightly switch works from a mounted AppImage (#9871): the nightly is the regular
+  Linux `.tar.gz` unpacked into the per-user local data folder (`~/.local/share/nvforever/nightly`,
+  or `$XDG_DATA_HOME/nvforever/nightly`), never inside the read-only mount. An unpacked
+  `--appimage-extract` tree keeps the switch off and says why. See "Nightly channel from the
+  AppImage" below.
 - `[Launcher] Exe=` naming a program outside the AppImage: the launcher's NVForever.ini card
   says another NVForever build starts (R15). Saving a program inside the running AppImage's
   mount is refused: the mount path goes away when the AppImage closes, and is readable in
@@ -162,12 +162,71 @@ all in the home (`cache/gpu-budget.txt`, `cache/launcher-news.json`,
   tag): a test run must not publish, since every launcher is offered the newest release,
   pre-releases included (R13).
 
-## Later (PR 2 and after)
+## Self-update (#9864)
 
-- Self-update in place: download beside the file, test-run the new one (`--game --version`)
-  before the swap, keep the old one as `.previous` (link + rename, the folder fsynced), roll
-  back by itself when the new one does not start, a lock in the home, the updater's writes
-  through `guard_write`.
+`crates/nvf-launcher/src/update/appimage.rs` (`ImageFile`); the update window, the checks of the
+download and the restart are the updater's own (launcher.md, "Updater"), with the AppImage file as
+the thing replaced (`update::Place`).
+
+- **Which file.** `APPIMAGE` with its links resolved, so a link to the AppImage goes on pointing
+  at it. Its device and inode are read once at the start: when another file has the name later
+  (replaced by hand, or by a second launcher), or none has, the launcher refuses and says so.
+  It also refuses inside the game folder, and in a folder this user cannot write to.
+- **Download.** The release's `NVForever-x86_64.AppImage`, checked against `SHA256SUMS.txt`, into
+  the staging folder in the cache, as for an archive. It is not beside the file: a cut download
+  leaves nothing in the player's folder. The free space of both folders is checked first.
+- **Try-out.** The new file goes beside the old one as `<name>.nvf-new` (a hard link, or a copy
+  where the file system has none or the cache is on another one), gets the old one's permissions
+  and is run with `--game --version`: it has to mount, start and name the release's version
+  within 60 s. AppRun shows no desktop notice then (`NVFOREVER_NO_NOTICE`); the update window
+  quotes its last line.
+- **Swap.** The old file gets a second name, `<name>.previous-v<version>`, and one rename puts
+  the new one under the file's name; the folder is then synced. At every moment the name is a
+  whole AppImage. A launcher closed before the rename leaves `.nvf-new` and a kept file of its
+  own version, which the next start removes (`tidy`). Afterwards the older kept versions go.
+  Programs still running from the old file keep it (the mount holds the inode).
+- **Restart.** The launcher starts the file with `--updated`, without the runtime's variables of
+  its own mount, and stays open until the new launcher has run for 2 s. When that one ends with
+  an error first, the old version is put back and the message says so. This finds a
+  launcher that cannot start; it does not find one that opens and then goes wrong, for which
+  there is Roll back.
+- **Roll back** is the same swap with the kept file.
+- **Lock.** `flock` on the file's folder while files change, so that two launchers started from
+  one AppImage do not do that together. It is on the folder and not in the home (R2's plan): two
+  homes can share one AppImage. A file system without locks gives none, and the update goes on.
+- **Known limits.** `room()` checks for `asset.size` with no extra headroom, and when the cache
+  lies on another file system without hard links an update briefly needs room for a second copy
+  in the AppImage's folder (plus the download in the cache). Across chained updates, the new
+  launcher inherits the runtime's `fd 1023`, keeping the old mount alive until it closes (see
+  "Later" below).
+
+## Nightly channel from the AppImage (#9871)
+
+`crates/nvf-launcher/src/channel.rs` (`Here`, `Build`) and `crates/fnv-install/src/home_location.rs`:
+
+- **Where it lives.** The AppImage cannot write beside itself inside the read-only mount, so its
+  nightly is unpacked into `~/.local/share/nvforever/nightly` (or `$XDG_DATA_HOME/nvforever/nightly`),
+  even when the AppImage itself sits in a read-only folder. Moving the home folder (`copy_home`)
+  skips the top-level `nightly/` directory so the nightly is neither copied nor lost.
+- **Finding each other (`stable-appimage.txt` and `returns-to-appimage.txt`).** At start, the
+  AppImage writes its own path byte-for-byte into `<nightly>/stable-appimage.txt` (updating it if
+  the AppImage was moved or renamed). When a nightly that has a noted AppImage starts, it writes
+  its manifest version into `<nightly>/returns-to-appimage.txt` (skipped when no manifest exists).
+  The AppImage hands over at start only when `returns-to-appimage.txt` matches the installed
+  nightly's manifest version, so an older nightly that cannot return to the AppImage is not
+  entered automatically (the Game folder page switch still opens it).
+- **Hand-over and broken-nightly retry.** `update::appimage::start` strips `APPDIR`, `APPIMAGE`,
+  `ARGV0` and `OWD` before launching the other build so the nightly never mistakes itself for the
+  AppImage. `update::appimage::came_up` waits synchronously up to 2 s for the launched build to
+  stay alive; if it exits with an error before that, the current launcher stays open and reports
+  why, and `why_not` tells the player whether the AppImage moved, the nightly has not opened yet,
+  or the nightly is missing at its data-folder path.
+- **Remove Nightly** checks `busy_program`, refuses a home inside `nightly/`, calls `guard_write`
+  on both `nightly/` and the nightly cache folder, and deletes them while leaving `saves/Nightly`
+  intact.
+
+## Later
+
 - Children the launcher starts (Tools tab, benchmark, FOMOD helpers, `xdg-open`) inherit
   the runtime's keepalive pipe and fd 1023 and keep the mount alive; close them and clear
   `APPIMAGE`/`APPDIR`/`ARGV0` for every child but the game.
