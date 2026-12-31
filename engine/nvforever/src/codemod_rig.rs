@@ -28,7 +28,12 @@
 //!   its mod unloaded or failed), the rig stays until its bodies have eased
 //!   back into the pose, then leaves the physics world; a stunned actor's
 //!   character is moved under the pelvis first, as above.
-//!   Nothing of a rig is saved: a save made during it loads the actor standing.
+//! - **Its walk waits** while stunned (`residents::Core::who_stands`), and goes on
+//!   from where it stood up (`residents::Core::go_on_from_body`).
+//! - **Put elsewhere** while stunned (a travel, a script's move): the body lies
+//!   where the actor no longer is, so the rig is dropped and nobody is moved;
+//!   one still held is built again where the actor stands.
+//! - **Nothing is saved** of a rig: a save made during it loads the actor standing.
 //! - **Impacts hurt** a stunned actor (design §6.5, §24): the root body's
 //!   velocity lost between frames beyond what gravity gave it is an impact of
 //!   that speed, charged as the landing of a fall reaching it
@@ -123,6 +128,43 @@ struct Powered {
     /// moved and turned with them for the ease's first frames [observed: owner
     /// 2026-12-12, Easy Pete getting up "from a different pose ... a frame or two"].
     ease: Vec<(f32, Option<bevy::math::Affine3A>)>,
+    /// Where the actor stood when it went limp (none on its feet).
+    stood: Option<Stood>,
+}
+
+/// Where the game has an actor, whatever its limp body does.
+struct Stood {
+    /// The place whose collision is loaded.
+    place: (nvf_play::phys::cells::Space, u32),
+    /// The place a resident's walker is in.
+    space: Option<fnv_nav::Space>,
+    feet: Option<[f32; 3]>,
+}
+
+/// An actor whose feet are further than this along the ground from where it went limp
+/// was put there, game units: it does not walk while it is stunned [design: over a
+/// knockback or a script's small correction].
+const PUT_AWAY: f32 = 256.0;
+
+impl Stood {
+    fn of(phys: &PhysState, residents: Option<&Residents>, actor: u32) -> Stood {
+        let walker = residents.and_then(|r| r.walker_of(actor));
+        let feet = if actor == PLAYER {
+            phys.player.as_ref().map(|c| c.feet)
+        } else {
+            walker.map(|w| w.1).or_else(|| phys.npcs.get(&actor).map(|b| b.ch.feet))
+        };
+        Stood { place: (phys.space, phys.worldspace), space: walker.map(|w| w.0), feet }
+    }
+
+    /// Whether the game put the actor somewhere else since: in another place, or away from
+    /// where it stood and not to its `body` (a mod keeps an actor by its body so).
+    fn put_elsewhere(&self, now: &Stood, body: Option<[f32; 3]>) -> bool {
+        let away = |a: Option<[f32; 3]>, b: Option<[f32; 3]>| a.zip(b).is_some_and(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > PUT_AWAY);
+        // (One the residents have let go of has no walker: that says nothing.)
+        let left = self.space.zip(now.space).is_some_and(|(a, b)| a != b);
+        self.place != now.place || left || (away(self.feet, now.feet) && away(body, now.feet))
+    }
 }
 
 /// Seconds over which a body set kinematic again eases from where physics
@@ -298,6 +340,7 @@ fn drive_rigs(
     }
     // Drop rigs no longer wanted, handed over, or taken out of the world.
     let ids: Vec<u32> = rigs.rigs.keys().copied().collect();
+    let mut put: HashSet<u32> = HashSet::new();
     for id in ids {
         let state = found.get(&id);
         let same_body = state.is_some_and(|(rig, _, _)| rigs.rigs[&id].rig.nodes.first() == rig.nodes.first());
@@ -306,7 +349,14 @@ fn drive_rigs(
         // reference, even when joining as a guest removed it from 'wanted'.
         let living = phys.world.has_living_ragdoll(id);
         let held = wanted.contains(&id);
-        let own = same_body && !corpse && living;
+        let elsewhere = rigs.rigs[&id].stood.as_ref().is_some_and(|s| {
+            let body = phys.world.ragdoll_nodes(id).and_then(|n| n.get(rigs.rigs[&id].root).copied().flatten());
+            s.put_elsewhere(&Stood::of(&phys, residents.as_deref(), id), body.map(|b| b.translation))
+        });
+        if elsewhere {
+            put.insert(id);
+        }
+        let own = same_body && !corpse && living && !elsewhere;
         if held && own {
             continue;
         }
@@ -333,6 +383,8 @@ fn drive_rigs(
             "out of the world"
         } else if !same_body {
             "its body was built again"
+        } else if elsewhere {
+            "it was put elsewhere while it lay"
         } else {
             "its ragdoll was taken out of the physics world"
         };
@@ -351,7 +403,8 @@ fn drive_rigs(
     rigs.failed.retain(|id| wanted.contains(id));
     // Build the new ones.
     for &id in &wanted {
-        if rigs.rigs.contains_key(&id) || rigs.failed.contains(&id) {
+        // (One put elsewhere: its bones are still drawn where its body lay.)
+        if rigs.rigs.contains_key(&id) || rigs.failed.contains(&id) || put.contains(&id) {
             continue;
         }
         let Some((rig, worn, false)) = found.get(&id) else { continue };
@@ -390,7 +443,7 @@ fn drive_rigs(
             b.set_rig_layout(id, Some(layout));
         }
         let modes = vec![BodyMode::Kinematic; corpse.data.bodies.len()];
-        rigs.rigs.insert(id, Powered { rig: rig.clone(), corpse, modes, root, driver: None, engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false, ease: Vec::new(), since_stunned: RISE_GRACE });
+        rigs.rigs.insert(id, Powered { rig: rig.clone(), corpse, modes, root, driver: None, engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false, ease: Vec::new(), since_stunned: RISE_GRACE, stood: None });
         rigs.built += 1;
     }
     // The frame's commands, in order.
@@ -411,6 +464,7 @@ fn drive_rigs(
                 }
                 if was_stunned && !p.stunned() {
                     stand_up(&mut phys, player.as_deref_mut(), residents.as_deref_mut(), actor, p.root);
+                    p.stood = None;
                 }
             }
             RigCommand::SetTargets { actor, targets } => {
@@ -461,6 +515,7 @@ fn drive_rigs(
             if !b.is_root_driver(id, driver) && p.set_mode(&mut phys, id, p.root, BodyMode::Kinematic) {
                 p.driver = None;
                 stand_up(&mut phys, player.as_deref_mut(), residents.as_deref_mut(), id, p.root);
+                p.stood = None;
             }
         }
         for (i, &b) in p.corpse.body_bones().iter().enumerate() {
@@ -477,6 +532,9 @@ fn drive_rigs(
         }
         if p.stunned() {
             frame.stunned.insert(id);
+            if p.stood.is_none() {
+                p.stood = Some(Stood::of(&phys, residents.as_deref(), id));
+            }
             let root = phys.world.ragdoll_nodes(id).and_then(|n| n.get(p.root).copied().flatten());
             if let (Some(last), Some(now)) = (p.last_root_vel, root) {
                 let speed = impact_speed(last, now.linvel, gravity, dt);
@@ -491,6 +549,7 @@ fn drive_rigs(
             p.last_root_vel = root.map(|r| r.linvel);
         } else {
             p.last_root_vel = None;
+            p.stood = None;
         }
         if let (Some(b), Some(nodes)) = (bridge.as_deref(), phys.world.ragdoll_nodes(id)) {
             let spins = phys.world.ragdoll_spins(id).unwrap_or_default();
@@ -716,7 +775,7 @@ mod tests {
 
     #[test]
     fn stunned_follows_the_root_body() {
-        let mut p = Powered { rig: test_rig(), corpse: Corpse::default(), modes: vec![BodyMode::Kinematic; 3], root: 1, driver: None, engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false, ease: Vec::new(), since_stunned: RISE_GRACE };
+        let mut p = Powered { rig: test_rig(), corpse: Corpse::default(), modes: vec![BodyMode::Kinematic; 3], root: 1, driver: None, engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false, ease: Vec::new(), since_stunned: RISE_GRACE, stood: None };
         assert!(!p.stunned());
         p.modes[0] = BodyMode::Powered;
         assert!(!p.stunned(), "an arm powered: still on its feet");
@@ -741,7 +800,7 @@ mod tests {
         world.resource_mut::<PoweredRigs>().rigs.insert(actor, Powered {
             rig, corpse, root: 0, modes: vec![BodyMode::Kinematic], driver: None,
             engine_reactions: true, death_hold: 0.0, last_root_vel: None, motors_told: false,
-            ease: Vec::new(), since_stunned: RISE_GRACE,
+            ease: Vec::new(), since_stunned: RISE_GRACE, stood: None,
         });
         let bridge = Phase4aBridge::new();
         world.insert_resource(bridge.clone());
@@ -783,9 +842,11 @@ mod tests {
     #[test]
     fn a_limp_actor_whose_last_rig_goes_stands_up_where_its_body_lies() {
         use bevy::ecs::system::RunSystemOnce;
-        use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::Phase4aHost;
+        use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::{Phase4aAction, Phase4aCommand, Phase4aHost};
         let (mut world, _, actor, bridge, release) = felled();
-        bridge.apply_actions(&[release]);
+        let Phase4aAction::Command { owner, command: Phase4aCommand::DestroyRig { token } } = release.clone() else { unreachable!() };
+        let again = Phase4aAction::Command { owner, command: Phase4aCommand::CreateRig { token, actor } };
+        bridge.apply_actions(std::slice::from_ref(&release));
         world.run_system_once(drive_rigs).unwrap();
         assert!(bridge.rig_actors().is_empty());
         let at = feet(&world, actor);
@@ -794,6 +855,13 @@ mod tests {
         // The rig stays while its bone eases back into the pose, then leaves.
         assert_eq!(world.resource::<PoweredRigs>().rigs[&actor].ease[0].0, EASE_BACK);
         assert_eq!(world.resource::<PhysState>().world.ragdoll_body_kinematic(actor, 0), Some(true));
+        // A rig made again meanwhile starts with nothing of the last one's.
+        bridge.apply_actions(&[again]);
+        world.run_system_once(drive_rigs).unwrap();
+        assert!(!world.resource::<PoweredRigs>().rigs[&actor].stunned());
+        assert!(!world.resource::<MotionFrame>().stunned.contains(&actor));
+        assert_eq!(feet(&world, actor), at);
+        bridge.apply_actions(&[release]);
         world.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(EASE_BACK * 2.0));
         world.run_system_once(pose_rigs).unwrap();
         world.run_system_once(drive_rigs).unwrap();
@@ -803,34 +871,78 @@ mod tests {
     }
 
     #[test]
-    fn an_idle_npc_with_no_character_stands_up_where_its_body_lies_too() {
+    fn a_residents_walker_comes_along_with_or_without_a_character() {
         use crate::outfits::tests::{actor_forms, empty_world_data, game, placed_ref};
         use bevy::ecs::system::RunSystemOnce;
         use fnv_sim::FormId;
         use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::Phase4aHost;
-        let (mut world, _, actor, bridge, release) = felled();
-        let cell = FormId(0x810);
-        let mut placed = placed_ref(actor, *b"ACHR");
-        placed.cell = Some(cell);
-        placed.pos = [600.0, 1000.0, 0.0];
-        let mut refs = fnv_sim::RefTable::default();
-        refs.refs.insert(FormId(actor), placed);
-        refs.cell_world.insert(cell, FormId(0x811));
-        let forms = Box::leak(Box::new(actor_forms(vec![])));
-        let refs = Box::leak(Box::new(refs));
-        let game = game(fnv_sim::World::new(forms, refs, Default::default()));
-        let residents = crate::residents::tests::with_test_walker(&empty_world_data(), &game, FormId(actor));
-        let (_, fell, heading) = residents.walker_of(actor).unwrap();
-        assert_eq!(fell, [600.0, 1000.0, 0.0]);
-        world.insert_resource(residents);
-        // Nobody walks it on: the residents keep no character for it.
-        world.resource_mut::<PhysState>().remove_npc(actor);
-        bridge.apply_actions(&[release]);
-        world.run_system_once(drive_rigs).unwrap();
-        let (_, at, faces) = world.resource::<Residents>().walker_of(actor).unwrap();
-        assert!((at[0] - 1000.0).abs() < 1.0 && (at[1] - 1000.0).abs() < 1.0, "{at:?}");
-        assert_eq!(faces, heading);
-        assert!(!world.resource::<PhysState>().npcs.contains_key(&actor), "none left behind");
+        for (walks, rises) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (mut world, _, actor, bridge, release) = felled();
+            let cell = FormId(0x810);
+            let mut placed = placed_ref(actor, *b"ACHR");
+            placed.cell = Some(cell);
+            placed.pos = [600.0, 1000.0, 0.0];
+            let mut refs = fnv_sim::RefTable::default();
+            refs.refs.insert(FormId(actor), placed);
+            refs.cell_world.insert(cell, FormId(0x811));
+            let forms = Box::leak(Box::new(actor_forms(vec![])));
+            let refs = Box::leak(Box::new(refs));
+            let game = game(fnv_sim::World::new(forms, refs, Default::default()));
+            let residents = crate::residents::tests::with_test_walker(&empty_world_data(), &game, FormId(actor));
+            let (_, fell, heading) = residents.walker_of(actor).unwrap();
+            assert_eq!(fell, [600.0, 1000.0, 0.0]);
+            world.insert_resource(residents);
+            if !walks {
+                // Nobody walks it on: the residents keep no character for it.
+                world.resource_mut::<PhysState>().remove_npc(actor);
+            }
+            // Let go, or stood up by the mod that goes on holding it.
+            if rises {
+                world.resource_mut::<MotionFrame>().take_rig(&bridge, "a", vec![RigCommand::SetModes { actor, modes: vec![(0, BodyMode::Kinematic)] }]);
+            } else {
+                bridge.apply_actions(&[release]);
+            }
+            world.run_system_once(drive_rigs).unwrap();
+            assert!(world.resource::<PoweredRigs>().holds(actor), "until it has eased back");
+            assert!(!world.resource::<MotionFrame>().stunned.contains(&actor));
+            let (_, at, faces) = world.resource::<Residents>().walker_of(actor).unwrap();
+            assert!((at[0] - 1000.0).abs() < 1.0 && (at[1] - 1000.0).abs() < 1.0, "{at:?}");
+            assert_eq!(faces, heading);
+            // One on its way keeps its character. When that goes (it dies, say) it is drawn at
+            // its walker, so the walker may not be left where it fell.
+            assert_eq!(world.resource::<PhysState>().npcs.contains_key(&actor), walks);
+        }
+    }
+
+    #[test]
+    fn a_limp_actor_put_elsewhere_is_not_brought_back_to_its_body() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::Phase4aHost;
+        for (case, release_it) in [("travel", true), ("travel", false), ("moved", true), ("moved", false), ("to its body", true)] {
+            let (mut world, _, actor, bridge, release) = felled();
+            {
+                let mut phys = world.resource_mut::<PhysState>();
+                match case {
+                    "travel" => phys.worldspace ^= 1,
+                    "moved" => assert!(phys.place_npc(actor, [3000.0, 3000.0, 0.0])),
+                    _ => assert!(phys.place_npc(actor, [1100.0, 1000.0, 0.0])),
+                }
+            }
+            let before = feet(&world, actor);
+            if release_it {
+                bridge.apply_actions(&[release]);
+            }
+            world.run_system_once(drive_rigs).unwrap();
+            let after = feet(&world, actor);
+            if case == "to its body" {
+                assert!((after[0] - 1000.0).abs() < 1.0, "{after:?}");
+                continue;
+            }
+            assert_eq!(after, before, "{case}, released {release_it}");
+            assert!(!world.resource::<PoweredRigs>().holds(actor), "{case}, released {release_it}");
+            assert!(!world.resource::<PhysState>().world.has_ragdoll(actor), "{case}, released {release_it}");
+            assert!(!world.resource::<MotionFrame>().stunned.contains(&actor), "{case}, released {release_it}");
+        }
     }
 
     #[test]
