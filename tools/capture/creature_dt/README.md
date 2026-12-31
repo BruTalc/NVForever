@@ -15,7 +15,7 @@ in [counts/](counts/).
 | `analyze_targets.py` | reads their logs and prints the hits beside the orders of DR and DT |
 | `analyze_wear.py` | reads a log of the `worn` and `wear` jobs and prints the armor's loss per hit beside two rules |
 | `jip-all-off.ini` | JIP LN's game patches, all switched off |
-| `counts/` | the output for each run: of `analyze_wear.py` for `original-worn-wear-rule`, `-wear2` and `-wear3`, of `analyze_targets.py` for `original-aim` and `original-blasts`, of `analyze.py` for the others |
+| `counts/` | the output for each run: of `analyze_wear.py` for `original-worn-wear-rule`, `-wear2` and `-wear3`, of `analyze_targets.py` for `original-aim` and the two `-blasts`, of `analyze.py` for the others |
 
 The scripts use script functions only. They read and patch no game program, nor its memory. The
 raw logs hold paths of the PC they were made on and are not here.
@@ -49,6 +49,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `original-blasts` | original | off | `blasts`, three starts | 9.6 min | December 31, 1:32 to 1:41 PM, see "Blasts" |
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
+| `nvforever-7655952bbd-blasts` | our branch with blasts' DR before DT at 7655952bbd | not applicable | `blasts` | 9.2 min | December 31, see "Blasts" |
 | `nvforever-a5c59519ec-full`, `-guns` | our branch with DR before DT (#10893) at a5c59519ec | not applicable | `full`, `guns` | 7.0, 0.9 min | December 30, 12:14 to 12:22 AM, nobody at the PC |
 
 - **First version**: the scripts of the first two runs were an earlier state of
@@ -96,6 +97,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | jip_nvse.dll 57.30 | `9d2779647ed0ce63043390f47fc978e3234af8e558dc6cb6bcb231478a2d74d4` |
 | nvforever.exe 0.10.2 | `459f243d5af326a4337c7968d775ed5d894b0ee23a928c45e1630648b88cdf90` |
 | nvforever.exe, our build of 5fff421f6 | `0082b71973e4a54ffc7e99b07db0ceac43c86d8c490cadfabd8f9d4ced0b02bd` |
+| nvforever.exe, our build of 7655952bbd | `4ac1f26d0ba3f04a2bbf94806cffe5258ec071d5170657b8700e67d90898abb5` |
 | nvforever.exe, our build of a5c59519ec | `858bd3251e068a15adde14a484f9d343d08e6ae9609be65dc78f1c1a76bbb03e` |
 
 ## Repeating it in the original
@@ -154,7 +156,13 @@ everyone is put back between blasts. The trooper has 20,000 Health and nothing o
 give was written down before the runs. **What counts as agreement**: at DR 50 and DT 20 a frag grenade's
 blast takes 42.5 and a frag mine's 30, with DT first 52.5 and 40; at DR 50 and DT 200 they take 25 and 20.
 
-Those runs had no plugin but JIP LN: not the one that logs the frame rate. The same session also ran cases with
+In NVForever: `make_targets.py OUT blasts moveto`, then as in the next section, about 10 minutes.
+`counts/nvforever-7655952bbd-blasts.txt` is such a run, December 31, 3:00 to 3:10 PM: DR first in all three cases. With neither DR nor DT its
+blasts took less than the original's, the mine most of all (damage-armour.md §2). Its log was in
+`<home>\overwrite\GameRoot`, no longer in `<home>\mods\GameRoot`.
+Two starts before it were stopped from outside, by a script that watched the PC, and are not used.
+
+Those runs of the original had no plugin but JIP LN: not the one that logs the frame rate. The same session also ran cases with
 other ammunition and a nightkin. They are about shots, not blasts, and are not here.
 Not covered: a grenade that is thrown or fired, other explosions, a creature or robot as the target, and several targets at once.
 

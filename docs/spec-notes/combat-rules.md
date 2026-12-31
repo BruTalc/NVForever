@@ -2700,7 +2700,7 @@ npc-behaviour-compare.md §9.
     Flamer, not the Incinerator the original's drew (both are in his inventory), and
     lost 0.005 a shot from firing (49 shots) but went from 80 % to 61 % condition from
     the troopers' shots on its hit volume.
-- **Explosions** do the EXPL's damage with its falloff, then DT and DR (§11), with no
+- **Explosions** do the EXPL's damage with its falloff, then DR and DT (§11), with no
   skill or condition. They are their cause's hits (§11). The Incinerator does damage
   only this way: its WEAP damage is 1, its glob's NVIncineratorFireBurst does 20 in 212
   units, and its enchantment burns. The original's burn from it drained NPCs 1–2

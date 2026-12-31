@@ -5,14 +5,15 @@ run by the host hits a co-op guest (#10893). This is a check of NVForever, not a
 The run below showed that a relayed shot takes DR first, as
 [damage-armour.md](../../../docs/spec-notes/damage-armour.md) §2 says, and that a relayed blast took DT first,
 which was a choice of ours. Since then blasts were measured in the original, and they take DR first too, so
-`check.py` now asks for DR first in both. On the log of the run below it would therefore say FAIL for the blasts.
-The run was not repeated after that change; `a_relayed_blast_takes_dr_off_before_dt` in `nvf-play` tests it.
+`check.py` now asks for DR first in both. On the log of the first run below it would therefore say FAIL for the
+blasts. The run was repeated after that change, and both take DR first: see "Again, with blasts changed".
 
 | File | What it is |
 |---|---|
 | `layer/` | script files that set the guest's Health, armor and DR. The prefix `gl_` runs only when a save is loaded, so only in player 2's game |
 | `check.py` | reads player 2's log and prints each hit beside both orders |
-| `counts/split-screen.txt` | what it printed for the run below, when it still asked for DT first in blasts |
+| `counts/split-screen.txt` | what it printed for the first run, when it still asked for DT first in blasts |
+| `counts/split-screen-blasts.txt` | what it printed for the second run |
 
 ## The run
 
@@ -60,3 +61,15 @@ The log rounds to a tenth, so a loss counts as a fit within 0.2. After the third
 its fists: `check.py` lists those 12 blows as shots of 1.2. They are too small to tell the orders apart.
 Two earlier setups set the guest's armor before it picked a character. The game starts again on that
 pick and drops such settings, so those runs showed nothing.
+
+## Again, with blasts changed
+
+December 31, 2026, the same steps and PC, NVForever at 7655952bbd: 41 shots at DR 30 fit only DR first, the other 18
+are too small to tell. The Grenade Rifle's blasts at DR 30:
+
+| Sent by the host | Lost | DR first | DT first |
+|---|---|---|---|
+| 95.9 | 61.1 | 61.13 | 62.93 |
+| 74.1 | 45.9 | 45.87 | 47.67 |
+| 55.8 | 33.1 | 33.06 | 34.86 |
+| 99.3 | 63.5 | 63.51 | 65.31 |
