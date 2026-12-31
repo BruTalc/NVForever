@@ -1418,6 +1418,7 @@ mod tests {
         assert_eq!(app.world().resource::<Assets<Image>>().get(&image).unwrap().data.as_deref(), Some([11, 22, 33, 255].as_slice()));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn bik_header(sig: &[u8; 4], declared_minus_8: u32, frames: u32, max_frame: u32, w: u32, h: u32, fps_num: u32, fps_den: u32, tracks: u32) -> [u8; BIK_HEADER_BYTES] {
         let mut hdr = [0u8; BIK_HEADER_BYTES];
         hdr[0x00..0x04].copy_from_slice(sig);
