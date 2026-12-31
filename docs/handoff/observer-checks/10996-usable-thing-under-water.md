@@ -28,6 +28,11 @@ In the original, with the eye above the surface each time:
 4. Step back with the crosshair held on the trap until its prompt goes. How far is that
    (`GetDistance` from the player to the trap), and does the water's prompt take over
    there? Do the same with a trap on dry land: is the distance the same?
+5. A body and a container under shallow water (kill something at the river's edge; any crate
+   or ice chest there): the same look from above. Which prompt, and what does Activate do?
+6. A large usable activator standing in water, such as Megaton's bomb with TTW: aim at the
+   water beside its visible shape, near enough that the view still passes close by it. Does
+   the water offer Drink there, or does the activator keep the prompt?
 
 If the water wins in 1, the rule goes back to what it was, and the traps are disarmed some
 other way (say which, if one is found: from under the surface, crouched).
