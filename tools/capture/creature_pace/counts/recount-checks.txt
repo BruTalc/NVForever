@@ -7,7 +7,7 @@ put back every frame          -10 units: 217 of 282 (77 %)    +2 units: 295 of 3
 put back every frame          -10 units: 136 of 204 (67 %)    +2 units: 304 of 470 (65 %)   +10 units: 304 of 470 (65 %)
 
 == jobs fresh freshtrial
-free, moved 20 units or more  -10 units:   4 of   6 (67 %)    +2 units:   7 of  12 (58 %)   +10 units:   9 of  16 (56 %)
+free, moved 20 units or more  -10 units:   3 of   5 (60 %)    +2 units:   7 of  12 (58 %)   +10 units:   9 of  16 (56 %)
 free, moved less              -10 units:   0 of   0 (0 %)    +2 units:   0 of   0 (0 %)   +10 units:   0 of   0 (0 %)
 at the fence                  -10 units:  67 of 104 (64 %)    +2 units:  81 of 123 (66 %)   +10 units:  81 of 123 (66 %)
 
