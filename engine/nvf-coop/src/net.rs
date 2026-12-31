@@ -138,6 +138,8 @@ pub const FAMILY: u32 = 256;
 
 /// Negotiated optional text chat lane (`engine/nvf-coop/features/coop-chat.wire`).
 pub const CHAT_FEATURE: u32 = features::CHAT;
+/// Optional self-animating object requests on the Party action stream.
+pub const MECHANISMS_FEATURE: u32 = features::MECHANISMS;
 /// Negotiated optional Listen to Conversation (`engine/nvf-coop/features/coop-listen.wire`).
 pub const LISTEN_FEATURE: u32 = features::LISTEN;
 /// Negotiated optional Party-mode box numbers (`engine/nvf-coop/features/party-box-vars.wire`, #8621).
@@ -146,6 +148,8 @@ pub const PARTY_BOX_VARS_FEATURE: u32 = features::PARTY_BOX_VARS;
 pub const REWARD_EARLY_FEATURE: u32 = features::REWARD_EARLY;
 /// Temporary scene placements with guest-local base identities.
 pub const SCENE_CLONES_FEATURE: u32 = features::SCENE_CLONES;
+/// Lock changes and digests name the reference that owns the lock.
+pub const OWN_LOCKS_FEATURE: u32 = features::OWN_LOCKS;
 
 pub const MAX_GUESTS: usize = 5;
 pub const SEND_HZ: u32 = 20;
