@@ -2163,7 +2163,9 @@ each part marked by a comment starting `NVForever`:
   (`NvfCompileQueue`), and each turn on the pool runs the first of it, so
   `PipelineCache::nvf_compile_first(ids)` puts pipelines before the backlog, those already
   waiting too. nvforever's `pipboy_ready.rs` does so while the first raise of the Pip-Boy is
-  held for its own. With none named the order is the one asked, as upstream. The crate depends
+  held for its own. With none named the order is the one asked, as upstream. A pipeline that
+  `block_on_render_pipeline` waits for is made at once on the waiting thread if it is still in
+  the queue: the first screen's blit pipeline held a frame behind the whole backlog. The crate depends
   on `async-task` for it, which `bevy_tasks::Task` is from (already in the build).
 - `NVForever modules off the lock`: the pipeline tasks take their shader modules from
   bevy_shader's `ShaderCache::prepare` (below) under the lock, then make the ones left to them
