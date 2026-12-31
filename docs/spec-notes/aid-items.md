@@ -728,9 +728,9 @@ Rules (`crates/fnv-game/src/needs.rs`):
   the INI with another row's change: it is that game's, and only the player's own change on
   the page is kept [design]. A new game begun before the program is closed starts in the
   loaded game's Hardcore mode [observed: console-toggles.md]. In the New Vegas opening either
-  lasts only until the game asks: VCG01CasualHardcoreMessageREF (0011F293, script 0011F291) calls
-  SetHardcore with 1 for yes and 0 for no, so either answer replaces it [observed:
-  FalloutNV.esm, the script read with fnvtool, 2026-12-30].
+  lasts only until the game asks: either answer to VCG01CasualHardcoreMessageREF
+  (0011F293) sets the mode, so it replaces what was there [observed: FalloutNV.esm, script
+  0011F291 read with fnvtool, 2026-12-30].
 - Only the player has needs [design].
 - The HUD's words H20, FOD and SLP show each need's stage (hud.md §13; words
   [observed: hud.md §14.2]).

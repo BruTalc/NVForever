@@ -33,7 +33,8 @@ so printing the same words both times means that the event had put it back.
 
 ## Hardcore mode
 
-The same setup, 2026-12-30, with JIP LN NVSE loaded for the first two readings.
+The same setup, 2026-12-30, with JIP LN NVSE loaded for the three new games, not for the
+loads over loads.
 `player.IsHardcore` printed, each new game read in Doc Mitchell's house before he speaks:
 
 | Before it | Printed |
