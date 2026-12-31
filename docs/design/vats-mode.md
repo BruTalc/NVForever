@@ -1495,7 +1495,7 @@ marking targets [design: the fork owner 2026-12-10]. `nvf_play::vats_mode::realt
   It is lit with the classic style's highlight (nvforever `vats_highlight`) and its name and
   chance (§17) are drawn over the target's head, in the HUD's colour, as the one label
   [design: the fork owner 2026-12-29]. Other co-op players are never lit.
-- A ready gun fires on the press, including on entry and with no part lit [design, owner
+- A ready gun fires on the press, including on entry and with no part lit [design: the fork owner
   2026-12-29]. Its clip's Hit delay counts towards recovery so the interval stays the
   same. A pull that cannot fire now is dropped. Real Time clears any buffered pull
   on entry and bypasses both the Semi-Auto Shot Queue and the grace period while a
