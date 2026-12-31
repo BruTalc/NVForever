@@ -1776,11 +1776,7 @@ fn pipeline_error_context(cached_pipeline: &CachedPipeline) -> String {
     }
 }
 
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    not(target_os = "macos"),
-    feature = "multi_threaded"
-))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "multi_threaded"))]
 fn create_pipeline_task(
     id: CachedPipelineId,
     task: impl Future<Output = Result<Pipeline, ShaderCacheError>> + Send + 'static,
@@ -1797,6 +1793,8 @@ fn create_pipeline_task(
             .unwrap_or_else(PoisonError::into_inner);
         PipelineTaskOutput(Some(bevy_tasks::block_on(task)))
     };
+    #[cfg(target_os = "macos")]
+    let sync = sync || !nvf_metal_async();
     if !sync {
         if let Some(pool) = nvf_compile_pool() {
             // NVForever compile order: the task waits in our own queue, and one turn on the
@@ -1826,7 +1824,7 @@ struct NvfWaiting<T> {
     first: Vec<CachedPipelineId>,
 }
 
-#[allow(dead_code, reason = "only the compile pool queues tasks; macOS and wasm have none")]
+#[allow(dead_code, reason = "only the compile pool queues tasks; wasm has none")]
 impl<T> NvfCompileQueue<T> {
     /// An empty queue.
     pub const fn new() -> Self {
@@ -2056,31 +2054,6 @@ pub fn nvf_metal_async() -> bool {
         }
         on
     })
-}
-
-#[cfg(all(target_os = "macos", feature = "multi_threaded"))]
-fn create_pipeline_task(
-    task: impl Future<Output = Result<Pipeline, ShaderCacheError>> + Send + 'static,
-    sync: bool,
-) -> CachedPipelineState {
-    if !sync && nvf_metal_async() {
-        if let Some(pool) = nvf_compile_pool() {
-            let task = async move {
-                let _gate = RENDER_DEVICE_API_GATE
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner);
-                PipelineTaskOutput(Some(bevy_tasks::block_on(task)))
-            };
-            return CachedPipelineState::Creating(pool.spawn(task));
-        }
-    }
-    let _gate = RENDER_DEVICE_API_GATE
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
-    match bevy_tasks::block_on(task) {
-        Ok(pipeline) => CachedPipelineState::Ok(pipeline),
-        Err(err) => CachedPipelineState::Err(err),
-    }
 }
 
 #[cfg(any(target_arch = "wasm32", not(feature = "multi_threaded")))]
