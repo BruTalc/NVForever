@@ -37,9 +37,10 @@
 //! **Blood when the player is hurt** (screen-splatter.md §6): each hit that takes Health
 //! from the player (`crate::combat::HitFeedback::player_hurt`: a blow, a shot, an
 //! explosion; not a fall, not DamageActorValue [observed]; not god mode) adds
-//! `2 + lost / 10` splats, rounded up, whatever the maximum Health, at the call factors 1
-//! and the setting's duration, while the screen holds fewer than `iBloodSplatterMaxCount`
-//! (25) splats [observed].
+//! a tenth of the lost Health plus a random 1 to 3 splats, the fraction dropped, whatever
+//! the maximum Health, at the call factors 1 and the setting's duration, while the screen
+//! holds fewer than `iBloodSplatterMaxCount` (25) splats [observed]. ClearScreenSplatter
+//! leaves them [observed]; the console's ClearScreenBlood takes them too [documented].
 //!
 //! **The flare** (§4): each splat carries a small glint, `textures\gore\screenblooddot02.dds`
 //! (a red glow on black [observed]) drawn as a lightening over the splat,
@@ -54,7 +55,7 @@
 //! default [documented: Fallout_default.ini]; there is no switch to turn it off here.
 //!
 //! Log: `screen splatter: <n> splats on the screen (TriggerScreenSplatter <count>
-//! <duration> <size> <opacity>)`, `screen splatter: cleared`, `screen splatter: the last
+//! <duration> <size> <opacity>)`, `screen splatter: cleared, <n> splats left`, `screen splatter: the last
 //! splat has faded`, `screen splatter: <n> splats on the screen (hurt: <lost> of <max>
 //! health)`, `screen splatter: <texture>: <why>` when the textures cannot be read (then
 //! nothing is drawn; without the flare texture only the flares are not).
@@ -87,10 +88,10 @@ const ATLAS_SIDE: usize = 2;
 /// original's 53 splats measured 0.250 to 0.369 of it, the settings 0.12 to 0.18
 /// [observed, screen-splatter.md §6].
 const SIDE: f32 = 2.0;
-/// A hit's splats: this many, and one more for each `HURT_STEP` Health lost, rounded up
-/// [observed, screen-splatter.md §6].
-const HURT_BASE: f32 = 2.0;
+/// A hit's splats: one for each `HURT_STEP` Health lost and a random number in
+/// `HURT_CHANCE` more, the fraction of the sum dropped [observed, screen-splatter.md §6].
 const HURT_STEP: f32 = 10.0;
+const HURT_CHANCE: [f32; 2] = [1.0, 3.0];
 /// The power of `1 - alpha` a splat leaves of the light under it. The original leaves the
 /// square of the shown (sRGB) value [observed]; the interface is blended in linear light,
 /// where that is the square to the 2.2 [engineering choice].
@@ -164,6 +165,8 @@ pub struct Splat {
     pub age: f32,
     /// Its atlas cell (0..4).
     pub cell: usize,
+    /// A hit's, not a script's: ClearScreenSplatter leaves it.
+    pub hurt: bool,
     /// Its flare's centre off the splat's, as shares of the splat's side.
     pub flare_offset: Vec2,
     /// Its flare's side, as a share of the screen's height.
@@ -211,22 +214,30 @@ pub fn splats_for(t: &SplatterTrigger, s: &SplatterSettings, rng: &mut ChaCha8Rn
             let cell = (rng.next_u32() as usize) % (ATLAS_SIDE * ATLAS_SIDE);
             let (turn, reach) = (unit(rng) * std::f32::consts::TAU, unit(rng) * s.flare_offset_scale * 0.5);
             let flare_offset = Vec2::new(turn.cos(), turn.sin()) * reach;
-            Splat { center, size, opacity: (base * t.opacity).max(0.0), duration, age: 0.0, cell, flare_offset, flare_side: s.flare_size * SIDE * t.size }
+            Splat { center, size, opacity: (base * t.opacity).max(0.0), duration, age: 0.0, cell, hurt: false, flare_offset, flare_side: s.flare_size * SIDE * t.size }
         })
         .collect()
 }
 
 /// The splats a hit that took `lost` Health from the player adds, with `on` splats already
-/// on the screen: `2 + lost / 10`, rounded up, while the screen holds fewer than
-/// `iBloodSplatterMaxCount`; factors 1, the setting's duration [observed,
+/// on the screen: `lost / 10` plus a random 1 to 3, the fraction dropped, while the screen
+/// holds fewer than `iBloodSplatterMaxCount`; factors 1, the setting's duration [observed,
 /// screen-splatter.md §6].
 pub fn hurt_splats(lost: f32, on: usize, s: &SplatterSettings, rng: &mut ChaCha8Rng) -> Vec<Splat> {
     let cap = s.max_count.clamp(0.0, MAX_SPLATS as f32) as usize;
     if lost.is_nan() || lost <= 0.0 || on >= cap {
         return Vec::new();
     }
-    let n = ((HURT_BASE + lost / HURT_STEP).ceil() as usize).min(cap - on);
-    splats_for(&SplatterTrigger { count: n as u32, duration: None, size: 1.0, opacity: 1.0 }, s, rng)
+    let [least, most] = HURT_CHANCE;
+    let n = ((lost / HURT_STEP + least + (most - least) * unit(rng)) as usize).min(cap - on);
+    let mut new = splats_for(&SplatterTrigger { count: n as u32, duration: None, size: 1.0, opacity: 1.0 }, s, rng);
+    new.iter_mut().for_each(|p| p.hurt = true);
+    new
+}
+
+/// Take the scripts' splats off the screen, or `all`.
+fn clear(on: &mut Vec<Splat>, all: bool) {
+    on.retain(|p| p.hurt && !all);
 }
 
 /// Add new splats; beyond `max` the oldest go.
@@ -303,13 +314,14 @@ pub struct ScreenSplatter {
     /// The splat pictures, once read (`Err`: they cannot be).
     pictures: Option<Result<Pictures, String>>,
     clears_seen: u64,
+    blood_clears_seen: u64,
     rng: ChaCha8Rng,
     root: Option<Entity>,
 }
 
 impl Default for ScreenSplatter {
     fn default() -> Self {
-        ScreenSplatter { splats: Vec::new(), fade: None, settings: None, settings_generation: 0, pictures: None, clears_seen: 0, rng: ChaCha8Rng::seed_from_u64(0x5B1A_77E2), root: None }
+        ScreenSplatter { splats: Vec::new(), fade: None, settings: None, settings_generation: 0, pictures: None, clears_seen: 0, blood_clears_seen: 0, rng: ChaCha8Rng::seed_from_u64(0x5B1A_77E2), root: None }
     }
 }
 
@@ -442,10 +454,13 @@ fn take_requests(mut splatter: ResMut<ScreenSplatter>, script: Option<ResMut<cra
     let sp = &mut *splatter;
     if asked.clears != sp.clears_seen {
         sp.clears_seen = asked.clears;
-        if !sp.splats.is_empty() {
-            info!("screen splatter: cleared");
+        // The hits' splats go only by ClearScreenBlood.
+        let all = std::mem::replace(&mut sp.blood_clears_seen, asked.blood_clears) != asked.blood_clears;
+        let before = sp.splats.len();
+        clear(&mut sp.splats, all);
+        if sp.splats.len() != before {
+            info!("screen splatter: cleared, {} splats left", sp.splats.len());
         }
-        sp.splats.clear();
     }
     sp.fade = asked.fade;
     if asked.triggers.is_empty() {
@@ -621,14 +636,30 @@ mod tests {
     fn a_hurt_adds_splats_by_the_health_lost_up_to_the_max_count() {
         let s = SplatterSettings::default();
         let mut rng = ChaCha8Rng::seed_from_u64(3);
-        // The original's highest counts for these losses (screen-splatter.md §6).
-        for (lost, n) in [(6.0, 3), (12.0, 4), (16.06, 4), (30.0, 5), (60.0, 8), (125.0, 15), (250.0, 25), (5000.0, 25)] {
-            assert_eq!(hurt_splats(lost, 0, &s, &mut rng).len(), n, "{lost} Health lost");
+        // The fewest and the most splats a hit can leave (screen-splatter.md §6), and their mean.
+        for (lost, least, most, mean) in [(0.1, 1, 3, 1.51), (6.0, 1, 3, 2.1), (22.0, 3, 5, 3.7), (30.0, 4, 5, 4.5), (45.0, 5, 7, 6.0), (60.0, 7, 8, 7.5), (200.0, 21, 22, 21.5), (250.0, 25, 25, 25.0), (5000.0, 25, 25, 25.0)] {
+            let n: Vec<usize> = (0..2000).map(|_| hurt_splats(lost, 0, &s, &mut rng).len()).collect();
+            assert_eq!((n.iter().min(), n.iter().max()), (Some(&least), Some(&most)), "{lost} Health lost");
+            let seen = n.iter().sum::<usize>() as f32 / n.len() as f32;
+            assert!((seen - mean).abs() < 0.08, "{lost} Health lost: {seen}");
         }
         assert!(hurt_splats(30.0, 0, &s, &mut rng).iter().all(|p| p.duration == s.duration && p.size <= s.max_size * SIDE && p.opacity <= s.max_opacity));
         assert_eq!(hurt_splats(125.0, 15, &s, &mut rng).len(), 10, "up to iBloodSplatterMaxCount on the screen");
         assert!(hurt_splats(125.0, 25, &s, &mut rng).is_empty());
         assert!(hurt_splats(0.0, 0, &s, &mut rng).is_empty() && hurt_splats(f32::NAN, 0, &s, &mut rng).is_empty());
+    }
+
+    #[test]
+    fn clearing_the_splatter_leaves_the_hurt_blood() {
+        let s = SplatterSettings::default();
+        let mut rng = ChaCha8Rng::seed_from_u64(5);
+        let mut on = splats_for(&trigger(10, None, 1.0, 1.0), &s, &mut rng);
+        add_splats(&mut on, hurt_splats(60.0, 0, &s, &mut rng), MAX_SPLATS);
+        let hurt = on.len() - 10;
+        clear(&mut on, false);
+        assert!(hurt >= 7 && on.len() == hurt && on.iter().all(|p| p.hurt), "ClearScreenSplatter");
+        clear(&mut on, true);
+        assert!(on.is_empty(), "ClearScreenBlood");
     }
 
     #[test]
@@ -649,7 +680,7 @@ mod tests {
 
     #[test]
     fn splats_stay_for_the_settings_share_of_their_time_then_fade() {
-        let mut p = Splat { center: Vec2::splat(0.5), size: 0.2, opacity: 0.8, duration: 20.0, age: 0.0, cell: 0, flare_offset: Vec2::ZERO, flare_side: 0.065 };
+        let mut p = Splat { center: Vec2::splat(0.5), size: 0.2, opacity: 0.8, duration: 20.0, age: 0.0, cell: 0, hurt: false, flare_offset: Vec2::ZERO, flare_side: 0.065 };
         let default = fade_share(None, SplatterSettings::default().fade_start);
         for (age, alpha) in [(0.0, 0.8), (8.0, 0.8), (14.0, 0.4), (17.0, 0.2), (20.0, 0.0)] {
             p.age = age;
@@ -666,7 +697,7 @@ mod tests {
 
     #[test]
     fn a_splat_is_a_square_of_the_screens_height() {
-        let p = Splat { center: Vec2::new(0.5, 0.25), size: 0.3, opacity: 0.8, duration: 20.0, age: 0.0, cell: 0, flare_offset: Vec2::ZERO, flare_side: 0.13 };
+        let p = Splat { center: Vec2::new(0.5, 0.25), size: 0.3, opacity: 0.8, duration: 20.0, age: 0.0, cell: 0, hurt: false, flare_offset: Vec2::ZERO, flare_side: 0.13 };
         let n = layout(&p, 1600.0, 900.0);
         assert_eq!((n.width, n.height, n.left, n.top), (Val::Px(270.0), Val::Px(270.0), Val::Px(665.0), Val::Px(90.0)));
         assert_eq!(layout(&p, 1200.0, 900.0).width, n.width, "a wider screen has no larger splats");

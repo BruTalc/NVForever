@@ -9,6 +9,7 @@ printed output behind it is in [counts/](counts/).
 | `make_scripts.py` | writes the in-game scripts of a job; its header explains the jobs and every log line |
 | `measure.py` | counts the splats in the pictures of a job, or follows their fade |
 | `fit_splats.py` | fits the game's own splat shapes to the splats that stand alone |
+| `rule.py` | sets rules for the number of splats beside the counts of all runs |
 | `darkening.py` | checks the model against the older pictures of screen-splatter.md §5 |
 | `counts/` | what they printed for each run |
 
@@ -29,9 +30,12 @@ otherwise. Difficulty Normal, level 1, nothing worn.
 | `amount` | 44 | `original-amount.txt`, `original-amount-fit.txt` | |
 | `kinds` | 18 | `original-kinds.txt` | the counts of the third person cases (4, 10, 16: the moving arm) and of the actor blown apart (5, 11, 17: a moving view) mean nothing; those pictures were judged by eye |
 | `stream` | 2 | `original-stream.txt` | case 0 has a wall in the view from about 10 s on: only its first pictures count |
+| `fresh` | 49 | `original-fresh-1.txt`, `original-fresh-2.txt` | two starts; the test that the first rule for the amount failed |
+| `fresh2` | 48 | `original-fresh2-1.txt`, `original-fresh2-2.txt`, `rule-fresh2.txt` | two starts (7:15 to 7:35 PM); the test that the rule with chance in it passed. A third finished run isn't used: another program was open in its last seconds |
 | `clock` | 4 | `original-clock-fade.txt` (`measure.py ... fade`) | |
 
-`model-darkening.txt` is `darkening.py`'s output; it needs no run of the game.
+`rule.txt` is `rule.py`'s output for the jobs before `fresh2` and `model-darkening.txt` is `darkening.py`'s; they need no run of
+the game.
 
 Before these, two trial runs and the `view` job set up the place and the view; some starts of the
 original ended before the first case (nothing is measured before it) and were started again.

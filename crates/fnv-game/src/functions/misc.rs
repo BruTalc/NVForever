@@ -753,7 +753,8 @@ pub fn trigger_screen_splatter(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Val
 pub const SPLATTER_MAX_FACTOR: f64 = 10.0;
 
 /// `ClearScreenSplatter`: the splats leave the screen [documented: GECK wiki
-/// ClearScreenSplatter, "Clears the screen splatter"]; calls not yet drawn go too.
+/// ClearScreenSplatter, "Clears the screen splatter"]; calls not yet drawn go too. The
+/// blood of the player's hurts stays [observed: screen-splatter.md §6].
 pub fn clear_screen_splatter(g: &mut Game, _ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     g.ui.splatter.triggers.clear();
     g.ui.splatter.clears += 1;

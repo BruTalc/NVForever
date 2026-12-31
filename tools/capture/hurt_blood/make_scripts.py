@@ -1,12 +1,14 @@
 """Write the in-game scripts that show the blood on the screen when the player is hurt.
 
-Usage: python make_scripts.py OUTDIR [view|trial|amount|kinds|stream|fresh|clock] [moveto|noclock]
+Usage: python make_scripts.py OUTDIR [view|trial|amount|kinds|stream|fresh|fresh2|flare|clock] [moveto|noclock]
   view    is the picture empty sky without the HUD, does the camera stay, does the blood fade ten times as fast at ten times the game's speed
   trial   does it appear, how does it fade, does ClearScreenSplatter or the console's csb take it away, and how it looks beside TriggerScreenSplatter
   amount  the same creatures at different Health and DT: does the amount follow the Health lost, its share of the maximum, or neither
   kinds   a gun, an explosion, a fall, DamageActorValue, third person, an actor blown apart close by
   stream  one creature striking for 40 s: does the blood pile up, and is there a limit
   fresh   Health losses the rule from the amount job wasn't fitted to, and TriggerScreenSplatter with known numbers to see how many splats the count misses
+  fresh2  four more Health losses, twelve hits each, for the rule with chance in it that the fresh job led to
+  flare   TriggerScreenSplatter with the size and opacity factors other than 1: are there glints, how large and how bright
   clock   the fade at the frame rate the game has by itself, at 60 and at 30 a second (a loop in the script takes up the rest of each frame): does the game's
           clock keep real time, and which of the two does the blood follow
   moveto  for NVForever only: MoveTo the marker comes first (as in ../creature_dt)
@@ -38,7 +40,7 @@ WEATHER = "5CF9C"  # gWastelandClear01: clouds near the horizon only, and none t
 FADE = [0.1, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24]
 QUICK = [0.1, 0.5, 1, 2]
 # name: source, form, maximum Health, DT, times of the pictures, clearing command (at 3 s), third person, pitch
-#   source: creature, gun, blast, fall, damageav, gib, trigger N
+#   source: creature, gun, blast, fall, damageav, gib, trigger N [size opacity]
 def case(name, source="creature", form=RAD, health=300, dt=0, times=QUICK, clear="", third=0, pitch=-75, crit=0, rate=0):
     return dict(rate=rate, name=name, source=source, form=form, health=health, dt=dt, times=times, clear=clear, third=third, pitch=pitch, crit=crit)
 
@@ -56,12 +58,15 @@ FRESH = [*[case(f"{n} DT {d}" + " critical" * c, form=f, health=1500, dt=d, crit
            [("deathclaw", CLAW, 20, 0), ("deathclaw", CLAW, 50, 0), ("deathclaw", CLAW, 80, 0), ("radscorpion", RAD, 38, 0), ("deathclaw", CLAW, 50, 1), ("deathclaw", CLAW, 100, 1)]],
          *[case(f"TriggerScreenSplatter {n} 20 1 1", f"trigger {n}", times=[0.5]) for n in (5, 15, 25)]] * 5 + [case("TriggerScreenSplatter 10 20 1 1, ClearScreenSplatter", "trigger 10", times=[0.5, 4.5], clear="splatter"),
          case("radscorpion, ClearScreenSplatter", times=[0.5, 4.5], clear="splatter")] * 2
+FRESH2 = [case(f"{n} DT {d}", form=f, health=1500, dt=d, times=[0.5]) for n, f, d in [("gecko", GECKO, 22), ("deathclaw", CLAW, 90), ("deathclaw", CLAW, 75), ("deathclaw", CLAW, 35)]] * 12
+FLARE = [case(f"TriggerScreenSplatter {a.split()[0]} 20 {a.split(' ', 1)[1]}", f"trigger {a}", times=t) for a, t in [*[("4 1 2", [0.5]), ("4 2 2", [0.5]), ("4 1 1.5", [0.5]), ("4 2 1", [0.5]), ("4 1 1", [0.5])] * 4,
+         *[("10 2 2", [0.5, 5, 10, 14, 18]), ("100 2 2", [0.5, 5, 10, 14, 18])] * 2]]
 CLOCK = [case(f"{n}, {r or 'own'} frames a second", s, times=list(range(0, 25)), rate=r) for n, s, r in
          [("TriggerScreenSplatter 10", "trigger 10", 0), ("TriggerScreenSplatter 10", "trigger 10", 60), ("radscorpion", "creature", 60), ("TriggerScreenSplatter 10", "trigger 10", 30)]]
 KINDS = [case("10mm gun", "gun", TROOPER), case("frag explosion", "blast", FRAG, 1500), case("fall", "fall", health=1500), case("DamageActorValue 100", "damageav"),
          case("radscorpion, third person", third=1), case("actor blown apart 80 away", "gib", GECKO, pitch=0)] * 3
 STREAM = [case("deathclaw, 50000", form=CLAW, health=50000, times=list(range(0, 42))), case("deathclaw, 5000", form=CLAW, health=5000, times=list(range(0, 42)))]
-JOBS = dict(view=VIEW, trial=TRIAL, amount=AMOUNT, kinds=KINDS, stream=STREAM, fresh=FRESH, clock=CLOCK)
+JOBS = dict(view=VIEW, trial=TRIAL, amount=AMOUNT, kinds=KINDS, stream=STREAM, fresh=FRESH, fresh2=FRESH2, flare=FLARE, clock=CLOCK)
 FAR = [f"Player.MoveToCell rWorld {X} {Y} {Z}", 'Console "cow WastelandNV 9 -29"', "CenterOnWorld WastelandNV 9 -29"]
 NEAR = ["Player.MoveTo rSpot 851 228 40", f"Player.SetPosEx {X} {Y} {Z}"]
 # One command a second, each in a script of its own. The clock indoors, before the way to the runway: set gamehour outdoors crashed the original in earlier tests.
@@ -173,7 +178,7 @@ def scripts(kind, option=""):
             return [f"Player.SetPosEx {X} {Y} {Z + 1000}"]
         if src == "damageav":
             return ["Player.DamageAV Health 100"]
-        return [s("th", "t"), s("s", 5), f"TriggerScreenSplatter {src.split()[1]} 20 1 1"]
+        return [s("th", "t"), s("s", 5), f"TriggerScreenSplatter {src.split()[1]} 20 {' '.join(src.split()[2:]) or '1 1'}"]
     put = [f"int b = {g('b')}", "float t = GetSessionTime", *[f"ref {r} = Player" for r in ("rBase", "rC", "rGun", "rAmm")], *by_case(cases, act)]
     gib = ['ref rC = Player.AuxVarGetRef "*lk_c"', "float t = GetSessionTime", s("th", "t"), s("s", 5), "rC.KillActor Player 1 1"]
     rate = [*head, "float aim = 0", *by_case(cases, lambda c: [f"let aim := {c['rate']}"] if c["rate"] else []), f"int fr = ({g('fr')}) + 1", f"float tf = {g('tf')}", f"int turns = {g('n')}", "float per = 0", "int j = 0",
@@ -207,7 +212,7 @@ def write(outdir, kind="trial", first=""):
         p = Path(outdir) / "Data/NVSE" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(text.encode("ascii"))
-    limit = dict(view=300, trial=420, amount=1200, kinds=900, stream=300, fresh=900, clock=300)[kind]
+    limit = dict(view=300, trial=420, amount=1200, kinds=900, stream=300, fresh=900, fresh2=900, flare=600, clock=300)[kind]
     (Path(outdir) / "run.json").write_text(json.dumps({"log": NAME + ".log", "max_seconds": limit, "fps_clamp": 0}))
 
 

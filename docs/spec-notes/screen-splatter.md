@@ -85,11 +85,14 @@ iBloodSplatterMaxCount)` splats, a guess):
 - **When**: a hit that takes Health from the player: a creature's blow, a shot, an explosion,
   in third person too [observed]; not DamageActorValue, not falls [observed]; not god mode
   (no Health lost) [design].
-- **How much**: `2 + lost / 10` splats, rounded up; the maximum Health does not matter
-  [observed]. They are a call's with the factors 1 and the duration `fBloodSplatterDuration`.
+- **How much**: `lost / 10` plus a random number from 1 to 3, the fraction of the sum dropped;
+  the maximum Health does not matter [observed, tested on fresh values, §6]. They are a call's with the factors 1 and the duration `fBloodSplatterDuration`.
 - **Cap**: hits add splats only while the screen holds fewer than `iBloodSplatterMaxCount`
   (25), up to it [observed]. The scripts' calls are not capped by it (§5); whether their
   splats count toward it is not known: here they do [design].
+- **Clearing**: ClearScreenSplatter takes only the scripts' splats and leaves a hit's [observed,
+  §6]; the console's ClearScreenBlood takes both here [documented: above; one trial hit's blood
+  stayed after `csb` in the original, not looked into].
 - ClearScreenBlood and TriggerScreenBlood have no opcode in the function table and no shipped
   script calls them [observed: the catalogue has no opcode or calls].
 
@@ -113,7 +116,7 @@ splats showed bright red-white glints at their cores only with the opacity facto
 
 Log: `screen splatter: <n> splats on the screen (hurt: <lost> of <max> health)`. Smoke
 `screen-splatter-hurt`: the hit aid hurts the player for 30 and 8 of the starting 105
-(or whatever the save has) Health.
+(or whatever the save has) Health, then both clearing commands.
 
 ### Not built or not checked
 
@@ -159,7 +162,8 @@ give 2.5), so iBloodSplatterMaxCount does not cap it; the size factor works abou
 its square (3 → 12.7× the darkening of 1) and the opacity factor about linearly with
 no cap at 1 (2 → 2.5–3.6×), so a texel's alpha is the shape's alpha times the opacity,
 at most 1. The splat's side and the fade were first read wrongly from these pictures (a share
-of the width; a fade from the start): §6's model gives this table's numbers without either. ClearScreenSplatter leaves the screen clean.
+of the width; a fade from the start): §6's model gives this table's numbers without either. ClearScreenSplatter leaves the
+screen clean of a script's splats.
 
 **SetScreenSplatterFade quits the original** [observed, three runs]: the first run ended
 inside a step that began with `SetScreenSplatterFade 0.5 1`; twice more the split job's
@@ -190,22 +194,56 @@ screen are missed, so a count can be too low, not too high.
 
 **How many** [observed]. Counts 0.5 s after the hit, four hits each:
 
-| Health lost | Maximum Health | Counts | 2 + lost / 10, rounded up |
+| Health lost | Maximum Health | Counts | The rule below can give |
 |---|---|---|---|
-| 6 (gecko, DT 29) | 300 | 1, 1, 3, 3 | 3 |
-| 12 (radscorpion, DT 50) | 300 | 3, 3, 4, 3 | 4 |
-| 30 (gecko) | 300 | 4, 4, 5, 4 | 5 |
-| 30 (gecko) | 50,000 | 4, 4, 4, 4 | 5 |
-| 30 (deathclaw, DT 95) | 300 | 5, 4, 4, 4 | 5 |
-| 60 (radscorpion) | 300 | 8, 7, 7, 8 | 8 |
-| 60 (radscorpion) | 1,500 | 7, 8, 7, 8 | 8 |
-| 60 (deathclaw, DT 65) | 300 | 8, 8, 8, 8 | 8 |
-| 125 (deathclaw) | 300 | 12, 12, 18, 13 | 15 |
-| 125 (deathclaw) | 50,000 | 14, 13, 15, 13 | 15 |
+| 6 (gecko, DT 29) | 300 | 1, 1, 3, 3 | 1 to 3 |
+| 12 (radscorpion, DT 50) | 300 | 3, 3, 4, 3 | 2 to 4 |
+| 30 (gecko) | 300 | 4, 4, 5, 4 | 4, 5 |
+| 30 (gecko) | 50,000 | 4, 4, 4, 4 | 4, 5 |
+| 30 (deathclaw, DT 95) | 300 | 5, 4, 4, 4 | 4, 5 |
+| 60 (radscorpion) | 300 | 8, 7, 7, 8 | 7, 8 |
+| 60 (radscorpion) | 1,500 | 7, 8, 7, 8 | 7, 8 |
+| 60 (deathclaw, DT 65) | 300 | 8, 8, 8, 8 | 7, 8 |
+| 125 (deathclaw) | 300 | 12, 12, 18, 13 | 13 to 15 |
+| 125 (deathclaw) | 50,000 | 14, 13, 15, 13 | 13 to 15 |
 | 250 (deathclaw, critical) | 1,500 | 24, 23, 23, 21 | 25 (the cap) |
 
 (The 18 has the sun in the view at 0.5 s; the same hit's picture at 0.11 s gives 12.) So the
 number follows the Health lost, after DT, and not its share of the maximum.
+
+These counts first led to `2 + lost / 10`, rounded up. Its predictions for six other losses were
+fixed before those were run (job `fresh`, ten hits each in two starts), **and it failed**: 22 lost
+gave 3 or 4 splats, never 5. The counting is not the reason: TriggerScreenSplatter 5, 10, 15 and 25
+in the same runs were counted as 4.9, 10.0, 14.7 and 22.9 on average. Counts of all jobs together
+(`rule.py`, `counts/rule.txt`):
+
+| Health lost | Hits | Counts | Mean | The rule can give |
+|---|---|---|---|---|
+| 22 | 10 | 3 to 4 | 3.7 | 3 to 5 |
+| 45 | 10 | 5 to 7 | 6.1 | 5 to 7 |
+| 75 | 10 | 8 to 10 | 9.0 | 8 to 10 |
+| 105 | 10 | 10 to 13 | 11.7 | 11 to 13 |
+| 150 | 10 | 15 to 17 | 16.1 | 16, 17 |
+| 200 | 10 | 19 to 22 | 20.2 | 21, 22 |
+
+**The rule**: `lost / 10` plus a random number spread evenly from 1 to 3, the fraction of the sum
+dropped, at most 25 on the screen. Of nine short rules tried it fits all these counts best
+(log-likelihood -123.5; the next -138.6, the first rule -203.1), with about n × 0.35% of the splats
+missed when n are there. It was made from these counts, so its predictions for four more losses were
+fixed before they were run (job `fresh2`, 24 hits each in two starts; `counts/rule-fresh2.txt`). It
+failed if a count was above the most the rule can give, or a mean off by more than 0.4. **It passed**:
+
+| Health lost | Counts | The rule can give | Mean seen | Mean predicted |
+|---|---|---|---|---|
+| 8 | 1 to 3 | 1 to 3 | 2.50 | 2.28 |
+| 35 | 4 to 6 | 4 to 6 | 4.83 | 4.91 |
+| 50 | 5 to 7 | 6, 7 | 6.29 | 6.32 |
+| 90 | 9 to 11 | 10, 11 | 10.17 | 10.12 |
+
+(The 5s and 9s, two each, are missed splats: the predicted shares had 5% and 15% of them.)
+
+**Clearing** [observed, twice each in two starts]. ClearScreenSplatter 4 s after
+TriggerScreenSplatter 10 leaves none of the 10; after a radscorpion's blow it leaves all the blood.
 
 **The cap** [observed]. A deathclaw striking for 40 s (125 a blow): the first blow gives 14 or
 15, the second brings the screen to 23 or 24 counted, and further blows add nothing until the
