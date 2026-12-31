@@ -114,9 +114,8 @@ impl NifAlpha {
 /// 2 SRC_COLOR, 4 DEST_COLOR, 6 SRC_ALPHA, 7 INV_SRC_ALPHA, ...), bit 9 alpha test, bits
 /// 10-12 the test function (4 GREATER, 6 GREATER_EQUAL, ...)]. Fixed modes stand for the
 /// factors, the nearest: destination ONE is additive, a source of ZERO or DEST_COLOR
-/// multiplies. ONE and ZERO replace what is behind, so such a shape is not blended: its test
-/// alone cuts it (the blood drops of the impacts, #10479). Blend and test together draw
-/// tested from a threshold of [`BLEND_TEST_CUT`] up, blended below; additive stays additive. The mask keeps alpha at or above its cutoff,
+/// multiplies. Blend and test together draw tested from a threshold of [`BLEND_TEST_CUT`]
+/// up, blended below; additive stays additive. The mask keeps alpha at or above its cutoff,
 /// so GREATER moves the cutoff half a step above the threshold.
 pub fn nif_alpha(flags: i64, threshold: i64) -> NifAlpha {
     let (src, dst) = ((flags >> 1) & 0xF, (flags >> 5) & 0xF);
@@ -125,8 +124,7 @@ pub fn nif_alpha(flags: i64, threshold: i64) -> NifAlpha {
     let cutoff = (threshold as f32 + if strict { 0.5 } else { 0.0 }) / 255.0;
     match (blend, test, src, dst) {
         (true, _, _, 0) => NifAlpha::Add,
-        (false, true, _, _) | (true, true, 0, 1) => NifAlpha::Mask(cutoff),
-        (true, false, 0, 1) => NifAlpha::Opaque,
+        (false, true, _, _) => NifAlpha::Mask(cutoff),
         (true, true, _, _) if threshold >= BLEND_TEST_CUT => NifAlpha::Mask(cutoff),
         (true, _, 1 | 4, _) => NifAlpha::Multiply,
         (true, ..) => NifAlpha::Blend,
