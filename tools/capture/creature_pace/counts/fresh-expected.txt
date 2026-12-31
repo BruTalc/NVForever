@@ -1,0 +1,14 @@
+Gecko                          mean gap 2.38 s
+Green Gecko                    mean gap 1.33 s
+Deathclaw                      mean gap 1.57 s
+Giant Radscorpion              mean gap 2.62 s
+Mole Rat                       mean gap 3.86 s
+Giant Rat                      mean gap 2.68 s
+Cazador                        mean gap 1.71 s
+Night Stalker                  mean gap 2.45 s
+Fire Gecko                     mean gap 1.66 s
+Giant Rat, radroach style      mean gap 2.61 s
+Night Stalker, gecko style     mean gap 1.95 s
+Green Gecko, fence             mean gap 0.84 s, 70 % of left and right attacks followed at the key
+Deathclaw, fence               mean gap 1.34 s, 100 % of left and right attacks followed at the key
+Night Stalker, fence           mean gap 1.99 s, 40 % of left and right attacks followed at the key

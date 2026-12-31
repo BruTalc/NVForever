@@ -10,7 +10,7 @@ def load(path):
         elif p[0]=='CLIP' and B.get(p[2]):B[p[2]][-1]['mask']=int(float(p[3]))
         elif p[0]=='ST':S.setdefault(p[2],[]).append((float(p[10]),int(p[3]),float(p[8])))
         elif p[0]=='POS':P.setdefault(p[2],[]).append(tuple(float(x) for x in (p[7],*p[3:7])))
-        elif p[0] in('MSG','AGAIN'):M.append(float(p[1]))
+        elif p[0] in('MSG','AGAIN','RESET'):M.append(float(p[1]))
     return C,B,S,P,M
 def at(P,g):
     i=min(max(bisect.bisect(P,(g,)),1),len(P)-1);a,b=P[i-1],P[i]

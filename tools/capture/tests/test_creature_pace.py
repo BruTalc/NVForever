@@ -24,7 +24,8 @@ hits, make_scripts = load("hits"), load("make_scripts")
 rule = load("rule", alone=False)
 replay = load("replay", alone=False)
 walkback = load("walkback", alone=False)
-sixty = load("sixty")
+sixty = load("sixty", alone=False)
+fresh = load("fresh")
 
 
 class Scripts(unittest.TestCase):
@@ -87,6 +88,21 @@ class Sixty(unittest.TestCase):
             c, r = sixty.case(p, "Gecko"), sixty.rates(p)
         self.assertEqual((c["n"], c["gap"], c["push"], c["clock"]), (3, 2.0, 80.0, 1.0))
         self.assertEqual(r, {"Gecko": [60.0] * 8})
+
+
+class Fresh(unittest.TestCase):
+    def test_a_gap_with_the_player_put_back_does_not_count(self):
+        log = ["CASE|1.0|0|Gecko|0|2|0|100|0|0|1"]
+        for i in range(4):
+            log += [f"BLOW|{2 * i + 2}.0|0|0|84|{80 * i}|0|{100 + 2 * i}.0|30|1", f"CLIP|{2 * i + 2}.0|0|2"]
+        log += [f"POS|{t}.0|0|{40 * t - 84}|0|{40 * t}|0|{100 + t}" for t in range(7)] + ["RESET|4.002|0|1"]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.log"
+            p.write_text("\n".join(log))
+            rows = fresh.fights(p)["Gecko"]
+        self.assertEqual([r[0] for r in rows], [2.0, 2.0])   # the gap from 4 s on is left out
+        self.assertTrue(all(r[3] for r in rows))
+        self.assertEqual(fresh.followed(rows, "Gecko"), (0, 2))
 
 
 class WalkBack(unittest.TestCase):
