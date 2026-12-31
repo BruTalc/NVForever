@@ -3244,7 +3244,6 @@ fn take_events(
     loc: Option<Res<Location>>,
     mut listen: Option<ResMut<nvf_play::coop_listen::Listen>>,
     (mut social, mut audio, mut tables): (Option<ResMut<nvf_play::coop_social::Social>>, Option<ResMut<nvf_play::coop_audio::SharedAudio>>, Option<ResMut<nvf_play::coop_tables::Tables>>),
-    mod_launch: Option<Res<nvf_codemods::codemods::Launch>>,
 ) {
     let now = time.elapsed_secs();
     let coop = &mut *coop;
@@ -3281,10 +3280,9 @@ fn take_events(
     let is_host = link.is_host();
     let mut notes = Vec::new();
     let mut refusal: Option<nvf_coop::join_error::JoinError> = None;
-    let guest_mods = mod_launch.as_deref().filter(|_| !is_host);
     for e in link.events() {
-        if let Some(launch) = guest_mods {
-            coop.codemod.observe_guest_rule(&e, launch.reads_friendly_fire());
+        if !is_host {
+            coop.codemod.observe_guest_rule(&e);
         }
         if let Event::Left(id) | Event::Restarted { id } = &e {
             use nvf_play::coop_tables::game::LISTEN;
