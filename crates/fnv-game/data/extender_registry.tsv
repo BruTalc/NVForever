@@ -3376,7 +3376,7 @@ setweaponrumblewavelength	call	partial	Stores DNAM rumble_wavelength for this se
 setweaponscopeeffectshader	nvse_one111	implemented	Validates WEAP+EFSH (non-shader refused probed), writes EFSD override read by getter. Original ignores EFSD visually
 setweaponscopeuimodel	nvse_jg10	partial	Stores the given path, or the weapon argument's MOD3 with the path ignored, in script_scope(). The scope view never reads that state, so the drawn scope picture is unchanged. An empty path stores nothing.
 setweaponsemiautofiredelay	nvse_jip8	partial	Sets the WEAP DNAM semi-automatic fire delay min or max as a raw finite float for the session, read by the fire delay getters. Engine fire timing keeps the authored delays.
-setweaponshellcasingmodel	nvse_gaps	partial	Sets the weapon's MOD2 shell-casing path for GetWeaponShellCasingModel to read, but ejected casings still use the authored model.
+setweaponshellcasingmodel	nvse_gaps	implemented	Sets the weapon's MOD2 path for script reads and live casing ejection. An empty path suppresses ejection.
 setweaponsightfov	call	implemented	Overrides a weapon's sight field of view, ignoring non-weapons.
 setweaponsightusage	call	partial	Stores DNAM sight_usage for this session so the getter reads it back. No play code reads sight usage, including the authored value.
 setweaponskill	call	implemented	Overrides the skill code on the specified base record for script queries.
