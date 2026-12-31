@@ -108,13 +108,25 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
   guest's non-defensive kill seen by another member of the victim's armour
   faction suppresses that guest's matching disguise for the usual faction
   crime interval, even if the host wears the same gear. This session-only
-  change leaves the reported equipment and other players' disguises alone.
+  change leaves the reported equipment alone.
   Self-defence uses the victim's hostility to the killer, including the
   killer's disguise and any combat order that covers that player. Murder
   lines address the killer. For a guest kill, only witnesses eligible both
   at the kill and after OnMurder can turn hostile or trigger ITR:OnWitnessed.
   The guest's credit includes only the infamy for this kill, even when a
   callback causes another crime.
+- [design] With shared standing on, other players' disguises hold against the
+  faction flags of a guest's crime. A guest's kill does not flag the armour
+  factions of the disguises. Any other flag that only guests' crimes set gives
+  way to a friendly, unflagged armour faction, whatever the order of the actor's
+  factions (disguises.md §2 has the order for every other flag). So people who
+  did not see the kill leave a disguised player alone and attack the exposed
+  guest and anyone without a disguise. The witness still turns on the whole party.
+  The host's own crime against that faction, or a script's flag, makes it an
+  ordinary flag until it ends. A guest's crime while an ordinary flag is up
+  restarts its count and leaves it ordinary. The "only from guests" mark ends with
+  the flag and is not saved: after a load the flag counts for everyone for what
+  is left of its 0.18 game hours.
 - **Who counts towards what** [design: `functions/reputation.rs` `reputations_of`]: a
   faction that owns the goods counts towards its own reputation. A killed actor is a
   reference: the factions it is in now, run-time changes included. Goods owned by an NPC or

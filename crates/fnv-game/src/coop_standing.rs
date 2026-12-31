@@ -40,7 +40,7 @@
 use crate::coop_disguises::Disguise;
 use crate::game::Game;
 use fnv_sim::FormId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// PlayerFaction [observed: FalloutNV.esm FACT 0x0001B2A4].
 pub const PLAYER_FACTION: FormId = FormId(0x0001_B2A4);
@@ -64,6 +64,11 @@ pub struct SharedStanding {
     /// Game day of exposure by guest and disguise bit. Gear reports keep arriving
     /// while a disguise is blown, so keep this separate from the equipment.
     pub(crate) exposed: BTreeMap<(FormId, Worn), f64>,
+    /// The faction enemy flags that only guests' crimes set: they yield to a disguise that
+    /// still holds (`crate::functions::actor::player_enemy_of_factions`). The host's own
+    /// crime or a script setting the flag takes it out. Not saved: after a load such a
+    /// flag is an ordinary crime's for what is left of it.
+    pub(crate) guest_flags: BTreeSet<FormId>,
     /// A co-op guest: the host's real reputations (infamy, fame), while its row is on;
     /// `None`: this game's own. Shown, never written into this game's player.
     pub host_reputation: Option<BTreeMap<FormId, [f64; 2]>>,
@@ -122,6 +127,11 @@ impl Game<'_> {
     /// PlayerFaction a friend or ally of the armour faction.
     pub fn host_disguises(&self) -> Worn {
         bits(self).filter(|(_, d)| matches!(crate::functions::actor::reaction(self, PLAYER_FACTION, d.armor), 2 | 3)).fold(0, |m, (bit, _)| m | bit)
+    }
+
+    /// Whether `faction` is the armour faction of a disguise.
+    pub(crate) fn is_disguise_armor(&self, faction: FormId) -> bool {
+        bits(self).any(|(_, d)| d.armor == faction)
     }
 
     /// Only the killer loses the benefit of a disguise. Compare the actual gear,

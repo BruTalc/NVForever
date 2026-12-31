@@ -1133,7 +1133,7 @@ impl Game<'_> {
         // make the victim look like the aggressor (a flag outranks a disguise's friendship
         // when its faction comes first, `player_enemy_of_factions`).
         if !self.provocations.holds(victim, FormId::PLAYER_REF) && !self.would_attack(victim, FormId::PLAYER_REF) {
-            self.evil_area_alert(victim);
+            self.evil_area_alert_by(victim, killer);
         }
         // Killing one of a disguise's people seen by another ends the disguise, whatever
         // its alignment (`crime_blows_disguise`); self-defence does not.
@@ -1207,11 +1207,8 @@ impl Game<'_> {
         // Unseen by anyone who cares, the original flags them too, only briefly
         // ([`UNSEEN_FACTION_FLAG_DAYS`]).
         for f in factions_of(self, victim) {
-            let tracks = self.faction_flags(f) & faction_flags::TRACK_CRIME != 0;
-            if tracks && cared {
-                self.make_player_enemy_of(f);
-            } else if tracks {
-                self.make_player_enemy_of_briefly(f);
+            if self.faction_flags(f) & faction_flags::TRACK_CRIME != 0 {
+                self.flag_for_crime_of(killer, f, cared);
             }
         }
         self.itr_witnessed_for(killer, Kind::Murder, Some(victim), &seen_by);
@@ -1237,7 +1234,7 @@ impl Game<'_> {
         let blown: Vec<FormId> = against
             .iter()
             .copied()
-            .filter(|f| !mine.contains(f) && !self.player.enemy_of.contains(f))
+            .filter(|f| !mine.contains(f) && (!self.player.enemy_of.contains(f) || self.coop_standing.guest_flags.contains(f)))
             .filter(|&f| mine.iter().any(|&p| matches!(crate::functions::actor::reaction(self, f, p), ALLY | FRIEND)))
             .filter(|&f| seen_by.iter().any(|&w| w != FormId::PLAYER_REF && factions_of(self, w).contains(&f)))
             .collect();
@@ -1247,6 +1244,27 @@ impl Game<'_> {
         blown.len()
     }
 
+    /// A crime of the player `by` flags `faction`, briefly unless `seen`. With shared
+    /// faction standing on, a guest's leaves the disguises' armour factions alone, and a
+    /// flag that was not up is remembered as the guests' (`SharedStanding::guest_flags`).
+    /// One the host or a script had set stays theirs, its count restarted [design].
+    pub(crate) fn flag_for_crime_of(&mut self, by: FormId, faction: FormId, seen: bool) {
+        let guests = self.coop_standing.on && self.is_coop_actor(by);
+        if guests && self.is_disguise_armor(faction) {
+            return;
+        }
+        let only_guests = guests && (!self.player.enemy_of.contains(&faction) || self.coop_standing.guest_flags.contains(&faction));
+        if seen {
+            self.make_player_enemy_of(faction);
+        } else {
+            self.make_player_enemy_of_briefly(faction);
+        }
+        if only_guests {
+            self.coop_standing.guest_flags.insert(faction);
+            crate::functions::actor::forget_relations(self);
+        }
+    }
+
     /// The player is an enemy of `faction` from now on (a crime against it it tracks,
     /// `crate::provocation`'s Evil faction area); noted the first time. The flag lasts
     /// [`FACTION_FLAG_DAYS`] from this crime, a later one restarting the count
@@ -1254,10 +1272,7 @@ impl Game<'_> {
     pub(crate) fn make_player_enemy_of(&mut self, faction: FormId) {
         let day = self.crime_day();
         self.player.enemy_of_crimes.insert(faction, day);
-        if self.player.enemy_of.insert(faction) {
-            self.crimes.notes.push(Note::FactionEnemy { faction });
-            crate::functions::actor::forget_relations(self);
-        }
+        self.raise_enemy_flag(faction);
     }
 
     /// [`Game::make_player_enemy_of`] for an unseen murder: the flag lasts
@@ -1267,8 +1282,17 @@ impl Game<'_> {
         let day = self.crime_day() - (FACTION_FLAG_DAYS - UNSEEN_FACTION_FLAG_DAYS);
         let kept = self.player.enemy_of_crimes.get(&faction).copied();
         self.player.enemy_of_crimes.insert(faction, kept.map_or(day, |k| k.max(day)));
-        if self.player.enemy_of.insert(faction) {
+        self.raise_enemy_flag(faction);
+    }
+
+    /// The flag itself, no longer only the guests' (`SharedStanding::guest_flags`).
+    fn raise_enemy_flag(&mut self, faction: FormId) {
+        let was_guests = self.coop_standing.guest_flags.remove(&faction);
+        let new = self.player.enemy_of.insert(faction);
+        if new {
             self.crimes.notes.push(Note::FactionEnemy { faction });
+        }
+        if new || was_guests {
             crate::functions::actor::forget_relations(self);
         }
     }
@@ -1300,6 +1324,7 @@ impl Game<'_> {
         if on {
             self.player.enemy_of_script.insert(faction);
             self.player.enemy_of.insert(faction);
+            self.coop_standing.guest_flags.remove(&faction);
         } else {
             self.clear_enemy_of(faction);
         }
@@ -1312,6 +1337,7 @@ impl Game<'_> {
         self.player.enemy_of.remove(&faction);
         self.player.enemy_of_crimes.remove(&faction);
         self.player.enemy_of_script.remove(&faction);
+        self.coop_standing.guest_flags.remove(&faction);
     }
 
     /// Crimes end (module notes, §3.7): each crime enemy whose last crime is
@@ -1336,6 +1362,7 @@ impl Game<'_> {
         let actors: Vec<(FormId, f64)> = self.player.crime_enemy_since.iter().filter(|(_, &d)| old(d, limit)).map(|(&a, &d)| (a, now - d)).collect();
         for &(faction, days) in &factions {
             self.player.enemy_of_crimes.remove(&faction);
+            self.coop_standing.guest_flags.remove(&faction);
             if !self.player.enemy_of_script.contains(&faction) && self.player.enemy_of.remove(&faction) {
                 self.crimes.notes.push(Note::FactionEnemyEnded { faction, days });
             }

@@ -670,6 +670,127 @@ fn a_witness_exposes_only_the_killers_disguise() {
     }
 }
 
+/// A town whose people list a disguise's armour faction after their own. The guest, in
+/// that disguise, kills one of them in front of the shopkeeper; the watchman saw nothing.
+fn guest_murders_in_disguise(f: &Fixture, host_wears: bool) -> Game<'_> {
+    use fnv_game::coop_standing::PLAYER_FACTION as PLAYER_SIDE;
+    let armor = fnv_game::coop_disguises::FACTION_OUTFITS[0].1;
+    let (host, guest) = (FormId::PLAYER_REF, FormId(STRANGER_REF));
+    let mut g = game(f);
+    g.coop_standing.on = true;
+    g.coop_actors.insert(guest, String::new());
+    g.coop_standing.worn.insert(guest, vec![FormId(TRINKET)]);
+    for actor in [SHOPKEEPER_REF, TOWNSMAN_REF, TOWNSMAN2_REF, WATCHMAN_REF] {
+        g.extra.entry(FormId(actor)).or_default().factions.insert(armor, 0);
+    }
+    g.extra.entry(host).or_default().factions.insert(PLAYER_SIDE, 0);
+    if host_wears {
+        g.forms.faction_reactions.entry(PLAYER_SIDE).or_default().insert(armor, 3);
+        g.forms.faction_reactions.entry(armor).or_default().insert(PLAYER_SIDE, 3);
+    }
+    for player in [host, guest] {
+        assert!(!g.would_attack(FormId(WATCHMAN_REF), player));
+    }
+    g.detection.record(FormId(SHOPKEEPER_REF), guest, Detection { value: 10.0, band: Band::Detected, ..Default::default() }, g.time);
+    assert!(g.kill(FormId(TOWNSMAN_REF), Some(guest)));
+    assert!(g.player.enemy_of.contains(&FormId(TOWN)) && !g.player.enemy_of.contains(&armor));
+    g
+}
+
+/// The fixture with the disguise's gear, its armour faction tracking crime or not.
+fn disguise_fixture(armor_tracks: bool) -> Fixture {
+    let mut f = fixture();
+    let (gear, armor, _) = fnv_game::coop_disguises::FACTION_OUTFITS[0];
+    f.data.form_lists.insert(gear, vec![FormId(TRINKET)]);
+    f.data.faction_flags.insert(armor, if armor_tracks { fnv_game::crime::faction_flags::TRACK_CRIME } else { 0 });
+    f
+}
+
+#[test]
+fn a_guests_murder_flag_yields_to_a_disguise_that_holds() {
+    let (host, guest) = (FormId::PLAYER_REF, FormId(STRANGER_REF));
+    let (witness, third) = (FormId(SHOPKEEPER_REF), FormId(WATCHMAN_REF));
+    for armor_tracks in [true, false] {
+        let f = disguise_fixture(armor_tracks);
+        for host_wears in [true, false] {
+            let mut g = guest_murders_in_disguise(&f, host_wears);
+            assert_eq!(g.would_attack(third, host), !host_wears);
+            assert!(g.would_attack(third, guest), "the seen guest has lost its cover");
+            assert!(g.would_attack(witness, host) && g.would_attack(witness, guest), "the witness fights the party");
+            // Without shared standing the flag is the host's, as before.
+            g.coop_standing.on = false;
+            assert!(g.crime_enemy(third));
+            g.coop_standing.on = true;
+            pass_hours(&mut g, 0.19);
+            assert!(!g.player.enemy_of.contains(&FormId(TOWN)));
+            assert!(!g.would_attack(third, host) && !g.would_attack(third, guest));
+        }
+    }
+}
+
+#[test]
+fn the_hosts_own_crime_or_a_script_makes_a_guests_flag_an_ordinary_one() {
+    let armor = fnv_game::coop_disguises::FACTION_OUTFITS[0].1;
+    let (host, third) = (FormId::PLAYER_REF, FormId(WATCHMAN_REF));
+    for armor_tracks in [true, false] {
+        let f = disguise_fixture(armor_tracks);
+        let mut g = guest_murders_in_disguise(&f, true);
+        assert!(!g.would_attack(third, host));
+        // Unseen, so the disguise itself is not blown: the town's flag decides.
+        assert!(g.kill(FormId(TOWNSMAN2_REF), Some(host)));
+        assert_eq!(g.player.enemy_of.contains(&armor), armor_tracks);
+        assert!(g.would_attack(third, host));
+        pass_hours(&mut g, 0.19);
+        assert!(!g.would_attack(third, host));
+    }
+    let f = disguise_fixture(true);
+    let mut g = guest_murders_in_disguise(&f, true);
+    set_faction_flag(&mut g, TOWN, 1.0);
+    assert!(g.would_attack(third, host));
+}
+
+#[test]
+fn a_guests_flag_is_an_ordinary_crimes_after_a_load() {
+    let f = disguise_fixture(true);
+    let mut g = guest_murders_in_disguise(&f, true);
+    let third = FormId(WATCHMAN_REF);
+    assert!(!g.would_attack(third, FormId::PLAYER_REF));
+    let snap = g.snapshot();
+    let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, g.cfg, &snap).unwrap();
+    assert!(h.would_attack(third, FormId::PLAYER_REF));
+    pass_hours(&mut h, 0.19);
+    assert!(!h.would_attack(third, FormId::PLAYER_REF));
+}
+
+#[test]
+fn the_witnesss_allies_do_not_join_against_a_disguised_host() {
+    use fnv_game::actor_values::{ASSISTANCE, CONFIDENCE};
+    use fnv_game::awareness::{State, Timers};
+    const SET_AV: u16 = 0x100F;
+    let host = FormId::PLAYER_REF;
+    let (witness, third) = (FormId(SHOPKEEPER_REF), FormId(WATCHMAN_REF));
+    let f = disguise_fixture(true);
+    for host_wears in [true, false] {
+        let mut g = guest_murders_in_disguise(&f, host_wears);
+        for av in [ASSISTANCE, CONFIDENCE] {
+            call(&mut g, SET_AV, Some(WATCHMAN_REF), &[ArgValue::Enum(av), ArgValue::Value(Value::Num(2.0))]);
+        }
+        let seen = Detection { value: 10.0, band: Band::Detected, ..Default::default() };
+        let now = g.time;
+        let fight = g.awareness.actors.entry(witness).or_default();
+        fight.observe(host, &seen, [0.0; 3], now, &Timers::default());
+        fight.state = State::Combat;
+        g.detection.record(third, witness, seen, now);
+        // While the flag is up, and once it has ended.
+        g.call_allies();
+        assert!(!g.provocations.holds(third, host));
+        pass_hours(&mut g, 0.19);
+        g.call_allies();
+        assert_eq!(g.provocations.holds(third, host), !host_wears);
+    }
+}
+
 #[test]
 fn self_defence_uses_the_killers_disguise() {
     use fnv_game::coop_standing::PLAYER_FACTION as PLAYER_SIDE;
