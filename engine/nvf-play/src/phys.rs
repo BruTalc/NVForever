@@ -2273,13 +2273,23 @@ impl PhysState {
         self.rebuild_moved(ctx, id, dist);
     }
 
+    /// The CELL record of `cell` in the world played.
+    fn cell_form(&self, ctx: &LoadCtx, cell: PhysCell) -> Option<u32> {
+        match cell {
+            PhysCell::Interior(id) => Some(id),
+            PhysCell::Exterior(x, y) => ctx.d.index.worldspaces.get(&self.worldspace).and_then(|w| w.grid.get(&(x, y))).copied(),
+        }
+    }
+
     /// Whether the simulation holds placed reference `id` in a cell of another place than
     /// the one played (another interior, another worldspace). One whose cell is unknown is
     /// taken to be here.
     fn moved_away(&self, ctx: &LoadCtx, id: u32) -> bool {
         let Some(s) = ctx.sim.world.peek(FormId(id)).filter(|_| !FormId(id).is_dynamic()) else { return false };
         let home = ctx.sim.refs.get(FormId(id)).and_then(|p| p.cell);
-        s.cell != home && dropped::render_cell(ctx.d.index, s).is_some() && dropped::phys_cell(ctx.d.index, self.worldspace, self.space, s).is_none()
+        // One a script brought here is away again once it is back home, too.
+        let here_as_its_own = self.ref_cell.get(&id).is_none_or(|&c| self.cell_form(ctx, c) == home.map(|h| h.0));
+        (s.cell != home || !here_as_its_own) && dropped::render_cell(ctx.d.index, s).is_some() && dropped::phys_cell(ctx.d.index, self.worldspace, self.space, s).is_none()
     }
 
     /// The loaded cell that placed reference `id` lies in, when a script brought it there
@@ -2352,11 +2362,7 @@ impl PhysState {
         }
         let mut ids = Vec::new();
         for &cell in self.cells.keys() {
-            let form = match cell {
-                PhysCell::Interior(id) => Some(id),
-                PhysCell::Exterior(x, y) => ctx.d.index.worldspaces.get(&self.worldspace).and_then(|w| w.grid.get(&(x, y))).copied(),
-            };
-            if let Some(form) = form {
+            if let Some(form) = self.cell_form(ctx, cell) {
                 ctx.sim.world.changed_in_cell(FormId(form), &mut ids);
             }
         }

@@ -964,6 +964,37 @@ fn a_guests_drop_far_from_the_host_is_an_arrival_when_its_body_comes_later() {
     }
 }
 
+/// #10949: an item that a script fetched from another interior and sends back to that very
+/// cell leaves no collision behind: it lies in its own cell again, but not here.
+#[test]
+fn a_placed_item_sent_back_home_leaves_no_collision() {
+    let (here, home) = (0x202, 0x203);
+    let mut ix = WorldIndex::default();
+    for id in [here, home] {
+        ix.cells.insert(id, fnv_world::Cell { form_id: id, ..Default::default() });
+    }
+    let d = PlayData { index: Box::leak(Box::new(ix)), ..play_data() };
+    let id = fake_ref(9, 0, 5);
+    let mut sim = SimState::over_placed([PlacedRef { pos: [10.0; 3], cell: Some(FormId(home)), ..crate::sim::placed_ref(id) }]);
+    let mut p = state(true);
+    p.space = Space::Interior(here);
+    p.cells.insert(PhysCell::Interior(here), LoadedCell::default());
+    // The test's cells are exterior ones; the item is built as one of theirs.
+    p.fake = Some(|job| fake_cell(&Job { cell: PhysCell::Exterior(9, 0), refs: job.refs.clone(), land: None, lands: Default::default(), surface: job.surface, poses: job.poses.clone(), scales: job.scales.clone(), models: job.models.clone() }));
+    sim.world.get(FormId(id)).expect("placed").cell = Some(FormId(here));
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.0);
+    assert_eq!(p.ref_cell.get(&id), Some(&PhysCell::Interior(here)));
+    if !p.has_collision(id) {
+        p.world.add_ref(&RefPose { form_id: id, position: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 }, &[object(5.0, Motion::Dynamic)]);
+    }
+    {
+        let s = sim.world.get(FormId(id)).unwrap();
+        (s.cell, s.pos) = (Some(FormId(home)), [10.0; 3]);
+    }
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.1);
+    assert!(!p.has_collision(id) && !p.ref_cell.contains_key(&id), "nothing of it is left here");
+}
+
 /// #10949: a crate the plugins place in a square that is not loaded, moved into the loaded
 /// one by a script, gets its collision there, awake; it survives its own square loading and
 /// unloading, comes back with the square it lies in, and is gone when moved to another place.
