@@ -368,7 +368,7 @@ modifier; each is taken once every button is up. A stick direction is taken at o
   | Barter | X Accept; LT / RT and the D-pad as the container menu's [documented: `BM_Items_TitleButton`, `BM_Container_TitleButton`; the D-pad: hypothesis, #1827] |
   | Pip-Boy (every page) | LT / RT the previous / next page (STATS, ITEMS, DATA, round again); D-pad left / right the tabs [design: owner 2026-11-02] |
   | Pip-Boy ITEMS | X Drop (`pipboy::items`, not while "How many?" is up), Y Repair, LB Mod; RB Hotkey [design, #2312] |
-  | Pip-Boy STATS | status tab: A Stimpak, Y Doctor's Bag, X Rad-X; General tab: X switch lists |
+  | Pip-Boy STATS | status tab: A Stimpak, Y Doctor's Bag, X into the limbs, where the left stick chooses the part and B goes back [observed: #10068]; General tab: X switch lists |
   | Pip-Boy DATA | Y Challenges (Notes tab); A Fast Travel on the World Map's marker, Set Active on Quests, Tune on Radio; X Place Marker (the custom marker's question, #1954), Show Location, the notes' filter (`pipboy::data`, #1897) |
   | Crafting | X Accept; "How many?" as over the container menu [observed: #10070] |
   | Repair services | X Repair All |
@@ -400,7 +400,7 @@ modifier; each is taken once every button is up. A stick direction is taken at o
   [design, #2312; `pad::menu_buttons`, `pipboy::hotkey_panel`] On ITEMS the triggers
   change pages, LB is Mod and RB opens the hotkey panel for the selected item. The
   D-pad normally steps rows/tabs; while the panel is open it owns all pad menu input.
-  On the STATS status tab X is Rad-X, which only acts on the RAD view; on CND and EFF it
+  On the STATS status tab's RAD view X is Rad-X, on CND the limbs' (#10068); on EFF it
   does nothing.
 
   [documented: #2312's supplied `menus\main\inventory_menu.xml` facts] The Hotkey
