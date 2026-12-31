@@ -1078,6 +1078,8 @@ fn a_placed_item_moved_in_from_an_unloaded_cell_gets_its_collision() {
     assert!(body(&p).is_none() && !p.ref_cell.contains_key(&id));
     p.load(&LoadCtx { d: &d, sim: &sim, data: None }, far);
     assert!(body(&p).is_none(), "it is in the house");
+}
+
 /// #10902: a made item a script moves in from a cell that is not loaded is given its
 /// collision in the cell it comes to, once (here its base has no model to read), and loses
 /// it when it is moved out again.
