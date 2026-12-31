@@ -1,0 +1,16 @@
+[[scenario]]
+name = "vikki-vance-winnings-quest-again"
+source = "issue #10997 (player report: with YUP every table at Vikki & Vance went dead after a win past a reward level), docs/spec-notes/blackjack.md §4 \"The winnings quest\": the floor manager's line stops the winnings quest, which came back only with the next round; YUP's tables open no round while a level reached is not marked by it. The game starts it again by itself (fnv_game::casino::tick)"
+note = "the base game's own scripts: the casino is open (its enable marker 0x00161FD0 disabled) and SetCasinoWinnings 700 of 2500 is level 1. No round is played. YUP itself is not needed for the restart; its two-level win was checked with a private scene"
+areas = ["casino", "dialogue", "quests", "scripts"]
+paths = ["crates/fnv-game/src/casino.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "4:PrimmVikkiVanceCasinoEnabler.disable;4.2:setcasinowinnings VikkiVanceCasinoData 700;4.4:close" }
+args = ["--cell", "VikkiAndVance", "--pos=1733,3340,7275", "--play", "--hour", "21", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  { re = 'casino: VikkiVanceCasinoData at winnings level 1: its winnings quest vCasinoCompsVikkiAndVance starts', label = "level 1 starts the winnings quest" },
+  { text = "VikkiAndVanceFloorManagerREF says 0x00163183", label = "the floor manager comes with the Small Fry comp" },
+  { text = "VikkiAndVanceFloorManagerREF ended line 0x00163183", label = "his line ends and stops the quest" },
+  { re = 'casino: VikkiVanceCasinoData at winnings level 1: its winnings quest vCasinoCompsVikkiAndVance starts', label = "the quest runs again with no round played" },
+]]
+forbid = [{ text = "panicked", label = "a panic" }]

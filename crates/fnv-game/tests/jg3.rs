@@ -538,6 +538,16 @@ fn winnings_quest_starts_at_each_level_after_a_comp_stops_it() {
         assert!(running(&g), "{set}");
     }
 
+    // Stopped by a comp line and no round played since: it runs again by the next frame, so
+    // that a level its script has not marked yet still gets its comp (#10997).
+    q(&mut g, "StopQuest TestWinningsQuest");
+    g.coop_guest = true;
+    g.tick();
+    assert!(!running(&g), "a co-op guest's quests are the host's");
+    g.coop_guest = false;
+    g.tick();
+    assert!(running(&g), "started again with no round");
+
     // The other casino names no quest: its rounds start none.
     let others = |g: &Game| [QUST, QUST_NO_DELAY].map(|id| g.quest_state(FormId(id)).running);
     let before = others(&g);

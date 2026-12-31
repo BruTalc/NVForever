@@ -209,7 +209,14 @@ numeric encoding.
   (`fnv_game::casino::start_winnings_quest`) [hypothesis, #7219: the data needs it for the
   second and later comps and for the two quests nothing starts; when the original starts it
   is observer check 7219-comp-quest-restart]. Starting it while the level stays is
-  harmless: the script's flags give each comp once and the lines are Say Once.
+  harmless: the script's flags give each comp once.
+- It is started again also with no round played since the line that stopped it (once a
+  frame, `fnv_game::casino::tick`) [hypothesis, #10997]. YUP's script for Vikki & Vance
+  marks one level each time it runs, the lowest reached and not marked yet, and the tables
+  there do nothing while the level the player has is not marked [observed: YUP - Base Game +
+  All DLC.esm, SCPT 0x00161E90, 0x0016206D]. After one win from level 0 to 2 the floor
+  manager came once, his line stopped the quest with level 2 not marked, and nobody could
+  play the round that would have started it again.
 
 ## 5. The menu (`menus\black_jack_menu.xml`)
 

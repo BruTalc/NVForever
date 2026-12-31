@@ -165,6 +165,22 @@ pub fn start_winnings_quest(g: &mut Game, casino: FormId) -> Option<FormId> {
     Some(quest)
 }
 
+/// Once a frame: the winnings quest of each casino whose level is 1 or more runs, also after
+/// a comp line stopped it with no round played since ([`start_winnings_quest`], #10997)
+/// [hypothesis, from the data: YUP's script at Vikki & Vance marks one level each time it
+/// brings the floor manager, and his line stops the quest. After one win past two levels the
+/// second is not marked, its tables refuse to open until it is, and so no round could start
+/// the quest again]. A co-op guest's quests are the host's.
+pub fn tick(g: &mut Game) {
+    if g.coop_guest || g.player.casino_levels.is_empty() {
+        return;
+    }
+    let reached: Vec<FormId> = g.player.casino_levels.iter().filter(|(_, l)| **l >= 1).map(|(c, _)| *c).collect();
+    for casino in reached {
+        start_winnings_quest(g, casino);
+    }
+}
+
 /// Net winnings corresponding to `SetCasinoWinningsLevel casino level`: `level * max / 4`
 /// [observed: 2026-11-22 live probe, #3474].
 pub fn level_earnings(level: i32, max: u32) -> i64 {

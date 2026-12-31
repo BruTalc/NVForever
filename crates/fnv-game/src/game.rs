@@ -8808,6 +8808,8 @@ impl<'a> Game<'a> {
         // The arm-wrestling table: made and unmade with the Extra co-op games, its opponent
         // comes to a player sitting there alone.
         crate::armwrestle_table::tick(self);
+        // The casinos' winnings quests, which their comp lines stop.
+        crate::casino::tick(self);
         (crate::ext_calls::EXTENDER.expire_aux_timers)(self);
         self.input.next_frame();
         self.turned.clear();
