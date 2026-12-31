@@ -51,6 +51,9 @@ pub(super) const KEY_UNLOCK: u32 = 10433;
 /// [`crate::vendor::BarterTerms`]), host to guest only. A guest without it gets the stock
 /// alone and prices it by its own settings, as before.
 pub(super) const VENDOR_TERMS: u32 = 10692;
+/// Which players are cloaked (#10905, [`crate::cloak`]), both ways. A peer without it is told
+/// of none and tells none: its player is measured and drawn as not cloaked, as before.
+pub(super) const CLOAK: u32 = 10905;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -104,6 +107,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         BLAST_TURN => Some("Placed Explosion Turn"),
         KEY_UNLOCK => Some("Key Unlocks"),
         VENDOR_TERMS => Some("Vendor Price Settings"),
+        CLOAK => Some("Player Cloaks"),
         LISTEN => Some("Listen to Conversation"),
         _ => None,
     }
