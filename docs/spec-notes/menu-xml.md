@@ -748,8 +748,10 @@ stands unchanged: every picture stretched, the shared atlas only.
   100); 1 and 0.1 read 0 x 0 and show nothing; 0 and -1 (`&scale;`) leave the size. The text
   shrinks about its place by its `justify`, and is wrapped after it is made smaller: 102 x
   102 in three lines at 100 became 104 x 34 in two at 50. The HUD's needs words read `zoom`
-  75 without UIO and -1 with it, at the same size (`Dehydration` 45 x 42).
-  `Ui::text_zoom_scale` follows this in every tile menu and the HUD; sizes are not rounded
+  75 without UIO and -1 with it, at the same size (`Dehydration` 45 x 42). A zoom above 0
+  that a script or the engine writes counts the same [hypothesis: none was measured].
+  `Ui::text_zoom_scale` follows this in every tile menu and the HUD, its messages, reminders,
+  place names and subtitles too; sizes are not rounded
   as the original's are [design]. UIO counts as installed when one of its lists
   (`uio/supported.txt`, `uio/public/*.txt`) is there [design]. Pip-Boy UI Tweaks hides the
   weapon skill number with zoom 0.1 and shows a card of its own; at full size the number
