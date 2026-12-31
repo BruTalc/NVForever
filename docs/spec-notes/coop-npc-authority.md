@@ -39,3 +39,10 @@ even while the enemy still has it in its combat targets.
 [Party membership](../../crates/fnv-game/src/companion_wheel.rs),
 [world presence](../../crates/fnv-game/src/game.rs),
 [loading case](../../crates/fnv-game/tests/coop_companion_downed_leader.rs).
+
+[design] Who fights a downed player lets go of it, but why it fought (it was provoked, or a
+script ordered it) is kept while the player is down (`Provocations::downed`, not saved) and
+holds again once the player is up, if the actor is still there and alive: after a revive, and
+after a respawn too. A guest who leaves takes it along. StopCombat or an
+essential actor's knockout ends it for good, and so does restraining the actor or switching its
+combat off, even if that is undone before the revive. The original has no revive.
