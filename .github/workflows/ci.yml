@@ -47,8 +47,7 @@ on:
   pull_request:
     # The default three, and the moment a draft is marked ready (#9641, header).
     types: [opened, synchronize, reopened, ready_for_review]
-  # A merge queue's run, on the batch it is about to merge (#9647): nothing sends this
-  # event until the repository has a queue, which needs an organisation as its owner.
+  # The merge queue's run, on the batch it is about to merge (#9647, AGENTS.md "Merging").
   # Such a run builds everything, `windows-play-tests` included.
   merge_group:
   workflow_dispatch:
