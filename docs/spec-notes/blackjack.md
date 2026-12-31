@@ -214,9 +214,21 @@ numeric encoding.
   frame, `fnv_game::casino::tick`) [hypothesis, #10997]. YUP's script for Vikki & Vance
   marks one level each time it runs, the lowest reached and not marked yet, and the tables
   there do nothing while the level the player has is not marked [observed: YUP - Base Game +
-  All DLC.esm, SCPT 0x00161E90, 0x0016206D]. After one win from level 0 to 2 the floor
-  manager came once, his line stopped the quest with level 2 not marked, and nobody could
-  play the round that would have started it again.
+  All DLC.esm, SCPT 0x00161E90, 0x0016206D]. The script runs every 5 s. After one win from
+  level 0 to 2 with the floor manager farther off, both levels were marked by the time he
+  spoke, and the tables opened. With him close by, he spoke before the second run: his line
+  stopped the quest with level 2 not marked, and nobody could play the round that would have
+  started it again. NVForever now starts it, he comes a second time, and as his line goes by
+  the level the player has, the level 2 reward comes twice.
+  - The base game gives no reward twice for it: the five scripts there ask for exactly one
+    level and that level's own flag [observed: SCPT 0x00161E90, 0x001614D4, 0x001607FE,
+    0x00145F89, 0x00161510; the same win without YUP in NVForever, manager close by: one
+    visit, one reward].
+  - YUP's five ask for "this level or higher" with that flag, so the second visit is what
+    its script does whenever the quest runs again with a level unmarked, also after a round.
+    That the original has the quest running again in this state is [hypothesis]. The second
+    reward cannot be kept back without reaching into the mod's script, and without the
+    second visit the tables stay shut.
 
 ## 5. The menu (`menus\black_jack_menu.xml`)
 
