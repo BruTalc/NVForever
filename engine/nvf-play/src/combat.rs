@@ -165,6 +165,7 @@ pub(crate) mod hit_effects;
 mod live_settings;
 pub mod held_grenade_probe;
 mod projectile_launch;
+mod script_ammo_stats;
 mod script_weapon_stats;
 mod session_effects;
 mod turret_death;
@@ -3162,6 +3163,10 @@ pub enum TakeScriptChanges {
 
 pub struct CombatPlugin;
 
+fn script_stat_sync() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    (script_ammo_stats::sync, script_weapon_stats::sync).chain()
+}
+
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         if std::env::var_os("NVF_PLAY_TEST_GOD").is_some_and(|v| v != "0") {
@@ -3221,8 +3226,8 @@ impl Plugin for CombatPlugin {
             .add_systems(Startup, init_combat)
             // Before Activation, so the attacks see what the console, a load or the last
             // frame's scripts set; after Scripts, so the Pip-Boy shows this frame's.
-            .add_systems(Update, script_weapon_stats::sync.in_set(TakeScriptChanges::BeforeAttacks(Taken::Weapons)).run_if(resource_exists::<Combat>))
-            .add_systems(Update, script_weapon_stats::sync.in_set(TakeScriptChanges::BeforeMenus(Taken::Weapons)).run_if(resource_exists::<Combat>))
+            .add_systems(Update, script_stat_sync().in_set(TakeScriptChanges::BeforeAttacks(Taken::Weapons)).run_if(resource_exists::<Combat>))
+            .add_systems(Update, script_stat_sync().in_set(TakeScriptChanges::BeforeMenus(Taken::Weapons)).run_if(resource_exists::<Combat>))
             .add_systems(Update, sync_localized_dt_dr.before(PlaySet::Input).run_if(resource_exists::<Combat>))
             // Before Activation, so the hits see what the console, a load or the last frame's
             // scripts set; after Scripts, so the menus show this frame's.
