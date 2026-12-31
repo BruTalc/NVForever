@@ -4213,7 +4213,7 @@ pub(super) fn corpses_in(
         cut.sort_unstable();
         cut.dedup();
         let joints: Vec<(usize, usize)> = c.data.joints.iter().map(|j| (j.a, j.b)).collect();
-        let parts_fell_here = !r.parts_told.contains(&id);
+        let parts_fell_here = !r.parts_told.contains(&id) && !ragdolls.falling.contains_key(&id);
         let pose = pose_over_cuts(&joints, if parts_fell_here { &cut } else { &[] }, &here, &lay.pose);
         if waits_here {
             if !lay.waits {
@@ -7679,20 +7679,25 @@ mod tests {
     }
 
     /// A severed head and the host's resting pose of the body, its ragdoll out of the world here.
-    /// It lies where the host's lies when it was not cut here (#11126);
-    /// else where it fell here. No body is told apart as
+    /// It lies where the host's lies when it was not cut here (#11126), or has not come to rest
+    /// where a script moved the body (#10950); else where it fell here. No body is told apart as
     /// being in other pieces, also when only the game's record knows of the cut.
     #[test]
     fn a_severed_part_that_did_not_come_to_rest_here_lies_as_the_hosts_does() {
         use crate::ragdoll::tests::{game_record, set_aside_on_a_slope, KILLED};
         use bevy::ecs::system::RunSystemOnce;
+        let to = [2000.0, 3000.0, 800.0];
         let host = [[2010.0, 3010.0, 810.0], [2060.0, 3000.0, 805.0]];
         let iso = |at: [f32; 3]| Some(fnv_collide::Iso { translation: at, rotation: fnv_collide::Iso::IDENTITY.rotation });
-        for (case, head) in [("cut here", [1500.0, 2000.0, 308.0]), ("told", host[1])] {
+        for (case, head) in [("cut here", [1500.0, 2000.0, 308.0]), ("moved", host[1]), ("told", host[1])] {
             let (mut w, e) = set_aside_on_a_slope([2000.0, 2000.0, 808.0], [1500.0, 2000.0, 308.0], false);
             game_record(&mut w, true);
             w.entity_mut(e).insert(GlobalTransform::IDENTITY);
             w.insert_resource(guest_coop());
+            if case == "moved" {
+                w.resource_mut::<crate::ragdoll::Ragdolls>().moved.push((KILLED, to));
+                w.run_system_once(crate::ragdoll::move_bodies).unwrap();
+            }
             if case == "told" {
                 w.resource_mut::<Coop>().repl.parts_told.insert(KILLED);
             }
