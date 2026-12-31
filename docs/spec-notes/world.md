@@ -2588,6 +2588,14 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   same driven material (2026-10-23): the Strip's 32 street lamp beams
   (`StripLightBeamAct`, enable parents 0x0013BAE1-3, switched on at night) name the light
   `stripStreetLight` (0x0012762B, colour (150, 198, 102), fade 4) and had drawn white.
+  Once Enable faded its reference in they were white again [observed in NVForever: the gate at
+  the Strip's north end, `TheStripWorldNew`, 22:00, eye at (-250, 8600, 1268), heading 185]:
+  the shape took its colour while it wore the fade's see-through copy, and the fade gave back
+  the uncoloured material at its end, two seconds on. Since 2026-12-31 the driven material goes
+  beneath the fade (`nvf_play::fade::queue_followed`): the see-through copy is made from it
+  while it fades in, and the mesh is given it at the end. That the original colours such a
+  shape during the fade too is [hypothesis]. `dormant_emittance_survey` counts the references
+  this can reach.
   The Prospector Saloon's window models `indfxlightrays01`, `indfxlightraysleft01` and
   `indfxlightraysnleftsm01` contain unlit additive shapes with bit 29 set. Their flat cards
   share a sweep direction. Vertex alpha rises from zero near the window, peaks around
