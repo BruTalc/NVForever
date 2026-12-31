@@ -126,6 +126,11 @@ The hit's own damage keeps the weapon's resistance as before (combat-rules.md).
   `Poison` has not, so a poison ends with its target.
 - The effects of one hit go on before its damage: a killing hit leaves only those that
   outlast a death.
+- **Their scripts read this hit**, not the one before it: `GetHitAttacker`, `GetHitWeapon`,
+  `GetHitLocation` and the like inside ScriptEffectStart (`Game::hit_to_come`) [observed:
+  TaleOfTwoWastelands.esm, whose knockdown effect (SCPT 0x0001DEA6: the Ranger Takedown's and a
+  weapon's) has the hit's attacker push the target as it starts;
+  hypothesis: the damage they read is the hit's own, before what the target takes off].
 - A dead or unharmable (child, Invulnerable) target takes no hit effect; the player in
   god mode takes none.
 
