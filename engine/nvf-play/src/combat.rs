@@ -6879,9 +6879,11 @@ fn remote_hits(
             _ => Vec::new(),
         };
         // A guest's blast refused above is not named to the game it goes on to, which would
-        // take it as this host's word: only its damage and its weapon go.
+        // take it as this host's word, nor is it a blast to this game's scripts
+        // (`HitInfo::explosion`): only its damage and its weapon go.
         if from_guest && blast.is_none() {
             info.blast = None;
+            info.explosion = false;
         }
         let push = remote_blast_push(&sim, by, &hit);
         // On another player's actor it goes on to that player's game, with its push.
