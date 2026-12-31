@@ -1,7 +1,7 @@
 {
   "format": 1,
   "author": "Certified Unlucky",
-  "metrics": {"top_bar_height": 72, "content_margin": 16, "card_margin": 14, "side_bar_margin": 12, "bottom_bar_height": 56, "bottom_bar_padding": 4, "warning_padding": 6, "theme_box_end": 292},
+  "metrics": {"top_bar_height": 72, "content_margin": 16, "card_margin": 14, "side_bar_margin": 12, "bottom_bar_height": 56, "bottom_bar_padding": 4, "warning_padding": 6, "theme_box_end": 276},
   "blend": {"paper": "#E2CFAE", "accent": "#8E2318", "play": {"light": 0.36}, "shade": [10, 10], "ink": {"text": "#F6E2BC", "weak": "#E2CDA4", "accent": "#FFD59F", "good": "#B7D98A", "bad": "#FFA98A", "plate": "#260E0A"}},
   "top_bar": {"file": "top_bar.webp", "insets": [441, 40, 218, 14], "edge": "repeat", "text": [14, 14, 835, 10]},
   "top_bar_readout": {"file": "top_bar_readout.webp", "insets": [37, 14, 37, 14], "text": [36, 11, 36, 11]},
