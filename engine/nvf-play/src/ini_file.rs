@@ -20,8 +20,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// How long a change made at once waits for the lock.
-const LOCK_WAIT: Duration = Duration::from_secs(1);
+/// How long a change made at once waits for the lock. Longer in tests: many of them keep an
+/// INI of their own in the system's one folder for temporary files, so they share its lock,
+/// and on a hard disk they were refused in turn [observed: 5 tests of `nvf-touch`,
+/// 2026-12-31].
+const LOCK_WAIT: Duration = Duration::from_secs(if cfg!(any(test, feature = "test-support")) { 60 } else { 1 });
 /// How long the run's end waits for the changes on their way.
 pub const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// How often a file another program has open (a virus scanner) is tried again, and how long
@@ -68,6 +71,10 @@ pub fn in_background() {
 /// new one. An error is only told here when the change is written at once; the thread logs
 /// its own, with `what`.
 pub fn edit(path: &Path, what: &'static str, change: impl FnOnce(&str) -> String + Send + 'static) -> Result<(), String> {
+    edit_for(LOCK_WAIT, path, what, change)
+}
+
+fn edit_for(wait: Duration, path: &Path, what: &'static str, change: impl FnOnce(&str) -> String + Send + 'static) -> Result<(), String> {
     guard_write(path, None).map_err(|e| e.to_string())?;
     let mut q = queue();
     if q.background {
@@ -76,15 +83,19 @@ pub fn edit(path: &Path, what: &'static str, change: impl FnOnce(&str) -> String
         return Ok(());
     }
     drop(q);
-    alone(path, || apply(path, [Box::new(change) as Change]))?
+    alone_for(wait, path, || apply(path, [Box::new(change) as Change]))?
 }
 
 /// Run `f`, which reads and writes the INI at `path` itself, after the changes on their way
 /// and with the home's lock held.
 pub fn alone<T>(path: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
+    alone_for(LOCK_WAIT, path, f)
+}
+
+fn alone_for<T>(wait: Duration, path: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
     let _inside = crate::waits::SETTINGS_FILE.enter();
     finish(FINISH_WAIT);
-    let _lock = match lock_home(root(path), LOCK_WAIT) {
+    let _lock = match lock_home(root(path), wait) {
         Ok(l) => Some(l),
         Err(NoLock::Busy) => return Err(format!("{}: {}", path.display(), NoLock::Busy)),
         Err(NoLock::Io(e)) => {
@@ -233,7 +244,7 @@ mod tests {
         let (dir, path) = home("refused");
         std::fs::write(&path, "[Game]\nPath=x\n").unwrap();
         let theirs = lock_home(&dir, Duration::ZERO).unwrap();
-        assert!(edit(&path, "settings", |_| "lost".into()).is_err());
+        assert!(edit_for(Duration::from_millis(100), &path, "settings", |_| "lost".into()).is_err());
         drop(theirs);
         let set = |on: bool| {
             let mut p = std::fs::metadata(&path).unwrap().permissions();

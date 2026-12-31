@@ -3,6 +3,8 @@
 //! never write over each other's change (#10911). The launcher's code-mod installs take it
 //! too. It is a lock of the system on the file `.codemod-browser/lock` (the launcher's own
 //! place for it since before the game took it), so it goes with the process that held it.
+//! The file itself stays, on purpose: deleted while another program has it open, the next one
+//! would make and lock a file of its own, and both would hold "the" lock.
 
 use std::fs::{File, OpenOptions};
 use std::io;
