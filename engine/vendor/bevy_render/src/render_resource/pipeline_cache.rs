@@ -704,6 +704,10 @@ impl PipelineCache {
         let state = &mut self.pipelines[id.id()].state;
         if let CachedPipelineState::Creating(task) = state {
             let _inside = crate::nvf_waits::PIPELINE_WAIT.enter();
+            // NVForever: still in the compile queue, it is made here and now. Waiting for its turn
+            // held the frame until everything asked before it was compiled [observed: M5 Pro, an
+            // empty Metal cache: the first screen's blit pipeline, 50 ms to make, 4-7 s in line].
+            nvf_compile_queue().run_now(id.id());
             *state = match bevy_tasks::block_on(task).into_inner() {
                 Ok(p) => CachedPipelineState::Ok(p),
                 Err(e) => CachedPipelineState::Err(e),
@@ -1855,6 +1859,13 @@ impl<T> NvfCompileQueue<T> {
         let at = if first.is_empty() { 0 } else { tasks.iter().position(|(id, _)| first.contains(id)).unwrap_or(0) };
         tasks.remove(at).map(|(_, task)| task)
     }
+
+    /// This pipeline's task, if it still waits: out of its turn, for a thread that waits for it.
+    pub fn take(&self, id: CachedPipelineId) -> Option<T> {
+        let mut waiting = self.waiting();
+        let at = waiting.tasks.iter().position(|(waits, _)| *waits == id)?;
+        waiting.tasks.remove(at).map(|(_, task)| task)
+    }
 }
 
 #[allow(dead_code, reason = "as above")]
@@ -1863,6 +1874,15 @@ impl NvfCompileQueue<async_task::Runnable> {
         // Taken before it runs: the lock is not held while the driver compiles.
         let next = self.next();
         if let Some(runnable) = next {
+            runnable.run();
+        }
+    }
+
+    /// Run this pipeline's task on the calling thread, if no thread of the pool has it yet. The
+    /// turn asked for with it then runs another task, or none.
+    fn run_now(&self, id: CachedPipelineId) {
+        let taken = self.take(id);
+        if let Some(runnable) = taken {
             runnable.run();
         }
     }
@@ -2118,6 +2138,25 @@ mod task_output_tests {
         }
         assert!(queue.next().is_none());
         assert_eq!((bevy_tasks::block_on(a), bevy_tasks::block_on(c)), (0, 2));
+    }
+
+    #[test]
+    fn a_task_waited_for_runs_out_of_its_turn_and_once() {
+        let queue: &'static super::NvfCompileQueue<async_task::Runnable> = Box::leak(Box::new(super::NvfCompileQueue::new()));
+        let spawn = |id: usize| {
+            let (runnable, task) = async_task::spawn(async move { id }, move |r| queue.push(id, r));
+            runnable.schedule();
+            task
+        };
+        let (a, b) = (spawn(0), spawn(1));
+        queue.run_now(1);
+        assert!(b.is_finished() && !a.is_finished(), "the last in line, before the first");
+        queue.run_now(1);
+        assert!(!a.is_finished(), "gone from the queue: nothing else is taken for it");
+        queue.run_next();
+        queue.run_next();
+        assert!(queue.next().is_none());
+        assert_eq!((bevy_tasks::block_on(a), bevy_tasks::block_on(b)), (0, 1));
     }
 
     // NVForever compile pool.
