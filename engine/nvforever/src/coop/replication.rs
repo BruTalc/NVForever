@@ -2842,16 +2842,17 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
             }
             let s = slow.entry(c.reference).or_default();
             (s.base, s.level, s.all_levels, s.rolls) = (*base, *level, *all_levels, *rolls);
-            // The body's inventory is this player's own loot, not the host's.
-            if s.dead {
-                return false;
-            }
             let items: Vec<FormId> = worn.iter().map(|&i| FormId(i)).filter(|&i| !is_clone_alias(i)).collect();
+            // Heard of a dead one too: it may live again before this game makes it.
             if !is_here(w, rf) {
                 s.worn_waiting = Some(items);
                 return false;
             }
             s.worn_waiting = None;
+            // The body's inventory is this player's own loot, not the host's.
+            if s.dead {
+                return false;
+            }
             dress(w, rf, &items, residents, commands)
         }
     }
@@ -7735,6 +7736,16 @@ mod tests {
         guest.world.place_as(corpse, plain, None, [0.0; 3], [0.0; 3]).unwrap();
         super::dress_made(&mut r, &mut guest.world, None, &mut commands);
         assert_eq!(guest.world.item_count(corpse, armor).unwrap(), 0);
+
+        // Dressed again while dead and brought back before it is made: the newest look.
+        let back = FormId(0xFF00_0006);
+        hear(&mut guest, &mut r, &mut commands, look(back.0, plain, armor));
+        hear(&mut guest, &mut r, &mut commands, Change { reference: back.0, value: Value::Life { dead: true } });
+        hear(&mut guest, &mut r, &mut commands, look(back.0, plain, mod_armor));
+        hear(&mut guest, &mut r, &mut commands, Change { reference: back.0, value: Value::Life { dead: false } });
+        guest.world.place_as(back, plain, None, [0.0; 3], [0.0; 3]).unwrap();
+        super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+        assert_eq!(guest.world.equipment(back), Some(vec![mod_armor]));
 
         // The host's temporary clone is not this game's form of the same number.
         hear(&mut guest, &mut r, &mut commands, look(0xFF00_0005, clone, armor));
