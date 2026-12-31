@@ -1,6 +1,6 @@
 //! Phase 6a animation support for built-in launcher styles (#6949, #9517) [design]:
-//! emissive/glow overlays and optional 2-4 frame swaps, hard-stop gates, OS reduced-motion
-//! detection, the `[Launcher] Animations` master switch, and the session-only two-stage
+//! emissive/glow overlays and optional 2-4 frame swaps, hard-stop gates,
+//! opt-in playback via `[Launcher] Animations`, and the session-only two-stage
 //! weak-hardware governor.
 
 use crate::skin_geometry::Slice;
@@ -17,7 +17,7 @@ pub const MIN_FRAMES: usize = 2;
 pub const MAX_FRAMES: usize = 4;
 /// Total decoded RGBA memory cap across one built-in style (64 MiB).
 pub const MAX_STYLE_BYTES: usize = 64 * 1024 * 1024;
-/// Repaint interval while focused and smoothly pulsing (20 Hz ceiling).
+/// Repaint interval during focused playback (20 Hz ceiling).
 pub const FOCUSED_STEP: Duration = Duration::from_millis(50);
 /// Repaint interval for stepped playback (2 Hz).
 pub const STEPPED_STEP: Duration = Duration::from_millis(500);
@@ -198,7 +198,7 @@ pub fn can_animate(g: Gates) -> bool {
 /// Two-stage session-only governor state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GovernorState {
-    /// Full cadence (20 Hz for smooth pulse, 2 Hz for stepped/frames).
+    /// Full cadence (20 Hz for all active animations).
     #[default]
     Full,
     /// Stepped down to 2 Hz after exceeding budget for one 3 s window.
@@ -407,7 +407,6 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(g.state(), GovernorState::Full);
         assert_eq!(g.step(), Some(FOCUSED_STEP));
-
 
         // Under budget stays Full.
         g.observe(t0, Some(Duration::from_millis(0)), 4.0);
