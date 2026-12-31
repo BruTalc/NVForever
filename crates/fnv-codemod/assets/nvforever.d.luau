@@ -508,6 +508,8 @@ export type EventKindV02 =
     | "terminal-choice"
     | "effect-tick"
     | "effect-end"
+    -- events, only for the owner of the struck vehicle.
+    | "vehicle-hit"
     | "vehicle-impact"
     | "vehicle-ai-arrived"
     | "vehicle-joint-broken"
@@ -844,6 +846,9 @@ declare vehicles: {
         tuning: { engine_force: number?, brake_force: number?, max_speed_units: number?, anti_roll: number?, bike_lean_max_rad: number?, hover_height: number?, buoyancy_strength: number?, vtol_lift_force: number?, vtol_torque: number?, linear_drag: number?, angular_drag: number? }?,
     }) -> (boolean?, HostError?),
     spawn_vehicle: (vehicle_key: string, pos: Vec3, rot: { x: number, y: number, z: number, w: number }?) -> (OwnedHandle?, HostError?),
+    -- API 0.4, vehicles.control. Pass {} to clear.
+    -- Weapon rays only. Scripted projectiles use ordinary collision geometry.
+    set_shot_boxes: ((vehicle_key: string, boxes: { { center: Vec3, half_extents: Vec3 } }) -> (boolean?, HostError?))?,
     -- vehicles.control. Power and pass-through writes require host authority.
     set_pass_through: ((handle: OwnedHandle, refs: { FormId }) -> (boolean?, HostError?))?,
     set_power_limit: (handle: OwnedHandle, limit: number) -> (boolean?, HostError?),

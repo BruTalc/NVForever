@@ -101,8 +101,9 @@ pub use bindings::nvforever::api0_4_0::{
     content_v04, coop_revive_v04, dialogue_v04, events_v04, external_bridge, forms_v04, lang_v04,
     motion_debug, motion_kernels, motion_types, movement_control, physical_rig, pose_control,
     procedural_gfx, radio_audio, screen_v04, second_action_v04, split_premades_v04, vehicle_motion,
-    vfx_render_v04, world_builder_v04, world_destruct, world_read_v04,
+    vehicle_shot_boxes, vfx_render_v04, world_builder_v04, world_destruct, world_read_v04,
 };
+pub use vehicle_shot_boxes::ShotBox;
 pub use split_premades_v04::PremadeDef;
 pub use anim_ik_v04::{ProxyShape, RigProxySpec};
 pub use camera_cinematic::{ActorCue, CameraKeyframe, CutsceneSpec, CutsceneState, SubtitleCue};
@@ -201,6 +202,7 @@ pub trait CodeModV04 {
 
     fn on_event_v02(_event: EventV02) {}
     fn on_explosion(_blast: crate::v02::ExplosionInfo) {}
+    fn on_vehicle_hit(_hit: crate::v02::VehicleHitInfo) {}
 
     fn on_event_v03(_event: EventV03) {}
 
@@ -302,6 +304,9 @@ macro_rules! export_codemod_v04 {
             }
             fn on_event_v02(event: $crate::v02::EventV02) {
                 <$guest as $crate::v04::CodeModV04>::on_event_v02(event);
+            }
+            fn on_vehicle_hit(hit: $crate::v02::VehicleHitInfo) {
+                <$guest as $crate::v04::CodeModV04>::on_vehicle_hit(hit);
             }
             fn on_event_v03(event: $crate::v03::EventV03) {
                 <$guest as $crate::v04::CodeModV04>::on_event_v03(event);

@@ -114,6 +114,7 @@ mod bindings {
             "nvforever:api/motion-debug@0.4.0": nvforever_codemod::v04::motion_debug,
             "nvforever:api/radio-audio@0.4.0": nvforever_codemod::v04::radio_audio,
             "nvforever:api/vehicle-motion@0.4.0": nvforever_codemod::v04::vehicle_motion,
+            "nvforever:api/vehicle-shot-boxes@0.4.0": nvforever_codemod::v04::vehicle_shot_boxes,
             "nvforever:api/combat-vats@0.4.0": nvforever_codemod::v04::combat_vats,
             "nvforever:api/camera-cinematic@0.4.0": nvforever_codemod::v04::camera_cinematic,
             "nvforever:api/world-destruct@0.4.0": nvforever_codemod::v04::world_destruct,
@@ -294,6 +295,18 @@ impl Guest for GuestHost {
                 host.callback(
                     "on_event_v02",
                     |lua| api_v02::explosion_args(lua, blast),
+                    |_, _| Ok(()),
+                )
+            }));
+        }
+    }
+
+    fn on_vehicle_hit(hit: nvforever_codemod::v02::VehicleHitInfo) {
+        if is_v02_or_newer() {
+            log_error(with_host(|host| {
+                host.callback(
+                    "on_event_v02",
+                    |lua| api_v02::vehicle_hit_args(lua, hit),
                     |_, _| Ok(()),
                 )
             }));

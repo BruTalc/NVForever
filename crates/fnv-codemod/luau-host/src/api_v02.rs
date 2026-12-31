@@ -1428,6 +1428,8 @@ fn install_events_v02(lua: &Lua) -> Result<()> {
             let k = text(&kind_s)?;
             let result = if k == "explosion" {
                 events_v02::subscribe_explosion(true)
+            } else if k == "vehicle-hit" {
+                events_v02::set_vehicle_hit_subscription(true)
             } else {
                 let kind = EventKindV02::from_name(&k)
                     .ok_or_else(|| Error::runtime(format!("unknown events_v02 kind {k:?}")))?;
@@ -1445,6 +1447,8 @@ fn install_events_v02(lua: &Lua) -> Result<()> {
             let k = text(&kind_s)?;
             let result = if k == "explosion" {
                 events_v02::subscribe_explosion(false)
+            } else if k == "vehicle-hit" {
+                events_v02::set_vehicle_hit_subscription(false)
             } else {
                 let kind = EventKindV02::from_name(&k)
                     .ok_or_else(|| Error::runtime(format!("unknown events_v02 kind {k:?}")))?;
@@ -1473,6 +1477,22 @@ pub fn explosion_args(lua: &Lua, i: events_v02::ExplosionInfo) -> Result<MultiVa
     data.set("shooter_key", i.shooter.to_string())?;
     Ok(MultiValue::from_iter([
         Value::String(lua.create_string("explosion")?),
+        Value::Table(data),
+    ]))
+}
+
+pub fn vehicle_hit_args(lua: &Lua, i: events_v02::VehicleHitInfo) -> Result<MultiValue> {
+    let data = lua.create_table()?;
+    data.set("vehicle", i.vehicle as f64)?;
+    data.set("point", vec3_table(lua, i.point)?)?;
+    data.set("normal", vec3_table(lua, i.normal)?)?;
+    data.set("damage", i.damage)?;
+    data.set("weapon", i.weapon)?;
+    data.set("projectile", i.projectile)?;
+    data.set("shooter", i.shooter)?;
+    data.set("kind", if i.hitscan { "hitscan" } else { "projectile" })?;
+    Ok(MultiValue::from_iter([
+        Value::String(lua.create_string("vehicle-hit")?),
         Value::Table(data),
     ]))
 }
@@ -3156,6 +3176,32 @@ fn quat_to_table(lua: &Lua, q: vehicles::Quat) -> Result<Table> {
 
 fn install_vehicles(lua: &Lua) -> Result<()> {
     let lib = lua.create_table()?;
+    if crate::is_v04() {
+        lib.set(
+            "set_shot_boxes",
+            lua.create_function(|lua, (key, boxes): (String, Table)| {
+                use nvforever_codemod::v04::vehicle_shot_boxes::{set_shot_boxes, ShotBox};
+                let boxes = boxes
+                    .sequence_values::<Table>()
+                    .take(5)
+                    .map(|row| {
+                        let t = row?;
+                        Ok(ShotBox {
+                            center: parse_vec3_value(&t.get::<Value>("center")?, "center")?,
+                            half_extents: parse_vec3_value(
+                                &t.get::<Value>("half_extents")?,
+                                "half_extents",
+                            )?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                match set_shot_boxes(&key, &boxes) {
+                    Ok(()) => multi_ok_unit(),
+                    Err(e) => multi_err(lua, e),
+                }
+            })?,
+        )?;
+    }
     lib.set(
         "define_vehicle",
         lua.create_function(|lua, t: Table| {

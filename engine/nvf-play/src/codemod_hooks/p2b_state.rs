@@ -631,13 +631,13 @@ pub fn apply_camera_cosmetics(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Expanded Gameplay Hook Capture Queue (`hooks` — 12 commit boundaries)
+// 3. Expanded Gameplay Hook Capture Queue (`hooks`)
 // ---------------------------------------------------------------------------
 
 /// Maximum buffered Phase 2B hook events before dropping oldest.
 pub const MAX_HOOK_EVENTS: usize = 4096;
 
-/// One of the 12 Phase 2B gameplay hooks.
+/// A Phase 2B gameplay hook.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u16)]
 pub enum Phase2bHook {
@@ -652,6 +652,7 @@ pub enum Phase2bHook {
     CrosshairTarget = 1 << 8,
     WeatherTick = 1 << 9,
     MovementTick = 1 << 10,
+    VehicleHit = 1 << 11,
     Explosion = 1 << 12,
 }
 
@@ -667,7 +668,19 @@ pub struct BlastContact {
     pub shooter: u32,
 }
 
-/// Typed payload captured at each of the 12 audited commit boundaries.
+/// A world-space contact before resolving the collider to its live vehicle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VehicleContact {
+    pub point: [f32; 3],
+    pub normal: [f32; 3],
+    pub damage: f32,
+    pub weapon: u32,
+    pub projectile: u32,
+    pub shooter: u32,
+    pub hitscan: bool,
+}
+
+/// Typed payload captured at a gameplay hook.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase2bEvent {
     WeaponFire {
@@ -679,6 +692,7 @@ pub enum Phase2bEvent {
         dir: Option<[f32; 3]>,
     },
     Explosion(BlastContact),
+    VehicleHit(u64, VehicleContact),
     ProjectileHit {
         shooter: FormId,
         weapon: FormId,
@@ -753,6 +767,7 @@ impl Phase2bEvent {
         match self {
             Self::WeaponFire { .. } => Phase2bHook::WeaponFire,
             Self::Explosion(..) => Phase2bHook::Explosion,
+            Self::VehicleHit(..) => Phase2bHook::VehicleHit,
             Self::ProjectileHit { .. } => Phase2bHook::ProjectileHit,
             Self::Jump { .. } => Phase2bHook::Jump,
             Self::Reload { .. } => Phase2bHook::Reload,
@@ -785,6 +800,27 @@ pub struct Phase2bEventQueue {
 }
 
 impl Phase2bEventQueue {
+    pub fn vehicle_hit(
+        &mut self,
+        combat: &super::CodemodCombatHooks,
+        object: u32,
+        hit: VehicleContact,
+    ) -> bool {
+        if !self.wants(Phase2bHook::VehicleHit) {
+            return false;
+        }
+        let Some((_, token)) = combat.0.vehicle_binding_for_hit(object) else {
+            return false;
+        };
+        self.push(Phase2bEvent::VehicleHit(token.get(), hit));
+        true
+    }
+
+    /// Drop only contacts whose vehicle handles belong to the outgoing session.
+    pub(super) fn discard_vehicle_hits(&mut self) {
+        self.events.retain(|ev| !matches!(ev, Phase2bEvent::VehicleHit(..)));
+    }
+
     /// Subscribe `owner` to one hook.
     pub fn subscribe(&mut self, owner: &str, hook: Phase2bHook) {
         if owner.is_empty() {

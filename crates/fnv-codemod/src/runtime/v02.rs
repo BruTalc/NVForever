@@ -1280,11 +1280,33 @@ fn from_wit_event_kind_v02(kind: events_v02::EventKindV02) -> phase2b::EventKind
 pub(super) enum EventCallback {
     Standard(events_v02::EventV02),
     Explosion(events_v02::ExplosionInfo),
+    VehicleHit(events_v02::VehicleHitInfo),
 }
 
 pub(super) fn to_wit_event_v02(event: &phase2b::EventV02) -> EventCallback {
     use phase2b::EventV02 as E;
     EventCallback::Standard(match event {
+        E::VehicleHit {
+            vehicle,
+            point,
+            normal,
+            damage,
+            weapon,
+            projectile,
+            shooter,
+            hitscan,
+        } => {
+            return EventCallback::VehicleHit(events_v02::VehicleHitInfo {
+                vehicle: *vehicle,
+                point: to_wit_vec3(*point),
+                normal: to_wit_vec3(*normal),
+                damage: *damage,
+                weapon: *weapon,
+                projectile: *projectile,
+                shooter: *shooter,
+                hitscan: *hitscan,
+            })
+        }
         E::WeaponFire {
             shooter,
             weapon,
@@ -2389,6 +2411,32 @@ impl spatial_query::Host for Data {
 impl events_v02::Host for Data {
     fn subscribe_explosion(&mut self, enabled: bool) -> Result<(), types::Error> {
         self.set_event_subscription(phase2b::EventKindV02::Explosion, enabled)
+    }
+
+    fn set_vehicle_hit_subscription(&mut self, enabled: bool) -> Result<(), types::Error> {
+        self.v02_stage("events-v02", "events", enabled)?;
+        let kind = phase2b::EventKindV02::VehicleHit;
+        let owner = self.scope.owner.clone();
+        let command = if enabled {
+            Phase2bCommand::SubscribeEventV02 {
+                owner: owner.clone(),
+                kind,
+            }
+        } else {
+            Phase2bCommand::UnsubscribeEventV02 {
+                owner: owner.clone(),
+                kind,
+            }
+        };
+        if !self.scope.state().record_phase2b_command(&owner, command) {
+            return Err(p2b_host_err("per-call command queue is full".into()));
+        }
+        if enabled {
+            self.extensions.events_v02_mask |= kind.bit();
+        } else {
+            self.extensions.events_v02_mask &= !kind.bit();
+        }
+        Ok(())
     }
 
     fn subscribe(&mut self, kind: events_v02::EventKindV02) -> Result<(), types::Error> {
