@@ -3329,6 +3329,9 @@ pub struct Game<'a> {
     /// The dialogue line whose result script is running, for the stage offers
     /// (`crate::coop_joint::Line`).
     pub coop_line: Option<crate::coop_joint::Line>,
+    /// The lessons that had been given before when they were last said (`crate::lessons`).
+    /// Not saved.
+    pub(crate) lessons_again: BTreeSet<FormId>,
     /// The innermost stage or line whose result script is running, for what it changes in a
     /// guest's character (`crate::coop_joint::Source`). Not saved.
     pub coop_source: Option<crate::coop_joint::Source>,
@@ -5471,6 +5474,7 @@ impl<'a> Game<'a> {
             coop_joint_away: false,
             coop_joint_out: Vec::new(),
             coop_line: None,
+            lessons_again: BTreeSet::new(),
             coop_source: None,
             coop_replaying: false,
             coop_replay_hold: BTreeSet::new(),
