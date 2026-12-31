@@ -51,7 +51,7 @@ use nvf_assets::data::GameData;
 use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::{BodyMode, RigBalance, RigBodyState, RigCommand, RigContact, RigInfo};
 use nvf_codemods::codemod_p4a::{MotionFrame, Phase4aBridge, RigHandle, PLAYER};
 use nvf_play::coop_progress::{CoopProgress, Role};
-use nvf_play::phys::PhysState;
+use nvf_play::phys::{NpcSpotRefused, PhysState};
 use nvf_play::player::Player;
 use nvf_play::DrawOnly;
 
@@ -585,35 +585,77 @@ pub(crate) fn body_states(nodes: &[Option<fnv_phys::BodyState>], spins: &[Option
         .collect()
 }
 
-/// The root body is the animation's again: the character stands under it.
+/// How far around its body an NPC with no room to stand there is stood up, game units, the
+/// nearest first [design: the first is enough beside a wall, the third beside whoever stands
+/// over the body, the last two from under a table or a bed].
+const BESIDE_BODY: [f32; 5] = [16.0, 32.0, 48.0, 64.0, 80.0];
+
+/// How far under a body its ground is looked for, game units [design].
+const GROUND_UNDER_BODY: f32 = 256.0;
+
+/// The places [`stand_up`] tries around `spot`, eight on each ring, every other ring turned
+/// by half the angle between two.
+fn places_beside(spot: [f32; 3]) -> Vec<[f32; 3]> {
+    let ring = |(i, r): (usize, f32)| {
+        (0..8).map(move |k| {
+            let (s, c) = ((k as f32 + 0.5 * (i % 2) as f32) * std::f32::consts::FRAC_PI_4).sin_cos();
+            [spot[0] + r * c, spot[1] + r * s, spot[2]]
+        })
+    };
+    BESIDE_BODY.into_iter().enumerate().flat_map(ring).collect()
+}
+
+/// The root body is the animation's again: the character stands under it. An NPC that cannot
+/// stand there stands at the nearest place beside it that it could walk to
+/// ([`PhysState::npc_way_out`]), so on the body's side of a wall; with none, where it fell.
 fn stand_up(phys: &mut PhysState, player: Option<&mut Player>, residents: Option<&mut Residents>, actor: u32, root: usize) {
     let Some(pelvis) = phys.world.ragdoll_nodes(actor).and_then(|n| n.get(root).copied().flatten()).map(|b| b.translation) else { return };
-    let Some(ground) = phys.ground_below(pelvis, 0.0, 256.0) else { return };
+    let Some(ground) = phys.ground_below(pelvis, 0.0, GROUND_UNDER_BODY) else {
+        info!("codemod rig: actor {actor:08X} stands up where it fell: no ground within {GROUND_UNDER_BODY:.0} units under its body at ({:.0}, {:.0}, {:.0})", pelvis[0], pelvis[1], pelvis[2]);
+        return;
+    };
     let spot = [pelvis[0], pelvis[1], ground.point[2]];
     if actor == PLAYER {
         let Some(player) = player else { return };
         phys.place_player(spot, 32.0, 64.0);
         player.feet = phys.player.as_ref().map_or(spot, |c| c.feet);
-    } else {
-        // An NPC not on its way has no character (`residents`): one is made to find room
-        // with, and its walker, where it is drawn, is moved.
-        let made = !phys.npcs.contains_key(&actor) && phys.add_npc(actor, spot);
-        let feet = phys.npc_spot(actor, spot);
-        if let Ok(feet) = feet {
-            phys.place_npc(actor, feet);
-        }
-        if made {
-            phys.remove_npc(actor);
-        }
-        let Ok(feet) = feet else {
-            info!("codemod rig: actor {actor:08X} stands up where it fell: no room at ({:.0}, {:.0}, {:.0})", spot[0], spot[1], spot[2]);
-            return;
-        };
-        if let Some(r) = residents {
-            r.move_walker(fnv_sim::FormId(actor), feet);
-        }
+        info!("codemod rig: actor {actor:08X} stands up at ({:.0}, {:.0}, {:.0})", spot[0], spot[1], spot[2]);
+        return;
     }
-    info!("codemod rig: actor {actor:08X} stands up at ({:.0}, {:.0}, {:.0})", spot[0], spot[1], spot[2]);
+    // An NPC not on its way has no character (`residents`): one is made to find room
+    // with, and its walker, where it is drawn, is moved.
+    let made = !phys.npcs.contains_key(&actor) && phys.add_npc(actor, spot);
+    let under = phys.npc_spot(actor, spot);
+    let why = match under {
+        Ok(_) => "",
+        Err(NpcSpotRefused::NotLoaded) => "the collision there is not loaded",
+        Err(NpcSpotRefused::NoSupport) => "the ground there is too steep to stand on",
+        Err(NpcSpotRefused::NoRoom) => "no room there",
+    };
+    let feet = match under {
+        Ok(feet) => Some(feet),
+        Err(NpcSpotRefused::NotLoaded) => None,
+        Err(_) => phys.npc_way_out(actor, spot, &places_beside(spot)).map(|(_, feet)| feet),
+    };
+    if let Some(feet) = feet {
+        phys.place_npc(actor, feet);
+    }
+    if made {
+        phys.remove_npc(actor);
+    }
+    let Some(feet) = feet else {
+        let beside = if under == Err(NpcSpotRefused::NotLoaded) { "" } else { ", nor a place beside it to walk to" };
+        info!("codemod rig: actor {actor:08X} stands up where it fell, not by its body at ({:.0}, {:.0}, {:.0}): {why}{beside}", spot[0], spot[1], spot[2]);
+        return;
+    };
+    if let Some(r) = residents {
+        r.move_walker(fnv_sim::FormId(actor), feet);
+    }
+    if under.is_ok() {
+        info!("codemod rig: actor {actor:08X} stands up at ({:.0}, {:.0}, {:.0})", feet[0], feet[1], feet[2]);
+    } else {
+        info!("codemod rig: actor {actor:08X} stands up at ({:.0}, {:.0}, {:.0}), beside its body at ({:.0}, {:.0}, {:.0}): {why}", feet[0], feet[1], feet[2], spot[0], spot[1], spot[2]);
+    }
 }
 
 /// Bones of bodies that are not kinematic, where the bodies are drawn; bones
@@ -835,6 +877,23 @@ mod tests {
         (world, entity, actor, bridge, Phase4aAction::Command { owner, command: Phase4aCommand::DestroyRig { token } })
     }
 
+    /// The residents with `actor`'s walker where [`felled`] has its character.
+    fn resident(actor: u32) -> Residents {
+        use crate::outfits::tests::{actor_forms, empty_world_data, game, placed_ref};
+        use fnv_sim::FormId;
+        let cell = FormId(0x810);
+        let mut placed = placed_ref(actor, *b"ACHR");
+        placed.cell = Some(cell);
+        placed.pos = [600.0, 1000.0, 0.0];
+        let mut refs = fnv_sim::RefTable::default();
+        refs.refs.insert(FormId(actor), placed);
+        refs.cell_world.insert(cell, FormId(0x811));
+        let forms = Box::leak(Box::new(actor_forms(vec![])));
+        let refs = Box::leak(Box::new(refs));
+        let game = game(fnv_sim::World::new(forms, refs, Default::default()));
+        crate::residents::tests::with_test_walker(&empty_world_data(), &game, FormId(actor))
+    }
+
     fn feet(world: &World, actor: u32) -> [f32; 3] {
         world.resource::<PhysState>().npcs[&actor].ch.feet
     }
@@ -872,23 +931,11 @@ mod tests {
 
     #[test]
     fn a_residents_walker_comes_along_with_or_without_a_character() {
-        use crate::outfits::tests::{actor_forms, empty_world_data, game, placed_ref};
         use bevy::ecs::system::RunSystemOnce;
-        use fnv_sim::FormId;
         use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::Phase4aHost;
         for (walks, rises) in [(false, false), (true, false), (false, true), (true, true)] {
             let (mut world, _, actor, bridge, release) = felled();
-            let cell = FormId(0x810);
-            let mut placed = placed_ref(actor, *b"ACHR");
-            placed.cell = Some(cell);
-            placed.pos = [600.0, 1000.0, 0.0];
-            let mut refs = fnv_sim::RefTable::default();
-            refs.refs.insert(FormId(actor), placed);
-            refs.cell_world.insert(cell, FormId(0x811));
-            let forms = Box::leak(Box::new(actor_forms(vec![])));
-            let refs = Box::leak(Box::new(refs));
-            let game = game(fnv_sim::World::new(forms, refs, Default::default()));
-            let residents = crate::residents::tests::with_test_walker(&empty_world_data(), &game, FormId(actor));
+            let residents = resident(actor);
             let (_, fell, heading) = residents.walker_of(actor).unwrap();
             assert_eq!(fell, [600.0, 1000.0, 0.0]);
             world.insert_resource(residents);
@@ -912,6 +959,129 @@ mod tests {
             // its walker, so the walker may not be left where it fell.
             assert_eq!(world.resource::<PhysState>().npcs.contains_key(&actor), walks);
         }
+    }
+
+    /// [`felled`] with `solid` boxes (centre, half extents) about its body, its rig then let
+    /// go or made kinematic: where it stands.
+    fn stood_up_among(solid: &[([f32; 3], [f32; 3])], walks: bool, rises: bool, player: bool) -> [f32; 3] {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::Phase4aHost;
+        let (mut world, _, actor, bridge, release) = felled();
+        let residents = resident(actor);
+        world.insert_resource(residents);
+        {
+            let mut phys = world.resource_mut::<PhysState>();
+            for (i, (center, half)) in solid.iter().enumerate() {
+                assert!(phys.world.add_static_box(0x900 + i as u32, *center, *half));
+            }
+            phys.world.update_queries();
+            if player {
+                phys.place_player([1000.0, 1000.0, 0.0], 32.0, 64.0);
+            }
+            if !walks {
+                phys.remove_npc(actor);
+            }
+        }
+        if rises {
+            world.resource_mut::<MotionFrame>().take_rig(&bridge, "a", vec![RigCommand::SetModes { actor, modes: vec![(0, BodyMode::Kinematic)] }]);
+        } else {
+            bridge.apply_actions(&[release]);
+        }
+        world.run_system_once(drive_rigs).unwrap();
+        assert!(!world.resource::<MotionFrame>().stunned.contains(&actor));
+        let (_, at, _) = world.resource::<Residents>().walker_of(actor).unwrap();
+        assert_eq!(world.resource::<PhysState>().npcs.contains_key(&actor), walks);
+        if walks {
+            assert_eq!(feet(&world, actor), at, "its character and its walker");
+        }
+        at
+    }
+
+    /// Every way [`stood_up_among`] stands an actor up, all to the same place.
+    fn stands_among(solid: &[([f32; 3], [f32; 3])], player: bool) -> [f32; 3] {
+        let at = stood_up_among(solid, true, false, player);
+        for (walks, rises) in [(true, true), (false, false), (false, true)] {
+            let other = stood_up_among(solid, walks, rises, player);
+            assert!((0..3).all(|i| (other[i] - at[i]).abs() < 0.01), "walks {walks}, rises {rises}: {other:?}, {at:?}");
+        }
+        at
+    }
+
+    /// How far `at` is from the body of [`felled`], along the ground.
+    fn from_body(at: [f32; 3]) -> f32 {
+        (at[0] - 1000.0).hypot(at[1] - 1000.0)
+    }
+
+    #[test]
+    fn a_body_by_a_wall_stands_up_on_its_side_of_it() {
+        // A thin wall 10 units from the body, on each side of it; the first is between the
+        // body and where the actor fell, 400 units off.
+        for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+            let half = if y == 0.0 { [1.0, 300.0, 100.0] } else { [300.0, 1.0, 100.0] };
+            let at = stands_among(&[([1000.0 + 11.0 * x, 1000.0 + 11.0 * y, 100.0], half)], false);
+            let off = 10.0 - (at[0] - 1000.0) * x - (at[1] - 1000.0) * y;
+            assert!(off >= 22.0, "{off} units from the wall, on the body's side: {at:?}");
+            assert!(from_body(at) < BESIDE_BODY[0] + 0.1, "the nearest place: {at:?}");
+        }
+        // In a corner, 10 units from both walls.
+        let at = stands_among(&[([989.0, 1000.0, 100.0], [1.0, 300.0, 100.0]), ([1000.0, 989.0, 100.0], [300.0, 1.0, 100.0])], false);
+        assert!(at[0] >= 1012.0 && at[1] >= 1012.0 && from_body(at) < 33.0, "{at:?}");
+    }
+
+    #[test]
+    fn a_body_under_a_table_or_a_person_stands_up_beside_them() {
+        // The top 40 units up, 60 by 100 units.
+        let at = stands_among(&[([1000.0, 1000.0, 42.0], [30.0, 50.0, 2.0])], false);
+        assert!(at[2] < 10.0 && ((at[0] - 1000.0).abs() >= 52.0 || (at[1] - 1000.0).abs() >= 72.0), "{at:?}");
+        assert!(from_body(at) < 65.0, "{at:?}");
+        // The player over it.
+        let at = stands_among(&[], true);
+        assert!((44.0..49.0).contains(&from_body(at)), "{at:?}");
+    }
+
+    #[test]
+    fn a_body_does_not_stand_up_beyond_a_railing() {
+        // Bars at 25, 60 and 95 units up, 10 units from the body; the other three sides are
+        // walled off closer than a person is wide, so only beyond the railing is there room.
+        let bar = |z: f32| ([989.0, 1000.0, z], [1.0, 300.0, 2.0]);
+        let shut = [bar(25.0), bar(60.0), bar(95.0), ([1021.0, 1000.0, 100.0], [1.0, 300.0, 100.0])];
+        assert_eq!(stands_among(&shut, false), [600.0, 1000.0, 0.0]);
+        let at = stands_among(&shut[..3], false);
+        assert!(at[0] >= 1012.0 && from_body(at) < 17.0, "{at:?}");
+    }
+
+    #[test]
+    fn a_body_with_no_place_beside_it_stands_up_where_it_fell() {
+        // Walls 15 units off on all four sides, with room behind each.
+        let shaft = [
+            ([984.0, 1000.0, 100.0], [1.0, 17.0, 100.0]),
+            ([1016.0, 1000.0, 100.0], [1.0, 17.0, 100.0]),
+            ([1000.0, 984.0, 100.0], [17.0, 1.0, 100.0]),
+            ([1000.0, 1016.0, 100.0], [17.0, 1.0, 100.0]),
+        ];
+        assert_eq!(stands_among(&shaft, false), [600.0, 1000.0, 0.0]);
+    }
+
+    #[test]
+    fn a_body_on_ground_too_steep_stands_up_at_its_foot() {
+        // Down 1.75 for 1 along x (60 degrees) from x = 896 to 1024, level on both sides of it.
+        let (mut phys, actor) = (PhysState::default(), 7);
+        phys.cells.insert(phys.cell_at([0.0; 3]), nvf_play::phys::LoadedCell::default());
+        let side = fnv_world::land::SIDE;
+        let height = |x: usize| 350.0 - 1.75 * (x as f32 * 128.0 - 896.0).clamp(0.0, 128.0);
+        let land: Vec<f32> = (0..side * side).map(|i| height(i % side)).collect();
+        phys.world.add_terrain((0, 0), &land);
+        phys.world.update_queries();
+        assert!(phys.add_npc_in_air(actor, [600.0, 1000.0, 350.0]));
+        let spot = [990.0, 1000.0, 350.0 - 1.75 * 94.0];
+        assert_eq!(phys.npc_spot(actor, spot), Err(NpcSpotRefused::NoSupport));
+        let (_, at) = phys.npc_way_out(actor, spot, &places_beside(spot)).expect("the foot of the slope");
+        assert!(at[0] > 1024.0 && (at[2] - 126.0).abs() < 26.0, "{at:?}");
+        // Its edge is climbed a step high, no more, though there is room on top.
+        let edge = |x: f32| [x, 1000.0, 350.0 - 1.75 * (x - 896.0)];
+        assert!(phys.npc_way_out(actor, edge(905.0), &[[865.0, 1000.0, 334.0]]).is_some());
+        assert!(phys.npc_spot(actor, [865.0, 1000.0, 308.0]).is_ok());
+        assert_eq!(phys.npc_way_out(actor, edge(920.0), &[[865.0, 1000.0, 308.0]]), None);
     }
 
     #[test]

@@ -34,6 +34,9 @@ If another handle keeps the rig alive after the driver leaves, return the
 root to animation and stand the actor up unless a new root command succeeds
 in the same step. If its last rig handle goes, stand a living actor up
 there too, and keep the rig until its bones have eased back into the pose.
+An NPC that cannot stand where its body lies stands at the nearest place
+beside it that it can walk to from there, never across a wall; only with none
+does it stand up where it fell [design, #10995].
 While its root is off animation an NPC's walk waits: it neither moves nor
 goes through doors, and it plays no idle but one a script asks for. It goes on from where it stood up, and takes up its
 package afresh if that is on another level, as after a knockout.
