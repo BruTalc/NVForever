@@ -108,7 +108,8 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
   for half a second, and the body not being looted. One the guest carried stays where it was
   put down until the host's body moves: the host is not told of a carried body, so each game
   has it in its own place then. A piece shot off on the guest stays where it lies, and a body
-  in other pieces than the host's stays as it fell. One drawn dead, or drawn alive for less
+  in other pieces than the host's stays as it fell. A piece that has not come to rest on the
+  guest goes where the host's lies: one lost before the guest was there (below). One drawn dead, or drawn alive for less
   than a second, can take the host's pose as soon as nobody is looting it.
 - [design] The host's rest already includes the fall and its blow. The guest puts it back
   asleep without lifting or dropping it to fit local ground. A later hit, grab or scripted
@@ -117,6 +118,13 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
   of. A blast strikes no one part of the body, and this engine does not throw somebody the
   blast itself kills, on the host either, so the body drops where it stood in both games. An
   NPC that a blast knocks down and does not kill is #9904.
+
+- [design] A part that comes off is told once, as it happens (`Effect::Dismember`), with its
+  gore. For a guest that joins, comes back or walks up later the parts an actor has lost are
+  also part of its state (`Value::Gone`, #11126), told once they have been gone for a second and
+  before the pose the body lies in. That guest takes them off without the gore. The state goes
+  only where both sides have the optional feature 11126 (`features/parts-gone.wire`); an older
+  guest still sees such a body whole.
 
 ## Knockdowns that throw
 
