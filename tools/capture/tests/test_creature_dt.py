@@ -420,6 +420,22 @@ class Blasts(unittest.TestCase):
         text = "".join((FOLDER / f"counts/original-{x}.txt").read_text() for x in ("targets", "creature"))
         self.assertEqual(len(re.findall(r"^  DR 30 DT (?:5|10): .*fits: DR first$", text, re.M)), 3)
 
+    def test_nvforever_takes_what_the_original_does(self):
+        def steps(name):
+            found, case = {}, None
+            for x in (FOLDER / f"counts/{name}.txt").read_text().splitlines():
+                step = re.match(r"  (DR \d+ DT \d+): \d+ shots, lost \[([\d.]+)", x)
+                if step:
+                    found[case, step[1]] = float(step[2])
+                elif x and not x.startswith((" ", "==")):
+                    case = x
+            return found
+        for job, count in (("ammo", 14), ("targets", 10), ("creature", 4)):
+            original, ours = steps(f"original-{job}"), steps(f"nvforever-b8d262be91-{job}")
+            self.assertEqual((len(original), original.keys()), (count, ours.keys()), job)
+            for step, lost in original.items():
+                self.assertAlmostEqual(ours[step], lost, delta=0.011, msg=f"{job} {step}")
+
     def test_the_saved_runs_show_dr_first_and_the_minimum_whole(self):
         text = (FOLDER / "counts/original-blasts.txt").read_text()
         self.assertEqual(text.count("bIgnoreDTDRFix 0"), 3)

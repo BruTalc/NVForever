@@ -137,7 +137,8 @@ fits a multiplier applied to the Health damage at the end.
   the floor, on DT 25 and 40.
 - Ammunition that changes the damage multiplies what DR and DT leave, a critical bonus
   included, and the floor is compared after that [observed 2026-12-31, the fourth capture;
-  hypothesis: other ammunition]. DR is 30 where it counts:
+  hypothesis: other ammunition]. DR is 30 where it counts; DT is the trooper's own, before the
+  ammunition's DT Mod:
 
   | Shot at the trooper | Neither | DT alone | Both | DT alone, JIP LN's defaults | Both, JIP LN's defaults |
   |---|---|---|---|---|---|
@@ -224,7 +225,9 @@ weapon-data-fields.md §3; NVForever applies both.
   80 % on a blast, where the floor lets 20 % through as in `hit` [hypothesis].
 - Since 2026-12-31 `hit` multiplies by the ammunition last, as the fourth capture has it. Before,
   the multiplier came before DR and DT. A shot another player's game relays in co-op does the same
-  [design]: it takes the multiplier from this game's own records. The ammunition's DT Mod and DR
+  [design]: it takes the multiplier from this game's own records. NVForever at b8d262be91 with
+  the fourth capture's scripts takes the original's figures in every case, to 0.01 [observed:
+  `counts/nvforever-b8d262be91-ammo.txt`, `-targets.txt` and `-creature.txt`]. The ammunition's DT Mod and DR
   Mod are not applied to a relayed shot, before or since.
 - Open: creatures but the nightkin, robots, fire, blows with DR on other targets than the
   player, and the first capture's marked rows with JIP LN's patches known.

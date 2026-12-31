@@ -53,6 +53,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `original-ammo-jip-defaults` | original | defaults | `ammo`, four starts | 2.8 min | the same scripts, 3:16 to 3:18 PM |
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
+| `nvforever-b8d262be91-ammo`, `-targets`, `-creature` | our branch with the ammunition's multiplier last at b8d262be91 | not applicable | the same three | 4.2 min | December 31, see "Shots at a trooper and a nightkin" |
 | `nvforever-7655952bbd-blasts` | our branch with blasts' DR before DT at 7655952bbd | not applicable | `blasts` | 9.2 min | December 31, see "Blasts" |
 | `nvforever-a5c59519ec-full`, `-guns` | our branch with DR before DT (#10893) at a5c59519ec | not applicable | `full`, `guns` | 7.0, 0.9 min | December 30, 12:14 to 12:22 AM, nobody at the PC |
 
@@ -102,6 +103,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | nvforever.exe 0.10.2 | `459f243d5af326a4337c7968d775ed5d894b0ee23a928c45e1630648b88cdf90` |
 | nvforever.exe, our build of 5fff421f6 | `0082b71973e4a54ffc7e99b07db0ceac43c86d8c490cadfabd8f9d4ced0b02bd` |
 | nvforever.exe, our build of 7655952bbd | `4ac1f26d0ba3f04a2bbf94806cffe5258ec071d5170657b8700e67d90898abb5` |
+| nvforever.exe, our build of b8d262be91 | `9865a5c4438151cbab41a33b4f1541c613717f3a774fcd8b1362fd20462b7310` |
 | nvforever.exe, our build of a5c59519ec | `858bd3251e068a15adde14a484f9d343d08e6ae9609be65dc78f1c1a76bbb03e` |
 
 ## Repeating it in the original
@@ -186,6 +188,11 @@ Point takes 10.38 with JIP's patches off and 26.13 with its defaults. The rest i
   and is restrained. With its AI turned off, an earlier try slid away, and in another the shots stopped landing after a while.
 - An earlier run of `ammo` set DR 29 and DT 4 in place of 30 and 5, because `ModAV` dropped fractions on the trooper. Its
   hits fit the same orders. It isn't used here.
+
+In NVForever: `make_targets.py OUT ammo moveto` (then `targets`, `creature`), and as in the next section, with the log in
+`<home>\overwrite\GameRoot`. The three `counts/nvforever-b8d262be91-*` files are such runs, December 31: every
+case takes the original's figures, to 0.01. Fewer shots counted than in the original. The step with both DR and DT rests on one counted
+hit for Hollow Point, Armor Piercing and the nightkin. The hits left out on other body parts lost the same.
 
 ## Repeating it in NVForever
 
