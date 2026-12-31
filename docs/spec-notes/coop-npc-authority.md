@@ -42,6 +42,12 @@ A mismatch in a known body record drops the share. Reduce
 the share by damage stopped here. Drop raw points and direct limbs on
 blasts in all cases. The host calculates blast shares separately.
 
+[design] A leg crippled this way slows the NPC and makes it limp on every
+guest's screen whether the host draws it or not
+([co-op animation](../design/coop-anim-sync.md)).
+[observed: two-player run, 2026-12-31] Before that rule, a leg crippled far from
+the host counted there and the NPC did not limp on the guest's screen.
+
 [design] For [direct NPC hits](coop-npc-hits.md) the guest subtracts DT,
 applies DR, enforces the damage floor and then applies the part multiplier,
 as in `fnv-combat` `damage::hit`. Respect the weapon's armour bypass and

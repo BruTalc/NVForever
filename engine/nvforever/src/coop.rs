@@ -1009,6 +1009,7 @@ const NPC_DELAY: f32 = 2.0 / net::NPC_HZ as f32;
 const NPC_FORGET: f32 = 3.0;
 /// Seconds between the readings of the host's NPCs' Health for the guests ([`share_npcs`]):
 /// five a second, enough for a health bar to follow a fight without a read every frame [design].
+/// Their legs are read as often ([`acts::tell_limps`]).
 const HEALTH_EVERY: f32 = 0.2;
 /// Between two of the host's states of an NPC, a move longer than this (units) and
 /// faster than it runs (at most [`NPC_JUMP_SPEED`], units/s) is a script's move, put there at once, not
@@ -4572,6 +4573,11 @@ fn share_npcs(
         let others: Vec<FormId> = players.iter().map(|&p| FormId(p)).collect();
         nvf_play::script::with_world(rt, sim, |rt| {
             let g = &mut rt.game;
+            // Drawn, simulated or only sent on for a while: one rule, so the limp stays as it
+            // is when the host starts or stops drawing one.
+            if read_health {
+                acts::tell_limps(&mut coop.npc_attacks, g, refs.iter().chain(coop.sent_npcs.keys()).copied());
+            }
             for r in refs {
                 let id = FormId(r);
                 if g.is_dead(id) {
@@ -4649,11 +4655,8 @@ fn share_npcs(
         // Swimming or in the air, as its clips here have it (`swimming.rs`, `actor_jumps.rs`);
         // a dead or knocked-down body plays neither.
         let (swims, flies) = lo.filter(|_| !dying).map_or((false, false), |l| (l.swimming, l.in_air));
-        let limps = lo.is_some_and(|l| l.limping);
-        if swims || flies || limps || coop.npc_attacks.contains_key(&r) {
-            let acts = coop.npc_attacks.entry(r).or_default();
-            acts.moves(swims, flies);
-            acts.limps(limps);
+        if swims || flies || coop.npc_attacks.contains_key(&r) {
+            coop.npc_attacks.entry(r).or_default().moves(swims, flies);
             moving.insert(r);
         }
         flags |= if dying && !out_cold(r) { npc_flag::DEAD } else { 0 };
@@ -4811,7 +4814,7 @@ fn share_npcs(
         info!("co-op: sending the guests {} NPCs", npcs.len());
     }
     // The replication build sends them on its compact stream (`replication`).
-    // One not drawn here any more is not known to swim or fly; its leg stays as it was.
+    // One not drawn here is not known to swim or fly; its legs were read above.
     let mut states = Vec::new();
     for (&r, acts) in &mut coop.npc_attacks {
         if !moving.contains(&r) {
@@ -9932,6 +9935,102 @@ mod tests {
             .insert_resource(nvf_play::combat::Combat::for_test_sighted_gun(FormId(0x722), 1.0))
             .init_resource::<CombatStats>().init_resource::<Time>().add_systems(Update, far_combat::far_fights);
         (app, actor, target)
+    }
+
+    /// [`far_fight_app`] sharing its NPCs, the walker's legs whole.
+    fn far_limp_app() -> (App, FormId) {
+        let (mut app, actor, _) = far_fight_app();
+        with_game(&mut app, |g| {
+            let e = g.extra.entry(actor).or_default();
+            e.actor_values.extend([(crate::limping::LEGS[0], 100.0), (crate::limping::LEGS[1], 100.0), (fnv_game::actor_values::IGNORE_CRIPPLED_LIMBS, 0.0)]);
+        });
+        app.init_resource::<Fighters>().add_message::<PlayAttack>().add_systems(Update, share_npcs);
+        (app, actor)
+    }
+
+    fn with_game<R>(app: &mut App, f: impl FnOnce(&mut fnv_game::Game<'static>) -> R) -> R {
+        f(&mut app.world_mut().resource_mut::<nvf_play::script::ScriptState>().rt.as_mut().unwrap().game)
+    }
+
+    /// The left leg's damage; 100 cripples it.
+    fn hurt_leg(app: &mut App, actor: FormId, damage: f64) {
+        with_game(app, |g| g.extra.entry(actor).or_default().av_damage.insert(crate::limping::LEGS[0], damage));
+    }
+
+    /// What the guests are told of `actor`'s limp a second on, and how often it changed. The
+    /// actor is sent to them in any case.
+    fn told_limp(app: &mut App, actor: FormId) -> Option<(u16, bool)> {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+        app.update();
+        let coop = app.world().resource::<Coop>();
+        assert!(coop.repl.host_npcs.iter().any(|n| n.reference == actor.0), "sent");
+        coop.repl.npc_states.iter().find_map(|a| match (a.who, a.what) {
+            (nvf_coop::acts::Who::Npc(r), nvf_coop::acts::What::Limps { on }) if r == actor.0 => Some((a.count, on)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_limp_is_told_of_an_npc_the_host_does_not_draw() {
+        let (mut app, actor) = far_limp_app();
+        assert_eq!(told_limp(&mut app, actor), None, "whole legs");
+        hurt_leg(&mut app, actor, 100.0);
+        assert_eq!(told_limp(&mut app, actor), Some((1, true)));
+        assert_eq!(told_limp(&mut app, actor), Some((1, true)), "while it lasts");
+        hurt_leg(&mut app, actor, 0.0);
+        assert_eq!(told_limp(&mut app, actor), Some((2, false)), "healed");
+    }
+
+    #[test]
+    fn a_far_npc_dead_or_ignoring_its_legs_is_not_told_as_limping() {
+        let (mut app, actor) = far_limp_app();
+        hurt_leg(&mut app, actor, 100.0);
+        let ignore = |app: &mut App, on: f64| with_game(app, |g| g.extra.entry(actor).or_default().actor_values.insert(fnv_game::actor_values::IGNORE_CRIPPLED_LIMBS, on));
+        ignore(&mut app, 1.0);
+        assert_eq!(told_limp(&mut app, actor), None);
+        ignore(&mut app, 0.0);
+        assert_eq!(told_limp(&mut app, actor), Some((1, true)));
+        with_game(&mut app, |g| g.extra.entry(actor).or_default().dead = true);
+        assert_eq!(told_limp(&mut app, actor), Some((2, false)));
+    }
+
+    /// Its body begins with its standing clips, so what it plays is no word on its legs.
+    #[test]
+    fn a_limp_goes_on_as_the_host_starts_and_stops_drawing_the_npc() {
+        let (mut app, actor) = far_limp_app();
+        hurt_leg(&mut app, actor, 100.0);
+        assert_eq!(told_limp(&mut app, actor), Some((1, true)));
+        let rig = crate::limbs::ActorRig { reference: actor.0, base: 0, body: 0, skeleton: String::new(), skel: default(), nodes: Vec::new(), base_scale: 1.0 };
+        let body = app.world_mut().spawn((RefVisual(actor.0), Transform::from_xyz(20.0, 20.0, 20.0), InheritedVisibility::VISIBLE, rig)).id();
+        assert_eq!(told_limp(&mut app, actor), Some((1, true)), "drawn");
+        app.world_mut().despawn(body);
+        assert_eq!(told_limp(&mut app, actor), Some((1, true)), "not drawn again");
+        // Out of the simulated cells: sent on for a while from where its AI has it.
+        app.world_mut().resource_mut::<Streamer>().coop_areas.clear();
+        assert_eq!(told_limp(&mut app, actor), Some((1, true)), "sent on");
+        hurt_leg(&mut app, actor, 0.0);
+        assert_eq!(told_limp(&mut app, actor), Some((2, false)), "healed meanwhile");
+    }
+
+    /// The legs' pace, for one that is not drawn too (`limping.rs`).
+    #[test]
+    fn a_far_npc_walks_slower_on_a_crippled_leg() {
+        let (mut app, actor) = far_limp_app();
+        app.add_plugins(crate::limping::LimpingPlugin);
+        let pace = |app: &mut App| {
+            // Shared, its legs read, its pace given.
+            for _ in 0..3 {
+                told_limp(app, actor);
+            }
+            crate::residents::tests::pace(app.world().resource::<Residents>(), actor)
+        };
+        assert_eq!(pace(&mut app), 1.0);
+        hurt_leg(&mut app, actor, 100.0);
+        let slow = with_game(&mut app, |g| g.leg_speed_mult(actor)) as f32;
+        assert!(slow < 1.0);
+        assert_eq!(pace(&mut app), slow);
+        hurt_leg(&mut app, actor, 0.0);
+        assert_eq!(pace(&mut app), 1.0, "healed");
     }
 
     #[test]
