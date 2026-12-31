@@ -1310,7 +1310,7 @@ impl<'a> World<'a> {
             None if id == FormId::PLAYER_REF => (FormId::PLAYER_BASE, None),
             None => return Err(SimError::UnknownRef(id)),
         };
-        let mut inventory = self.roll_inventory(self.inventory_base(id, base), self.item_level(id))?;
+        let mut inventory = self.roll_carried(base, self.inventory_base(id, base), self.item_level(id))?;
         let lock_level = self.lock_read_level(id);
         if let Some(list) = self.death_items.remove(&id) {
             let level = self.item_level(id);
@@ -1408,6 +1408,29 @@ impl<'a> World<'a> {
     /// without carried items.
     fn roll_inventory(&mut self, base: FormId, level: u16) -> Result<Option<Inventory>, SimError> {
         let Some(entries) = self.base_entries(base) else { return Ok(None) };
+        self.roll_entries(entries, level).map(Some)
+    }
+
+    /// [`World::roll_inventory`] of `source`, for a reference placed with `base`: with them
+    /// come the items a code mod gave `base` itself ([`crate::forms::Entry::added`]), which a
+    /// template's items do not replace (#11013) [design].
+    fn roll_carried(&mut self, base: FormId, source: FormId, level: u16) -> Result<Option<Inventory>, SimError> {
+        let rolled = self.roll_inventory(source, level)?;
+        if source == base {
+            return Ok(rolled);
+        }
+        let own: Vec<_> = self.base_entries(base).unwrap_or_default().into_iter().filter(|e| e.added).collect();
+        if own.is_empty() {
+            return Ok(rolled);
+        }
+        let mut inv = rolled.unwrap_or_default();
+        for (item, extra, n) in self.roll_entries(own, level)?.groups() {
+            inv.add_extra(item, n, extra);
+        }
+        Ok(Some(inv))
+    }
+
+    fn roll_entries(&mut self, entries: Vec<crate::forms::Entry>, level: u16) -> Result<Inventory, SimError> {
         let mut inv = Inventory::new();
         let mut out = Vec::new();
         for e in entries {
@@ -1427,7 +1450,7 @@ impl<'a> World<'a> {
                 inv.add_extra(e.item, e.count, e.extra);
             }
         }
-        Ok(Some(inv))
+        Ok(inv)
     }
 
     /// An actor other than the player starts with the armour it wears and the weapon it
@@ -3503,9 +3526,9 @@ impl<'a> World<'a> {
     /// nothing and was drawn unarmed (the stress tests' battle, 2026-10-18: ten
     /// LvlNCRTrooper fought with their fists).
     pub fn give_items_of(&mut self, id: FormId, source: FormId) -> Result<(), SimError> {
-        self.get(id)?;
+        let base = self.get(id)?.base;
         self.set_inventory_source(id, Some(source));
-        let mut inv = self.roll_inventory(source, self.item_level(id))?;
+        let mut inv = self.roll_carried(base, source, self.item_level(id))?;
         let outfitted = self.equip_default(source, &mut inv);
         let s = self.get(id)?;
         s.inventory = with_live(s.inventory.as_ref(), inv);
@@ -3522,7 +3545,7 @@ impl<'a> World<'a> {
         self.death_items.remove(&id);
         let base = self.get(id)?.base;
         let source = self.inventory_base(id, base);
-        let mut inv = self.roll_inventory(source, self.item_level(id))?;
+        let mut inv = self.roll_carried(base, source, self.item_level(id))?;
         if self.get(id)?.outfitted {
             self.equip_default(source, &mut inv);
         }
@@ -3547,7 +3570,7 @@ impl<'a> World<'a> {
     pub fn restock_inventory(&mut self, id: FormId) -> Result<Vec<(FormId, i32)>, SimError> {
         let base = self.get(id)?.base;
         let source = self.inventory_base(id, base);
-        let Some(rolled) = self.roll_inventory(source, self.item_level(id))? else { return Ok(Vec::new()) };
+        let Some(rolled) = self.roll_carried(base, source, self.item_level(id))? else { return Ok(Vec::new()) };
         let outfitted = self.get(id)?.outfitted;
         let mut inv = self.get(id)?.inventory.clone().unwrap_or_default();
         let mut added: Vec<(FormId, i32)> = Vec::new();
