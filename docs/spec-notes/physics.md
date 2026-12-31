@@ -1312,9 +1312,18 @@ How many fixed steps a second play takes [design: the owner's approved plan,
   jump's first step at 60, 120, 144 and 160 Hz (not counted as walking off an edge, which
   would land it early and smooth its drawn height as the ground's). The one difference
   drawn is the interpolation's: the player is drawn between the last two steps, one step
-  behind, 16.7 ms at 60 and 8.3 ms at 120 [design: `PhysState::draw_alpha`]. Nothing in
-  the physics makes 120 heavier; what the player felt is not found [hypothesis: a
-  frame-paced part of the view or the clips].
+  behind, 16.7 ms at 60 and 8.3 ms at 120 [design: `PhysState::draw_alpha`]. That was on
+  terrain only.
+- **From a static floor a jump lost the end of its fall above 60 Hz** (#7152, found
+  2026-12-30, the player's Atomic Wrangler) [observed: `NVF_PLAY_TEST_MOTION_TRACE` there,
+  two runs at each rate]: 0.83 s in the air at 60 Hz, 0.72 at 120, a running jump over the
+  furniture down to 0.43. rapier calls a character within 3.4 units of a static floor
+  grounded; a jump's first step rises 4.8 units at 60 Hz and 2.4 at 120, so at 120 the
+  character left the ground a step after its jump, was taken for one that walked off an
+  edge, and was put on the floor once that came within the cast's reach (about 32 units).
+  A character still rising has not walked off [design]. The arc is now whole at 30 to
+  240 Hz on both floors [observed: test
+  `a_jump_from_a_static_floor_or_terrain_flies_its_whole_arc_at_every_rate`].
 - **What changes with the rate** [observed: `fnvtool phys walk` with the
   `parity-lab/inputs/layer4/move_*.walk.json` scripts scaled to the same seconds at each
   rate, and `character_rules_hold_at_every_physics_rate` in
@@ -1629,6 +1638,15 @@ Goodsprings' 3×3 that gives 839
 references with collision against `fnvtool phys cell`'s 849 [observed: `nvforever --play`
 debug log: 18 references not in the world, the 8 that `fnvtool` also counts as Initially
 Disabled and 10 that the simulation disables through their enable parents].
+
+A placed reference a script moved (MoveTo, SetPos) belongs to the cell the simulation has it
+in, not to the one its plugin lists it under (#10949): moved into a loaded cell from one that
+is not, it gets its collision there and is drawn there (`PhysState::admit_moved`,
+`script_draw.rs`), now and each time that cell loads; moved out, it leaves the collision of
+the cell that lists it. Before, such an item was neither solid nor seen [observed:
+NVForever, a skull moved into Doc Mitchell's house, 2026-12-30]. Not covered: a light moved in
+shows its model without its light, and one moved away while its own cell stays loaded is
+still drawn by that cell, at the place it was moved to [design].
 
 While a cell is loaded the same rule is applied again to every reference a change names
 (`RefChanged` → `PhysState::sync_ref`): a script's Enable or Disable of a reference names
