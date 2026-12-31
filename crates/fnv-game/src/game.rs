@@ -9820,6 +9820,16 @@ impl<'a> Game<'a> {
         self.boxes.first().map(|&id| (id, self.front_box().map(|q| q.serial)))
     }
 
+    /// A message's text: the one a script gave it for the session (SetFormDescription, which
+    /// GetFormDescription reads back), else the record's DESC [hypothesis: the boxes show
+    /// what the getter reads].
+    pub fn message_text(&self, message: FormId) -> Option<std::borrow::Cow<'_, str>> {
+        match self.field_overrides.get(&(message, "DESC/".into())) {
+            Some(fnv_script::vm::XVal::Str(s)) => Some(s.as_str().into()),
+            _ => self.data.messages.get(&message)?.text.as_deref().map(Into::into),
+        }
+    }
+
     /// `ShowTutorialMenu message`: the tutorial menu shows the message, a page of the
     /// "VDSG Manual" [documented: GECK wiki ShowTutorialMenu, owner export: "Shows the
     /// specified Message Box form, similar to ShowMessage, but with slightly different
