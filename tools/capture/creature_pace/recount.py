@@ -9,7 +9,7 @@ KEYS = {"Gecko": (.53, .53), "Green Gecko": (.53, .53), "Fire Gecko": (.53, .53)
 
 def read(path):
     """One dictionary per left or right attack that another attack follows."""
-    name, blows, spots, breaks = {}, collections.defaultdict(list), collections.defaultdict(list), []
+    name, blows, spots, breaks, jumps = {}, collections.defaultdict(list), collections.defaultdict(list), [], set()
     for number, line in enumerate(open(path, encoding="latin-1"), 1):
         f = line.strip().split("|")
         if f[0] == "CASE":
@@ -22,6 +22,8 @@ def read(path):
             spots[f[2]].append((float(f[7]), *map(float, f[3:7])))
         elif f[0] in ("MSG", "AGAIN", "RESET"):
             breaks.append(float(f[1]))
+            if f[0] == "RESET":
+                jumps.add((f[2], len(spots[f[2]])))   # the player was put back before this position: nothing is drawn across it
     for case, seq in blows.items():
         body = name[case].split(",")[0]
         if body not in KEYS:
@@ -33,7 +35,7 @@ def read(path):
             if i in (0, len(times)):
                 return None
             a, b = spots[case][i - 1:i + 1]
-            k = (t - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 0
+            k = (t - a[0]) / (b[0] - a[0]) if b[0] > a[0] and (case, i) not in jumps else 0
             return [u + k * (v - u) for u, v in zip(a[1:], b[1:])]
         for this, following in zip(seq, seq[1:]):
             if this["clip"] not in (1, 2) or any(this["real"] <= b <= following["real"] for b in breaks):

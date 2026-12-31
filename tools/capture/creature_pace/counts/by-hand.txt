@@ -1,0 +1,24 @@
+Seventeen blows read by hand in the raw logs on December 31, 2026, to check recount.py. "By hand" means: a Claude session read each blow's lines (BLOW, CLIP, HIT, the positions around
+the key) and worked out the distance itself, before it looked at recount.py's verdict. Drawn by `recount_checks.py sample` with a seed fixed beforehand: 3 free blows, 6 free ones near the
+key or near the edge of reach, 5 with the player put back every frame, 3 at the fence. So they are not an even draw over all blows: the hard ones are more frequent.
+All 17 agree with recount.py. In the fifth the player stood within 1 unit of the edge of reach at the key; recount.py counts it as in reach, and it did not go on.
+Distances are to about 5 units, read from the nearest positions; a blow in a fence case counts there even when the player had slid off the spot (the third last one).
+
+job, log lines, case                                             next blow, s  key, s  apart  reach  in reach  went on
+rest lines 9335-9391 Cazador, spore carrier style                       1.514    1.00    351    182  out       no
+swap lines 9377-9423 Green Gecko, gecko style                           1.276    0.53    351    287  out       no
+swap lines 9483-9545 Green Gecko, gecko style                           1.689    0.53    353    287  out       no
+rest lines 15281-15307 Fire Gecko                                       0.539    0.53    241    241  in        yes
+swap lines 6835-6929 Green Gecko                                        2.827    0.53    288    287  edge      no
+swap lines 15045-15081 Deathclaw, spore carrier style                   0.974    0.97    282    304  in        yes
+swap lines 8697-8757 Green Gecko                                        1.816    0.53    285    287  in        no
+swap lines 7441-7479 Green Gecko                                        0.998    0.53    318    287  out       no
+swap lines 17051-17119 Deathclaw, mole rat style                        2.023    0.97    313    304  out       no
+pin lines 8953-8991 Deathclaw, mole rat style, pinned                   0.968    0.97    274    304  in        yes
+pin lines 4595-4623 Green Gecko, pinned                                 0.546    0.53     83    287  in        yes
+pin lines 25799-25837 Spore Carrier, pinned                             0.974    0.97    178    180  in        yes
+pin lines 3495-3521 Green Gecko, pinned                                 0.539    0.53     82    287  in        yes
+pin lines 3313-3365 Green Gecko, pinned                                 1.297    0.53     83    287  in        no
+fresh lines 27211-27237 Green Gecko, fence                              0.549    0.53    225    287  in        yes
+fresh lines 28463-28515 Green Gecko, fence                              1.630    0.53     81    287  in        no
+fresh lines 29249-29271 Green Gecko, fence                              0.548    0.53     82    287  in        yes

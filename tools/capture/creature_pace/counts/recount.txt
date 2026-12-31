@@ -46,10 +46,10 @@ at the fence                                                 126 blows, in reach
    at the fence: Green Gecko, fence                           85 blows, in reach at the key  85, went on  55 (65 %)
    at the fence: Night Stalker, fence                         22 blows, in reach at the key  20, went on  12 (60 %)
 free, moved 20 units or more                                 211 blows, in reach at the key  12, went on   7 (58 %)
-   free, moved 20 units or more: Deathclaw                     5 blows, in reach at the key   5, went on   4 (80 %)
+   free, moved 20 units or more: Deathclaw                     4 blows, in reach at the key   4, went on   3 (75 %)
    free, moved 20 units or more: Fire Gecko                    1 blows, in reach at the key   1, went on   0 (0 %)
    free, moved 20 units or more: Green Gecko                   4 blows, in reach at the key   4, went on   2 (50 %)
-   free, moved 20 units or more: Night Stalker, gecko style    2 blows, in reach at the key   2, went on   1 (50 %)
+   free, moved 20 units or more: Night Stalker, gecko style    3 blows, in reach at the key   3, went on   2 (67 %)
 free, moved less                                               2 blows, in reach at the key   0, went on   0
    free, moved less: Giant Radscorpion                         2 blows, in reach at the key   0, went on   0
 left out, no position                                          4 blows, in reach at the key   0, went on   0

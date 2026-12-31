@@ -20,6 +20,7 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `fresh.py` | what the rule expects of job `fresh`, and the comparison once it has run |
 | `decision.py` | how often a creature goes on at the key while the player stays in reach, and how long it waits otherwise |
 | `recount.py` | the counts of `stuck.py` and `chain.py` made a second time by code of its own; its counts are the better ones (reach is the farthest attack, not nine in ten) |
+| `recount_checks.py` | how far `recount.py`'s counts depend on where reach is drawn, the share by attack chance, and the draw of 17 blows to read by hand |
 | `walkback.py` | how fast it moves on its way back, while its swing plays and after |
 | `rule.py` | the rule beside the measured gaps, and two other readings of it |
 | `counts/free.txt` | `fights.py` on jobs `swap` and `rest`, 2026-12-29 |
@@ -39,6 +40,8 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `counts/fresh.txt` | `fresh.py compare`, job `fresh` (December 31, 2026) |
 | `counts/decision.txt` | `decision.py`, jobs `pin`, `chance`, `fresh`, `freshtrial` |
 | `counts/recount.txt` | `recount.py` on `swap`, `rest` and `pin`, then on `chance`, `fresh` and `freshtrial` |
+| `counts/recount-checks.txt` | `recount_checks.py`, `ranges` and `chance` |
+| `counts/by-hand.txt` | the 17 blows read by hand |
 | `counts/walkback.txt` | `walkback.py` on `swap` and `rest` |
 | `counts/walk-or-run.txt` | `threshold.py` on `swap` and `rest` |
 | `counts/rule.txt` | `rule.py --again` on `pin` and `chance` |

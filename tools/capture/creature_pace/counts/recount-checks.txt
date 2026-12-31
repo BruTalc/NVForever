@@ -1,0 +1,20 @@
+== jobs swap rest pin
+free, moved 20 units or more  -10 units:   8 of  14 (57 %)    +2 units:  15 of  27 (56 %)   +10 units:  15 of  31 (48 %)
+free, moved less              -10 units:  12 of  13 (92 %)    +2 units:  28 of  37 (76 %)   +10 units:  28 of  38 (74 %)
+put back every frame          -10 units: 217 of 282 (77 %)    +2 units: 295 of 388 (76 %)   +10 units: 295 of 392 (75 %)
+
+== jobs chance
+put back every frame          -10 units: 136 of 204 (67 %)    +2 units: 304 of 470 (65 %)   +10 units: 304 of 470 (65 %)
+
+== jobs fresh freshtrial
+free, moved 20 units or more  -10 units:   4 of   6 (67 %)    +2 units:   7 of  12 (58 %)   +10 units:   9 of  16 (56 %)
+free, moved less              -10 units:   0 of   0 (0 %)    +2 units:   0 of   0 (0 %)   +10 units:   0 of   0 (0 %)
+at the fence                  -10 units:  67 of 104 (64 %)    +2 units:  81 of 123 (66 %)   +10 units:  81 of 123 (66 %)
+
+== jobs pin and chance, by attack chance
+attack chance  40: went on 121 of 211 (57 %)
+attack chance  50: went on 102 of 164 (62 %)
+attack chance  60: went on  91 of 121 (75 %)
+attack chance  70: went on 106 of 148 (72 %)
+attack chance  90: went on  85 of 115 (74 %)
+attack chance 100: went on  94 of  99 (95 %)
