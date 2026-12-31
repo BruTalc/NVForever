@@ -136,7 +136,8 @@ impl Action {
             Action::Steal => verb("sSteal", "Steal").into(),
             Action::Search => verb("sSearch", "Search").into(),
             Action::Activate => verb("sTargetTypeActivate", "Activate").into(),
-            // [observed: a terminal's prompt, docs/spec-notes/screen-strings-observed.md, `screens3` q_terminal]
+            // [observed: over a terminal still to hack, docs/spec-notes/screen-strings-observed.md,
+            // `screens3` q_terminal; hypothesis: an open one says the same]
             Action::Access => verb("sTargetTypeActivate", "Activate").into(),
             // [hypothesis: the original's word; activators.md §9]
             Action::Drink => verb("sTargetTypeDrink", "Drink").into(),

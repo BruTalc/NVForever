@@ -250,9 +250,10 @@ impl Prompt {
         if t.crime && matches!(t.action, Action::Take { .. }) {
             action = crate::pipboy::labels::verb("sSteal", "Steal").into();
         }
-        // A terminal still to hack reads as an open one does, and so does a tap, a sink or a
-        // valve to drink from; open water has no shot of its own yet (observer check
-        // 8372-open-water-drink) [observed: screen-strings-observed.md, `screens3`].
+        // A terminal still to hack and a sink say "Activate" [observed:
+        // screen-strings-observed.md, `screens3`]; so do a tap and a valve to drink from
+        // [hypothesis]. Open water has no shot of its own yet (observer check
+        // 8372-open-water-drink).
         let activator = sim.base_of(t.form_id).and_then(|b| sim.forms.get(b)).filter(|b| matches!(b.data, BaseData::Activator));
         if activator.is_some_and(|b| match t.action {
             Action::Locked { .. } => &b.sig == b"TERM",
