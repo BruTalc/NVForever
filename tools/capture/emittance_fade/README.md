@@ -7,6 +7,7 @@ The numbers behind "A light as the source" in
 |---|---|
 | `make_plugins.py` | writes the test plugins, each with one value of one light changed; `printed/make_plugins.txt` is what it printed |
 | `measure.py` | the mean color of the lamp head, its beam and a lit wall; `printed/measure.txt` is what it printed for the original, `printed/measure_nvforever.txt` for NVForever |
+| `cone.py` | what a Strip street lamp's beam adds in the original; `printed/cone.txt` is what it printed |
 | `../driven_glow/measure.py` | the Hoover Dam lamp, from the place in [its README](../driven_glow/README.md); `printed/hoover_lamp.txt` is what it printed for 6482a2872f (`before`) and the same with the change (`after`) |
 | `../../../crates/fnv-world/examples/emittance_fade_survey.rs` | counts what the rule reaches in the game data; `printed/survey.txt` is what it printed for the base game and its DLC |
 
@@ -37,7 +38,12 @@ before it).
 without a plugin is `lamp-nofw` again, 0.37 of 255 apart on average. Freeside's climate has one
 weather, NVUrbanClear [documented: FalloutNV.esm].
 
-**NVForever** from the same eye: `--play --world FreesideWorld --pos=-1033,1000,1100 --hour 22
+**The Strip**, original, 2026-12-31, the same way and without a test plugin: `TheStripWorldNew`,
+eye at (-250, 8600, 1268), level, heading 185, 22:00. `strip-lamps-orig` was taken 300 frames
+after the camera was placed, `strip-lamps-orig-wait` 2400 frames after. A lamp by the Tops
+flickers: it is lit in the first and dark in the second.
+
+**NVForever** at the lamp in Freeside, from the same eye: `--play --world FreesideWorld --pos=-1033,1000,1100 --hour 22
 --weather NVUrbanClear`, and `NVF_PLAY_TEST_CONSOLE` with `tcl`, `tfc`, `tm`, `settfcpos` and
 `settfcangle`, on the default settings. Before the change is 1d0825dd83, with it is 6482a2872f and
 this change.
@@ -56,5 +62,6 @@ this change.
 python tools/capture/emittance_fade/make_plugins.py <Data dir> <output folder>
 python tools/capture/emittance_fade/measure.py <folder with the pictures>
 python tools/capture/driven_glow/measure.py <folder with the pictures> main before after
+python tools/capture/emittance_fade/cone.py <folder with the pictures>
 cargo run --release -p fnv-world --example emittance_fade_survey -- <Data dir> schemas/fnv schemas/nif
 ```

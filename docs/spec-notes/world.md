@@ -2635,7 +2635,10 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   The street lamp beams that scripts switch on (`fxlightbeamnvstrip.nif`) do not change yet
   either: they fade in, and the fade then gives them back the material they had before they took
   their source's colour, so they are drawn white [observed: the Strip's gate at 22:00, the same
-  before and after; the cause is read from fade.rs].
+  before and after; the cause is read from fade.rs]. In the original, from the same eye and
+  hour, no beam can be made out at the gate. One is there under the flickering lamp by the Tops:
+  between a picture with it lit and one with it dark, its cone adds (31, 32, 19), a yellow-green
+  and not white [observed, 2026-12-31: `cone.py` in tools/capture/emittance_fade].
 
   The rule's reach, base game and DLC [observed, 2026-12-31, `emittance_fade_survey`]: 3,969
   references name a light whose fade is not 1 and have such a shape, 3,352 of them with unlit
