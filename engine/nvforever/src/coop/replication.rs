@@ -165,6 +165,29 @@ pub(super) fn solo_perf() -> bool {
 }
 
 impl Repl {
+    /// A guest: the objects that came into a trap's volume in this game (trap, object). Its
+    /// own drop goes to the host at once and is told of when it has the host's number
+    /// ([`guest_made`]); what it carries or has just let go of is told of now. Everything
+    /// else moves in the host's game too, which sees it there (#10904).
+    pub(super) fn note_crossed(&mut self, world: &fnv_sim::World, crossed: impl IntoIterator<Item = (FormId, FormId)>, now: f32) {
+        self.crossed_at.retain(|_, at| now - *at < CROSSED_AGAIN);
+        for (trap, item) in crossed {
+            let Some(s) = world.peek(item).filter(|s| !s.deleted()).map(|s| (s.base, s.player_drop)).or_else(|| world.placed.get(item).map(|p| (p.base, false))) else { continue };
+            if is_clone_alias(s.0) || trap.0 >= GUEST_CREATED || self.crossed_at.contains_key(&(trap.0, item.0)) {
+                continue;
+            }
+            if item.0 >= GUEST_CREATED && s.1 && !self.host_items.contains(&item.0) {
+                self.drops_crossed.entry(item.0).or_default().insert(trap.0);
+            } else if self.carrying.is_some_and(|(id, _)| id == item.0) {
+                self.crossed_out.push((trap.0, item.0));
+            } else {
+                continue;
+            }
+            self.crossed_at.insert((trap.0, item.0), now);
+        }
+        self.drops_crossed.retain(|k, _| world.peek(FormId(*k)).is_some_and(|s| !s.deleted()));
+    }
+
     pub(super) fn leave_rests(&mut self) {
         self.carried.clear();
         self.restart_rests();
@@ -513,6 +536,15 @@ pub(super) struct Repl {
     /// was last seen and since when it has lain there; and those sent to the host.
     drops_waiting: HashMap<u32, (f32, [f32; 3], f32)>,
     drops_sent: BTreeSet<u32>,
+    /// A guest's: its drops that came into a trap's volume here before the host gave them
+    /// its number, and the traps (`super::traps`, #10904). Such a drop goes to the host at
+    /// once, not when it has come to rest.
+    pub(super) drops_crossed: BTreeMap<u32, BTreeSet<u32>>,
+    /// A guest's: (trap, item by the host's number) to tell the host of (#10904).
+    pub(super) crossed_out: Vec<(u32, u32)>,
+    /// A guest's: when each (trap, item here) pair was last noted: a held item swinging in a
+    /// tripwire is told of once in [`CROSSED_AGAIN`].
+    crossed_at: HashMap<(u32, u32), f32>,
     /// A guest's copies of the players' dropped items in the host's world (base, count),
     /// and those the host's world took away (its own pickup or another player's).
     pub(super) shared: HashMap<u32, (u32, i32)>,
@@ -3252,6 +3284,7 @@ fn guest_made(r: &mut Repl, sim: &mut nvf_play::sim::SimState, lf: FormId, hf: F
             n.player_drop = true;
         }
     }
+    r.crossed_out.extend(r.drops_crossed.remove(&lf.0).into_iter().flatten().map(|trap| (trap, hf.0)));
     r.shared.insert(hf.0, (s.base.0, s.count));
     r.host_items.insert(hf.0);
     r.refreshed.extend([lf.0, hf.0]);
@@ -3298,6 +3331,9 @@ fn give_back(sim: &mut nvf_play::sim::SimState, base: FormId, count: i32, data: 
 /// mods, magazine and owner).
 type OwnDrop = (FormId, u32, i32, u32, [f32; 3], [f32; 3], ItemData);
 
+/// How long after a trap was told of an item before it is told again (seconds) [design].
+const CROSSED_AGAIN: f32 = 1.0;
+
 /// A guest's own dropped items lying here not yet sent to the host: created by this game
 /// ([`GUEST_CREATED`] and up), and none the host's world sent (`host_items`). A host's
 /// world can number its own created references in that range too (its counter is its
@@ -3322,14 +3358,14 @@ fn guest_drops(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, phy
             (w.1, w.2) = (pos, now);
         }
         let (since, still) = (w.0, w.2);
-        if !sleeping && now - still < DROP_REST && now - since < CARRY_FALL_MAX {
+        if !r.drops_crossed.contains_key(&k.0) && !sleeping && now - still < DROP_REST && now - since < CARRY_FALL_MAX {
             continue;
         }
         send_loose(link, &mut r.loose_out, None, &Loose::Dropped { local: k.0, base, count, cell, pos, rot, data });
         r.drops_sent.insert(k.0);
         r.drops_waiting.remove(&k.0);
         r.loose += 1;
-        info!("replication: this player dropped {} x{count} {k}, at rest at {pos:?}: it goes to the host", sim.name(FormId(base)).as_deref().unwrap_or("?"));
+        info!("replication: this player dropped {} x{count} {k}, {} at {pos:?}: it goes to the host", sim.name(FormId(base)).as_deref().unwrap_or("?"), if r.drops_crossed.contains_key(&k.0) { "falling through a trap" } else { "at rest" });
     }
     // A host that never answered (it is gone): the units go back.
     let stale: Vec<u32> = r.held.iter().filter(|(_, h)| now - h.at > HELD_SECONDS).map(|(k, _)| *k).collect();
@@ -7120,6 +7156,33 @@ mod tests {
         // Taken back here before the host made it: nothing to retire, the host is told.
         let _ = guest.world.set_deleted(hosts, true);
         assert!(!guest_made(&mut r, &mut guest, hosts, FormId(0xFF00_0789), &mut moved));
+    }
+
+    /// #10904: a guest's own drop through a tripwire is told of once it has the host's
+    /// number; a carried object at once; one that is neither, or a copy of the host's, never.
+    #[test]
+    fn a_guests_items_through_a_trap_are_told_to_the_host_by_its_numbers() {
+        let (wire, hosts) = (FormId(0x0016_5269), FormId(0xFF00_0456));
+        let mut guest = gun_world();
+        let mut r = Repl::default();
+        let local = FormId(GUEST_CREATED + 7);
+        for id in [local, FormId(0xFF00_0001), FormId(0xFF00_0002)] {
+            guest.world.place_as(id, FormId(GUN), None, [4.0; 3], [0.0; 3]).unwrap();
+        }
+        guest.world.get(local).unwrap().player_drop = true;
+        r.carrying = Some((0xFF00_0001, None));
+        let seen = [(wire, local), (wire, FormId(0xFF00_0001)), (wire, FormId(0xFF00_0002))];
+        r.note_crossed(&guest.world, seen, 0.0);
+        r.note_crossed(&guest.world, seen, 0.5);
+        assert_eq!(r.crossed_out, [(wire.0, 0xFF00_0001)], "the carried one, once");
+        assert!(r.drops_crossed.contains_key(&local.0), "the drop waits for its number, and goes at once");
+        assert!(guest_made(&mut r, &mut guest, local, hosts, &mut Vec::new()));
+        assert_eq!(r.crossed_out, [(wire.0, 0xFF00_0001), (wire.0, hosts.0)]);
+        assert!(r.drops_crossed.is_empty());
+        r.crossed_out.clear();
+        r.carrying = None;
+        r.note_crossed(&guest.world, [(wire, hosts)], 2.0);
+        assert!(r.crossed_out.is_empty(), "the host's copy falls in the host's game");
     }
 
     /// #6225: a drop, pickup or answer a full stream refuses goes again, once, after the
