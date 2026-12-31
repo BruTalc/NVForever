@@ -220,10 +220,21 @@ numeric encoding.
   stopped the quest with level 2 not marked, and nobody could play the round that would have
   started it again. NVForever now starts it, he comes a second time, and as his line goes by
   the level the player has, the level 2 reward comes twice.
-  - The base game gives no reward twice for it: the five scripts there ask for exactly one
-    level and that level's own flag [observed: SCPT 0x00161E90, 0x001614D4, 0x001607FE,
-    0x00145F89, 0x00161510; the same win without YUP in NVForever, manager close by: one
-    visit, one reward].
+  - In the base game one win from level 0 gives one reward: the five scripts there ask for
+    exactly one level and that level's own flag [observed: SCPT 0x00161E90, 0x001614D4,
+    0x001607FE, 0x00145F89, 0x00161510; the same win without YUP in NVForever, manager
+    close by: one visit, one reward].
+  - A gap without YUP, at Vikki & Vance only, whose comp lines (INFO 0x00163183 to
+    0x00163185) are not Say Once and go by the level the player has when he speaks. Level 1
+    is marked and he sets off, the player wins up to level 2, and he speaks before the
+    script's next run. The player gets the level 2 reward and the quest stops with level 2
+    unmarked; started again, it sends him with the same reward once more [from the data and
+    the code, not run]. Before, it took one more round played. No rule of the engine's closes
+    it: "this level's line was just spoken and the level is not marked" is also the state in
+    which YUP's tables stay shut unless the quest runs again.
+  - At The Tops, Gomorrah and the Ultra-Luxe the lines are Say Once. After the same quick win
+    with YUP he is sent a second time but has no line left, so nothing takes back "on his
+    way" and the tables there probably still stay shut [hypothesis: from the data, not run].
   - YUP's five ask for "this level or higher" with that flag, so the second visit is what
     its script does whenever the quest runs again with a level unmarked, also after a round.
     That the original has the quest running again in this state is [hypothesis]. The second
