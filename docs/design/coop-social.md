@@ -253,7 +253,8 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   equipped. A weapon that falls out of a living hand on the host, broken by anyone or let go
   with a crippled arm, is then every player's, as a death drop is (`RefState::player_drop`),
   and the guests near the NPC are told whose hand it left (coop-anim-sync.md, "A weapon out of
-  the hand"). Another player's weapon is that player's own: a hit on it does nothing.
+  the hand"). Another player's weapon is that player's own: a hit on it, a guest's,
+  the host's player's or an NPC's in the host's world, does nothing, with Friendly Fire on or off.
 - [design] The host tells a guest who hit it: a player by its puppet's reference (its id,
   the host's 0, added to 0xFE00C000; `attacker_out`), since the host's own number for a player, or for a
   stand-in, means another or nobody in the guest's game; anyone else by reference; 0 for

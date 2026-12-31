@@ -43,7 +43,12 @@ fn weapons(a: &App) -> (i32, usize) {
 
 /// `n` shots of the player's in one frame, as a shotgun's pellets, followed until they land.
 fn volley(a: &mut App, n: usize) {
-    query(a, &format!("Player.AddItem CriticalHitGun 1 1\n{}", "Player.FireWeapon CriticalHitGun\n".repeat(n)));
+    volley_by(a, "Player.AddItem CriticalHitGun 1 1\n", "Player", n);
+}
+
+/// [`volley`], by whom `setup` leaves in `shooter`.
+fn volley_by(a: &mut App, setup: &str, shooter: &str, n: usize) {
+    query(a, &format!("{setup}{}", format!("{shooter}.FireWeapon CriticalHitGun\n").repeat(n)));
     tick(a);
     for _ in 0..30 {
         tick(a);
@@ -150,4 +155,30 @@ fn a_guests_hit_breaks_the_weapon_of_an_actor_the_host_does_not_draw() {
     a.world_mut().resource_mut::<ActorParts>().by_ref.clear();
     from_guest(&mut a, 1000.0, 2);
     assert_eq!(weapons(&a), (0, 1));
+}
+
+/// #11002: another co-op player's weapon is that player's own. On the host, shots by the
+/// host's player or by an NPC on the one in a guest's stand-in's hand wear and drop nothing,
+/// and give the stand-in none it does not carry. The same NPC breaks the weapon of an actor
+/// that is no player's.
+#[test]
+fn shots_on_the_weapon_of_another_players_stand_in_do_nothing_here() {
+    const NPC: &str = "ref source\nlet source := StringToRef \"00000A45\"\n";
+    for (setup, shooter) in [("Player.AddItem CriticalHitGun 1 1\n", "Player"), (NPC, "source")] {
+        let mut a = armed(30);
+        volley_by(&mut a, setup, shooter, 8);
+        assert_eq!(weapons(&a), (0, 1), "{shooter}: no player's, so it breaks");
+        for carried in [1, 0] {
+            let mut a = armed(30);
+            a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_actors.insert(TARGET, "Guest".into());
+            if carried == 0 {
+                a.world_mut().resource_mut::<SimState>().world.inventory_mut(TARGET).unwrap().remove(NEIGHBOR, 1);
+            }
+            volley_by(&mut a, setup, shooter, 8);
+            assert_eq!(weapons(&a), (carried, 0), "{shooter}: a player's");
+            let stats = a.world().resource::<CombatStats>();
+            assert_eq!((stats.weapon_hits, stats.weapons_broken), (0, 0), "{shooter}");
+            assert!(a.world().resource::<Messages<WeaponBroken>>().is_empty());
+        }
+    }
 }

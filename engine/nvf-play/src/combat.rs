@@ -6598,7 +6598,8 @@ fn player_equips(sim: &SimState, item: FormId) -> bool {
 /// has equipped; when the
 /// simulation's inventory, rolled on its own, lacks it, one is added first [design]. One
 /// that breaks has left the hand, so the rest of the frame's hits find none
-/// ([`ActorParts::weapon_left`], #10999).
+/// ([`ActorParts::weapon_left`], #10999). Another co-op player's weapon is that player's own:
+/// a hit on the one in their stand-in's hand does nothing here (#11002) [design].
 #[allow(clippy::too_many_arguments)]
 fn strike_weapon(
     forms: &CombatForms,
@@ -6612,6 +6613,10 @@ fn strike_weapon(
     points: f32,
     at: Option<V3>,
 ) {
+    if script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(target)) {
+        debug!("combat: a hit on the weapon {target} holds does nothing: another player's");
+        return;
+    }
     let held = match parts.by_ref.get(&target.0) {
         Some(p) => p.weapon,
         None => sim.world.equipment(target).unwrap_or_default().into_iter().find(|&i| sim.forms.item(i).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Weapon)),
