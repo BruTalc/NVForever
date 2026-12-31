@@ -2328,6 +2328,13 @@ impl Residents {
         true
     }
 
+    /// [`Residents::put_walker`], the actor facing as it did: a code mod's rig let it stand
+    /// up where its body lay (`codemod_rig.rs`).
+    pub fn move_walker(&mut self, actor: FormId, feet: [f32; 3]) -> bool {
+        let Some(heading) = self.core.ai.agents.get(&actor).map(|a| a.walker.heading) else { return false };
+        self.put_walker(actor, feet, heading)
+    }
+
     /// `actor` got up on another level than the one it was knocked down on (it fell while
     /// it lay, `knockouts`): the game has it where it stands, its walker starts there, and
     /// it takes up its package afresh as after a script's move ([`Ai::relocate`]), so the

@@ -23,7 +23,11 @@
 //!   is the mod's).
 //! - **Handed over**: an actor that gets a corpse (dies, is knocked out) leaves
 //!   its rig to the engine's ragdoll, which is built again from the pose its
-//!   bones have then; a released or destroyed rig leaves the physics world.
+//!   bones have then.
+//! - **Let go**: when the last handle on a living actor's rig goes (destroyed,
+//!   its mod unloaded or failed), the rig stays until its bodies have eased
+//!   back into the pose, then leaves the physics world; a stunned actor's
+//!   character is moved under the pelvis first, as above.
 //!   Nothing of a rig is saved: a save made during it loads the actor standing.
 //! - **Impacts hurt** a stunned actor (design §6.5, §24): the root body's
 //!   velocity lost between frames beyond what gravity gave it is an impact of
@@ -49,6 +53,7 @@ use nvf_play::DrawOnly;
 use crate::limbs::{ActorRig, LimbRig};
 use crate::player_body::PlayerBody;
 use crate::ragdoll::{body_parts, game_iso, worn_templates, write_bones, Corpse, Ragdolls};
+use crate::residents::Residents;
 
 pub struct CodemodRigPlugin;
 
@@ -163,6 +168,26 @@ impl Powered {
         self.modes[body] = mode;
         true
     }
+
+    /// The last handle is gone: every body the animation's again (easing back) and the
+    /// mod's switches off. True when that took a stunned actor out of the physics' hands.
+    fn let_go(&mut self, phys: &mut PhysState, actor: u32) -> bool {
+        let was_stunned = self.stunned();
+        for body in 0..self.modes.len() {
+            if self.modes[body] != BodyMode::Kinematic {
+                self.set_mode(phys, actor, body, BodyMode::Kinematic);
+            }
+        }
+        self.driver = None;
+        self.engine_reactions = true;
+        self.death_hold = 0.0;
+        was_stunned && !self.stunned()
+    }
+
+    /// Whether a body's bone is still easing back into the pose ([`EASE_BACK`]).
+    fn easing(&self) -> bool {
+        self.ease.iter().any(|e| e.0 > 0.0)
+    }
 }
 
 /// Seconds after a rig stops being stunned during which the actor still counts as
@@ -243,6 +268,7 @@ fn drive_rigs(
     limbs: Query<&LimbRig>,
     globals: Query<&GlobalTransform>,
     (time, mut fell): (Res<Time>, Option<ResMut<bevy::ecs::message::Messages<nvf_play::falls::Fell>>>),
+    (script, mut residents): (Option<Res<nvf_play::script::ScriptState>>, Option<ResMut<Residents>>),
 ) {
     let Some(mut frame) = frame else { return };
     let dt = time.delta_secs();
@@ -257,14 +283,14 @@ fn drive_rigs(
         rigs.failed.clear();
         return;
     }
-    // Who each wanted actor is now: its rig, armour and whether it is a corpse.
+    // Who each actor wanted or still held is now: its rig, armour and whether it is a corpse.
     let mut found: HashMap<u32, (ActorRig, Vec<fnv_sim::FormId>, bool)> = HashMap::new();
     for (_, rig, dressed, corpse) in &actors {
-        if wanted.contains(&rig.reference) {
+        if wanted.contains(&rig.reference) || rigs.holds(rig.reference) {
             found.insert(rig.reference, (rig.clone(), dressed.map(|d| d.worn.clone()).unwrap_or_default(), corpse));
         }
     }
-    if wanted.contains(&PLAYER) {
+    if wanted.contains(&PLAYER) || rigs.holds(PLAYER) {
         if let Some((root, rig)) = body.as_deref().and_then(PlayerBody::third_rig) {
             let worn = body.as_deref().map(|b| b.worn().to_vec()).unwrap_or_default();
             found.insert(PLAYER, (rig, worn, player_corpse.contains(root)));
@@ -279,10 +305,27 @@ fn drive_rigs(
         // A corpse may already have replaced the living ragdoll under this
         // reference, even when joining as a guest removed it from 'wanted'.
         let living = phys.world.has_living_ragdoll(id);
-        if wanted.contains(&id) && same_body && !corpse && living {
+        let held = wanted.contains(&id);
+        let own = same_body && !corpse && living;
+        if held && own {
             continue;
         }
-        let why = if !wanted.contains(&id) {
+        // The last handle let go of a living actor: a stunned one stands up where its body
+        // lies, and the rig stays until its bones are back in the pose. Not one dead or
+        // knocked out whose corpse is still to come, nor a co-op guest's copy of an NPC,
+        // which is the host's to place.
+        let down = nvf_play::combat::is_dead(script.as_deref(), id) || nvf_play::combat::is_out_cold(script.as_deref(), id);
+        if own && !down && (!guest || id == PLAYER) {
+            if let Some(p) = rigs.rigs.get_mut(&id) {
+                if p.let_go(&mut phys, id) {
+                    stand_up(&mut phys, player.as_deref_mut(), residents.as_deref_mut(), id, p.root);
+                }
+                if p.easing() {
+                    continue;
+                }
+            }
+        }
+        let why = if !held {
             "released"
         } else if corpse {
             "a corpse now"
@@ -295,7 +338,7 @@ fn drive_rigs(
         };
         info!("codemod rig: actor {id:08X}: dropped, {why}");
         rigs.rigs.remove(&id);
-        if corpse {
+        if held && corpse {
             // The engine's ragdoll takes over from the bones' pose (`ragdoll.rs`).
             rigs.handed_over += 1;
         } else if living {
@@ -367,7 +410,7 @@ fn drive_rigs(
                     }
                 }
                 if was_stunned && !p.stunned() {
-                    stand_up(&mut phys, player.as_deref_mut(), actor, p.root);
+                    stand_up(&mut phys, player.as_deref_mut(), residents.as_deref_mut(), actor, p.root);
                 }
             }
             RigCommand::SetTargets { actor, targets } => {
@@ -417,7 +460,7 @@ fn drive_rigs(
         if let (Some(b), Some(driver)) = (bridge.as_deref(), p.driver.as_ref()) {
             if !b.is_root_driver(id, driver) && p.set_mode(&mut phys, id, p.root, BodyMode::Kinematic) {
                 p.driver = None;
-                stand_up(&mut phys, player.as_deref_mut(), id, p.root);
+                stand_up(&mut phys, player.as_deref_mut(), residents.as_deref_mut(), id, p.root);
             }
         }
         for (i, &b) in p.corpse.body_bones().iter().enumerate() {
@@ -484,7 +527,7 @@ pub(crate) fn body_states(nodes: &[Option<fnv_phys::BodyState>], spins: &[Option
 }
 
 /// The root body is the animation's again: the character stands under it.
-fn stand_up(phys: &mut PhysState, player: Option<&mut Player>, actor: u32, root: usize) {
+fn stand_up(phys: &mut PhysState, player: Option<&mut Player>, residents: Option<&mut Residents>, actor: u32, root: usize) {
     let Some(pelvis) = phys.world.ragdoll_nodes(actor).and_then(|n| n.get(root).copied().flatten()).map(|b| b.translation) else { return };
     let Some(ground) = phys.ground_below(pelvis, 0.0, 256.0) else { return };
     let spot = [pelvis[0], pelvis[1], ground.point[2]];
@@ -492,8 +535,24 @@ fn stand_up(phys: &mut PhysState, player: Option<&mut Player>, actor: u32, root:
         let Some(player) = player else { return };
         phys.place_player(spot, 32.0, 64.0);
         player.feet = phys.player.as_ref().map_or(spot, |c| c.feet);
-    } else if let Ok(feet) = phys.npc_spot(actor, spot) {
-        phys.place_npc(actor, feet);
+    } else {
+        // An NPC not on its way has no character (`residents`): one is made to find room
+        // with, and its walker, where it is drawn, is moved.
+        let made = !phys.npcs.contains_key(&actor) && phys.add_npc(actor, spot);
+        let feet = phys.npc_spot(actor, spot);
+        if let Ok(feet) = feet {
+            phys.place_npc(actor, feet);
+        }
+        if made {
+            phys.remove_npc(actor);
+        }
+        let Ok(feet) = feet else {
+            info!("codemod rig: actor {actor:08X} stands up where it fell: no room at ({:.0}, {:.0}, {:.0})", spot[0], spot[1], spot[2]);
+            return;
+        };
+        if let Some(r) = residents {
+            r.move_walker(fnv_sim::FormId(actor), feet);
+        }
     }
     info!("codemod rig: actor {actor:08X} stands up at ({:.0}, {:.0}, {:.0})", spot[0], spot[1], spot[2]);
 }
@@ -665,23 +724,14 @@ mod tests {
         assert!(p.stunned());
     }
 
-    #[test]
-    fn a_shared_root_recovers_on_release_unless_a_live_driver_takes_over() {
-        use bevy::ecs::system::RunSystemOnce;
-        use nvf_codemods::codemod_p4a::fnv_codemod::{
-            modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind},
-            owned_handles::HandleToken,
-            phase4a::{Phase4aAction, Phase4aCommand, Phase4aHost},
-            RetireReason, ScopeEvent,
-        };
-
-        // Reuse the one-body fixture as a living rig, with no corpse on the actor.
+    /// The one-body fixture as a living actor's rig, its body at `at`: no corpse on it.
+    fn living_rig(at: Iso) -> (World, Entity, u32, Phase4aBridge) {
         let (mut world, entity) = crate::ragdoll::tests::killed(false, false, false);
         let corpse = world.entity_mut(entity).take::<Corpse>().unwrap();
         let rig = world.get::<ActorRig>(entity).unwrap().clone();
         let actor = rig.reference;
         let start = RagdollStart {
-            form_id: actor, ragdoll: &corpse.data, scale: 1.0, nodes: &[Iso::IDENTITY],
+            form_id: actor, ragdoll: &corpse.data, scale: 1.0, nodes: &[at],
             velocity: [0.0; 3], parts: &[], asleep: false,
         };
         assert_eq!(world.resource_mut::<PhysState>().world.add_living_ragdoll(&start).bodies, 1);
@@ -695,6 +745,132 @@ mod tests {
         });
         let bridge = Phase4aBridge::new();
         world.insert_resource(bridge.clone());
+        (world, entity, actor, bridge)
+    }
+
+    /// [`living_rig`] over flat ground, its limp body 400 units from the feet of its
+    /// character, held by one mod; and what destroys that mod's rig.
+    fn felled() -> (World, Entity, u32, Phase4aBridge, nvf_codemods::codemod_p4a::fnv_codemod::phase4a::Phase4aAction) {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_codemods::codemod_p4a::fnv_codemod::{
+            modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind},
+            owned_handles::HandleToken,
+            phase4a::{Phase4aAction, Phase4aCommand, Phase4aHost},
+        };
+        let (mut world, entity, actor, bridge) = living_rig(Iso { translation: [1000.0, 1000.0, 20.0], ..Iso::IDENTITY });
+        {
+            let mut phys = world.resource_mut::<PhysState>();
+            phys.world.add_terrain((0, 0), &vec![0.0; fnv_world::land::SIDE * fnv_world::land::SIDE]);
+            phys.world.update_queries();
+            assert!(phys.add_npc_in_air(actor, [600.0, 1000.0, 0.0]));
+        }
+        let owner = OwnerScope::new(SessionEpoch::FIRST, "a", InstanceGeneration(1), TierKind::Gameplay);
+        let token = HandleToken::new(1).unwrap();
+        bridge.apply_actions(&[Phase4aAction::Command { owner: owner.clone(), command: Phase4aCommand::CreateRig { token, actor } }]);
+        world.run_system_once(drive_rigs).unwrap(); // Publish the built body.
+        world.resource_mut::<MotionFrame>().take_rig(&bridge, "a", vec![
+            RigCommand::SetModes { actor, modes: vec![(0, BodyMode::Limp)] },
+        ]);
+        world.run_system_once(drive_rigs).unwrap();
+        assert!(world.resource::<MotionFrame>().stunned.contains(&actor));
+        (world, entity, actor, bridge, Phase4aAction::Command { owner, command: Phase4aCommand::DestroyRig { token } })
+    }
+
+    fn feet(world: &World, actor: u32) -> [f32; 3] {
+        world.resource::<PhysState>().npcs[&actor].ch.feet
+    }
+
+    #[test]
+    fn a_limp_actor_whose_last_rig_goes_stands_up_where_its_body_lies() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::Phase4aHost;
+        let (mut world, _, actor, bridge, release) = felled();
+        bridge.apply_actions(&[release]);
+        world.run_system_once(drive_rigs).unwrap();
+        assert!(bridge.rig_actors().is_empty());
+        let at = feet(&world, actor);
+        assert!((at[0] - 1000.0).abs() < 1.0 && (at[1] - 1000.0).abs() < 1.0, "{at:?}");
+        assert!(!world.resource::<MotionFrame>().stunned.contains(&actor));
+        // The rig stays while its bone eases back into the pose, then leaves.
+        assert_eq!(world.resource::<PoweredRigs>().rigs[&actor].ease[0].0, EASE_BACK);
+        assert_eq!(world.resource::<PhysState>().world.ragdoll_body_kinematic(actor, 0), Some(true));
+        world.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(EASE_BACK * 2.0));
+        world.run_system_once(pose_rigs).unwrap();
+        world.run_system_once(drive_rigs).unwrap();
+        assert!(!world.resource::<PoweredRigs>().holds(actor));
+        assert!(!world.resource::<PhysState>().world.has_ragdoll(actor));
+        assert_eq!(feet(&world, actor), at, "stood up once");
+    }
+
+    #[test]
+    fn an_idle_npc_with_no_character_stands_up_where_its_body_lies_too() {
+        use crate::outfits::tests::{actor_forms, empty_world_data, game, placed_ref};
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_sim::FormId;
+        use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::Phase4aHost;
+        let (mut world, _, actor, bridge, release) = felled();
+        let cell = FormId(0x810);
+        let mut placed = placed_ref(actor, *b"ACHR");
+        placed.cell = Some(cell);
+        placed.pos = [600.0, 1000.0, 0.0];
+        let mut refs = fnv_sim::RefTable::default();
+        refs.refs.insert(FormId(actor), placed);
+        refs.cell_world.insert(cell, FormId(0x811));
+        let forms = Box::leak(Box::new(actor_forms(vec![])));
+        let refs = Box::leak(Box::new(refs));
+        let game = game(fnv_sim::World::new(forms, refs, Default::default()));
+        let residents = crate::residents::tests::with_test_walker(&empty_world_data(), &game, FormId(actor));
+        let (_, fell, heading) = residents.walker_of(actor).unwrap();
+        assert_eq!(fell, [600.0, 1000.0, 0.0]);
+        world.insert_resource(residents);
+        // Nobody walks it on: the residents keep no character for it.
+        world.resource_mut::<PhysState>().remove_npc(actor);
+        bridge.apply_actions(&[release]);
+        world.run_system_once(drive_rigs).unwrap();
+        let (_, at, faces) = world.resource::<Residents>().walker_of(actor).unwrap();
+        assert!((at[0] - 1000.0).abs() < 1.0 && (at[1] - 1000.0).abs() < 1.0, "{at:?}");
+        assert_eq!(faces, heading);
+        assert!(!world.resource::<PhysState>().npcs.contains_key(&actor), "none left behind");
+    }
+
+    #[test]
+    fn a_released_corpse_one_gone_and_a_guests_npc_are_not_stood_up() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_codemods::codemod_p4a::fnv_codemod::phase4a::Phase4aHost;
+        for case in ["corpse", "gone", "guest"] {
+            let (mut world, entity, actor, bridge, release) = felled();
+            let before = feet(&world, actor);
+            match case {
+                "corpse" => {
+                    world.entity_mut(entity).insert(Corpse::default());
+                }
+                "gone" => {
+                    world.despawn(entity);
+                }
+                _ => world.insert_resource(CoopProgress { role: Role::Guest, ..Default::default() }),
+            }
+            // A guest loses the NPC without its mod letting go.
+            if case != "guest" {
+                bridge.apply_actions(&[release]);
+            }
+            world.run_system_once(drive_rigs).unwrap();
+            assert_eq!(feet(&world, actor), before, "{case}");
+            assert!(!world.resource::<PoweredRigs>().holds(actor), "{case}");
+            assert!(!world.resource::<PhysState>().world.has_ragdoll(actor), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_shared_root_recovers_on_release_unless_a_live_driver_takes_over() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_codemods::codemod_p4a::fnv_codemod::{
+            modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind},
+            owned_handles::HandleToken,
+            phase4a::{Phase4aAction, Phase4aCommand, Phase4aHost},
+            RetireReason, ScopeEvent,
+        };
+
+        let (mut world, _, actor, bridge) = living_rig(Iso::IDENTITY);
         let owner = |id: &str| OwnerScope::new(SessionEpoch::FIRST, id, InstanceGeneration(1), TierKind::Gameplay);
         let token = HandleToken::new(1).unwrap();
         let create = |id: &str| Phase4aAction::Command {
