@@ -277,9 +277,9 @@ pub(super) enum GuestCall<'a> {
     Shutdown,
     Function {
         id: u32,
+        returns: ParamKind,
         args: &'a [types::Value],
         context: &'a CallCtx,
-        returns: ParamKind,
     },
     InteropCall {
         caller_mod_id: String,
@@ -387,23 +387,27 @@ impl GuestCall<'_> {
                 return Ok(GuestOutput::Hook(value));
             }
             Self::Shutdown => tier.bindings.call_on_shutdown(&mut tier.store).await?,
-            Self::Function { id, args, context, returns } => {
+            Self::Function {
+                id,
+                returns,
+                args,
+                context,
+            } => {
                 let f = tier
                     .call_function
                     .ok_or_else(|| wasmtime::Error::msg("guest call-function export is missing"))?;
                 let (value,) = f
                     .call_async(&mut tier.store, (id, args.to_vec(), context.clone()))
                     .await?;
-                let value = value.map(from_wit).map_err(GuestError::from).and_then(|value| {
-                    if returns.accepts(&value) {
-                        Ok(value)
-                    } else {
-                        Err(GuestError::new(
-                            ErrorCode::WrongType,
-                            "code-mod return value does not match its signature",
-                        ))
-                    }
-                });
+                // Validate before run_gameplay commits this callback's staged changes.
+                let value = match value.map(from_wit) {
+                    Ok(value) if returns.accepts(&value) => Ok(value),
+                    Ok(_) => Err(GuestError::new(
+                        ErrorCode::WrongType,
+                        "code-mod return value does not match its signature",
+                    )),
+                    Err(message) => Err(GuestError::from(message)),
+                };
                 if value.is_err() {
                     let scope = &tier.store.data().scope;
                     scope.state().discard_failed_callback(&scope.owner);

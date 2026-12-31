@@ -3094,8 +3094,8 @@ impl Host {
                 Some(game),
                 GuestCall::Function {
                     id,
-                    args: &args,
                     returns: signature.returns,
+                    args: &args,
                     context: &context,
                 },
             )

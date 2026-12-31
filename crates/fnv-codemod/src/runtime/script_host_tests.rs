@@ -1166,6 +1166,37 @@ end
 
 
 #[test]
+fn luau_container_rules_alongside_v031_controls() {
+    for api in ["0.3.1", "0.4", "0.4.1"] {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = HELLO.replace("api = \"0.1\"", &format!("api = \"{api}\""));
+        let has_rules = api != "0.3.1";
+        // Whether 0.4.1 inherits the 0.4 events is #10819's to decide, so it is not checked here.
+        let events = match api {
+            "0.3.1" => "not events",
+            "0.4" => "events",
+            _ => "true",
+        };
+        let script = format!(
+            r#"
+function on_init()
+    assert(type(input.control_state) == "function")
+    assert(type(input.set_control_blocked) == "function")
+    assert((type(inventory.set_rules) == "function") == {has_rules})
+    local events = type(nvf) == "table" and type(nvf.events_v04) == "table"
+    assert({events}, "nvf.events_v04 on {api}")
+end
+"#
+        );
+        let pkg = package(dir.path(), &manifest, &script);
+        let world = WorldFixture::new();
+        host()
+            .load_package_in_game(&pkg, dir.path(), None, &mut world.game())
+            .unwrap();
+    }
+}
+
+#[test]
 fn luau_v041_keeps_the_v04_bindings() {
     // `api = "0.4.1"` is the 0.4 contract plus `game:/` paths, so its scripts get every
     // 0.4 table; an exact match on "0.4" left them out.
