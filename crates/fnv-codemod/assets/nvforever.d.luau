@@ -573,6 +573,7 @@ declare physics: {
 declare input: {
     set_input_consumed: (name: string, consumed: boolean) -> (boolean?, HostError?),
     set_bind_consumed: (name: string, consumed: boolean) -> (boolean?, HostError?),
+    -- input.bind. "control:Activate" follows keyboard and mouse remaps. Bind pads separately.
     register_action: (name: string, default_bind: string) -> (OwnedHandle?, HostError?),
     is_pressed: (name: string) -> boolean,
     just_pressed: (name: string) -> boolean,
@@ -781,6 +782,7 @@ declare ai_patrols: {
 }
 declare ai: typeof(ai_patrols)
 
+-- dialogue.write: say_line and DialogueResponse audio_asset can have a sibling .lip.
 declare dialogue_audio: {
     register_dialogue_root: (target: { actor_ref: FormId? , actor_base: FormId? }, node_id: string, greeting: string, choices: { DialogueChoice }) -> (OwnedHandle?, HostError?),
     open_dialogue: (npc: FormId, node_id: string) -> (boolean?, HostError?),
