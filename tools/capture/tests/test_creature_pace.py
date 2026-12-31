@@ -27,6 +27,7 @@ replay = load("replay", alone=False)
 walkback = load("walkback", alone=False)
 sixty = load("sixty", alone=False)
 fresh = load("fresh")
+recount = load("recount")
 
 
 class Scripts(unittest.TestCase):
@@ -127,6 +128,19 @@ class Fresh(unittest.TestCase):
         self.assertEqual(fresh.followed(rows, "Gecko"), (0, 0))
         self.assertEqual(fresh.followed(rows, "Gecko", True), (1, 1))
         self.assertEqual(fights.at_key([(10., 1), (10.45, 2)], 10., .53), (10.45, 2))
+
+
+class Recount(unittest.TestCase):
+    def test_a_blow_at_the_key_counts_though_no_position_comes_before_the_next(self):
+        log = ["CASE|1.0|0|Gecko, pinned|0|2|0|100|0|0|1", "POS|1.9|0|50|0|0|0|99.95", "BLOW|2.0|0|0|50|0|0|100.0|30|1", "CLIP|2.0|0|2", "POS|2.4|0|50|0|0|0|100.45",
+               "BLOW|2.5|0|0|50|0|0|100.54|30|1", "CLIP|2.5|0|2", "POS|2.6|0|50|0|0|0|100.6", "BLOW|4.0|0|0|50|0|0|102.0|30|1", "CLIP|4.0|0|2", "POS|4.1|0|50|0|0|0|102.1"]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.log"
+            p.write_text("\n".join(log))
+            rows = list(recount.read(p.as_posix()))
+        self.assertEqual([round(r["gap"], 2) for r in rows], [.54, 1.46])
+        self.assertEqual([r["apart"] for r in rows], [50, 50])
+        self.assertTrue(all(r["held"] and r["moved"] == 0 for r in rows))
 
 
 class WalkBack(unittest.TestCase):

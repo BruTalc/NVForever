@@ -19,6 +19,7 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `stuck.py` | the left and right attacks of `chain.py`'s free cases, split by whether the blow moved the player |
 | `fresh.py` | what the rule expects of job `fresh`, and the comparison once it has run |
 | `decision.py` | how often a creature goes on at the key while the player stays in reach, and how long it waits otherwise |
+| `recount.py` | the counts of `stuck.py` and `chain.py` made a second time by code of its own; its counts are the better ones (reach is the farthest attack, not nine in ten) |
 | `walkback.py` | how fast it moves on its way back, while its swing plays and after |
 | `rule.py` | the rule beside the measured gaps, and two other readings of it |
 | `counts/free.txt` | `fights.py` on jobs `swap` and `rest`, 2026-12-29 |
@@ -37,6 +38,7 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `counts/fresh-expected.txt` | `fresh.py predict`, written before job `fresh` ran |
 | `counts/fresh.txt` | `fresh.py compare`, job `fresh` (December 31, 2026) |
 | `counts/decision.txt` | `decision.py`, jobs `pin`, `chance`, `fresh`, `freshtrial` |
+| `counts/recount.txt` | `recount.py` on `swap`, `rest` and `pin`, then on `chance`, `fresh` and `freshtrial` |
 | `counts/walkback.txt` | `walkback.py` on `swap` and `rest` |
 | `counts/walk-or-run.txt` | `threshold.py` on `swap` and `rest` |
 | `counts/rule.txt` | `rule.py --again` on `pin` and `chance` |
