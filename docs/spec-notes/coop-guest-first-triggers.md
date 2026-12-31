@@ -17,6 +17,8 @@ when the host loads the cells around the guest (`Game::set_coop_cells`).
 | --- | --- |
 | asks `player.HasPerk` and names no story (a perk trigger) | each player, for itself, once |
 | only sets the world up (below) | any player, for all |
+| an arena's, while a guest's fight is on (below, "Arena fights") | the guest who signed up, as the player; nobody else |
+| one that locks an arena's door behind whoever steps out, fight or no fight | any player |
 | anything else: it moves or reads a quest, or does something to the player | the host's own player |
 | any, where the volume is the model's own (a trap) | each game's own player, as before |
 
@@ -104,3 +106,25 @@ stay the host's.
   host. (In a perk trigger such a message is dropped for a guest, as before.)
 - A save made while a guest stands in a trigger: the guest's Leave after the load is not the
   player's.
+
+## Arena fights [design]
+
+`fnv_game::coop_bout`. The Thorn's fights are one object's script (SCPT 0x00134FF0) [observed:
+FalloutNV.esm]: a line marks in the quest that the player fights, the script then moves the player
+into the cage, triggers for the player bring the beasts on, and they fight the player. With "the
+player" the host's, a guest that signed up sent the host into the cage from another town and stayed
+behind [observed: in game, 2026-12-31].
+
+- An **arena** is a quest's variable that a line's script gives a value, and an object's script
+  that moves the player in GameMode while the variable has it and that starts combat with the
+  player. In the official masters that is the Thorn alone (20 lines) [observed:
+  `the_thorn_is_the_masters_only_arena`].
+- While a guest's fight is on, "the player" in the scripts that ask the variable is that guest's
+  actor: moves (sent to its own game), factions, combat, trigger blocks, who set a trigger off.
+  A run about another player (one who hits the audience) is still about that player.
+- The move into the cage takes the fighter alone, the host's own fight too.
+- Triggers that change the fight without asking whether the player is in it (a bet's) are closed to everybody meanwhile.
+- A fighter that died and came back more than 512 units off, or that is missing for 20 seconds,
+  has lost: the variables, doors and beasts are put back as before the sign-up, as loading a
+  save would do alone. The fight is kept in the save for the same reason.
+- Not covered: who is paid. Red Lucy pays whoever talks to her first.
