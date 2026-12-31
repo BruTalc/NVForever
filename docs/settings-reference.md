@@ -94,8 +94,9 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   crippled limbs need a doctor's bag or a doctor. Off: none of that.
 - In full: On: you need water, food and sleep, stimpaks heal over time, ammunition has
   weight and crippled limbs heal only with a doctor's bag or a doctor. Off: none of that;
-  turning it off clears your thirst, hunger and tiredness and their effects. (console:
-  SetHardcore 1/0)
+  turning it off clears your thirst, hunger and tiredness and their effects. A loaded save
+  that has its own setting moves the row for that game only; what you choose here is kept for
+  new games. (console: SetHardcore 1/0)
 - Registered in `engine/nvf-play/src/hardcore.rs`
 
 ## Gameplay › Rules
