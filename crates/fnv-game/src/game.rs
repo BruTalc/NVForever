@@ -1852,6 +1852,13 @@ pub struct PlayerState {
     /// What this character was paid of its hosts' awards (`crate::coop_rewards::CoopAwards`).
     #[serde(skip_serializing_if = "crate::coop_rewards::CoopAwards::is_empty", default)]
     pub coop_awards: crate::coop_rewards::CoopAwards,
+    /// What co-op quests lent this character (`crate::coop_loans`).
+    #[serde(skip_serializing_if = "crate::coop_loans::CoopLoans::is_empty", default)]
+    pub coop_loans: crate::coop_loans::CoopLoans,
+    /// What the quests of this world lent the other players while it was a co-op host's
+    /// (`crate::coop_loans`): the world's, not the character's.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub coop_lent: Vec<crate::coop_loans::Loan>,
     /// SetPCCanUsePowerArmor.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub power_armor: bool,
@@ -3123,6 +3130,10 @@ pub struct Game<'a> {
     /// VATS mode's state and the marked shot leaving now, as the engine says
     /// (`crate::vats`). Not part of the saved state: the mode is never saved.
     pub vats: crate::vats::VatsState,
+    /// Real-time V.A.T.S. was just opened. It marks no targets, so [`Game::side_menu`] stays
+    /// clear; the `Begin MenuMode 1056` blocks run once for it in the next [`Game::tick`],
+    /// as scripts note there that V.A.T.S. has been used [design].
+    pub vats_opened: bool,
     /// The weather scripts forced or set, and the one the engine shows
     /// (`crate::weather`). Not part of the saved state yet.
     pub weather: crate::weather::WeatherState,
@@ -5389,6 +5400,7 @@ impl<'a> Game<'a> {
             locks: Default::default(),
             senses: Default::default(),
             vats: Default::default(),
+            vats_opened: false,
             weather: crate::weather::WeatherState::cold_start(data),
             ui: Default::default(),
             console_requests: Vec::new(),
@@ -5701,6 +5713,12 @@ impl<'a> Game<'a> {
             // quest items included (`crate::coop_rewards`) [design].
             Some((item, count)) if self.coop_rewards.on => self.coop_rewards.hand_out(item, count),
             _ => {}
+        }
+        // What a guest's talk gives is lent to that guest (`crate::coop_loans`).
+        if let (Some(guest), true, EventKind::ItemAdded { to: FormId::PLAYER_REF, item, count, .. }) = (self.party.acting, self.coop_rewards.on, &kind) {
+            if *item != crate::coop_rewards::CAPS {
+                self.coop_rewards.hand_out_to(*item, *count, Some(guest));
+            }
         }
         // JohnnyGuitar's failed-quest and reputation handlers (`crate::nvse_jg8`).
         let jg8 = self.jg8_from_event(&kind);
@@ -6482,6 +6500,7 @@ impl<'a> Game<'a> {
         if self.coop_rewards.on && before.is_none() {
             let bought = caps(self) < caps_before;
             self.coop_rewards.handed_out(bought);
+            self.coop_settle_run();
         }
         self.coop_rewards.paying(before);
     }
@@ -8427,6 +8446,7 @@ impl<'a> Game<'a> {
                 _ => {}
             }
             self.coop_rewards.close_script();
+            self.coop_settle_run();
         }
         self.other.jip14.item_running = before;
         ran
@@ -8986,10 +9006,13 @@ impl<'a> Game<'a> {
             self.run_frame_blocks(true, dt, world_logic, false);
         }
         // NVForever's VATS is no menu: its `Begin MenuMode 1056` blocks run beside
-        // GameMode while it marks (`menus::VATS`).
+        // GameMode while it marks, or once when Real Time opens (`menus::VATS`).
         let held = |g: &Game| !in_menu && g.time_held();
-        if !in_menu && !held(self) && self.side_menu() == Some(menus::VATS) {
-            self.side_blocks(menus::VATS);
+        if !in_menu && !held(self) {
+            let opened = std::mem::take(&mut self.vats_opened);
+            if opened || self.side_menu() == Some(menus::VATS) {
+                self.side_blocks(menus::VATS);
+            }
         }
         // Abilities and worn enchantments follow the loaded actors and what they wear,
         // menus included (an item equipped in the Pip-Boy).
