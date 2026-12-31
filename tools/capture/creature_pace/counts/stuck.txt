@@ -1,12 +1,13 @@
-Green Gecko                     moved       37 blows, in reach at the key  7, went on  4
-Green Gecko                     not moved   18 blows, in reach at the key 10, went on  4; at (34576, -120587) to (34576, -120587)
-Deathclaw, spore carrier style  moved       17 blows, in reach at the key  3, went on  2
-Deathclaw, spore carrier style  not moved   12 blows, in reach at the key  3, went on  3; at (35402, -120591) to (34846, -121577)
+Green Gecko                     moved       37 blows, in reach at the key  9, went on  6
+Green Gecko                     not moved   18 blows, in reach at the key 18, went on 12; at (34576, -120587) to (34576, -120587)
+Deathclaw                       moved       16 blows, in reach at the key  1, went on  1
+Deathclaw, spore carrier style  moved       17 blows, in reach at the key  4, went on  3
+Deathclaw, spore carrier style  not moved   12 blows, in reach at the key 12, went on 12; at (35402, -120591) to (34846, -121577)
 Giant Radscorpion               not moved    3 blows, in reach at the key  0, went on  0; at (36761, -117663) to (34572, -116898)
 Giant Radscorpion, damage 1     not moved    1 blows, in reach at the key  0, went on  0; at (36997, -117156) to (36997, -117156)
 Night Stalker                   moved       23 blows, in reach at the key  1, went on  0
 Night Stalker                   not moved    1 blows, in reach at the key  1, went on  0; at (36486, -118196) to (36486, -118196)
 Fire Gecko                      moved       11 blows, in reach at the key  1, went on  0
 Fire Gecko                      not moved    7 blows, in reach at the key  1, went on  0; at (34232, -115316) to (32730, -114330)
-player moved 291 blows, in reach at the key 12, went on 6
-player not moved 42 blows, in reach at the key 15, went on 7
+player moved 291 blows, in reach at the key 16, went on 10
+player not moved 42 blows, in reach at the key 32, went on 24

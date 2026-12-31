@@ -1,6 +1,12 @@
 """Per gap between two attacks: the clip, the swing's length, where the player is when it ends, how the creature comes back.
 Usage: python fights.py LOG [...] [-v]"""
 import sys,math,statistics as st,bisect
+def at_key(way, start, key):
+    """Where the two stood at a clip's key: the first position from the key on, or, when the next blow came before one was written (every 0.08 s), the last before it.
+    Without the second half, most attacks that go on at the key itself were left out of the counts until December 31, 2026."""
+    return next((p for p in way if p[0] >= start + key - .02), way[-1] if way else None)
+
+
 def load(path):
     C={};B={};S={};P={};M=[]
     for l in open(path,encoding='latin-1'):

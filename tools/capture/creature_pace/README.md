@@ -18,6 +18,7 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `sixty.py` | the pace and the push at 60 frames a second (job `sixty`) beside job `swap` |
 | `stuck.py` | the left and right attacks of `chain.py`'s free cases, split by whether the blow moved the player |
 | `fresh.py` | what the rule expects of job `fresh`, and the comparison once it has run |
+| `decision.py` | how often a creature goes on at the key while the player stays in reach, and how long it waits otherwise |
 | `walkback.py` | how fast it moves on its way back, while its swing plays and after |
 | `rule.py` | the rule beside the measured gaps, and two other readings of it |
 | `counts/free.txt` | `fights.py` on jobs `swap` and `rest`, 2026-12-29 |
@@ -34,6 +35,8 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `counts/stuck.txt` | `stuck.py` on `swap` and `rest` |
 | `counts/sixty.txt` | `sixty.py`: job `sixty` beside job `swap` |
 | `counts/fresh-expected.txt` | `fresh.py predict`, written before job `fresh` ran |
+| `counts/fresh.txt` | `fresh.py compare`, job `fresh` (December 31, 2026) |
+| `counts/decision.txt` | `decision.py`, jobs `pin`, `chance`, `fresh`, `freshtrial` |
 | `counts/walkback.txt` | `walkback.py` on `swap` and `rest` |
 | `counts/walk-or-run.txt` | `threshold.py` on `swap` and `rest` |
 | `counts/rule.txt` | `rule.py --again` on `pin` and `chance` |
@@ -42,7 +45,7 @@ Jobs: `trial` (2 cases, 1 minute), `swap` and `rest` (free player, own and swapp
 styles), `pintrial`, `pin` (held in reach), `chance` (one body, many styles, held in reach),
 `sixty` (gecko and deathclaw, free, at 60 frames a second; one run, December 30, 2026),
 `fresh` (11 cases in the open, the player put back when far off or stuck, and 3 with the player's back to
-a fence, at 60 frames a second; not run yet), `freshtrial` (one case of each kind; `fresh.py check` says whether
+a fence, at 60 frames a second; one run, December 31, 2026), `freshtrial` (one case of each kind; `fresh.py check` says whether
 the scripts worked).
 `swap` and `rest` as they ran held two cases called "damage 1": SetAttackDamage was meant to weaken
 the push, changed nothing, and was taken out, so those are repeats. In `rest` the spore carrier slept.

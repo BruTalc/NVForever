@@ -3,7 +3,7 @@
 "ordinary": only left and right attacks count, and reach is the same share of those attacks alone.
 Usage: python chain_two_ways.py LOG [...]"""
 import math, sys
-from fights import load
+from fights import at_key, load
 from powers import split
 from replay import BODY, STYLE
 total = {}
@@ -23,7 +23,7 @@ for path in sys.argv[1:]:
             for a, z in zip(w, w[1:]):
                 if not ok(a) or any(a["t"] <= m <= z["t"] for m in stops):
                     continue
-                at = next((p for p in places.get(c, []) if a["g"] + key - .02 <= p[0] <= z["g"]), None)
+                at = at_key([p for p in places.get(c, []) if a["g"] <= p[0] <= z["g"]], a["g"], key)
                 if at and math.hypot(at[1] - at[3], at[2] - at[4]) <= reach:
                     n += 1
                     hit += z["g"] - a["g"] <= key + .2

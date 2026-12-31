@@ -121,6 +121,13 @@ class Fresh(unittest.TestCase):
         self.assertTrue(all(r[3] for r in rows))
         self.assertEqual(fresh.followed(rows, "Gecko"), (0, 2))
 
+    def test_an_attack_that_goes_on_before_the_next_position_counts(self):
+        way = [(0, 50), (.45, 50)]   # the key is at 0.53 s, the next position would come at 0.9 s
+        rows = [(.55, False, way, 0)]
+        self.assertEqual(fresh.followed(rows, "Gecko"), (0, 0))
+        self.assertEqual(fresh.followed(rows, "Gecko", True), (1, 1))
+        self.assertEqual(fights.at_key([(10., 1), (10.45, 2)], 10., .53), (10.45, 2))
+
 
 class WalkBack(unittest.TestCase):
     def test_speed_between_two_moments(self):

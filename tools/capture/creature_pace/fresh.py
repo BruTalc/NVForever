@@ -74,10 +74,11 @@ def check(path):
     return out
 
 
-def followed(rows, body):
-    """Left and right attacks with the player in reach at the key, and those followed there."""
+def followed(rows, body, fixed=False):
+    """Left and right attacks with the player in reach at the key, and those followed there. As written before job fresh ran, it needs a position between the key and the next
+    attack; one comes only every 0.08 s, so it misses most attacks that go on at the key itself. fixed: takes the last position before the next attack then."""
     key = min(BODY[body][0])[0]
-    near = [g for g, power, way, _ in rows if not power and next((d for t, d in way if t >= key - .02), 1e9) <= REACH[body] + 2]
+    near = [g for g, power, way, _ in rows if not power and next((d for t, d in way if t >= key - .02), way[-1][1] if fixed else 1e9) <= REACH[body] + 2]
     return sum(g <= key + .2 for g in near), len(near)
 
 
@@ -96,7 +97,7 @@ if __name__ == "__main__":
     else:
         for path in sys.argv[4:]:
             print("==", path.split("/")[-1])
-            new, err, hit, near, hoped = fights(path), [], 0, 0, 0
+            new, err, hit, near, hoped, right = fights(path), [], 0, 0, 0, [0, 0, 0]
             for name, (gap, share) in want.items():
                 rows = [x for x in new.get(name, []) if share or x[3]]
                 if len(rows) < 5:
@@ -108,9 +109,12 @@ if __name__ == "__main__":
                 if share:
                     h, n = followed(rows, name.split(",")[0])
                     hit, near, hoped = hit + h, near + n, hoped + n * share / 100
-                    line += f"; followed {h} of {n}, expected {share} %"
+                    h2, n2 = followed(rows, name.split(",")[0], True)
+                    right = [right[0] + h2, right[1] + n2, right[2] + n2 * share / 100]
+                    line += f"; followed {h} of {n} as counted before the run, {h2} of {n2} ({100 * h2 / max(n2, 1):.0f} %) with the count mended, expected {share} %"
                 print(line)
             if err:
                 print(f"root mean square error {(sum(e * e for e in err) / len(err)) ** .5:.2f} s")
             if near:
-                print(f"at the fence {100 * hit / near:.0f} % followed, expected {100 * hoped / near:.0f} %")
+                print(f"at the fence, as counted before the run: {100 * hit / near:.0f} % followed, expected {100 * hoped / near:.0f} %")
+                print(f"with the count mended: {right[0]} of {right[1]} ({100 * right[0] / right[1]:.0f} %) followed, expected {100 * right[2] / right[1]:.0f} %")

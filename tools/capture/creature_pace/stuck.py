@@ -2,7 +2,7 @@
 A blow moved the player when they were at least 20 units from where it began by the next one. Free cases (jobs swap and rest).
 Usage: python stuck.py LOG [...]"""
 import math, sys
-from fights import load
+from fights import at_key, load
 from powers import split
 from replay import BODY, STYLE
 total = {}
@@ -22,7 +22,7 @@ for path in sys.argv[1:]:
             if a["mask"] not in (1, 2) or len(way) < 2 or any(a["t"] <= m <= z["t"] for m in stops):
                 continue
             moved = math.dist(way[0][3:5], way[-1][3:5]) >= 20
-            at = next((p for p in way if p[0] >= a["g"] + key - .02), None)
+            at = at_key(way, a["g"], key)
             t = n.setdefault(moved, [0, 0, 0, []])
             t[2] += 1
             t[3].append(way[-1][3:5])
