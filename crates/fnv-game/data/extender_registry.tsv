@@ -1181,7 +1181,7 @@ gethigherpriorityeventhandlers	nvse_handler_lists	partial	Returns the priority M
 gethit3ddata	script	implemented	Returns the last hit's 3D data array by data type (0 position, 1 direction, 2 both). Invalid types and no hit give ar_Null.
 gethitattacker	script	implemented	Returns the attacker from the actor's hit information or a null form when unavailable.
 gethitbaseweapondamage	script	implemented	Returns the last hit's base weapon damage before multipliers (EXPL base damage for explosions), 0 without a hit.
-gethitextendedflag	script	partial	Reads hit flags. Dismemberment, limb explosion and broken weapon bits are never populated.
+gethitextendedflag	script	partial	Reads hit flags, a limb the hit cripples included. Dismemberment, limb explosion and broken weapon bits are never populated.
 gethitfatiguedamage	script	implemented	Returns the last hit's fatigue damage, 0 without a hit.
 gethithealthdamage	script	implemented	Reads health damage from the recorded hit context.
 gethitlimbdamage	script	review	Reads limb damage from the current or last hit. Live probe w2_01_gethitlimbdamage caught a 7th Rust mismatch: original gave 0.37 for a 22-damage hit on a target with Health set to 10000 (limb-condition points: 22 / (10000 * torso share) * 100, matching docs/handoff/observer-jip-audit-2026-10-25.md §3.6), whereas NVForever (crates/fnv-game/src/combat.rs) returns raw limb_damage (22) before that conversion; the combat.rs test only reads back the number it put in.
