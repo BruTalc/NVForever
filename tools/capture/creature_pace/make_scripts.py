@@ -1,6 +1,6 @@
 """Write the in-game scripts that trace how a creature paces its attacks (issue 9452).
 
-Usage: python make_scripts.py OUTDIR [swap|rest|trial|pin|pintrial|chance|sixty|fresh] [moveto]
+Usage: python make_scripts.py OUTDIR [swap|rest|trial|pin|pintrial|chance|sixty|fresh|freshtrial] [moveto]
 One creature at a time on the Searchlight Airport runway against a player who stands still with nothing worn. Lines of the log (creaturepace.log):
   RUN, JIP   the versions, and JIP LN's settings that change damage (all 0 here)
   GO, WAY, DID, ITEM, CHECK   the way there and the setup; CHECK's third field is 1 when it is right
@@ -36,7 +36,7 @@ def pace(name, form, style=OWN, damage=0, mod=NV, secs=S):
 
 
 STYLE = {}
-RATED = ("sixty", "fresh")   # held at 60 frames a second
+RATED = ("sixty", "fresh", "freshtrial")   # held at 60 frames a second
 CLAW, GECKO, SPORE, MOLE = "3BC67", "14F405", "F63EE", "3A379"   # CSDeathclaw, CSNVGecko, CSSporeCarrier, CSMolerat
 SWAP = [pace("Gecko", "14F3FD"), pace("Gecko, deathclaw style", "14F3FD", CLAW), pace("Gecko, spore carrier style", "14F3FD", SPORE),
         pace("Green Gecko", "D663", mod=HH), pace("Green Gecko, gecko style", "D663", GECKO, mod=HH),
@@ -58,6 +58,8 @@ FRESH = [pace(n, f, mod=m, secs=80) for n, f, m in (("Gecko", "14F3FD", NV), ("G
          ("Giant Rat", "14F3FF", NV), ("Cazador", "14F3FE", NV), ("Night Stalker", "14F402", NV), ("Fire Gecko", "14F400", NV))] + [
          pace("Giant Rat, radroach style", "14F3FF", "3A382", secs=80), pace("Night Stalker, gecko style", "14F402", GECKO, secs=80),
          pace("Green Gecko, fence", "D663", mod=HH, secs=60), pace("Deathclaw, fence", "14F42C", secs=60), pace("Night Stalker, fence", "14F402", secs=60)]
+# freshtrial: one case in the open and one at the fence, to see that the scripts of job fresh work
+FRESHTRIAL = [pace("Deathclaw", "14F42C", secs=45), pace("Green Gecko, fence", "D663", mod=HH, secs=45)]
 FENCE, FENCE_CREATURE = (34576, -120587), (122, 258)
 # chance: one body, many styles, player held in place: what the style's attack chance, block chance and Hold Timer each do (rule.py).
 # VCSUnaggressive 0/0, CSLibertyPrime 50/0, CSNVNightStalker 40/30, CSRadroach 70/10 with 1.5 to 3 s, CSNVGecko 60/40, CSNVCazador 90/10.
@@ -104,7 +106,7 @@ def main(outdir, kind="swap", first=""):
     global CASES, FAR
     if first == "moveto":
         FAR = [("MoveTo marker, far", NEAR[0][1]), *FAR]
-    CASES = dict(swap=SWAP, rest=REST, trial=[(*c[:7], 12, *c[8:]) for c in SWAP[:2]], pin=PIN, chance=CHANCE, sixty=SIXTY, fresh=FRESH, pintrial=[(*c[:7], 12, *c[8:]) for c in (PIN[0], PIN[-2])])[kind]
+    CASES = dict(swap=SWAP, rest=REST, trial=[(*c[:7], 12, *c[8:]) for c in SWAP[:2]], pin=PIN, chance=CHANCE, sixty=SIXTY, fresh=FRESH, freshtrial=FRESHTRIAL, pintrial=[(*c[:7], 12, *c[8:]) for c in (PIN[0], PIN[-2])])[kind]
     play = "mm == 0 || mm == 1023 || mm == 1002 || mm == 1028"
     loop = ["ref rFn = Player", 'string_var sOut = ""', *[f"int {k} = {g(k)}" for k in ("st", "ph", "b", "s")],
             f"float t0 = {g('t0')}", f"float wt = {g('wt')}", "float t = GetSessionTime", "float d = t - t0", "int mm = GetActiveMenuMode", s("st", "(st + 1)"),
@@ -200,7 +202,7 @@ def main(outdir, kind="swap", first=""):
     start = [f"int b = {g('b')}", 'string_var sN = ""', *names, "endif", "float t = GetSessionTime", 'ref rC = Player.AuxVarGetRef "*lk_c"', "rC.StartCombat Player",
              f"int rec = {g('rec')}", f"int w = {g('worn')}", f"int cnd = {g('cnd')}", "int dif = GetGameDifficulty", "float dt = Player.GetAV DamageThreshold", "float dr = Player.GetAV DamageResist", "int lv = Player.GetLevel",
              'string_var sOut = sv_Construct "CASE|%.3f|%g|%z|%g|%g|%g|%g|%g|%g|%g" t b sN rec dif w cnd dt dr lv', log(), "sv_Destruct sOut sN",
-             "float hp = Player.GetAV Health", s("hp", "hp"), s("tk", "t"), s("lb", "t"), s("la", "t"), *([] if kind != "fresh" else [s("lx", 0), s("ly", 0), s("sk", 0), *call("lk_fence", "")])]
+             "float hp = Player.GetAV Health", s("hp", "hp"), s("tk", "t"), s("lb", "t"), s("la", "t"), *([] if not kind.startswith("fresh") else [s("lx", 0), s("ly", 0), s("sk", 0), "ref rFn = Player", *call("lk_fence", "")])]
     chain = []
     for i, c in enumerate(CASES):
         chain.append(f"{'if' if i == 0 else 'elseif'} b == {i}")
@@ -211,7 +213,7 @@ def main(outdir, kind="swap", first=""):
             'string_var sOut = sv_Construct "STEP|%.3f|%g|%g|%g|%g" t b k v n', log(), "sv_Destruct sOut"]
     frame = ["ref rFn = Player", *(call("lk_pin", "") if "pin" in kind or kind == "chance" else []), *[f"int {k} = {g(k)}" for k in ("b", "k", "n", "kn", "was", "need", "cap", "nstep")], f"float hp = {g('hp')}", f"float tStep = {g('tk')}", "float t = GetSessionTime",
              'ref rC = Player.AuxVarGetRef "*lk_c"', "int act = rC.GetAnimAction", "int now = 0", "if act == 2 || act == 3", "  let now := 1", "endif", 'string_var sOut = ""',
-             "if now && was == 0", "  float dist = rC.GetDistance Player", "  float px = Player.GetPos X", "  float py = Player.GetPos Y", "  float tsc = TimeScale", "  float gs = GetCurrentTime * 3600 / tsc", f"  int loops = {g('st')}", '  let sOut := sv_Construct "BLOW|%.3f|%g|%g|%.1f|%.0f|%.0f|%.3f|%g|%g" t b k dist px py gs tsc loops', "  " + log(), f"  {s('lb', 't')}", f"  {s('la', 't')}", f"  {s('cl', 3)}", *([] if kind != "fresh" else call("lk_back", "  ")), "endif", s("was", "now"), *call("lk_trace", ""), f"int nst = {g('st')}", "if (nst % 6) == 0", *call("lk_where", "  "), "endif",
+             "if now && was == 0", "  float dist = rC.GetDistance Player", "  float px = Player.GetPos X", "  float py = Player.GetPos Y", "  float tsc = TimeScale", "  float gs = GetCurrentTime * 3600 / tsc", f"  int loops = {g('st')}", '  let sOut := sv_Construct "BLOW|%.3f|%g|%g|%.1f|%.0f|%.0f|%.3f|%g|%g" t b k dist px py gs tsc loops', "  " + log(), f"  {s('lb', 't')}", f"  {s('la', 't')}", f"  {s('cl', 3)}", *([] if not kind.startswith("fresh") else call("lk_back", "  ")), "endif", s("was", "now"), *call("lk_trace", ""), f"int nst = {g('st')}", "if (nst % 6) == 0", *call("lk_where", "  "), "endif",
              f"int cl = {g('cl')}", "if cl > 0", f"  {s('cl', '(cl - 1)')}", "  if cl == 1", *call("lk_clip", "    "), "  endif", "endif",
              "float h = Player.GetAV Health",
              "if h < (hp - 0.001)", "  float lost = hp - h", "  float dt = Player.GetAV DamageThreshold", "  float dr = Player.GetAV DamageResist",              '  let sOut := sv_Construct "HIT|%.3f|%g|%g|%g|%g|%.3f" t b k dt dr lost', "  " + log(), "  if lost >= 2", "    let n := n + 1", "    let kn := kn + 1", "  endif", f"  {s('n', 'n')}", f"  {s('kn', 'kn')}", *call("lk_more", "  "), "endif", s("hp", "h"),
@@ -235,14 +237,14 @@ def main(outdir, kind="swap", first=""):
             "if (t - tf) >= 1", "  let per := fr / (t - tf)", '  let sOut := sv_Construct "FPS|%.3f|%g|%.1f|%.2f|%g" t b per (GetCurrentTime * 3600 / TimeScale) turns', "  " + log(),
             "  let turns := turns * (per / aim) * (per / aim)", "  if turns < 5000", "    let turns := 5000", "  endif", "  " + s("tn", "turns"), "  " + s("tf", "t"), "  let fr := 0", "endif", s("fr", "fr"),
             "while j < turns", "  let j += 1", "loop", "sv_Destruct sOut"]
-    begin = "\n".join([s(k, 0) for k in ("st", "ph", "b", "s", "t0", "k", "n", "kn", "was", "hp", "tk", "ok", "go", "at", "nf", "nn", "cl", "code", *(("fr", "tf", "tn") if kind in RATED else ()), *(("lx", "ly", "sk") if kind == "fresh" else ()))] + ['SetGameMainLoopCallback (CompileScript "lk_loop.gek") 1 1 3', ""])
-    files = {f"user_defined_functions/{k}.gek": udf(*v) for k, v in dict(lk_loop=loop, lk_jip=jip, lk_go=go, lk_case=case, lk_put=put, lk_check=check, lk_more=more, lk_items=items, **way, lk_start=start, lk_step=step, lk_frame=frame, lk_clear=clear, lk_style=style, lk_dmg=dmg, lk_clip=clip, lk_trace=trace, lk_where=where, lk_near=near, **(dict(lk_rate=rate) if kind in RATED else {}), **(dict(lk_back=back, lk_fence=fence) if kind == "fresh" else {}), **(dict(lk_pin=pin) if "pin" in kind or kind == "chance" else {})).items()}
+    begin = "\n".join([s(k, 0) for k in ("st", "ph", "b", "s", "t0", "k", "n", "kn", "was", "hp", "tk", "ok", "go", "at", "nf", "nn", "cl", "code", *(("fr", "tf", "tn") if kind in RATED else ()), *(("lx", "ly", "sk") if kind.startswith("fresh") else ()))] + ['SetGameMainLoopCallback (CompileScript "lk_loop.gek") 1 1 3', ""])
+    files = {f"user_defined_functions/{k}.gek": udf(*v) for k, v in dict(lk_loop=loop, lk_jip=jip, lk_go=go, lk_case=case, lk_put=put, lk_check=check, lk_more=more, lk_items=items, **way, lk_start=start, lk_step=step, lk_frame=frame, lk_clear=clear, lk_style=style, lk_dmg=dmg, lk_clip=clip, lk_trace=trace, lk_where=where, lk_near=near, **(dict(lk_rate=rate) if kind in RATED else {}), **(dict(lk_back=back, lk_fence=fence) if kind.startswith("fresh") else {}), **(dict(lk_pin=pin) if "pin" in kind or kind == "chance" else {})).items()}
     files["Plugins/Scripts/gr_casino_luck.txt"] = begin
     for rel, text in files.items():
         p = Path(outdir) / "Data/NVSE" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(text.replace("\n", "\r\n").encode("ascii"))
-    (Path(outdir) / "run.json").write_text(json.dumps({"log": NAME + ".log", "max_seconds": dict(trial=150, swap=780, rest=780, pin=960, chance=1080, pintrial=150, sixty=260, fresh=1500)[kind], "fps_clamp": 0}))
+    (Path(outdir) / "run.json").write_text(json.dumps({"log": NAME + ".log", "max_seconds": dict(trial=150, swap=780, rest=780, pin=960, chance=1080, pintrial=150, sixty=260, fresh=1500, freshtrial=210)[kind], "fps_clamp": 0}))
 
 
 if __name__ == "__main__":

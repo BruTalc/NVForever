@@ -42,7 +42,8 @@ Jobs: `trial` (2 cases, 1 minute), `swap` and `rest` (free player, own and swapp
 styles), `pintrial`, `pin` (held in reach), `chance` (one body, many styles, held in reach),
 `sixty` (gecko and deathclaw, free, at 60 frames a second; one run, December 30, 2026),
 `fresh` (11 cases in the open, the player put back when far off or stuck, and 3 with the player's back to
-a fence, at 60 frames a second; not run yet).
+a fence, at 60 frames a second; not run yet), `freshtrial` (one case of each kind; `fresh.py check` says whether
+the scripts worked).
 `swap` and `rest` as they ran held two cases called "damage 1": SetAttackDamage was meant to weaken
 the push, changed nothing, and was taken out, so those are repeats. In `rest` the spore carrier slept.
 

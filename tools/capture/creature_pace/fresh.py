@@ -2,12 +2,14 @@
 The rule: from the "a:" key (a power attack: from its swing's end) the first moment the player is in reach, with the style's plain attack
 chance; else, and after a power attack that ends in reach, one Hold Timer later. In the open only gaps in which the player moved 20 units or
 more count; at the fence all do.
-Usage: python fresh.py predict SWAP_LOG REST_LOG      python fresh.py compare SWAP_LOG REST_LOG FRESH_LOG [...]     (more logs: builds of NVForever)"""
+Usage: python fresh.py predict SWAP_LOG REST_LOG      python fresh.py compare SWAP_LOG REST_LOG FRESH_LOG [...]     (more logs: builds of NVForever)
+       python fresh.py check LOG     whether the scripts worked in job freshtrial or fresh"""
 import math, random, statistics as st, sys
 from fights import load
 from powers import split
 from replay import BODY, REACH, STYLE
 from rule import gaps as held
+from sixty import rates
 OPEN = ["Gecko", "Green Gecko", "Deathclaw", "Giant Radscorpion", "Mole Rat", "Giant Rat", "Cazador", "Night Stalker", "Fire Gecko", "Giant Rat, radroach style", "Night Stalker, gecko style"]
 FENCE = ["Green Gecko, fence", "Deathclaw, fence", "Night Stalker, fence"]
 
@@ -49,6 +51,29 @@ def predict(old):
     return out
 
 
+def check(path):
+    """[(what, whether it is so)]: the scripts did what they should, whatever the creatures' pace."""
+    lines = [line.strip().split("|") for line in open(path, encoding="latin-1")]
+    of = lambda kind: [x for x in lines if x[0] == kind]
+    fps, out = rates(path), [("the job ended by itself", bool(of("DONE"))), ("no FAIL line", not of("FAIL")), ("every CHECK line is good", all(x[3] == "1" for x in of("CHECK"))),
+                             ("a CASE and an END line for every CHECK line", 0 < len(of("CHECK")) == len(of("CASE")) == len(of("END")))]
+    for x in of("CASE"):
+        c, name = x[2], x[3]
+        blows, resets = [y for y in of("BLOW") if y[2] == c], [y for y in of("RESET") if y[2] == c]
+        out.append((f"{name}: at least 10 attacks ({len(blows)})", len(blows) >= 10))
+        if len(blows) > 1:
+            clock = (float(blows[-1][7]) - float(blows[0][7])) / (float(blows[-1][1]) - float(blows[0][1]))
+            rate = fps.get(name) or [0]
+            out.append((f"{name}: 55 to 65 frames a second ({st.mean(rate):.0f}), game clock within 5 % of real time ({clock:.2f})", 55 <= st.mean(rate) <= 65 and abs(clock - 1) < .05))
+        if name.endswith("fence"):
+            off = [y for y in blows if math.dist((float(y[5]), float(y[6])), (34576, -120587)) > 60]
+            out.append((f"{name}: the player is within 60 units of the fence spot at two thirds of the attacks or more ({len(blows) - len(off)} of {len(blows)})", 3 * len(off) <= len(blows)))
+        else:
+            far = [y for y in blows if math.dist((float(y[5]), float(y[6])), (37000, -117160)) > 1000]
+            out.append((f"{name}: put back after every attack that found the player over 1000 units off ({len(far)}, put back {len(resets)} times)", all(any(0 <= float(z[1]) - float(y[1]) < .1 for z in resets) for y in far)))
+    return out
+
+
 def followed(rows, body):
     """Left and right attacks with the player in reach at the key, and those followed there."""
     key = min(BODY[body][0])[0]
@@ -57,6 +82,10 @@ def followed(rows, body):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "check":
+        found = check(sys.argv[2])
+        print("\n".join(("ok    " if ok else "FAULT ") + what for what, ok in found))
+        sys.exit(not all(ok for _, ok in found))
     old = {}
     for path in sys.argv[2:4]:
         old |= fights(path)

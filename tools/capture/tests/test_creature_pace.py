@@ -1,5 +1,6 @@
 """tools/capture/creature_pace: the in-game scripts' shape, the log reader and the rule."""
 import importlib.util
+import re
 import statistics as st
 import sys
 import tempfile
@@ -88,6 +89,22 @@ class Sixty(unittest.TestCase):
             c, r = sixty.case(p, "Gecko"), sixty.rates(p)
         self.assertEqual((c["n"], c["gap"], c["push"], c["clock"]), (3, 2.0, 80.0, 1.0))
         self.assertEqual(r, {"Gecko": [60.0] * 8})
+
+
+class Variables(unittest.TestCase):
+    def test_every_variable_is_declared_before_its_use(self):
+        """xNVSE refuses a script with an undeclared one; job fresh stopped on that (lk_start.gek, rFn)."""
+        for job in ("trial", "swap", "rest", "pin", "pintrial", "chance", "sixty", "fresh", "freshtrial"):
+            with tempfile.TemporaryDirectory() as d:
+                make_scripts.main(d, job)
+                for f in Path(d).rglob("*.gek"):
+                    known = set()
+                    for line in f.read_text("ascii").splitlines():
+                        line = re.sub(r'"[^"]*"', "", line)
+                        if m := re.match(r"\s*(?:int|float|ref|string_var|array_var) (\w+)", line):
+                            known.add(m[1])
+                        for name in re.findall(r"\blet (\w+)|\bCall (\w+)|\b([rs][A-Z]\w*)\b", line):
+                            self.assertIn("".join(name), known, f"{job} {f.name}: {line}")
 
 
 class Fresh(unittest.TestCase):
