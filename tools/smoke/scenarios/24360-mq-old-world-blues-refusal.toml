@@ -1,7 +1,7 @@
 [[scenario]]
 name = "mq-old-world-blues-refusal"
 kind = "tool"
-source = "issue #ISSUE (player report on Discord, 0.10.2): refusing to help the Think Tank, asking for the exit and shrugging the radar fence off left Welcome to the Big Empty (NVDLC03MQ01) at 10 and Big MT's elevators locked for good. The closing choice 01014324 shares three lines, 0101356E stored first; sorted by index, 01013559 was said as if the player had agreed. The original says 0101356E, which asks again [observed: 2026-12-31, two runs] (docs/spec-notes/dialogue.md 1.2)"
+source = "issue #11154 (player report on Discord, 0.10.2): refusing to help the Think Tank, asking for the exit and shrugging the radar fence off left Welcome to the Big Empty (NVDLC03MQ01) at 10 and Big MT's elevators locked for good. The closing choice 01014324 shares three lines, 0101356E stored first; sorted by index, 01013559 was said as if the player had agreed. The original says 0101356E, which asks again [observed: 2026-12-31, two runs] (docs/spec-notes/dialogue.md 1.2)"
 areas = ["quests", "scripts", "dialogue"]
 paths = ["crates/fnv-game/walkthrough/old-world-blues-refusal.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/data.rs"]
 commands = [["script", "run", "{data}", "FalloutNV.esm", "OldWorldBlues.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/old-world-blues-refusal.actions.json"]]
