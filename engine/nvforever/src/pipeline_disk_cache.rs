@@ -1427,7 +1427,7 @@ mod tests {
         assert_eq!(build_stamp(Some("1234567"), Some("abcdef0")), old);
         assert_eq!(build_stamp(None, None), nvf_build::describe());
         left_by(&dir, &old);
-        assert_eq!(prepare_dir(&dir, &new), (Found::OtherBuild(Some(old)), 3, 0));
+        assert_eq!(prepare_dir(&dir, &new, false), (Found::OtherBuild(Some(old)), 3, 0));
         assert_eq!(std::fs::read_to_string(dir.join(STAMP_FILE)).unwrap(), new);
         std::fs::remove_dir_all(dir).unwrap();
     }
