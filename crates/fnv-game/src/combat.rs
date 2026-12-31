@@ -2289,7 +2289,7 @@ End
         g.extra.entry(TARGET_REF).or_default().actor_values.insert(HEALTH, 50.0);
         let health = |g: &mut Game| actor::actor_value(g, TARGET_REF, HEALTH).unwrap();
         let before = health(&mut g);
-        let mut touch = |g: &mut Game, d: f64| g.held_damage(TARGET_REF, FormId::PLAYER_REF, Some(WEAPON), d);
+        let touch = |g: &mut Game, d: f64| g.held_damage(TARGET_REF, FormId::PLAYER_REF, Some(WEAPON), d);
         for _ in 0..10 {
             assert_eq!(touch(&mut g, 0.5), HeldDamage::Taken);
         }
