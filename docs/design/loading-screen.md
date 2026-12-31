@@ -302,7 +302,8 @@ cancellation and a cold New Game gift at 16:9 and 4:3 after this review revision
   averaged 0.03-0.2 of SDR white, the pictures 0.17-0.74 from their first frame]. The travel
   does not wait for it: a long frame under the screen steps the fade on, and a screen that
   comes down sooner takes its cover with it. Not under `NVF_PLAY_TEST_LOADING_SHOT`, whose
-  shot is of the screen as it looks.
+  shot is of the screen as it looks. Logged once clear: `loading screen: up out of black after
+  <s> s, <n>% of its light` (smoke `loading-screen-fade`).
 - The tip (`loading_look::fit_tip`): the record's DESC at the top, set by the LSCT its WMI1
   names: box, font, colour and alignment (`fnv_world::loadscreen::TipStyle`; without an LSCT
   of the tip type, the values of the base game's one). x and width follow the window's width

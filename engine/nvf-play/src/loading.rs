@@ -611,7 +611,7 @@ fn spawn_screen(commands: &mut Commands, loading: &mut Loading, art: &mut Art, t
     if !shot || screen_level() < 1.0 {
         let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
         let since = shot.then_some(f64::NEG_INFINITY);
-        commands.spawn((ScreenFade { since }, full, BackgroundColor(Color::BLACK.with_alpha(cover_alpha(if shot { 0.0 } else { 1.0 }, screen_level()))), ZIndex(1), ChildOf(root)));
+        commands.spawn((ScreenFade { since, done: shot }, full, BackgroundColor(Color::BLACK.with_alpha(cover_alpha(if shot { 0.0 } else { 1.0 }, screen_level()))), ZIndex(1), ChildOf(root)));
     }
 }
 
@@ -625,6 +625,8 @@ fn cover_alpha(left: f32, level: f32) -> f32 {
 #[derive(Component)]
 struct ScreenFade {
     since: Option<f64>,
+    /// The black has cleared (logged).
+    done: bool,
 }
 
 /// How much of the black is left `t` real seconds into a screen: none from
@@ -641,8 +643,13 @@ fn fade_left(t: f32) -> f32 {
 fn screen_fade(mut commands: Commands, real: Res<Time<Real>>, mut fades: Query<(Entity, &mut BackgroundColor, &mut ScreenFade)>) {
     let now = real.elapsed_secs_f64();
     for (e, mut bg, mut fade) in &mut fades {
-        let left = fade_left((now - *fade.since.get_or_insert(now)) as f32);
+        let since = *fade.since.get_or_insert(now);
+        let left = fade_left((now - since) as f32);
         let level = screen_level();
+        if left <= 0.0 && !fade.done {
+            fade.done = true;
+            info!("loading screen: up out of black after {:.2} s, {:.0}% of its light", now - since, level * 100.0);
+        }
         if left <= 0.0 && level >= 1.0 {
             commands.entity(e).despawn();
             continue;
