@@ -992,6 +992,15 @@ Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 
       time touched since the last one, and the first half a second's, so a hold pays what the
       host's would to within half a blow, over as often as under [design]. Before, each was
       worth a full second, the first too: 3.07 s paid as 4 [observed in NVForever, #10818].
+    - **Let go early:** before the clip's `Fire` key it is a tap, one whole blow; just after
+      it, a hold that pays only the few hundredths of a second it touched [design].
+    - **Whether a blow counts as a critical** (scripts, challenges, the weapon's critical
+      effect, Fatal Crits Always Gib) is rolled once a blow, at the weapon's chance, for a
+      guest's blow of a whole second too [design]. Apart from it, the criticals' damage comes
+      with the time touched, as above.
+    - **Real-time V.A.T.S.** (vats-mode.md §22): with a part lit within reach the blows come
+      whole, at the weapon's rate, each with its roll and its Action Points; nothing is taken
+      between them and nobody gets a blow out of turn [design].
   - **Combos.** An attack clip's `a:` text key names the attack group to play next,
     and its time is when the clip may be interrupted for it [documented: GECK wiki
     NiTextKeyExtraData: `a:R` plays AttackRight, `a:7` Attack7, a blank key a random

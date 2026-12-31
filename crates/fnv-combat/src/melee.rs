@@ -287,9 +287,9 @@ pub struct HeldBlow {
 }
 
 impl HeldBlow {
-    /// The damage of `secs` of contact, and whether a critical is in it. `owed` keeps the
+    /// The damage of `secs` of contact, criticals with it. `owed` keeps the
     /// part of a critical's roll left over for the next step; `roll` gives 0..1.
-    pub fn part(&self, secs: f32, owed: &mut f32, mut roll: impl FnMut() -> f32) -> (f32, bool) {
+    pub fn part(&self, secs: f32, owed: &mut f32, mut roll: impl FnMut() -> f32) -> f32 {
         let secs = if secs.is_finite() { secs.clamp(0.0, 1.0) } else { 0.0 };
         *owed += secs * HELD_HITS;
         let mut criticals = 0u32;
@@ -298,7 +298,7 @@ impl HeldBlow {
             *owed -= 1.0;
             criticals += u32::from(roll() * 100.0 < self.chance);
         }
-        (self.per_second * secs + self.critical * criticals as f32, criticals > 0)
+        self.per_second * secs + self.critical * criticals as f32
     }
 }
 
@@ -777,27 +777,24 @@ mod tests {
         let blow = HeldBlow { per_second: 30.0, critical: 4.0, chance: 25.0 };
         let run = |fps: u32| {
             // Every fourth roll is a critical.
-            let (mut n, mut owed, mut sum, mut hits) = (0u32, 0.0, 0.0, 0);
+            let (mut n, mut owed, mut sum) = (0u32, 0.0, 0.0);
             for _ in 0..fps * 10 {
-                let (d, c) = blow.part(1.0 / fps as f32, &mut owed, || {
+                sum += blow.part(1.0 / fps as f32, &mut owed, || {
                     n += 1;
                     if n % 4 == 0 { 0.1 } else { 0.9 }
                 });
-                sum += d;
-                hits += u32::from(c);
             }
-            (sum / 10.0, hits)
+            sum / 10.0
         };
         let want = 30.0 + 4.0 * HELD_HITS / 4.0;
         for fps in [13, 21, 60, 144, 240] {
-            let (a_second, hits) = run(fps);
+            let a_second = run(fps);
             assert!((a_second - want).abs() < want * 0.02, "{fps} fps: {a_second}, not {want}");
-            assert!(hits > 0);
         }
         let mut owed = 0.0;
-        let (first, critical) = HeldBlow { chance: 0.0, ..blow }.part(0.01, &mut owed, || 0.0);
-        assert!((first - 0.3).abs() < 1e-5 && !critical, "{first}");
-        assert_eq!(blow.part(f32::NAN, &mut owed, || 0.0).0, 0.0, "a broken clock deals nothing");
+        let first = HeldBlow { chance: 0.0, ..blow }.part(0.01, &mut owed, || 0.0);
+        assert!((first - 0.3).abs() < 1e-5, "{first}");
+        assert_eq!(blow.part(f32::NAN, &mut owed, || 0.0), 0.0, "a broken clock deals nothing");
     }
 
     /// A tap of the Ripper: one blow at Fire, the clip plays through, no loop.

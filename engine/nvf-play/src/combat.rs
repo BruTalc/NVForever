@@ -7953,8 +7953,11 @@ fn melee(
     // A held automatic weapon hurts what it touches by the time it touches it
     // ([`held_blade`]). `parts`: this step's share for a target that gets a whole blow with
     // it; `only`: the targets a blow out of turn is for. V.A.T.S. mode's swings are taps.
-    let mut parts_now: HashMap<FormId, (f32, bool)> = HashMap::new();
+    let mut parts_now: HashMap<FormId, f32> = HashMap::new();
     let mut only: Option<Vec<FormId>> = None;
+    // VATS mode's swing lands on its mark when the mark is still close and the first
+    // thing on the line from the eye to it (100 % accuracy, vats-mode.md §16.2).
+    let vats_mark = vats.as_deref().filter(|v| !v.real_time_active() || v.rt_weapon_matches(id)).and_then(|v| v.melee_mark());
     match contact {
         None => c.held_blade.end(),
         Some(secs) => {
@@ -7966,28 +7969,29 @@ fn melee(
                 world.protect(script.as_deref(), FormId::PLAYER_REF);
                 fnv_combat::projectile::swing_reaching(&world, &c.tuning, eye, player.feet[2], dir, reach, PLAYER)
             };
-            if !touched.is_empty() {
+            let touched: Vec<FormId> = touched.iter().map(|(actor, _)| FormId(*actor as u32)).collect();
+            let aimed = vats_mark.is_some();
+            if !touched.is_empty() && !aimed {
                 c.held_blade.secs += secs;
                 c.held_blade.steps += 1;
             }
-            let mut due = Vec::new();
-            for (actor, _) in &touched {
-                let target = FormId(*actor as u32);
-                let Some(rate) = c.held_blade.rate(target) else {
-                    due.push(target);
+            let mut due = c.held_blade.first_touched(&touched, aimed);
+            for target in touched {
+                if aimed || due.contains(&target) {
                     continue;
-                };
+                }
+                let rate = c.held_blade.touch(target);
                 rate.since += secs;
-                let (part, critical) = rate.blow.part(secs, &mut rate.owed, || c.rng.next_f32());
+                let part = rate.blow.part(secs, &mut rate.owed, || c.rng.next_f32());
                 let (scale, push) = (rate.scale, rate.push);
                 if strike.is_some() {
-                    parts_now.insert(target, (part, critical));
+                    parts_now.insert(target, part);
                 } else if part * scale > 0.0 {
                     let fells = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
                         with_world(rt, &mut sim, |rt| rt.game.held_damage(target, FormId::PLAYER_REF, Some(id), f64::from(part * scale)) == fnv_game::combat::HeldDamage::Fells)
                     });
                     if fells {
-                        parts_now.insert(target, (part, critical));
+                        parts_now.insert(target, part);
                         due.push(target);
                     } else {
                         stats.damage += part * scale;
@@ -8016,9 +8020,6 @@ fn melee(
         // A blow that meets no one but strikes the world within reach (a wall, the
         // ground ahead) shows its impact there.
         let mut struck_world: Option<WorldHit> = None;
-        // VATS mode's swing lands on its mark when the mark is still close and the first
-        // thing on the line from the eye to it (100 % accuracy, vats-mode.md §16.2).
-        let vats_mark = vats.as_deref().filter(|v| !v.real_time_active() || v.rt_weapon_matches(id)).and_then(|v| v.melee_mark());
         // The blow is a queued special attack of the classic style: its damage multiplier
         // and the effect it puts on the target (docs/design/vats-classic.md §9).
         let vats_special = vats.as_deref().and_then(|v| v.swing_special());
@@ -8321,6 +8322,7 @@ fn melee(
                 push = held_blade::held_push(&c.rules, &blow, agility);
                 let (part, crit) = c.held_blade.touch(target).struck(blow, secs, away.then_some(every), parts_now.remove(&target), || c.rng.next_f32());
                 dealt = part + (dealt - plain * changed).max(0.0);
+                d.critical |= crit;
                 info.critical |= crit;
             }
             let r = apply_hit_in_vats(script.as_deref_mut(), &mut sim, target, dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &items, guard_broken, crit_effect(c, Some(id)), vats_mark.is_some());

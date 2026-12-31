@@ -36,22 +36,26 @@ pub(super) struct Rate {
 }
 
 impl Rate {
-    /// A blow landed, worth `blow`: what of it comes off now, and whether with a critical.
-    /// Here that is the step's `secs` (or `now`, its part worked out already) and the rest
+    /// A blow landed, worth `blow`: what of it comes off now, and whether the blow counts as
+    /// a critical one (for scripts, challenges and the weapon's critical effect). That is
+    /// rolled once a blow, whatever time it stands for: the criticals' damage comes with the
+    /// parts, many rolls to a second [design]. Of the damage, here that is the step's `secs` (or `now`, its part worked out already) and the rest
     /// follows step by step. `whole`: the target's health is another player's game's to
     /// change (a co-op guest's hits, hits on another player), which gets the blows whole, one
     /// each `whole` seconds; nothing then follows here. Such a blow is worth the time touched
     /// since the last one, and the first, which has none behind it, half of `whole`: what a
     /// hold pays is then within half a blow of the time it touched, over as often as under
     /// [design]. (A whole first blow made a guest's hold worth a second more than the host's.)
-    pub fn struck(&mut self, blow: HeldBlow, secs: f32, whole: Option<f32>, now: Option<(f32, bool)>, roll: impl FnMut() -> f32) -> (f32, bool) {
+    pub fn struck(&mut self, blow: HeldBlow, secs: f32, whole: Option<f32>, now: Option<f32>, mut roll: impl FnMut() -> f32) -> (f32, bool) {
         self.blow = if whole.is_some() { HeldBlow::default() } else { blow };
         let (since, begun) = (std::mem::take(&mut self.since), std::mem::replace(&mut self.begun, true));
-        match (whole, now) {
+        let critical = roll() * 100.0 < blow.chance;
+        let part = match (whole, now) {
             (Some(every), _) => blow.part(if begun { since.min(every) } else { every / 2.0 }, &mut self.owed, roll),
             (None, Some(now)) => now,
             (None, None) => blow.part(secs, &mut self.owed, roll),
-        }
+        };
+        (part, critical)
     }
 }
 
@@ -75,8 +79,22 @@ pub(super) struct HeldBlade {
 }
 
 impl HeldBlade {
-    pub fn rate(&mut self, target: FormId) -> Option<&mut Rate> {
-        self.rates.get_mut(&target)
+    /// Whom of `touched` this hold touches for the first time: a blow out of turn is for
+    /// them. They are known from then on, whether that blow strikes them or not, so nobody
+    /// gets one on frame after frame. `aimed`: real-time V.A.T.S. aims the blows. They come
+    /// whole, at the weapon's rate, each with its roll and its Action Points, so there is
+    /// none out of turn, and a contact that goes on without V.A.T.S. takes nothing until the
+    /// next blow [design].
+    pub fn first_touched(&mut self, touched: &[FormId], aimed: bool) -> Vec<FormId> {
+        if aimed {
+            self.rates = touched.iter().map(|t| (*t, Rate::default())).collect();
+            return Vec::new();
+        }
+        let new: Vec<FormId> = touched.iter().copied().filter(|t| !self.rates.contains_key(t)).collect();
+        for t in &new {
+            self.touch(*t);
+        }
+        new
     }
 
     /// The target was touched: known from now on, with nothing to take until a blow says
@@ -103,11 +121,50 @@ mod tests {
     #[test]
     fn a_hold_forgets_whom_the_last_one_touched() {
         let mut b = HeldBlade::default();
-        assert!(b.rate(FormId(7)).is_none());
+        assert_eq!(b.first_touched(&[FormId(7)], false), [FormId(7)]);
         b.touch(FormId(7)).scale = 0.5;
-        assert_eq!(b.rate(FormId(7)).map(|r| r.scale), Some(0.5));
+        assert!(b.first_touched(&[FormId(7)], false).is_empty());
+        assert_eq!(b.touch(FormId(7)).scale, 0.5);
         b.end();
-        assert!(b.rate(FormId(7)).is_none());
+        assert_eq!(b.first_touched(&[FormId(7)], false), [FormId(7)]);
+    }
+
+    /// A blow out of turn is for a target once, though it is not struck (a V.A.T.S. miss, a
+    /// second person in reach of a blow aimed at the first); real-time V.A.T.S. has none.
+    #[test]
+    fn nobody_gets_a_blow_out_of_turn_twice_in_a_hold() {
+        let (lit, other) = (FormId(7), FormId(8));
+        let mut b = HeldBlade::default();
+        assert_eq!(b.first_touched(&[lit], false), [lit]);
+        assert_eq!(b.first_touched(&[lit, other], false), [other], "neither was struck");
+        assert!(b.first_touched(&[lit, other], false).is_empty());
+        // V.A.T.S. on during the hold: no steps on top of its whole blows, and none out of turn.
+        b.touch(lit).blow = HeldBlow { per_second: 30.0, critical: 0.0, chance: 0.0 };
+        for _ in 0..3 {
+            assert!(b.first_touched(&[lit, other], true).is_empty());
+            assert_eq!(b.touch(lit).blow, HeldBlow::default());
+        }
+        assert!(b.first_touched(&[lit, other], false).is_empty(), "off again: the next blow goes on from here");
+    }
+
+    /// A blow is a critical one as often as the weapon's chance says, a blow for another
+    /// player's game too, which holds a second's rolls (nearly all of them were).
+    #[test]
+    fn a_blow_counts_as_a_critical_at_the_weapons_chance() {
+        let blow = HeldBlow { per_second: 30.0, critical: 5.0, chance: 5.0 };
+        for whole in [Some(1.0), None] {
+            let (mut rng, mut marked, mut sum) = (fnv_combat::rng::SplitMix::new(7), 0, 0.0);
+            let mut r = Rate { begun: true, ..Rate::default() };
+            for _ in 0..4000 {
+                r.since = 1.0;
+                let (part, critical) = r.struck(blow, 1.0 / 60.0, whole, None, || rng.next_f32());
+                marked += u32::from(critical);
+                sum += part;
+            }
+            assert!((120..=280).contains(&marked), "{marked} of 4000");
+            let want = if whole.is_some() { 30.0 + 5.0 * 3.0 } else { 0.75 };
+            assert!((sum / 4000.0 - want).abs() < want * 0.1, "{}", sum / 4000.0);
+        }
     }
 
     /// The push is a hit's, not a blow's: near the original's 39 units in the first second,
@@ -139,7 +196,7 @@ mod tests {
                     blows += r.struck(blow, 1.0 / 60.0, whole, None, || 1.0).0;
                 } else {
                     let own = r.blow;
-                    steps += own.part(1.0 / 60.0, &mut r.owed, || 1.0).0;
+                    steps += own.part(1.0 / 60.0, &mut r.owed, || 1.0);
                 }
             }
             (blows, steps)
@@ -156,6 +213,6 @@ mod tests {
         }
         let (blows, steps) = run(None, 0, 180);
         assert!((blows + steps - 90.0).abs() < 0.01 && blows < 2.0, "{blows} {steps}");
-        assert_eq!(Rate::default().struck(blow, 1.0, None, Some((7.0, true)), || 1.0), (7.0, true), "rolled already");
+        assert_eq!(Rate::default().struck(blow, 1.0, None, Some(7.0), || 1.0), (7.0, false), "worked out already");
     }
 }
