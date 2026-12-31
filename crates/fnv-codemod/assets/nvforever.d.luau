@@ -606,6 +606,7 @@ declare physics: {
 declare input: {
     set_input_consumed: (name: string, consumed: boolean) -> (boolean?, HostError?),
     set_bind_consumed: (name: string, consumed: boolean) -> (boolean?, HostError?),
+    -- input.bind. "control:Activate" follows keyboard and mouse remaps. Bind pads separately.
     register_action: (name: string, default_bind: string) -> (OwnedHandle?, HostError?),
     is_pressed: (name: string) -> boolean,
     just_pressed: (name: string) -> boolean,
@@ -802,7 +803,9 @@ declare content: {
     define_perk: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     define_faction: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     -- API 0.2+, content.define. face_from selects a loaded NPC base for appearance.
-    -- With face_from, only NPC clones apply. Their inventory overrides the supplied inventory.
+    -- With face_from, only NPC clones apply.
+    -- With clone_from: `inventory` comes on top of the cloned actor's items. An item's
+    -- `equip`, and `level` and `health`, are checked but not used yet.
     define_npc: (spec: { clone_from: FormId?, face_from: FormId?, [string]: any }) -> (RuntimeFormResult?, HostError?),
     define_world_object: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     resolve_runtime_form: (key: string) -> FormId?,
@@ -829,6 +832,7 @@ declare ai_patrols: {
 }
 declare ai: typeof(ai_patrols)
 
+-- dialogue.write: say_line and DialogueResponse audio_asset can have a sibling .lip.
 declare dialogue_audio: {
     register_dialogue_root: (target: { actor_ref: FormId? , actor_base: FormId? }, node_id: string, greeting: string, choices: { DialogueChoice }) -> (OwnedHandle?, HostError?),
     open_dialogue: (npc: FormId, node_id: string) -> (boolean?, HostError?),
@@ -843,6 +847,8 @@ declare world: {
 }
 
 declare quests_world: {
+    -- content.define. New active objectives and completions use the game's quest notices.
+    -- Stage or text changes alone are silent. Restoring a save does not replay notices.
     register_quest: (spec: { quest_key: string, title: string, description: string?, priority: number?, active: boolean? }) -> (OwnedHandle?, HostError?),
     set_quest_stage: (quest_key: string, stage: number, log_entry: string?) -> (boolean?, HostError?),
     set_quest_objective: (quest_key: string, obj_id: number, text: string, target: any, state: "active" | "completed" | "failed") -> (boolean?, HostError?),

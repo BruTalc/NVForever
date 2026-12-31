@@ -165,6 +165,29 @@ pub(super) fn solo_perf() -> bool {
 }
 
 impl Repl {
+    /// A guest: the objects that came into a trap's volume in this game (trap, object). Its
+    /// own drop goes to the host at once and is told of when it has the host's number
+    /// ([`guest_made`]); what it carries or has just let go of is told of now. Everything
+    /// else moves in the host's game too, which sees it there (#10904).
+    pub(super) fn note_crossed(&mut self, world: &fnv_sim::World, crossed: impl IntoIterator<Item = (FormId, FormId)>, now: f32) {
+        self.crossed_at.retain(|_, at| now - *at < CROSSED_AGAIN);
+        for (trap, item) in crossed {
+            let Some(s) = world.peek(item).filter(|s| !s.deleted()).map(|s| (s.base, s.player_drop)).or_else(|| world.placed.get(item).map(|p| (p.base, false))) else { continue };
+            if is_clone_alias(s.0) || trap.0 >= GUEST_CREATED || self.crossed_at.contains_key(&(trap.0, item.0)) {
+                continue;
+            }
+            if item.0 >= GUEST_CREATED && s.1 && !self.host_items.contains(&item.0) {
+                self.drops_crossed.entry(item.0).or_default().insert(trap.0);
+            } else if self.carrying.is_some_and(|(id, _)| id == item.0) {
+                self.crossed_out.push((trap.0, item.0));
+            } else {
+                continue;
+            }
+            self.crossed_at.insert((trap.0, item.0), now);
+        }
+        self.drops_crossed.retain(|k, _| world.peek(FormId(*k)).is_some_and(|s| !s.deleted()));
+    }
+
     pub(super) fn leave_rests(&mut self) {
         self.carried.clear();
         self.restart_rests();
@@ -513,6 +536,15 @@ pub(super) struct Repl {
     /// was last seen and since when it has lain there; and those sent to the host.
     drops_waiting: HashMap<u32, (f32, [f32; 3], f32)>,
     drops_sent: BTreeSet<u32>,
+    /// A guest's: its drops that came into a trap's volume here before the host gave them
+    /// its number, and the traps (`super::traps`, #10904). Such a drop goes to the host at
+    /// once, not when it has come to rest.
+    pub(super) drops_crossed: BTreeMap<u32, BTreeSet<u32>>,
+    /// A guest's: (trap, item by the host's number) to tell the host of (#10904).
+    pub(super) crossed_out: Vec<(u32, u32)>,
+    /// A guest's: when each (trap, item here) pair was last noted: a held item swinging in a
+    /// tripwire is told of once in [`CROSSED_AGAIN`].
+    crossed_at: HashMap<(u32, u32), f32>,
     /// A guest's copies of the players' dropped items in the host's world (base, count),
     /// and those the host's world took away (its own pickup or another player's).
     pub(super) shared: HashMap<u32, (u32, i32)>,
@@ -557,6 +589,10 @@ struct Slow {
     hostile: bool,
     /// Its interior cell or worldspace in the host's world (`net::NpcState::space`).
     space: u32,
+    /// What it wears in the host's game, heard before this game had made it: this game
+    /// makes an actor the host created from this very look, a little later, and the host
+    /// says a look again only when it changes (#11014). Put on by [`dress_made`].
+    worn_waiting: Option<Vec<FormId>>,
 }
 
 #[derive(Default)]
@@ -2932,19 +2968,51 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
             }
             let s = slow.entry(c.reference).or_default();
             (s.base, s.level, s.all_levels, s.rolls) = (*base, *level, *all_levels, *rolls);
+            let items: Vec<FormId> = worn.iter().map(|&i| FormId(i)).filter(|&i| !is_clone_alias(i)).collect();
+            // Heard of a dead one too: it may live again before this game makes it.
+            if !is_here(w, rf) {
+                s.worn_waiting = Some(items);
+                return false;
+            }
+            s.worn_waiting = None;
             // The body's inventory is this player's own loot, not the host's.
             if s.dead {
                 return false;
             }
-            let items: Vec<FormId> = worn.iter().map(|&i| FormId(i)).filter(|&i| !is_clone_alias(i)).collect();
-            let dressed = w.wear_as(rf, &items).unwrap_or(false);
-            if dressed {
-                info!("replication: {rf} dressed as in the host's game ({} items)", items.len());
-                if let Some(res) = residents {
-                    res.redraw(commands, c.reference);
-                }
-            }
-            dressed
+            dress(w, rf, &items, residents, commands)
+        }
+    }
+}
+
+/// Whether this game has the reference `rf`, placed or made.
+fn is_here(world: &fnv_sim::World, rf: FormId) -> bool {
+    world.peek(rf).is_some() || world.placed.get(rf).is_some()
+}
+
+/// Dress `rf` as in the host's game, and draw it again if that changed anything.
+fn dress(world: &mut fnv_sim::World, rf: FormId, items: &[FormId], residents: Option<&mut Residents>, commands: &mut Commands) -> bool {
+    let dressed = world.wear_as(rf, items).unwrap_or(false);
+    if dressed {
+        info!("replication: {rf} dressed as in the host's game ({} items)", items.len());
+        if let Some(res) = residents {
+            res.redraw(commands, rf.0);
+        }
+    }
+    dressed
+}
+
+/// The guest: put on what was heard of an actor's clothes before it was made here
+/// ([`Slow::worn_waiting`]), once it is. Not on a dead one: its inventory is this player's
+/// own loot. A temporary clone of this game's own under the number is not the host's actor.
+pub(super) fn dress_made(r: &mut Repl, world: &mut fnv_sim::World, mut residents: Option<&mut Residents>, commands: &mut Commands) {
+    for (&id, s) in r.slow.iter_mut().filter(|(_, s)| s.worn_waiting.is_some()) {
+        let rf = FormId(id);
+        if !is_here(world, rf) {
+            continue;
+        }
+        let items = s.worn_waiting.take().unwrap_or_default();
+        if !s.dead && !local_clone_ref(world, id) {
+            dress(world, rf, &items, residents.as_deref_mut(), commands);
         }
     }
 }
@@ -3252,6 +3320,7 @@ fn guest_made(r: &mut Repl, sim: &mut nvf_play::sim::SimState, lf: FormId, hf: F
             n.player_drop = true;
         }
     }
+    r.crossed_out.extend(r.drops_crossed.remove(&lf.0).into_iter().flatten().map(|trap| (trap, hf.0)));
     r.shared.insert(hf.0, (s.base.0, s.count));
     r.host_items.insert(hf.0);
     r.refreshed.extend([lf.0, hf.0]);
@@ -3298,6 +3367,9 @@ fn give_back(sim: &mut nvf_play::sim::SimState, base: FormId, count: i32, data: 
 /// mods, magazine and owner).
 type OwnDrop = (FormId, u32, i32, u32, [f32; 3], [f32; 3], ItemData);
 
+/// How long after a trap was told of an item before it is told again (seconds) [design].
+const CROSSED_AGAIN: f32 = 1.0;
+
 /// A guest's own dropped items lying here not yet sent to the host: created by this game
 /// ([`GUEST_CREATED`] and up), and none the host's world sent (`host_items`). A host's
 /// world can number its own created references in that range too (its counter is its
@@ -3322,14 +3394,14 @@ fn guest_drops(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, phy
             (w.1, w.2) = (pos, now);
         }
         let (since, still) = (w.0, w.2);
-        if !sleeping && now - still < DROP_REST && now - since < CARRY_FALL_MAX {
+        if !r.drops_crossed.contains_key(&k.0) && !sleeping && now - still < DROP_REST && now - since < CARRY_FALL_MAX {
             continue;
         }
         send_loose(link, &mut r.loose_out, None, &Loose::Dropped { local: k.0, base, count, cell, pos, rot, data });
         r.drops_sent.insert(k.0);
         r.drops_waiting.remove(&k.0);
         r.loose += 1;
-        info!("replication: this player dropped {} x{count} {k}, at rest at {pos:?}: it goes to the host", sim.name(FormId(base)).as_deref().unwrap_or("?"));
+        info!("replication: this player dropped {} x{count} {k}, {} at {pos:?}: it goes to the host", sim.name(FormId(base)).as_deref().unwrap_or("?"), if r.drops_crossed.contains_key(&k.0) { "falling through a trap" } else { "at rest" });
     }
     // A host that never answered (it is gone): the units go back.
     let stale: Vec<u32> = r.held.iter().filter(|(_, h)| now - h.at > HELD_SECONDS).map(|(k, _)| *k).collect();
@@ -7194,6 +7266,33 @@ mod tests {
         assert!(!guest_made(&mut r, &mut guest, hosts, FormId(0xFF00_0789), &mut moved));
     }
 
+    /// #10904: a guest's own drop through a tripwire is told of once it has the host's
+    /// number; a carried object at once; one that is neither, or a copy of the host's, never.
+    #[test]
+    fn a_guests_items_through_a_trap_are_told_to_the_host_by_its_numbers() {
+        let (wire, hosts) = (FormId(0x0016_5269), FormId(0xFF00_0456));
+        let mut guest = gun_world();
+        let mut r = Repl::default();
+        let local = FormId(GUEST_CREATED + 7);
+        for id in [local, FormId(0xFF00_0001), FormId(0xFF00_0002)] {
+            guest.world.place_as(id, FormId(GUN), None, [4.0; 3], [0.0; 3]).unwrap();
+        }
+        guest.world.get(local).unwrap().player_drop = true;
+        r.carrying = Some((0xFF00_0001, None));
+        let seen = [(wire, local), (wire, FormId(0xFF00_0001)), (wire, FormId(0xFF00_0002))];
+        r.note_crossed(&guest.world, seen, 0.0);
+        r.note_crossed(&guest.world, seen, 0.5);
+        assert_eq!(r.crossed_out, [(wire.0, 0xFF00_0001)], "the carried one, once");
+        assert!(r.drops_crossed.contains_key(&local.0), "the drop waits for its number, and goes at once");
+        assert!(guest_made(&mut r, &mut guest, local, hosts, &mut Vec::new()));
+        assert_eq!(r.crossed_out, [(wire.0, 0xFF00_0001), (wire.0, hosts.0)]);
+        assert!(r.drops_crossed.is_empty());
+        r.crossed_out.clear();
+        r.carrying = None;
+        r.note_crossed(&guest.world, [(wire, hosts)], 2.0);
+        assert!(r.crossed_out.is_empty(), "the host's copy falls in the host's game");
+    }
+
     /// #6225: a drop, pickup or answer a full stream refuses goes again, once, after the
     /// stream takes items again, and before any later one to the same player; another
     /// player's are not held up.
@@ -8180,5 +8279,79 @@ mod tests {
         assert!(super::apply(&mut guest, &mut slow, &live_look, None, &mut commands, false, LockRule::Own));
         assert_eq!(guest.world.item_count(alive, armor).unwrap(), 1);
         assert_eq!(guest.world.equipment(alive), Some(vec![armor]));
+    }
+
+    /// The host's word on what an actor it created wears comes before this game has made the
+    /// actor, and is not said again: it is put on once the actor is here, a code mod's own
+    /// actor and item among them. A temporary clone stays this game's own (#11014).
+    #[test]
+    fn an_actor_made_after_its_look_was_heard_wears_what_the_host_said() {
+        use fnv_sim::forms::{ActorBase, ArmorClass, BaseData, BaseForm, Entry, Item, ItemKind};
+        let (outfit, armor, mod_armor) = (FormId(0x0001_5001), FormId(0x0001_5004), FormId(fnv_game::game::CODEMOD_RUNTIME_FORM_BASE + 1));
+        let (plain, defined, clone) = (FormId(0x0001_5002), FormId(fnv_game::game::CODEMOD_RUNTIME_FORM_BASE), FormId(HOST_CLONE));
+        let mut forms = fnv_sim::forms::FormStore::default();
+        let item = || Item {
+            kind: ItemKind::Armor, value: Some(50), money: None, auto_worth: None, weight: Some(5.0), slots: Some(1 << 2), projectile: None, health: Some(100), non_playable: false, cant_drop: false,
+            armor_class: ArmorClass::Light, power_armor: false, armor_dr: None, armor_dt: Some(6.0), weapon_damage: None, weight_mods: [0.0; 3], drawable: false,
+            not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None,
+        };
+        let actor = || BaseData::Actor(ActorBase { entries: vec![Entry::new(outfit, 1)], attributes: None });
+        for (id, sig, data) in [
+            (outfit, *b"ARMO", BaseData::Item(item())),
+            (armor, *b"ARMO", BaseData::Item(item())),
+            (mod_armor, *b"ARMO", BaseData::Item(item())),
+            (plain, *b"NPC_", actor()),
+            (defined, *b"NPC_", actor()),
+            (clone, *b"NPC_", actor()),
+        ] {
+            forms.bases.insert(id, BaseForm { id, sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data });
+            forms.sigs.insert(id, sig);
+        }
+        let forms = Box::leak(Box::new(forms));
+        let refs = Box::leak(Box::new(fnv_sim::RefTable::default()));
+        let mut guest = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) };
+        let (mut queue, bevy_world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
+        let mut commands = Commands::new(&mut queue, &bevy_world);
+        let mut r = Repl::default();
+        let look = |id: u32, base: FormId, worn: FormId| Change { reference: id, value: Value::Look { base: base.0, level: 1, all_levels: false, rolls: 0, worn: vec![worn.0] } };
+        let hear = |guest: &mut nvf_play::sim::SimState, r: &mut Repl, commands: &mut Commands, c: Change| super::apply(guest, &mut r.slow, &c, None, commands, false, LockRule::Own);
+
+        // Plain and defined by a mod, in the game's armour and in the mod's.
+        for (i, base, worn) in [(1, plain, armor), (2, defined, armor), (3, defined, mod_armor)] {
+            let rf = FormId(0xFF00_0000 + i);
+            assert!(!hear(&mut guest, &mut r, &mut commands, look(rf.0, base, worn)), "{base}: nothing to dress yet");
+            super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+            guest.world.place_as(rf, base, None, [0.0; 3], [0.0; 3]).unwrap();
+            assert_eq!(guest.world.equipment(rf), Some(vec![outfit]), "{base}: made in its base's own clothes");
+            super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+            assert_eq!(guest.world.equipment(rf), Some(vec![worn]), "{base}");
+            // A later change is put on as it is heard.
+            let next = if worn == armor { mod_armor } else { armor };
+            assert!(hear(&mut guest, &mut r, &mut commands, look(rf.0, base, next)));
+            super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+            assert_eq!(guest.world.equipment(rf), Some(vec![next]), "{base}: the newest look stays");
+        }
+
+        // Heard dead before it is made: its things are this player's loot.
+        let corpse = FormId(0xFF00_0004);
+        hear(&mut guest, &mut r, &mut commands, look(corpse.0, plain, armor));
+        hear(&mut guest, &mut r, &mut commands, Change { reference: corpse.0, value: Value::Life { dead: true } });
+        guest.world.place_as(corpse, plain, None, [0.0; 3], [0.0; 3]).unwrap();
+        super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+        assert_eq!(guest.world.item_count(corpse, armor).unwrap(), 0);
+
+        // Dressed again while dead and brought back before it is made: the newest look.
+        let back = FormId(0xFF00_0006);
+        hear(&mut guest, &mut r, &mut commands, look(back.0, plain, armor));
+        hear(&mut guest, &mut r, &mut commands, Change { reference: back.0, value: Value::Life { dead: true } });
+        hear(&mut guest, &mut r, &mut commands, look(back.0, plain, mod_armor));
+        hear(&mut guest, &mut r, &mut commands, Change { reference: back.0, value: Value::Life { dead: false } });
+        guest.world.place_as(back, plain, None, [0.0; 3], [0.0; 3]).unwrap();
+        super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+        assert_eq!(guest.world.equipment(back), Some(vec![mod_armor]));
+
+        // The host's temporary clone is not this game's form of the same number.
+        hear(&mut guest, &mut r, &mut commands, look(0xFF00_0005, clone, armor));
+        assert!(!r.slow.contains_key(&0xFF00_0005));
     }
 }
