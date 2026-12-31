@@ -4587,7 +4587,8 @@ mod tests {
         coop.repl.inbox.extend([pose(11), Event::RelReset { id: 0 }, pose(12)]);
         let (mut queue, world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
         guest_side(&mut Commands::new(&mut queue, &world), &mut coop, &mut sim, None, None, (None, None, None), 2.0);
-        assert_eq!(coop.repl.poses_in, [(12, vec![Some(bone)])]);
+        let heard: Vec<_> = coop.repl.poses_in.iter().map(|(&id, p)| (id, p.bones.clone())).collect();
+        assert_eq!(heard, [(12, vec![Some(bone)])]);
     }
 
     #[test]
