@@ -1,6 +1,8 @@
 What menu_text_probe.py printed for the original, 2026-12-30: Steam's exe 1.4.0.525, xNVSE 6.4.8,
 JIP LN 57.30 (all patches 0), UIO 2.30 in the jobs uio and mod, 1280 x 720. The tables only.
 Vanilla UI Plus 9.48 in the job mod. STOCK, UIO and VUI stand for the folders.
+The script printed "script box with a title" for BOX 2, whose title isn't shown (visible 0); since then
+it calls that box "script box, words between ^ first".
 
 == menu_text_probe.py COPY --stock STOCK --uio UIO --mod VUI        (commit 40f098cc9, four starts)
 RUN stock 6.48 57.3

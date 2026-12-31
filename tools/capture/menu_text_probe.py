@@ -48,10 +48,11 @@ MADE = "nvfprobe-files.txt"   # in COPY: the files the probe put there
 KEPT = "nvfprobe-kept"        # in COPY: what stood in their places (xNVSE runs any file left in its script folders, whatever its ending)
 QUIET = 120                   # seconds without a log after which a job is stopped: its script isn't running
 
-# The Hardcore question of a new game (a MESG with a title), and two boxes of a script's own words.
+# The Hardcore question of a new game (a MESG with a title), and two boxes of a script's own words
+# (the words between ^ aren't shown: that box's MM_Title reads visible 0).
 BOXES = [("Hardcore question", ['ref rMsg = GetFormFromMod "FalloutNV.esm" "11E661"', "ShowMessage rMsg"]),
          ("script box without a title", ['MessageBoxEx "Probe text|Fine"']),
-         ("script box with a title", ['MessageBoxEx "^Probe title^Probe text|Fine"'])]
+         ("script box, words between ^ first", ['MessageBoxEx "^Probe title^Probe text|Fine"'])]
 
 
 

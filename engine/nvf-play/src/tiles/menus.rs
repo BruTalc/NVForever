@@ -501,8 +501,14 @@ pub fn write_message(ui: &mut Ui, view: &PanelView, selected: Option<usize>, fir
     let text_need = match text {
         Some(t) if !view.text.trim().is_empty() => {
             // A centered text's place is the box's middle, so its room is read from the wrap
-            // width: the most a box can be wide, less both buffers and the icon's room.
-            let beside = if centered { num(ui, menu, "_MaxMenuWidth") - num(ui, t, "wrapwidth") } else { num(ui, t, "x") + horbuf };
+            // width: the most a box can be wide, less both buffers and the icon's room. A
+            // file without a wrap width gets the two buffers [design].
+            let wrap = num(ui, t, "wrapwidth");
+            let beside = match (centered, wrap > 0.0) {
+                (true, true) => num(ui, menu, "_MaxMenuWidth") - wrap,
+                (true, false) => 2.0 * horbuf,
+                (false, _) => num(ui, t, "x") + horbuf,
+            };
             measure_tile(ui, t, size).0 + beside
         }
         _ => 0.0,
@@ -1122,7 +1128,7 @@ mod tests {
     <rect name="MM_MainRect">
       <text name="MM_Title"><font>6</font><x>50</x></text>
       <image name="MM_MessageIcon"><visible>&false;</visible></image>
-      <text name="MM_MessageText"><font>2</font><wrapwidth><copy>540</copy><sub><copy>90</copy><onlyif src="sibling(MM_MessageIcon)" trait="visible"/></sub></wrapwidth>
+      <text name="MM_MessageText"><font>2</font><wrapwidth><copy src="sibling(MM_MessageIcon)" trait="visible"/><mul>-90</mul><add>540</add></wrapwidth>
         <x><copy src="sibling(MM_MessageIcon)" trait="visible"/><mul>90</mul><add>30</add></x></text>
       <rect name="MM_ButtonList"><_scroll_delta>25</_scroll_delta>
         <image name="lb_scrollbar"/>
@@ -1425,17 +1431,23 @@ mod tests {
         assert_eq!(ui.get_float("MessageMenu/NOGLOW_BRANCH/MM_MainRect/width"), Some(30.0 + 90.0 + 50.0 + 30.0));
     }
 
-    /// A box whose texts are placed as the file's are: from the left for `&left;`, by the
-    /// middle of the box and the icon's room for `&center;` (made-up numbers).
+    /// [design] The small layout with places that follow each text's `justify`, in a form of
+    /// our own: two switches, `_starts` and `_middles`, turn the left place and the middle of
+    /// the box (moved by half an icon's room) on. A `justify` nobody writes turns both on, so
+    /// the tests see a box whose code leaves it out.
     fn placed_box(justify: &str) -> Ui {
-        let place = |own: &str| {
+        let place = |left: &str, icon: &str| {
             format!(
-                r#"{justify}<x><copy>0</copy><add><copy>{own}</copy><add src="sibling(MM_MessageIcon)" trait="visible"/><onlyif><copy src="me()" trait="justify"/><eq>&left;</eq></onlyif></add><add><copy src="parent()" trait="width"/><add><copy>90</copy><onlyif src="sibling(MM_MessageIcon)" trait="visible"/></add><div>2</div><onlyif><copy src="me()" trait="justify"/><eq>&center;</eq></onlyif></add></x>"#
+                r#"{justify}<_starts><copy src="me()" trait="justify"/><eq>&left;</eq></_starts><_middles><copy src="me()" trait="justify"/><eq>&center;</eq></_middles>
+        <_icon>{icon}</_icon><_left><copy src="me()" trait="_icon"/><add>{left}</add><mul src="me()" trait="_starts"/></_left>
+        <_middle><copy src="parent()" trait="width"/><add src="me()" trait="_icon"/><mul>0.5</mul><mul src="me()" trait="_middles"/></_middle>
+        <x><copy src="me()" trait="_left"/><add src="me()" trait="_middle"/></x>"#
             )
         };
         message_changed(|xml| {
-            let texts = xml.replace("<x>50</x>", &place("50")).replace(r#"<x><copy src="sibling(MM_MessageIcon)" trait="visible"/><mul>90</mul><add>30</add></x>"#, &place("30"));
-            assert_eq!(texts.matches("<eq>&center;</eq>").count(), 2);
+            let moved = r#"<copy src="sibling(MM_MessageIcon)" trait="visible"/><mul>90</mul>"#;
+            let texts = xml.replace("<x>50</x>", &place("50", "0")).replace(&format!("<x>{moved}<add>30</add></x>"), &place("30", moved));
+            assert_eq!(texts.matches("<_middles>").count(), 2);
             texts
         })
     }
@@ -1474,6 +1486,18 @@ mod tests {
                 assert_eq!(f(&ui, "width"), width);
             }
         }
+    }
+
+    #[test]
+    fn a_centered_text_without_a_wrap_width_gets_the_two_buffers() {
+        let mut ui = message_changed(|xml| {
+            let (before, rest) = xml.split_once("<wrapwidth>").unwrap();
+            format!("{before}{}", rest.split_once("</wrapwidth>").unwrap().1)
+        });
+        let text = "A text that is wider than its only button";
+        write_message(&mut ui, &view(None, text, &["Ok"]), None, 0, true, &size);
+        ui.update();
+        assert_eq!(f(&ui, "width"), 10.0 * text.len() as f64 + 60.0);
     }
 
     #[test]
