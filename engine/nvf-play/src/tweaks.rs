@@ -3195,9 +3195,9 @@ fn keys(
     }
     if input.just_pressed(Control::ToggleMenus) {
         if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-            let c = &mut rt.game.ui.camera;
-            c.menus_hidden = !c.menus_hidden;
-            info!("tweaks: menus {}", if c.menus_hidden { "hidden" } else { "shown" });
+            use fnv_game::functions::toggles::{switch, Toggle};
+            switch(&mut rt.game, Toggle::Menus);
+            info!("tweaks: menus {}", if rt.game.ui.camera.menus_hidden { "hidden" } else { "shown" });
         }
     }
     if let Some(mut n) = noclip {
@@ -3206,6 +3206,12 @@ fn keys(
             info!("tweaks: no collision (key held)");
         } else if input.just_released(Control::NoCollision) {
             n.0 = false;
+            // `tcl` typed before the hold is over too.
+            commands.queue(|world: &mut World| {
+                if let Some(mut s) = world.get_resource_mut::<crate::console_carry::Switched>() {
+                    s.drop_toggle(fnv_game::functions::toggles::Toggle::Collision);
+                }
+            });
             info!("tweaks: collision again");
         }
     }
