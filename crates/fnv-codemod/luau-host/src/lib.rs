@@ -112,6 +112,7 @@ mod bindings {
             "nvforever:api/anim-events@0.4.0": nvforever_codemod::v04::anim_events,
             "nvforever:api/physical-rig@0.4.0": nvforever_codemod::v04::physical_rig,
             "nvforever:api/motion-debug@0.4.0": nvforever_codemod::v04::motion_debug,
+            "nvforever:api/crosshair@0.4.0": nvforever_codemod::v04::crosshair,
             "nvforever:api/radio-audio@0.4.0": nvforever_codemod::v04::radio_audio,
             "nvforever:api/vehicle-motion@0.4.0": nvforever_codemod::v04::vehicle_motion,
             "nvforever:api/vehicle-shot-boxes@0.4.0": nvforever_codemod::v04::vehicle_shot_boxes,

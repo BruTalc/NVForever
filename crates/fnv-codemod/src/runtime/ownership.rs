@@ -209,6 +209,8 @@ struct Transaction {
     radio_picks: Vec<HandleToken>,
     /// Writes of the current callback. A failed callback does not get them back.
     container_writes: u8,
+    // Only the final prompt matters. Resolve its bindings after the other commands.
+    prompt: Option<(u32, Box<crate::phase2b::PromptSpec>)>,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
     pending: Pending,
@@ -1530,9 +1532,18 @@ impl ScopeState {
 
     /// Publish `owner`'s staged changes to the adapters in exact chronological order.
     pub(super) fn commit(&mut self, owner: &OwnerScope) {
-        if let Some(transaction) = self.open.remove(owner) {
+        if let Some(mut transaction) = self.open.remove(owner) {
             if let Some(weather) = &self.weather {
                 weather.commit(owner, transaction.pending.weather);
+            }
+            if let Some((load_ordinal, spec)) = transaction.prompt {
+                transaction
+                    .actions
+                    .push(ScopeAction::Phase2b(Phase2bCommand::Prompt {
+                        owner: owner.clone(),
+                        load_ordinal,
+                        spec,
+                    }));
             }
             for action in transaction.actions {
                 match action {
@@ -1833,6 +1844,8 @@ impl ScopeState {
                 host.restore_tune(owner, token);
             }
         }
+        // Audio callbacks cannot ask for a prompt, so an earlier export never has one here.
+        tx.prompt = None;
         let failed = tx.actions.split_off(saved.actions_len);
         if !tx.pending.rollback_on_script_error {
             tx.pending.staged_bones = saved.pending.staged_bones;
@@ -1942,6 +1955,12 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn discard_prompt(&mut self, owner: &OwnerScope) {
+        if let Some(tx) = self.open.get_mut(owner) {
+            tx.prompt = None;
+        }
+    }
+
     pub(super) fn record_command(&mut self, owner: &OwnerScope, command: Phase2aCommand) {
         match self.open.get_mut(owner) {
             Some(transaction) => transaction.actions.push(ScopeAction::Phase2a(command)),
@@ -1983,7 +2002,15 @@ impl ScopeState {
 
     pub(super) fn record_phase2b_command(&mut self, owner: &OwnerScope, command: Phase2bCommand) -> bool {
         match self.open.get_mut(owner) {
-            Some(transaction) => Self::push_bounded_action(owner, transaction, ScopeAction::Phase2b(command)),
+            Some(transaction) => match command {
+                Phase2bCommand::Prompt {
+                    load_ordinal, spec, ..
+                } => {
+                    transaction.prompt = Some((load_ordinal, spec));
+                    true
+                }
+                other => Self::push_bounded_action(owner, transaction, ScopeAction::Phase2b(other)),
+            },
             None => {
                 if let Some(phase2b) = &self.phase2b {
                     phase2b.apply_action(Phase2bAction::Command(command));
@@ -3404,6 +3431,32 @@ mod tests {
             .is_err());
         state.rollback(&m);
         assert!(recording.actions().is_empty());
+    }
+
+    #[test]
+    fn only_the_last_prompt_is_queued_even_after_many_replacements() {
+        let mut state = ScopeState::new(Box::new(RecordingScopeAdapter::default()));
+        let host = Arc::new(crate::phase2b::RecordingPhase2bHost::default());
+        state.set_phase2b(host.clone());
+        let m = owner(1);
+        state.register(&m);
+        state.begin(&m);
+        for i in 0..=4096 {
+            state.record_phase2b_command(
+                &m,
+                Phase2bCommand::Prompt {
+                    owner: m.clone(),
+                    load_ordinal: 0,
+                    spec: Box::new(crate::phase2b::PromptSpec {
+                        action: i.to_string(),
+                        ..Default::default()
+                    }),
+                },
+            );
+        }
+        state.commit(&m);
+        assert!(matches!(host.commands().as_slice(),
+            [Phase2bCommand::Prompt { spec, .. }] if spec.action == "4096"));
     }
 
     #[test]
