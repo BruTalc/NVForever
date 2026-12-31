@@ -862,6 +862,7 @@ pub(crate) fn seed_test_system(
             geometry: ParticleGeometry::default(),
             mesh,
             entity,
+            root: Entity::PLACEHOLDER,
             served: 0,
             owed: 0.0,
             camera_local: false,
@@ -2552,15 +2553,15 @@ pub(crate) mod tests {
         let outside = s.world.query_filtered::<Entity, With<WorldRoot>>().single(&s.world).unwrap();
         let t = crate::world::game_to_bevy();
         let inside = s.world.spawn((crate::world::StagedRoot, t, GlobalTransform::from(t))).id();
-        s.world.spawn((ModelEmitter::new("test.nif".into()), Transform::from_translation(AHEAD), ChildOf(inside)));
+        s.world.spawn((ModelEmitter::new("test.nif"), Transform::from_translation(AHEAD), ChildOf(inside)));
         for (from, to) in [(outside, inside), (inside, outside)] {
             s.world.entity_mut(from).remove::<WorldRoot>().insert(crate::world::StagedRoot);
             s.world.entity_mut(to).remove::<crate::world::StagedRoot>().insert(WorldRoot);
             s.frame(0.05);
             assert_eq!(s.world.get::<ChildOf>(s.system).map(ChildOf::parent), Some(to));
             assert!(s.world.get::<crate::place_layers::Retag>(s.system).is_some(), "its layers are the place's");
-            let now = s.live().particles.len();
-            assert!((1..=4).contains(&now), "{now}: this frame's births alone");
+            let ages: Vec<f32> = s.live().particles.iter().map(|q| q.age).collect();
+            assert!(!ages.is_empty() && ages.iter().all(|a| *a < 0.075), "{ages:?}: this frame's births alone (one frame old, 0.05 s)");
         }
     }
 
