@@ -32,6 +32,7 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 | `counts/hits-156bab818.txt` | `hits.py` on this branch at 156bab818, `swap` and `rest`, 2026-12-30 |
 | `counts/chain.txt` | `chain.py` on `swap`, `rest` and `pin` |
 | `counts/stuck.txt` | `stuck.py` on `swap` and `rest` |
+| `counts/sixty.txt` | `sixty.py`: job `sixty` beside job `swap` |
 | `counts/fresh-expected.txt` | `fresh.py predict`, written before job `fresh` ran |
 | `counts/walkback.txt` | `walkback.py` on `swap` and `rest` |
 | `counts/walk-or-run.txt` | `threshold.py` on `swap` and `rest` |
@@ -39,7 +40,7 @@ What sets the pause between a creature's blows in the original (#9452). What cam
 
 Jobs: `trial` (2 cases, 1 minute), `swap` and `rest` (free player, own and swapped combat
 styles), `pintrial`, `pin` (held in reach), `chance` (one body, many styles, held in reach),
-`sixty` (gecko and deathclaw, free, at 60 frames a second; not run yet),
+`sixty` (gecko and deathclaw, free, at 60 frames a second; one run, December 30, 2026),
 `fresh` (11 cases in the open, the player put back when far off or stuck, and 3 with the player's back to
 a fence, at 60 frames a second; not run yet).
 `swap` and `rest` as they ran held two cases called "damage 1": SetAttackDamage was meant to weaken

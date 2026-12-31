@@ -1,0 +1,6 @@
+Gecko: 60 frames a second (54 to 65), game clock 1.01 times real time
+   mean gap 2.36 +- 0.04 s (27) in swap, 2.53 +- 0.04 s (26) at 60: no difference (limit 0.30)
+   median push 87 units in swap, 92 at 60: no difference (limit 15)
+Deathclaw: 60 frames a second (56 to 64), game clock 1.00 times real time
+   mean gap 1.69 +- 0.05 s (39) in swap, 1.71 +- 0.06 s (40) at 60: no difference (limit 0.20)
+   median push 227 units in swap, 221 at 60: no difference (limit 40)
