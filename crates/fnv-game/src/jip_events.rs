@@ -399,11 +399,19 @@ impl Game<'_> {
             match self.main_loop_callable(&func) {
                 Ok(key) => key,
                 Err(reason) => {
+                    let error = format!("cannot register {reason} {}", diagnostic_value(&func));
+                    // One message for each script that asks: an add-on asks at every look at
+                    // a body, 2,035 lines on 18 installs [design, #10441].
+                    if let Some(script) = registrar.as_deref().and_then(Registrar::mod_script) {
+                        if !self.unusable_reported.insert((script, error.clone())) {
+                            return;
+                        }
+                    }
                     let receiver = on.map_or_else(|| "none".into(), |r| format!("0x{:08X}", r.0));
                     let callable = diagnostic_value(&func);
                     self.handler_failed_with_registrar(
                         "JIP main-loop callback".into(),
-                        format!("cannot register {reason} {callable}"),
+                        error,
                         || Some(format!("registration=0 callable={callable} receiver={receiver} delay={} flags={flags}", delay.max(1))),
                         registrar.as_deref(),
                     );
@@ -719,6 +727,10 @@ impl Game<'_> {
         if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
     }
 
+    /// Trigger pressed bitmask (bit 0 = left, bit 1 = right) combining physical
+    /// trigger threshold and `HoldTrigger`. `DisableTrigger` only keeps the game
+    /// from registering the trigger; script functions still register the input
+    /// [documented: DisableTrigger].
     fn trigger_mask(&self) -> u8 {
         let p = &self.jip2.told.pad;
         let left = p.held_triggers[0] || p.triggers[0] >= TRIGGER_PRESS_THRESHOLD;
@@ -745,6 +757,11 @@ impl Game<'_> {
         self.trigger_edges(now);
     }
 
+    /// Update held-trigger history and dispatch `triggerdown` / `triggerup` edges
+    /// (`0` left, `1` right). `DisableTrigger` only keeps the game from registering
+    /// the trigger; script functions and trigger handlers still register the input
+    /// [documented: DisableTrigger; SetOnTriggerDownEventHandler;
+    /// SetOnTriggerUpEventHandler].
     fn trigger_edges(&mut self, now: u8) {
         let before = std::mem::replace(&mut self.jip.triggers_held, now);
         let changed = now ^ before;

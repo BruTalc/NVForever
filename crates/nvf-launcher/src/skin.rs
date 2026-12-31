@@ -30,6 +30,8 @@ pub struct BuiltIn {
     pub json: &'static str,
     /// Its pictures by the names `skin.json` gives them.
     pub pictures: &'static [(&'static str, &'static [u8])],
+    /// Optional heading font files (TTF/OTF) by the name `skin.json` gives them.
+    pub fonts: &'static [(&'static str, &'static [u8])],
 }
 
 impl BuiltIn {
@@ -82,6 +84,7 @@ pub const STYLES: &[BuiltIn] = &[BuiltIn {
         "top_bar.webp",
         "warning_plate.webp",
     ),
+    fonts: &[],
 }, BuiltIn {
     id: "atomic",
     name: "Atomic Radio",
@@ -126,6 +129,7 @@ pub const STYLES: &[BuiltIn] = &[BuiltIn {
         "top_bar_readout.webp",
         "warning_plate.webp",
     ),
+    fonts: &[],
 }, BuiltIn {
     id: "dusk",
     name: "Desert Dusk",
@@ -173,6 +177,7 @@ pub const STYLES: &[BuiltIn] = &[BuiltIn {
         "top_bar_readout.webp",
         "warning_plate.webp",
     ),
+    fonts: &[],
 }];
 
 /// A style's `skin.json`. What it draws beside `main_button`, `button`, `page_button` and `icons` stands
@@ -182,6 +187,8 @@ struct File {
     #[serde(rename = "format")]
     _format: IgnoredAny,
     author: Option<String>,
+    /// Optional heading font file name inside `BuiltIn::fonts`.
+    font: Option<String>,
     #[serde(default)]
     metrics: Metrics,
     blend: Option<Blend>,
@@ -372,8 +379,8 @@ pub struct Worn {
     pub play_mark: bool,
     /// Whether any part carries a Phase 6a animation.
     pub has_animations: bool,
-    /// Whether any animation uses a smooth cosine pulse (wants 20 Hz focused cadence).
-    pub wants_smooth_step: bool,
+    /// Validated heading font bytes (TTF/OTF) for [`crate::fonts::SKIN_TITLE`].
+    pub font: Option<std::sync::Arc<Vec<u8>>>,
     /// All its pictures, by the names of [`File::pictures`].
     art: BTreeMap<String, Rc<Art>>,
 }
@@ -496,6 +503,7 @@ struct Files {
     shade: Option<Shade>,
     play_mark: bool,
     ink: Option<Ink>,
+    font: Option<std::sync::Arc<Vec<u8>>>,
     /// Each file, and whether it is drawn whole at other sizes than its own (then it needs mipmaps).
     pictures: Vec<(String, Decoded, bool)>,
     parts: Vec<(String, Read)>,
@@ -517,6 +525,19 @@ fn range_inside(d: &Decoded, text: Insets) -> Range {
 fn read(style: &BuiltIn, max_side: u32, p: &Palette) -> Option<Files> {
     let file: File = serde_json::from_str(style.json).ok()?;
     let (metrics, blend) = (file.metrics, file.blend);
+    let font = file.font.clone().and_then(|font_name| {
+        let Some(&(_, bytes)) = style.fonts.iter().find(|(n, _)| *n == font_name) else {
+            eprintln!("launcher: style {} font {font_name:?} not found; using system heading font", style.id);
+            return None;
+        };
+        match crate::fonts::validate_font(bytes) {
+            Ok(_) => Some(std::sync::Arc::new(bytes.to_vec())),
+            Err(r) => {
+                eprintln!("launcher: style {} font {font_name:?} skipped: {}; using system heading font", style.id, r.text());
+                None
+            }
+        }
+    });
     let ink = file.ink.or(blend.and_then(|b| b.ink).filter(|_| theme::dark_text(p)));
     let play_mark = file.main_button.get("normal").is_some_and(|part| part.mark);
     let painter = blend.and_then(|b| b.painter(p));
@@ -593,7 +614,7 @@ fn read(style: &BuiltIn, max_side: u32, p: &Palette) -> Option<Files> {
         };
         parts.push((name, Read { file, cut, range, part, anim }));
     }
-    Some(Files { metrics, colours: blend.map(|b| b.colours(p)), shade: blend.and_then(|b| b.page_shade(p)), play_mark, ink, pictures: loader.pictures, parts })
+    Some(Files { metrics, colours: blend.map(|b| b.colours(p)), shade: blend.and_then(|b| b.page_shade(p)), play_mark, ink, font, pictures: loader.pictures, parts })
 }
 
 /// A picture that is cut keeps its size, so it needs no mipmaps; one drawn whole (an icon) may be
@@ -609,7 +630,7 @@ fn upload(id: &str, files: Files, ctx: &Context) -> Worn {
     });
     let (textures, ink) = (textures.collect::<Vec<_>>(), files.ink);
     let (mut art, mut pics) = (BTreeMap::new(), BTreeMap::new());
-    let (mut has_animations, mut wants_smooth_step) = (false, false);
+    let mut has_animations = false;
     for (name, Read { file, part, cut, range, anim }) in files.parts {
         let texture = textures[file].clone();
         let label = part.ink.map(|own| (own.plate, own.text)).or(ink.map(|i| (i.plate, i.text)));
@@ -621,9 +642,8 @@ fn upload(id: &str, files: Files, ctx: &Context) -> Worn {
                 crate::skin_anim::Uploaded::Frames { frames: frame_files.into_iter().map(|i| textures[i].clone()).collect(), hz, phase }
             }
         });
-        if let Some(a) = &uploaded_anim {
+        if uploaded_anim.is_some() {
             has_animations = true;
-            wants_smooth_step |= a.wants_smooth_step();
         }
         pics.insert(name.clone(), Pic { id: texture.id(), range, slice: Some(cut), ink: label });
         art.insert(name, Rc::new(Art { texture, cut, anchor: part.anchor, around: part.around, clear: part.clear, range, ink, anim: uploaded_anim }));
@@ -632,7 +652,7 @@ fn upload(id: &str, files: Files, ctx: &Context) -> Worn {
         let of = |state: &str| pics.get(&format!("{kind}.{state}")).copied();
         of("normal").map(|normal| Look { normal, hover: of("hovered"), pressed: of("pressed"), selected: of("selected"), disabled: of("disabled"), on_page: true })
     });
-    Worn { metrics: files.metrics, colours: files.colours, shade: files.shade, looks, play_mark: files.play_mark, has_animations, wants_smooth_step, art }
+    Worn { metrics: files.metrics, colours: files.colours, shade: files.shade, looks, play_mark: files.play_mark, has_animations, font: files.font, art }
 }
 
 /// Which style the player wants, how far it has got, and its textures.
@@ -750,7 +770,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(id, json, pictures)| {
                 let pictures: Vec<(&'static str, &'static [u8])> = pictures.iter().map(|(n, b)| (*n, &*b.clone().leak())).collect();
-                BuiltIn { id, name: id, made_for: "classic", json: json.to_string().leak(), pictures: pictures.leak() }
+                BuiltIn { id, name: id, made_for: "classic", json: json.to_string().leak(), pictures: pictures.leak(), fonts: &[] }
             })
             .collect();
         all.leak()
@@ -761,7 +781,7 @@ pub(crate) mod tests {
     }
 
     /// What a `skin.json` can hold beside its [`PARTS`].
-    const KEYS: [&str; 9] = ["format", "author", "metrics", "ink", "blend", "icons", "main_button", "button", "page_button"];
+    const KEYS: [&str; 10] = ["format", "author", "font", "metrics", "ink", "blend", "icons", "main_button", "button", "page_button"];
 
     const PLAIN: &str = r#"{"format":1,"author":"A","metrics":{"top_bar_height":88},
         "top_bar":{"file":"bar.png","insets":[8,2,6,2],"text":[4,4,4,4],"edge":"repeat"},
@@ -1268,6 +1288,7 @@ pub(crate) mod tests {
             assert_eq!(named, embedded, "{}: files named and files embedded", s.id);
             let (loaded, _ctx) = load(STYLES, s.id);
             let worn = loaded.worn().unwrap_or_else(|| panic!("{} does not load", s.id));
+            assert!(worn.font.is_none(), "{}: no heading font bundled yet", s.id);
             let m = worn.metrics.fit(egui::vec2(900.0, 560.0));
             assert!(896.0 - SIDE_BAR_WIDTH - 2.0 * m.content_margin >= MIN_CONTENT_WIDTH, "{}: the smallest window", s.id);
         }
@@ -1281,7 +1302,7 @@ pub(crate) mod tests {
         let ov_styles = styles(&[("ov", ov_json, &[("base.png", base.clone()), ("glow.png", glow.clone())])]);
         let (loaded, _ctx) = load(ov_styles, "ov");
         let worn = loaded.worn().expect("overlay style loads");
-        assert!(worn.has_animations && worn.wants_smooth_step);
+        assert!(worn.has_animations);
         let art = worn.art("top_bar_centre").unwrap();
         assert_eq!(art.range.lo, [20, 20, 20]);
         assert_eq!(art.range.hi, [240, 240, 240]);
@@ -1290,7 +1311,7 @@ pub(crate) mod tests {
         let fr_styles = styles(&[("fr", fr_json, &[("f0.png", base.clone()), ("f1.png", glow.clone())])]);
         let (loaded, _ctx) = load(fr_styles, "fr");
         let worn = loaded.worn().expect("frames style loads");
-        assert!(worn.has_animations && !worn.wants_smooth_step);
+        assert!(worn.has_animations);
         let art = worn.art("bottom_bar_strip").unwrap();
         assert_eq!(art.range.lo, [20, 20, 20]);
         assert_eq!(art.range.hi, [240, 240, 240]);
@@ -1305,5 +1326,27 @@ pub(crate) mod tests {
         let big_json = r#"{"format":1,"author":"A","top_bar_centre":{"file":"a.png","anim":{"kind":"frames","files":["b.png","c.png"],"hz":1.0}}}"#;
         let big_styles = styles(&[("big", big_json, &[("a.png", big.clone()), ("b.png", big.clone()), ("c.png", big)])]);
         assert!(read(&big_styles[0], 4096, &theme::builtin("classic").palette).is_none());
+    }
+
+    #[test]
+    fn style_font_loads_or_falls_back_cleanly() {
+        let valid_ttf: &'static [u8] = crate::fonts::tests::test_ttf_bytes().leak();
+        let json = r#"{"format":1,"author":"A","font":"display.ttf","metrics":{"top_bar_height":88},
+            "top_bar":{"file":"bar.png","insets":[8,2,6,2],"text":[4,4,4,4],"edge":"repeat"},
+            "button":{"normal":{"file":"button.png","insets":[4,4,4,4]},"hovered":{"file":"bar.png"}},
+            "icons":{"home":{"file":"icon.png"}}}"#;
+        let pics: &'static [(&'static str, &'static [u8])] = plain().into_iter().map(|(n, b)| (n, &*b.leak())).collect::<Vec<_>>().leak();
+        let ok_style: &'static [BuiltIn] = vec![BuiltIn { id: "withfont", name: "With Font", made_for: "classic", json, pictures: pics, fonts: vec![("display.ttf", valid_ttf)].leak() }].leak();
+        let (loaded, _ctx) = load(ok_style, "withfont");
+        assert!(loaded.worn().unwrap().font.is_some());
+
+        let missing_style: &'static [BuiltIn] = vec![BuiltIn { id: "nofont", name: "No Font", made_for: "classic", json, pictures: pics, fonts: &[] }].leak();
+        let (loaded, _ctx) = load(missing_style, "nofont");
+        assert!(loaded.worn().unwrap().font.is_none());
+
+        let bad_bytes: &'static [u8] = b"\x00\x01\x00\x00broken-font-data";
+        let bad_style: &'static [BuiltIn] = vec![BuiltIn { id: "badfont", name: "Bad Font", made_for: "classic", json, pictures: pics, fonts: vec![("display.ttf", bad_bytes)].leak() }].leak();
+        let (loaded, _ctx) = load(bad_style, "badfont");
+        assert!(loaded.worn().unwrap().font.is_none());
     }
 }

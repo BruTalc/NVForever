@@ -230,6 +230,18 @@ and the [Render FX design](../design/code-mods-0.3.md) for the budgets and
   Case, `-`, `_` and spaces are ignored. `PadLeftTrigger`/`PadRightTrigger` keep
   their old meaning: the bumpers.
 
+- With `input.bind`, use `control:Activate` or `control:TogglePOV` to follow the
+  player's key and mouse button, including later remaps. Names match
+  `consume-control`. An unbound control stays up. A player's override for the
+  mod action takes priority. Register a plain key first for older hosts that
+  ignore the control name, and give a controller button its own action.
+
+  ```luau
+  input.register_action("use", "KeyE")
+  input.register_action("use", "control:Activate")
+  input.register_action("use_pad", "PadA")
+  ```
+
 ### 10. The player's heading (`player-facing`, `physics.write`)
 For a mod that moves the player itself (a board, a rail, a scripted dash) with
 `physics-movement.set-velocity`: the look input turns the player otherwise.
@@ -264,7 +276,7 @@ decided this frame (a pose's inputs, say), as bytes the mod encodes itself.
 For an action such as accepting a quest, set `goodbye = false` on the choice.
 Perform the action in `on_dialogue_choice` and return `{ close = true }`.
 If the response includes a timed line, the dialogue closes after the line.
-See [the choice handler](../../engine/nvf-play/src/codemod_p2c.rs#L2312-L2364).
+See [the choice handler](../../engine/nvf-codemods/src/codemod_p2c.rs#L2312-L2364).
 
 ## Live session & input ergonomics
 

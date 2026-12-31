@@ -229,25 +229,30 @@ fn picture(ui: &Ui, art: &Art, rect: Rect) -> egui::Shape {
 
 /// [`picture`] with its colours multiplied by `tint`.
 fn tinted(ui: &Ui, art: &Art, rect: Rect, tint: Color32) -> egui::Shape {
+    animated_layers(art, tint, |texture, cut, color| sliced_mesh(ui, texture, cut, rect, color))
+}
+
+/// Applies the current animation to the geometry used by this part of the bar.
+fn animated_layers(art: &Art, tint: Color32, draw: impl Fn(egui::TextureId, &crate::skin_geometry::Slice, Color32) -> egui::Shape) -> egui::Shape {
     let t = crate::skin_anim::frame_time();
     if let (Some(t), Some(anim)) = (t, &art.anim) {
         return match anim {
             crate::skin_anim::Uploaded::Frames { frames, hz, phase } => {
                 let idx = crate::skin_anim::frame_index(frames.len(), *hz, *phase, t);
-                sliced_mesh(ui, frames[idx].id(), &art.cut, rect, tint)
+                draw(frames[idx].id(), &art.cut, tint)
             }
             crate::skin_anim::Uploaded::Overlay { texture, cut, mode, hz, min_alpha, max_alpha, phase } => {
-                let base = sliced_mesh(ui, art.texture.id(), &art.cut, rect, tint);
+                let base = draw(art.texture.id(), &art.cut, tint);
                 let alpha = crate::skin_anim::overlay_alpha(*mode, *hz, *min_alpha, *max_alpha, *phase, t);
                 if alpha <= 0.0 {
                     base
                 } else {
-                    egui::Shape::Vec(vec![base, sliced_mesh(ui, texture.id(), cut, rect, tint.gamma_multiply(alpha))])
+                    egui::Shape::Vec(vec![base, draw(texture.id(), cut, tint.gamma_multiply(alpha))])
                 }
             }
         };
     }
-    sliced_mesh(ui, art.texture.id(), &art.cut, rect, tint)
+    draw(art.texture.id(), &art.cut, tint)
 }
 
 fn sliced_mesh(ui: &Ui, texture: egui::TextureId, cut: &crate::skin_geometry::Slice, rect: Rect, tint: Color32) -> egui::Shape {
@@ -467,11 +472,9 @@ pub fn centre(ui: &Ui, left: f32, right: f32) {
             return;
         }
     }
-    let mut mesh = egui::Mesh::with_texture(art.texture.id());
     let (width, sides) = (art.cut.size[0], art.cut.insets);
     let (off, from, to) = if whole { (0.0, 0, width) } else { (wings.0, sides.left, width.saturating_sub(sides.right)) };
-    columns(&mut mesh, &art, at.min + egui::vec2(off, 0.0), from, to);
-    ui.painter().add(egui::Shape::mesh(mesh));
+    paint_columns(ui, &art, &[(at.min + egui::vec2(off, 0.0), from, to)]);
 }
 
 /// Whether the style in use has a ground for the release countdown.
@@ -499,10 +502,10 @@ pub fn readout(ui: &Ui, left: f32, right: f32, width: f32) -> Option<Rect> {
     }
     part(ui, &art, at);
     if let (Some(true), Some(c)) = (winged, &centre) {
-        let mut mesh = egui::Mesh::with_texture(c.texture.id());
-        columns(&mut mesh, c, at.left_top() - egui::vec2(before, 0.0), 0, c.cut.insets.left);
-        columns(&mut mesh, c, at.right_top(), c.cut.size[0].saturating_sub(c.cut.insets.right), c.cut.size[0]);
-        ui.painter().add(egui::Shape::mesh(mesh));
+        paint_columns(ui, c, &[
+            (at.left_top() - egui::vec2(before, 0.0), 0, c.cut.insets.left),
+            (at.right_top(), c.cut.size[0].saturating_sub(c.cut.insets.right), c.cut.size[0]),
+        ]);
     }
     Some(at - margin)
 }
@@ -520,11 +523,17 @@ fn in_the_middle(ui: &Ui, width: f32, height: f32) -> Rect {
     Rect::from_min_size(egui::pos2((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp), size)
 }
 
-/// Adds the columns `from` to `to` of `art` to `mesh`, at their own size, with their corner at `at`.
-fn columns(mesh: &mut egui::Mesh, art: &Art, at: egui::Pos2, from: u32, to: u32) {
+/// Crop each texture layer to the same columns of the base ornament.
+fn paint_columns(ui: &Ui, art: &Art, spans: &[(egui::Pos2, u32, u32)]) {
     let u = |x: u32| x as f32 / art.cut.size[0].max(1) as f32;
-    let size = egui::vec2(art.cut.points(to.saturating_sub(from)), art.cut.natural().y);
-    mesh.add_rect_with_uv(Rect::from_min_size(at, size), Rect::from_min_max(egui::pos2(u(from), 0.0), egui::pos2(u(to), 1.0)), Color32::WHITE);
+    ui.painter().add(animated_layers(art, Color32::WHITE, |texture, _, tint| {
+        let mut mesh = egui::Mesh::with_texture(texture);
+        for &(at, from, to) in spans {
+            let size = egui::vec2(art.cut.points(to.saturating_sub(from)), art.cut.natural().y);
+            mesh.add_rect_with_uv(Rect::from_min_size(at, size), Rect::from_min_max(egui::pos2(u(from), 0.0), egui::pos2(u(to), 1.0)), tint);
+        }
+        egui::Shape::mesh(mesh)
+    }));
 }
 
 /// Where the ground for the top bar's words ends, in the bar whose content `ui` is.
@@ -673,7 +682,12 @@ pub fn heading(ui: &mut Ui, text: &str) -> egui::Response {
 /// A heading that holds a name, such as a mod's: it keeps its own capitals.
 #[allow(clippy::disallowed_methods)]
 pub fn name(ui: &mut Ui, text: impl Into<egui::RichText>) -> egui::Response {
-    let r = ui.heading(text);
+    let r = if crate::fonts::skin_title_active() && ui.layer_id().order == egui::Order::Background && !theme::is_scoped() {
+        let size = ui.style().text_styles.get(&egui::TextStyle::Heading).map_or(26.0, |f| f.size);
+        ui.label(text.into().heading().font(crate::fonts::heading(ui, size)))
+    } else {
+        ui.heading(text)
+    };
     to_the_end(ui, "heading_ornament", &r);
     r
 }
@@ -1235,6 +1249,37 @@ pub(crate) mod tests {
         assert_eq!(run(100.0, 620.0), (vec![at(400.0)], inside(400.0)), "its wings go first");
         assert_eq!(run(100.0, 552.0), (vec![at(340.0)], inside(340.0)), "then it moves aside");
         assert_eq!(run(100.0, 323.0), (vec![], None));
+    }
+
+    #[test]
+    fn cropped_centre_and_readout_wings_follow_the_frame_clock() {
+        let json = r#"{"format":1,"author":"A","top_bar_centre":{"file":"c.png","insets":[30,0,30,0],
+            "anim":{"kind":"frames","files":["c.png","lit.png"],"hz":1.0}},
+            "top_bar_readout":{"file":"r.png"}}"#;
+        let pictures = [("c.png", skins::framed(200, 40, 0, 9)), ("lit.png", skins::framed(200, 40, 0, 99)), ("r.png", skins::framed(60, 40, 0, 20))];
+        let (skin, ctx) = skins::load(skins::styles(&[("s", json, &pictures)]), "s");
+        let worn = skin.worn().unwrap();
+        let art = worn.art("top_bar_centre").unwrap();
+        let Some(crate::skin_anim::Uploaded::Frames { frames, .. }) = &art.anim else { panic!("expected frames") };
+        for readout_visible in [false, true] {
+            let draw = |time| {
+                crate::skin_anim::set_frame_time(time);
+                let shapes = frame(&ctx, Some(worn.clone()), |ui| {
+                    if readout_visible {
+                        readout(ui, 100.0, 900.0, 168.0).unwrap();
+                    } else {
+                        centre(ui, 100.0, 600.0);
+                    }
+                });
+                crate::skin_anim::set_frame_time(None);
+                let Some(Shape::Mesh(mesh)) = shapes.last() else { panic!("expected ornament mesh") };
+                (mesh.texture_id, mesh.vertices.clone())
+            };
+            let (texture, vertices) = draw(None);
+            assert_eq!(texture, art.texture.id());
+            assert_eq!(vertices.len(), if readout_visible { 8 } else { 4 });
+            assert_eq!(draw(Some(0.5)), (frames[1].id(), vertices));
+        }
     }
 
     /// A style with every part of a page: `edge` pixels of frame on each side, a clear middle.

@@ -18,7 +18,7 @@ pub const MAX_FRAMES: usize = 4;
 /// Total decoded RGBA memory cap across one built-in style (64 MiB).
 pub const MAX_STYLE_BYTES: usize = 64 * 1024 * 1024;
 /// Repaint interval while focused and smoothly pulsing (20 Hz ceiling).
-pub const FOCUSED_PULSE_STEP: Duration = Duration::from_millis(50);
+pub const FOCUSED_STEP: Duration = Duration::from_millis(50);
 /// Repaint interval for stepped playback (2 Hz).
 pub const STEPPED_STEP: Duration = Duration::from_millis(500);
 /// Sliding window duration before the governor evaluates CPU and frame time.
@@ -122,13 +122,6 @@ pub enum Uploaded {
     },
 }
 
-impl Uploaded {
-    /// Whether this animation benefits from the 20 Hz smooth pulse cadence.
-    pub fn wants_smooth_step(&self) -> bool {
-        matches!(self, Uploaded::Overlay { mode: OverlayMode::Pulse, .. })
-    }
-}
-
 /// Overlay alpha in `[min_alpha, max_alpha]` at wall-clock time `t_secs`.
 /// Deterministic at `t_secs == 0.0`.
 pub fn overlay_alpha(mode: OverlayMode, hz: f32, min_alpha: f32, max_alpha: f32, phase: f32, t_secs: f32) -> f32 {
@@ -179,53 +172,10 @@ pub fn overlay_range(base: Range, overlay: Range, min_alpha: f32, max_alpha: f32
     base.union(composite_range(base, overlay, min_alpha)).union(composite_range(base, overlay, max_alpha))
 }
 
-/// Player preference stored in `[Launcher] Animations`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Setting {
-    Auto,
-    On,
-    Off,
-}
-
-/// Parses `[Launcher] Animations` from INI text. Missing or unrecognized values yield [`Setting::Auto`].
-pub fn parse_setting(ini: &str) -> Setting {
-    let Some(raw) = fnv_install::ini_get(ini, "Launcher", ANIMATIONS_KEY) else {
-        return Setting::Auto;
-    };
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "on" | "yes" => Setting::On,
-        "0" | "false" | "off" | "no" => Setting::Off,
-        _ => Setting::Auto,
-    }
-}
-
-/// Whether the operating system permits decorative UI animations.
-/// Windows queries `SPI_GETCLIENTAREAANIMATION`; Linux defaults to `true` (no D-Bus/`zbus`).
-pub fn os_allows_animations() -> bool {
-    #[cfg(windows)]
-    {
-        #[allow(unsafe_code)]
-        {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
-            let mut enabled: i32 = 1;
-            // SAFETY: `SystemParametersInfoW` writes a single `BOOL` (`i32`) into `&mut enabled`
-            // for `SPI_GETCLIENTAREAANIMATION` when `pvParam` points to a valid `i32`.
-            let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut enabled as *mut i32).cast(), 0) };
-            if ok != 0 {
-                return enabled != 0;
-            }
-        }
-    }
-    true
-}
-
-/// Resolves the effective animation toggle from INI setting and OS reduced-motion state.
-pub fn effective_enabled(setting: Setting, os_allows: bool) -> bool {
-    match setting {
-        Setting::Auto => os_allows,
-        Setting::On => true,
-        Setting::Off => false,
-    }
+/// Built-in animation is opt-in until representative idle measurements support default-on.
+pub fn animations_enabled(ini: &str) -> bool {
+    fnv_install::ini_get(ini, "Launcher", ANIMATIONS_KEY)
+        .is_some_and(|raw| matches!(raw.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 /// All conditions checked before scheduling an animation repaint.
@@ -285,9 +235,9 @@ impl Governor {
     }
 
     /// Repaint interval for the current state, or `None` when paused.
-    pub fn step(&self, smooth: bool) -> Option<Duration> {
+    pub fn step(&self) -> Option<Duration> {
         match self.state {
-            GovernorState::Full => Some(if smooth { FOCUSED_PULSE_STEP } else { STEPPED_STEP }),
+            GovernorState::Full => Some(FOCUSED_STEP),
             GovernorState::Stepped => Some(STEPPED_STEP),
             GovernorState::Paused => None,
         }
@@ -456,8 +406,8 @@ mod tests {
         let mut g = Governor::default();
         let t0 = Instant::now();
         assert_eq!(g.state(), GovernorState::Full);
-        assert_eq!(g.step(true), Some(FOCUSED_PULSE_STEP));
-        assert_eq!(g.step(false), Some(STEPPED_STEP));
+        assert_eq!(g.step(), Some(FOCUSED_STEP));
+
 
         // Under budget stays Full.
         g.observe(t0, Some(Duration::from_millis(0)), 4.0);
@@ -468,14 +418,14 @@ mod tests {
         g.observe(t0 + Duration::from_secs(4), Some(Duration::from_millis(100)), 4.0);
         g.observe(t0 + Duration::from_secs(5), Some(Duration::from_millis(200)), 4.0);
         assert_eq!(g.observe(t0 + Duration::from_secs(7), Some(Duration::from_millis(400)), 4.0), GovernorState::Stepped);
-        assert_eq!(g.step(true), Some(STEPPED_STEP));
+        assert_eq!(g.step(), Some(STEPPED_STEP));
         assert!(g.note().is_some());
 
         // P95 > 16 ms over another 3 s pauses for the session.
         g.observe(t0 + Duration::from_secs(8), Some(Duration::from_millis(410)), 20.0);
         g.observe(t0 + Duration::from_secs(9), Some(Duration::from_millis(420)), 20.0);
         assert_eq!(g.observe(t0 + Duration::from_secs(11), Some(Duration::from_millis(430)), 20.0), GovernorState::Paused);
-        assert_eq!(g.step(true), None);
+        assert_eq!(g.step(), None);
         assert!(g.note().is_some());
 
         g.re_enable();
@@ -484,15 +434,24 @@ mod tests {
     }
 
     #[test]
-    fn ini_setting_and_os_override_behave_as_specified() {
-        assert_eq!(parse_setting(""), Setting::Auto);
-        assert_eq!(parse_setting("[Launcher]\nAnimations=1\n"), Setting::On);
-        assert_eq!(parse_setting("[Launcher]\nAnimations=0\n"), Setting::Off);
-        assert_eq!(parse_setting("[Launcher]\nAnimations=bogus\n"), Setting::Auto);
-        assert!(effective_enabled(Setting::Auto, true));
-        assert!(!effective_enabled(Setting::Auto, false));
-        assert!(effective_enabled(Setting::On, false));
-        assert!(!effective_enabled(Setting::Off, true));
+    fn animations_require_an_explicit_opt_in() {
+        assert!(!animations_enabled(""));
+        assert!(!animations_enabled("[Launcher]\nAnimations=bogus"));
+        assert!(!animations_enabled("[Launcher]\nAnimations=0"));
+        assert!(animations_enabled("[Launcher]\nAnimations=1"));
+    }
+
+    #[test]
+    fn focused_repaints_visit_every_frame_of_a_four_frame_loop() {
+        let step = Governor::default().step().unwrap();
+        let mut elapsed = Duration::ZERO;
+        let mut seen = Vec::new();
+        while elapsed < Duration::from_secs(1) {
+            seen.push(frame_index(4, 1.0, 0.0, elapsed.as_secs_f32()));
+            elapsed += step;
+        }
+        seen.dedup();
+        assert_eq!(seen, [0, 1, 2, 3]);
     }
 
     #[test]

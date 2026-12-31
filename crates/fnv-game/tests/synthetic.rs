@@ -1084,6 +1084,30 @@ fn a_guests_save_keeps_its_own_place_and_world_with_the_character_now() {
     assert_eq!(h.player.xp, 750.0);
 }
 
+#[test]
+fn a_guest_saves_the_poison_left_on_each_weapon() {
+    use fnv_game::weapon_poison::WeaponPoison;
+    let f = fixture();
+    let mut g = game(&f);
+    g.new_game();
+    let (spent, fresh, partial) = (FormId(0x501), FormId(0x502), FormId(0x503));
+    let poison = FormId(0x504);
+    g.player.weapon_poisons.insert(spent, WeaponPoison { poison, hits: 1 });
+    g.player.weapon_poisons.insert(partial, WeaponPoison { poison, hits: 3 });
+    let solo = g.snapshot();
+    assert_eq!(g.take_poison_hit(spent), Some(poison));
+    assert_eq!(g.take_poison_hit(partial), Some(poison));
+    g.player.weapon_poisons.insert(fresh, WeaponPoison { poison, hits: 4 });
+
+    let saved = solo.with_character_of(&g.snapshot());
+    let saved: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+    let world = World::restore(&f.forms, &f.refs, &saved.sim).unwrap();
+    let loaded = fnv_extender::restore(&f.data, world, g.cfg, &saved).unwrap();
+    assert_eq!(loaded.poison_on(spent), None);
+    assert_eq!(loaded.poison_on(fresh), Some((poison, 4)));
+    assert_eq!(loaded.poison_on(partial), Some((poison, 2)));
+}
+
 /// A change that spoils a snapshot.
 type SnapshotChange<'a> = Box<dyn Fn(&mut fnv_game::game::GameSnapshot) + 'a>;
 
@@ -6051,7 +6075,7 @@ fn compile_script_reads_a_udf_file_and_print_var_names_variables() {
     let reader: fnv_game::mod_files::Reader = std::sync::Arc::new(|p: &str| {
         (p.eq_ignore_ascii_case("nvse\\user_defined_functions\\sub\\add.txt")).then(|| b"begin Function { int iA, int iB }\nSetFunctionValue iA + iB\nend\n".to_vec())
     });
-    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, lookup: None, reader: Some(reader), archives: Vec::new(), list: None });
+    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, legacy: None, lookup: None, reader: Some(reader), archives: Vec::new(), list: None });
     let f = udf_fixture();
     let mut g = game(&f);
     let ctx = fnv_game::game::RunCtx::default;
@@ -6061,7 +6085,7 @@ fn compile_script_reads_a_udf_file_and_print_var_names_variables() {
     assert_eq!(q(&mut g, "let rF := CompileScript \"Sub/Add.txt\"\nSetFunctionValue (IsFormValid rF)"), Ok(XVal::Num(1.0)));
     assert_eq!(q(&mut g, "let rF := CompileScript \"sub\\add.txt\"\nlet rG := GetUDFFromFile \"Sub/Add.txt\"\nSetFunctionValue (rF == rG)"), Ok(XVal::Num(1.0)), "cached by path");
     assert_eq!(q(&mut g, "SetFunctionValue (CompileScript \"Sub/None.txt\")"), Ok(XVal::Ref(0)), "no file");
-    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, lookup: None, reader: None, archives: Vec::new(), list: None });
+    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, legacy: None, lookup: None, reader: None, archives: Vec::new(), list: None });
 
     g.console_out.clear();
     q(&mut g, "let fRes := 2.5\nlet aA := ar_List 2, 4\nPrintVar fRes, aA").unwrap();
