@@ -44,6 +44,11 @@ donor falls back to a matching NPC clone. Zero is invalid.
 Rust guests can use `content::define_npc_with_face` with `NpcFaceDef` or keep
 using `define_npc` and the original `NpcDef`.
 
+In co-op the host sends only the NPC's runtime FormID, so a guest sees the donor's
+face only with the same mod turned on and the same `form_id` for this NPC (IDs are
+given out in the order forms are first defined). Without the mod the guest does not
+see the NPC at all, not even with the template's face.
+
 ## API 0.1
 
 - Guests can log, read deterministic game time, and use a per-mod random stream.
