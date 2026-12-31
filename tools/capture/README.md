@@ -808,6 +808,12 @@ Fires the original's guns by script and reads, frame by frame, the player's aim 
 ahead is drawn (docs/spec-notes/combat-rules.md §3), and reads the same turn from the animation
 clips: [camera_recoil/README.md](camera_recoil/README.md).
 
+## How long a console toggle lasts (`console_toggles/`)
+
+Types the original's console toggles before and after a load, the main menu and a restart, and
+keeps what its console prints (docs/spec-notes/console-toggles.md):
+[console_toggles/README.md](console_toggles/README.md).
+
 ## NVSE / extender black-box probe harness (`nvse/`)
 
 `tools/capture/nvse/` contains a strictly read-only clean-room black-box

@@ -6,11 +6,15 @@ toggles".
 
 ## Measured
 
-Fallout: New Vegas 1.4.0.525 (Steam, unmodified), 2026-12-30, with xNVSE 6.4.8. Loaded:
-FalloutNV.esm, the four pre-order packs, GunRunnersArsenal, HonestHearts, LonesomeRoad,
-OldWorldBlues and DeadMoney; JIP LN NVSE for the main menu run only. The save stands on the Tops Casino's
-main floor at 12:32 PM; the pictures were taken outdoors at Goodsprings at 12:00. Each toggle was typed once, then again after the event; a toggle prints its new state,
-so printing the same words both times means that the event had put it back.
+Fallout: New Vegas 1.4.0.525 (Steam, unmodified), 2026-12-30, all jobs run again on
+2026-12-31 with the same result, with xNVSE 6.4.8. Loaded: FalloutNV.esm, the four pre-order
+packs, GunRunnersArsenal, HonestHearts, LonesomeRoad, OldWorldBlues and DeadMoney; JIP LN NVSE
+57.30 for the main menu run only. The save stands on the Tops Casino's main floor at 12:32 PM;
+the pictures were taken outdoors at Goodsprings at 12:00.
+
+Each toggle was typed once, then again after the event; a toggle prints its new state, so
+printing the same words both times means that the event had put it back. The script and its
+printed output: [tools/capture/console_toggles](../../tools/capture/console_toggles/README.md).
 
 | Toggle | After loading a save in the same run | After save, quit, start and load |
 |---|---|---|
@@ -27,7 +31,8 @@ so printing the same words both times means that the event had put it back.
   in the same run, and took 190 to 180 after the restart [observed].
 - Neither FALLOUT.INI nor FalloutPrefs.ini changed [observed]. So a toggle belongs to the running
   program: not to the save, and not to a settings file.
-- With both on, `tgm` turns off god mode and demigod mode [observed].
+- With both on, `tgm` turns off god mode and demigod mode, and says so [observed]. That line is
+  how `tdm` was read, since `tgm` was always typed before it.
 
 [hypothesis] `tlv` lasts as the others do.
 
