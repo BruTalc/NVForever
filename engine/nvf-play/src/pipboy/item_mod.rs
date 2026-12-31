@@ -415,11 +415,11 @@ pub fn keys(
             (None, _) => {}
             (Some(s), ModInput::Up) => {
                 s.selected = s.selected.saturating_sub(1);
-                s.first = crate::menu::model::keep_in_view(s.first, s.selected, s.offer.choices.len() + 1, SHOWN);
+                s.first = crate::menu::model::keep_in_view(s.first, s.selected, s.offer.choices.len(), SHOWN);
             }
             (Some(s), ModInput::Down) => {
                 s.selected = (s.selected + 1).min(s.offer.choices.len().saturating_sub(1));
-                s.first = crate::menu::model::keep_in_view(s.first, s.selected, s.offer.choices.len() + 1, SHOWN);
+                s.first = crate::menu::model::keep_in_view(s.first, s.selected, s.offer.choices.len(), SHOWN);
             }
             (Some(s), ModInput::Hover(i)) => s.selected = i.min(s.offer.choices.len().saturating_sub(1)),
             (Some(_), ModInput::Click(_) | ModInput::Open) => {}
@@ -463,7 +463,7 @@ pub fn keys(
                     Some(n) => {
                         s.selected = n.choices.iter().position(|c| c.item == ch.item && c.slot == ch.slot).unwrap_or(0);
                         s.offer = n;
-                        s.first = crate::menu::model::keep_in_view(s.first, s.selected, s.offer.choices.len() + 1, SHOWN);
+                        s.first = crate::menu::model::keep_in_view(s.first, s.selected, s.offer.choices.len(), SHOWN);
                     }
                     None => {
                         info!("pipboy mod: the weapon is gone");
@@ -637,6 +637,11 @@ pub fn chosen(s: &Session) -> Option<&Choice> {
     s.offer.choices.get(s.selected)
 }
 
+/// The chosen mod's description, by the reader of an item's (`text`), for the hand-built card.
+pub(super) fn description(s: &Session, text: impl FnOnce(FormId) -> String) -> Option<String> {
+    chosen(s).map(|ch| text(ch.item))
+}
+
 /// A row's name as the list shows it: a carried mod's count after its name when more than one
 /// [design: the hand-built list's].
 pub fn row_name(ch: &Choice) -> String {
@@ -749,6 +754,19 @@ mod tests {
         let quiet = cmp(at("Silencer"));
         assert_eq!(quiet.after.flatten(), Some(("Noise", "Silent".to_string())));
         assert_eq!(quiet.gain, None, "words have no gain");
+    }
+
+    /// Each row's card describes the row's own mod, the first one's too (#10094); an empty list
+    /// has nothing to describe.
+    #[test]
+    fn the_description_is_the_chosen_mods() {
+        let forms = store();
+        let groups = vec![(GUN, Extra::default(), 1), (MAGS, Extra::default(), 1), (SILENCER, Extra::default(), 1)];
+        let offer = offer(&groups, &forms, &pistol(), GUN, Some(1.0), 0, true).unwrap();
+        let of = |offer: &Offer, selected| description(&Session { offer: offer.clone(), first: 0, selected }, |id| format!("about {:X}", id.0));
+        assert_eq!(of(&offer, 0).as_deref(), Some("about 201"));
+        assert_eq!(of(&offer, 1).as_deref(), Some("about 203"));
+        assert_eq!(of(&Offer { choices: Vec::new(), ..offer.clone() }, 0), None);
     }
 
     #[test]
