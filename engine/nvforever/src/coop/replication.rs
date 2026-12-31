@@ -6357,6 +6357,73 @@ mod tests {
         assert_eq!(sim.world.item_count(safe, item), Ok(0));
     }
 
+    /// A take can go to the host before the guest's usual read of the container: ahead of the
+    /// host's words, or while a look is applied. With "off" in the same frame it is still the
+    /// host's to answer, and never a private take.
+    #[test]
+    fn a_take_reported_early_as_sharing_turns_off_is_not_a_private_one() {
+        use nvf_coop::loot::Loot;
+        use nvf_play::menu::{model::MenuModel, ActiveMenu};
+        use nvf_play::sim::SimState;
+        #[derive(Resource)]
+        struct OffAfterTheRead(bool);
+        let (safe, item, other, me) = (FormId(SAFE), FormId(0x30), FormId(0x33), FormId::PLAYER_REF);
+        let off = || Some(vec![(loot::KEY.to_string(), "0".to_string())]);
+        for dressing in [false, true] {
+            let mut app = private_visit(serde_json::json!({"visits": {}}), true, false, false, true);
+            let menu = {
+                let mut sim = app.world_mut().resource_mut::<SimState>();
+                sim.world.get(me).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
+                MenuModel::open_container(&mut sim.world, safe).unwrap()
+            };
+            let mut coop = Coop::new(String::new());
+            let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1));
+            let session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+            coop.link = Some(Link::new(session).unwrap());
+            coop.host_lobby = Some(vec![(loot::KEY.into(), "1".into())]);
+            let word = move |mut coop: ResMut<Coop>, mut late: ResMut<OffAfterTheRead>| {
+                if std::mem::take(&mut late.0) {
+                    coop.host_lobby = off();
+                }
+            };
+            app.insert_resource(coop)
+                .insert_resource(OffAfterTheRead(false))
+                .insert_resource(Time::<()>::default())
+                .insert_resource(ActiveMenu(Some(menu)))
+                .add_systems(Update, (loot::tick, word, games::sync_lobby_settings).chain().before(nvf_play::save::remember_guest_loot));
+            app.update();
+            let w = app.world_mut();
+            assert!(w.resource::<Coop>().repl.loot.watching(SAFE));
+            assert_eq!(w.resource_mut::<SimState>().world.transfer(safe, me, item, 1), Ok(1));
+            w.write_message(nvf_play::crime::ItemsTaken { container: safe, items: vec![(item, 1)] });
+            if dressing {
+                w.resource_scope(|w, mut sim: Mut<SimState>| {
+                    let mut coop = w.resource_mut::<Coop>();
+                    let coop = &mut *coop;
+                    loot::flush(coop.link.as_ref().unwrap(), &mut coop.repl.loot, &mut sim, SAFE);
+                    coop.host_lobby = off();
+                });
+            } else {
+                // The host's contents arrive with the take still unread.
+                w.resource_mut::<Coop>().repl.loot_in = vec![(0, Loot::Stock { reference: SAFE, last: true, items: vec![(item.0, 3), (other.0, 2)] })];
+                w.resource_mut::<OffAfterTheRead>().0 = true;
+            }
+            app.update();
+            assert!(!loot::is_on(Some(app.world().resource::<nvf_play::lobby_settings::LobbySettings>())));
+            assert!(app.world().resource::<Coop>().repl.loot.guest.knows(SAFE), "dressing {dressing}: the host still has to answer");
+            assert!(save_visit(&app)["visits"].get("peer").is_none(), "dressing {dressing}: not a private take");
+            // The host refuses it: the item goes back, and still nothing is noted.
+            app.world_mut().resource_mut::<Coop>().repl.loot_in = vec![(0, Loot::Result { reference: SAFE, moves: vec![(item.0, -1, 0)] })];
+            app.update();
+            assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(me, item), Ok(0));
+            assert!(!app.world().resource::<Coop>().repl.loot.guest.knows(SAFE));
+            assert!(save_visit(&app)["visits"].get("peer").is_none());
+            // A take after that is the guest's own.
+            take_from_safe(&mut app, other, 1);
+            assert_eq!(save_visit(&app)["visits"]["peer"]["containers"][safe.to_string()]["least"][other.to_string()], 1);
+        }
+    }
+
     #[test]
     fn a_shared_request_is_not_a_private_take_on_the_switch_frame() {
         use nvf_play::save::GuestLoot;

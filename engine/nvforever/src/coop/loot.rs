@@ -48,6 +48,9 @@ pub(super) struct State {
     /// counts in the first).
     applied: u64,
     refused: u64,
+    /// A guest's: what [`flush`] asked to take from, until [`tick`] notes it (kept by a
+    /// reset: the requests went out).
+    flushed: BTreeSet<u32>,
 }
 
 impl State {
@@ -144,6 +147,11 @@ pub(super) fn tick(
         }
     }
     taken.clear();
+    for reference in std::mem::take(&mut coop.repl.loot.flushed) {
+        if let Some(loot) = history.as_deref_mut() {
+            loot.submitted_pickup(reference);
+        }
+    }
     let Some(link) = coop.link.as_ref() else {
         if !coop.repl.loot_in.is_empty() {
             coop.repl.loot_in.clear();
@@ -443,6 +451,7 @@ fn guest_reads(st: &mut State, sim: &mut nvf_play::sim::SimState, current: Optio
 /// container (if it is open) goes to the host first.
 pub(super) fn flush(link: &Link, st: &mut State, sim: &mut nvf_play::sim::SimState, reference: u32) {
     for l in unreported_moves(st, sim, reference) {
+        st.flushed.extend(taken_from(&l));
         send(link, None, &l);
     }
 }
