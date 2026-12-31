@@ -3202,6 +3202,8 @@ pub struct Game<'a> {
     pub(crate) coop_scene_clones: BTreeMap<FormId, FormId>,
     pub(crate) coop_scene_refs: BTreeMap<FormId, crate::ext_state::nvse_data::GuestScene>,
     pub coop_scene_partition: bool,
+    /// What a guest's mods did that the host is to hear (`crate::coop_script_acts`). Not saved.
+    pub(crate) coop_script_acts: Vec<crate::coop_script_acts::ScriptAct>,
     pub coop_no_friendly_fire: bool,
     /// A co-op guest's (required feature 5574): the host's world
     /// alone damages destructibles and burns them down ([`Game::damage_object`],
@@ -5429,6 +5431,7 @@ impl<'a> Game<'a> {
             coop_scene_clones: BTreeMap::new(),
             coop_scene_refs: BTreeMap::new(),
             coop_scene_partition: false,
+            coop_script_acts: Vec::new(),
             coop_no_friendly_fire: false,
             coop_host_destruction: false,
             coop_hit_companions: Default::default(),

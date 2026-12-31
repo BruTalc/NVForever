@@ -386,6 +386,9 @@ pub(super) struct Repl {
     /// Shared loot's messages heard this frame (the sender; 0 for the host's), and what the
     /// host and this guest keep of it.
     pub(super) loot_in: Vec<(u8, nvf_coop::loot::Loot)>,
+    /// A guest's: what its mods took from a container or a body for the player (container,
+    /// item, count), for `loot::tick` to ask of the host.
+    pub(super) script_takes: Vec<(u32, u32, i32)>,
     pub(super) loot: super::loot::State,
     pub(super) vendors: super::vendors::State,
     /// The host's: each guest's perks as its game last told them, until the guest's actor

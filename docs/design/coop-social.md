@@ -380,6 +380,10 @@ ends. Issue #7762 (superseding #6567).
   `Loot::Request`; any excess of a legitimate larger stack is returned to the guest's pockets via
   `Loot::Result` (`Fix::Player`), so nothing is silently lost. What the host's own player or a script
   takes goes to the guests looking at it too.
+- **A take a guest's mod makes by script** (`RemoveItemTarget` into the player, near the player) is
+  asked of the host in the same way: the container is opened as it was before the take, the take is
+  read as the player's, and it is closed again. Refused, the items go back. Which scripts count:
+  coop-quest-sync.md §6.2.
 - **Two players taking the last item**: the host decides in the order the requests reach it. The
   loser's take is applied for nothing and its own game gives the item back, so nothing is doubled or
   lost. A take for more than is there is applied for what is there.

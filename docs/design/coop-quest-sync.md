@@ -206,6 +206,24 @@ guest's copy of the stock. Without Party mode this holds for every such device; 
 script reads a story box's button already run on the host (§8). Scripts that open a screen
 menu such as a workbench stay local.
 
+### 6.2 What a guest's mods open or take
+
+[design] A mod on a guest's game can do for its player what the menus do: unlock a door, a
+container or a terminal, take from a container or a body, or activate a door itself after it
+stopped the player's use to play an animation. The guest's game keeps a list of these
+(`fnv_game::coop_script_acts`) and tells the host with the messages the menus use: the unlock
+(with its key, when the key opened it), the door's new state, and, with Shared loot on, the take
+(coop-social.md, Shared loot). The host checks each as it checks the player's own.
+
+- **What is told**: an unlock and a use by a function script, an event handler or the console, and
+  a take into the player's inventory (`RemoveItemTarget`) by any script, within 300 units of the
+  player. Farther containers are often a mod's own storage, and the host would refuse them.
+- **What is not**: an unlock or a use by an object's, a quest's or an effect's own script, which
+  runs on the host too; anything done to a reference made at run time, which has another number in
+  each game.
+- **Known limits**: `RemoveAllItems` and `AddItem` with `RemoveItem` are not told as takes. A mod's
+  own loot menu can still list what the guest's copy held, not what the host's holds.
+
 ## 7. The quest lines on a guest
 
 [design] A guest shows "Quest added" and the objective-shown / objective-done lines for **every**

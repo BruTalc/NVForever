@@ -160,6 +160,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
                 let moved = g.world.remove_item(from, item, n).unwrap_or(0);
                 if moved > 0 {
                     let _ = g.world.add_item(to, item, moved);
+                    g.note_script_take(from, to, item, moved);
                 }
             }
             XVal::Num(0.0)

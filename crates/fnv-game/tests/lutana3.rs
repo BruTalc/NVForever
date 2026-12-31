@@ -1,7 +1,8 @@
 //! Lutana NVSE batch 3 (#1009; docs/spec-notes/ext-lutana.md §10) on a synthetic plugin
 //! written for the test (no game data, made-up names): the record setters read back,
 //! CopyFaceGenFrom and its undo, perk ranks and perk entries, SetBaseForm, the cell
-//! events, GetCellRefs, SetVariableFloat and BaseAddItemHealth.
+//! events, GetCellRefs, SetVariableFloat and BaseAddItemHealth. Also what a co-op guest's
+//! scripts tell the host (`fnv_game::coop_script_acts`), on the same plugin.
 
 use crate::common;
 
@@ -52,6 +53,16 @@ fn npc(id: u32, edid: &str, race: u32, female: bool, hair: Option<u32>) -> Vec<u
     record(b"NPC_", 0, id, &subs)
 }
 
+const CHEST_REF: u32 = 0x9E1;
+const FAR_CHEST_REF: u32 = 0x9E2;
+const KEY_CHEST_REF: u32 = 0x9E3;
+
+/// A chest with a lock (XLOC level 50, `key` or 0), `x` units from the player.
+fn chest(id: u32, edid: &str, x: f32, key: u32) -> Vec<u8> {
+    let data = [x.to_le_bytes().to_vec(), vec![0; 20]].concat();
+    record(b"REFR", 0, id, &[sub(b"EDID", z(edid)), sub(b"NAME", CONT.to_le_bytes().to_vec()), sub(b"XLOC", [vec![50u8, 0, 0, 0], key.to_le_bytes().to_vec(), vec![0; 12]].concat()), sub(b"DATA", data)])
+}
+
 fn fixture() -> Fixture {
     let acti = record(b"ACTI", 0, ACTI, &[sub(b"EDID", z("TestLever")), sub(b"XATO", z("Pull"))]);
     let idles = [record(b"IDLE", 0, IDLE_A, &[sub(b"EDID", z("TestIdleA"))]), record(b"IDLE", 0, IDLE_B, &[sub(b"EDID", z("TestIdleB"))])].concat();
@@ -94,7 +105,7 @@ fn fixture() -> Fixture {
     let hall = record(b"CELL", 0, HALL, &[sub(b"EDID", z("TestHall")), sub(b"DATA", vec![1])]);
     let acti_ref = record(b"REFR", 0, ACTI_REF, &[sub(b"EDID", z("TestLeverRef")), sub(b"NAME", ACTI.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
     let npc_ref = record(b"ACHR", 0, NPC_REF, &[sub(b"EDID", z("TestNpcRef")), sub(b"NAME", NPC_A.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
-    let children = group(ROOM.to_le_bytes(), 6, &group(ROOM.to_le_bytes(), 9, &[acti_ref, npc_ref].concat()));
+    let children = group(ROOM.to_le_bytes(), 6, &group(ROOM.to_le_bytes(), 9, &[acti_ref, npc_ref, chest(CHEST_REF, "TestChestRef", 100.0, 0), chest(FAR_CHEST_REF, "FarChestRef", 9000.0, 0), chest(KEY_CHEST_REF, "KeyChestRef", 100.0, MISC)].concat()));
     let bytes = [
         tes4(),
         top(b"ACTI", &acti),
@@ -508,4 +519,41 @@ fn perk_level_and_flag_overrides_reach_consumers_and_session() {
     assert_eq!(fnv_game::chargen::requirement_line(&same_run, FormId(PERK)), "Level 8--");
     assert!(fnv_game::chargen::TraitSheet::of_player(&same_run).traits.contains(&FormId(PERK)));
     assert!(!fnv_game::levelup::PerkSheet::of_player(&mut same_run, 10).perks.contains(&FormId(PERK)));
+}
+
+/// What a co-op guest's mods unlock or take for the player near by is kept for the host; what
+/// is far away, and anything in a game that is no guest's, is not.
+#[test]
+fn a_guests_mods_unlocks_and_takes_are_told() {
+    use fnv_game::coop_script_acts::ScriptAct;
+    let f = fixture();
+    let mut g = game(&f);
+    let s = g.world.get(FormId::PLAYER_REF).unwrap();
+    (s.cell, s.pos) = (Some(FormId(ROOM)), [0.0; 3]);
+    let (near, far, junk) = (FormId(CHEST_REF), FormId(FAR_CHEST_REF), FormId(MISC));
+    let play = |g: &mut Game| {
+        for r in [near, far] {
+            g.world.lock(r, Some(50)).unwrap();
+            g.world.add_item(r, junk, 5).unwrap();
+        }
+        q(g, "TestChestRef.Unlock\nTestChestRef.Unlock\nFarChestRef.Unlock\nTestChestRef.RemoveItemTarget TestJunk PlayerREF 2\nFarChestRef.RemoveItemTarget TestJunk PlayerREF 2\nTestChestRef.RemoveItemTarget TestJunk FarChestRef 1");
+        g.take_coop_script_acts()
+    };
+    assert!(play(&mut g).is_empty(), "alone or the host: nobody to tell");
+    g.coop_guest = true;
+    let told = [ScriptAct::Unlocked { reference: near, terminal: false }, ScriptAct::Took { from: near, item: junk, count: 2 }];
+    assert_eq!(play(&mut g), told, "once for the lock, the player's own take only");
+    assert!(g.take_coop_script_acts().is_empty());
+    // Activated for the player: told as the player's use, with the key when it was locked.
+    let used = |g: &mut Game, source: &str| {
+        q(g, source);
+        g.take_coop_script_acts()
+    };
+    assert_eq!(used(&mut g, "TestChestRef.Activate PlayerREF 1"), [ScriptAct::Used { reference: near, key: None }]);
+    assert!(used(&mut g, "FarChestRef.Activate PlayerREF 1\nTestChestRef.Activate TestNpcRef 1").is_empty(), "far away, or not the player");
+    g.world.lock(near, Some(50)).unwrap();
+    assert!(used(&mut g, "TestChestRef.Activate PlayerREF 1").is_empty(), "no key: it stays locked");
+    // A mod that stops the player's use, plays an animation and activates it itself.
+    let opened = ScriptAct::Used { reference: FormId(KEY_CHEST_REF), key: Some(junk) };
+    assert_eq!(used(&mut g, "KeyChestRef.Activate PlayerREF 1"), [opened]);
 }

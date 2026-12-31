@@ -157,9 +157,11 @@ pub(super) fn tick(
             coop.repl.loot_in.clear();
         }
         coop.repl.loot.reset();
+        coop.repl.script_takes.clear();
         return;
     };
     let Some(mut sim) = sim else { return };
+    let takes = std::mem::take(&mut coop.repl.script_takes);
     let inbox = std::mem::take(&mut coop.repl.loot_in);
     if link.is_host() {
         let guests: Vec<(u8, Place, [f32; 3])> = coop.peers.iter().filter(|(_, p)| !p.lost).filter_map(|(&id, p)| p.samples.back().map(|(_, s)| (id, s.place, s.feet))).collect();
@@ -168,12 +170,17 @@ pub(super) fn tick(
     } else {
         // Private history must never claim a take we submitted to the host, whichever read
         // of the container reported it.
-        let tell_host = |l: Loot| {
+        let mut tell_host = |l: Loot| {
             if let (Some(reference), Some(loot)) = (taken_from(&l), history.as_deref_mut()) {
                 loot.submitted_pickup(reference);
             }
             send(link, None, &l);
         };
+        if on {
+            for l in script_takes(&mut coop.repl.loot, &mut sim, &takes) {
+                tell_host(l);
+            }
+        }
         guest_tick(tell_host, &mut coop.repl.loot, &mut sim, active.as_deref_mut(), on, inbox);
         if on {
             ask_for_pickups(link, &mut coop.repl, &mut sim, &picks, time.elapsed_secs(), history);
@@ -377,6 +384,23 @@ fn apply_fixes(st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Op
             }
         }
     }
+}
+
+/// A guest: what its mods took for the player without the container menu (a loot menu of
+/// their own, `RemoveItemTarget`; `fnv_game::coop_script_acts`). Each container is opened as it
+/// was before the takes, so that [`guest_reads`] sees them as the player's: asked of the host,
+/// and given back if it refuses. One that is open already is read there as it is.
+fn script_takes(st: &mut State, sim: &mut nvf_play::sim::SimState, takes: &[(u32, u32, i32)]) -> Vec<Loot> {
+    let mut before: BTreeMap<u32, BTreeMap<u32, i32>> = BTreeMap::new();
+    for &(from, item, count) in takes {
+        if is_clone_alias(FormId(item)) || st.guest.open_ones().any(|r| r == from) {
+            continue;
+        }
+        let copy = before.entry(from).or_insert_with(|| local_items(&mut sim.world, from));
+        *copy.entry(item).or_insert(0) += count;
+        info!("replication: a script took {} x{count} from {} {from:#010X} for this player: asked of the host (shared loot)", sim.name(FormId(item)).as_deref().unwrap_or("?"), sim.ref_name(None, from).as_deref().unwrap_or("?"));
+    }
+    before.into_iter().map(|(from, copy)| st.guest.open(from, copy)).collect()
 }
 
 /// A guest: the host's switch and words, what its player did at the containers it has open.
@@ -766,6 +790,28 @@ mod tests {
         // The session ends: the guest's own row again.
         guest.set_host(None);
         assert!(is_on(Some(&guest)));
+    }
+
+    /// What a mod's own loot menu took for a guest is asked of the host in the same frame, as a
+    /// take from the container menu is, and one the host cannot give goes back.
+    #[test]
+    fn a_scripts_take_is_asked_of_the_host_and_given_back_if_it_is_gone() {
+        for (gone, back) in [(false, vec![]), (true, vec![Fix::Player { base: CAPS, delta: -100 }])] {
+            let (mut host, mut guest) = (host_world(), host_world());
+            let (mut host_st, mut guest_st) = (State::default(), State::default());
+            if gone {
+                host.world.remove_item(FormId(CAN), FormId(CAPS), 100).unwrap();
+            }
+            guest.world.remove_item(FormId(CAN), FormId(CAPS), 100).unwrap();
+            let mut said = script_takes(&mut guest_st, &mut guest, &[(CAN, CAPS, 60), (CAN, CAPS, 40)]);
+            said.extend(guest_reads(&mut guest_st, &mut guest, None));
+            assert_eq!(said, vec![Loot::Open { reference: CAN }, Loot::Request { reference: CAN, moves: vec![(CAPS, -100)] }, Loot::Close { reference: CAN }]);
+            let out = decide(&mut host_st, &mut host, true, said.into_iter().map(|l| (0, l)).collect());
+            assert!(!held(&mut host, CAN).contains_key(&CAPS), "nothing left to take twice");
+            let fixes: Vec<Fix> = out.iter().flat_map(|(_, l)| guest_st.guest.hear(l)).filter(|f| matches!(f, Fix::Player { .. })).collect();
+            assert_eq!(fixes, back);
+            assert!(!guest_st.guest.knows(CAN));
+        }
     }
 
     /// A guest's Take All closes the menu in the frame it takes the items: the take is read
