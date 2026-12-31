@@ -18,7 +18,9 @@ const SEEN_KEY: &str = "ThemeUpdateSeen";
 /// The most the dropdown's list of themes takes before it scrolls (points).
 const THEME_LIST_HEIGHT: f32 = 200.0;
 /// The same with the styles under it, so that all of the dropdown fits the smallest window.
-const THEME_LIST_HEIGHT_STYLES: f32 = 104.0;
+const THEME_LIST_HEIGHT_STYLES: f32 = 130.0;
+/// Reserve one row only when the worn style offers animation controls.
+const THEME_LIST_HEIGHT_ANIMATED: f32 = 104.0;
 /// Why nothing can be switched while the editor is open.
 pub(super) const CLOSE_EDITOR: &str = "Close the theme editor first.";
 /// The editor's standing line.
@@ -254,7 +256,7 @@ impl App {
             in_use: &in_use,
             customs: &customs,
             editable: current.as_ref().map(|(name, based_on)| (name.as_str(), builtin(based_on))),
-            animations_on: self.animations_enabled(),
+            animations_on: self.style_animations(),
             anim_note: self.anim_gov.note(),
             anim_paused: self.anim_gov.state() == crate::skin_anim::GovernorState::Paused,
         };
@@ -716,8 +718,8 @@ pub(super) struct Dropdown<'a> {
     pub(super) customs: &'a [(String, String, String)],
     /// The name of the player's theme in use, which Edit… opens, and the built-in it was made from.
     pub(super) editable: Option<(&'a str, &'static Theme)>,
-    /// Effective Phase 6a animation toggle and optional governor status note.
-    pub(super) animations_on: bool,
+    /// None hides the controls. Some(false) still lets the player opt in.
+    pub(super) animations_on: Option<bool>,
     pub(super) anim_note: Option<&'a str>,
     pub(super) anim_paused: bool,
 }
@@ -744,7 +746,13 @@ pub(super) fn theme_box(shown: &str, width: f32) -> egui::ComboBox<'_> {
 /// the built-in a player's theme was made from.
 pub(super) fn dropdown(ui: &mut egui::Ui, v: &Dropdown, lines: &mut theme::Scanlines) -> Picked {
     let mut picked = Picked::default();
-    let list_height = if v.styles.is_empty() { THEME_LIST_HEIGHT } else { THEME_LIST_HEIGHT_STYLES };
+    let list_height = if v.animations_on.is_some() {
+        THEME_LIST_HEIGHT_ANIMATED
+    } else if v.styles.is_empty() {
+        THEME_LIST_HEIGHT
+    } else {
+        THEME_LIST_HEIGHT_STYLES
+    };
     ui.add_enabled_ui(!v.editing, |ui| {
         egui::ScrollArea::vertical().id_salt("theme-list").max_height(list_height).auto_shrink([false, true]).show(ui, |ui| {
             for t in THEMES {
@@ -774,19 +782,20 @@ pub(super) fn dropdown(ui: &mut egui::Ui, v: &Dropdown, lines: &mut theme::Scanl
             }
         });
     });
-    ui.horizontal(|ui| {
-        let mut anim = v.animations_on;
-        let tip = match v.anim_note {
-            Some(note) => format!("Animate decorative style parts (lamps, glow) while focused.\n{note}"),
-            None => "Animate decorative style parts (lamps, glow) while focused. Pauses while the game runs or the window is unfocused.".to_string(),
-        };
-        if ui.checkbox(&mut anim, "Animations").on_hover_text(tip).clicked() {
-            picked.animations = Some(anim);
-        }
-        if v.anim_paused && ui.add(theme::button(theme::Kind::Regular, "Re-enable").small()).clicked() {
-            picked.anim_reenable = true;
-        }
-    });
+    if let Some(mut anim) = v.animations_on {
+        ui.horizontal(|ui| {
+            let tip = match v.anim_note.filter(|_| anim) {
+                Some(note) => format!("Animate decorative style parts (lamps, glow) while focused.\n{note}"),
+                None => "Animate decorative style parts (lamps, glow) while focused. Pauses while the game runs or the window is unfocused.".to_string(),
+            };
+            if ui.checkbox(&mut anim, "Animations").on_hover_text(tip).clicked() {
+                picked.animations = Some(anim);
+            }
+            if anim && v.anim_paused && ui.add(theme::button(theme::Kind::Regular, "Re-enable").small()).clicked() {
+                picked.anim_reenable = true;
+            }
+        });
+    }
     ui.separator();
     ui.add_enabled_ui(!v.editing, |ui| {
         if ui.add(theme::selectable(theme::Kind::Regular, false, "Customise…")).on_hover_text("Make your own theme from this one: your colours, kept across updates.").on_disabled_hover_text("The theme editor is open.").clicked() {
