@@ -134,12 +134,14 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // [documented: FailQuest; the completed flag as `Game::set_stage` sets it].
         "failquest" => {
             if let Some(q) = form(args, 0) {
+                g.scripted_quest_outcome(q, true);
                 let s = g.quest(q);
                 let first = !s.failed;
                 s.failed = true;
                 s.completed = true;
                 if first {
-                    g.emit(fnv_game::trace::EventKind::QuestFailed { quest: q });
+                    let silent = g.ui.suppress_quest_messages;
+                    g.emit(fnv_game::trace::EventKind::QuestFailed { quest: q, silent });
                 }
             }
             zero
