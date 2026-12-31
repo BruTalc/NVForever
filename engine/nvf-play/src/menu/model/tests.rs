@@ -1353,6 +1353,18 @@ fn a_stack_that_goes_hands_the_selection_to_the_next_row_in_a_tag_sorted_list() 
     assert_eq!(m.selected[Side::Player as usize], 0);
 }
 
+/// #10070: the shares a controller's triggers (25) and bumpers (10) move "How many?" by, to
+/// the nearest unit, at least one, down with a minus.
+#[test]
+fn a_share_of_the_most_is_at_least_one_unit() {
+    let shares = |most| [25, 10, -25, -10].map(|p| quantity_share(most, p));
+    assert_eq!(shares(200), [50, 20, -50, -20]);
+    assert_eq!(shares(18), [5, 2, -5, -2]);
+    assert_eq!(shares(4), [1, 1, -1, -1]);
+    assert_eq!(shares(1), [1, 1, -1, -1]);
+    assert_eq!(shares(i32::MAX)[0], 536_870_912);
+}
+
 #[test]
 fn stacks_of_more_than_five_ask_how_many() {
     let f = fixture();
@@ -1376,6 +1388,13 @@ fn stacks_of_more_than_five_ask_how_many() {
     assert_eq!(m.quantity.unwrap().amount, 1);
     m.apply(&mut w, Command::AmountStep(QUANTITY_JUMP));
     m.apply(&mut w, Command::AmountStep(1));
+    assert_eq!(m.quantity.unwrap().amount, 12);
+    // A controller's shares of the 200 (#10070).
+    m.apply(&mut w, Command::AmountStep(quantity_share(200, 25)));
+    m.apply(&mut w, Command::AmountStep(quantity_share(200, 10)));
+    assert_eq!(m.quantity.unwrap().amount, 82);
+    m.apply(&mut w, Command::AmountStep(quantity_share(200, -25)));
+    m.apply(&mut w, Command::AmountStep(quantity_share(200, -10)));
     assert_eq!(m.quantity.unwrap().amount, 12);
     let a = m.apply(&mut w, Command::AmountOk);
     assert!(a.changed && !a.close);
@@ -2990,4 +3009,23 @@ fn the_barter_price_hook_doubles_the_live_barter_quotes() {
     m.apply(&mut sim.world, Command::Accept);
     assert_eq!(m.status.as_deref(), Some("You don't have enough caps."));
     assert_eq!(count(&mut sim.world, 0x14, RIFLE), 0);
+}
+
+/// The rows of a trade keep their ySI icons after pricing lists them again.
+#[test]
+fn pricing_a_trade_keeps_the_sorting_icons() {
+    let f = fixture();
+    let forms: &'static FormStore = Box::leak(Box::new(f.forms));
+    let refs: &'static RefTable = Box::leak(Box::new(f.refs));
+    let mut sim = crate::sim::SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) };
+    let mut script = crate::script::ScriptState::over_no_plugins();
+    let rt = script.rt.as_mut().unwrap();
+    let mut m = MenuModel::open_barter(&mut sim.world, FormId(BOX_REF), FormId(BOX_REF), FormId(CAPS), 100.0, 0).unwrap();
+    let pistol = m.list(Side::Player).rows.iter().find(|r| r.name == "Pistol").unwrap().item;
+    rt.game.small.ysi_icon.insert(pistol, "interface\\icons\\weap_pistol.dds".into());
+    let icon = |m: &MenuModel| m.list(Side::Player).rows.iter().find(|r| r.name == "Pistol").and_then(|r| r.ysi.as_ref()?.icon.clone());
+    crate::menu::sync_ysi_model(&mut m, &mut rt.game);
+    assert_eq!(icon(&m).as_deref(), Some("interface\\icons\\weap_pistol.dds"));
+    crate::menu::price_barter_with_hook(&mut m, rt, &mut sim);
+    assert_eq!(icon(&m).as_deref(), Some("interface\\icons\\weap_pistol.dds"), "pricing took the icon off");
 }
