@@ -2399,9 +2399,10 @@ fn apply_spec_to_base_form(base: &mut BaseForm, spec: &RuntimeFormSpec) {
     }
 }
 
-/// The items a mod gives its NPC, as an actor base carries them.
+/// The items a mod gives its NPC, as an actor base carries them: marked as added, so they
+/// stay when the cloned actor's own come from a template.
 fn npc_entries(npc: &fnv_codemod::phase2c::NpcDef) -> impl Iterator<Item = Entry> + '_ {
-    npc.inventory.iter().map(|i| Entry::new(FormId(i.item), i.count as i32))
+    npc.inventory.iter().map(|i| Entry::added(FormId(i.item), i.count as i32))
 }
 
 /// Process pending `open-dialogue` calls, keyboard/click choice selection, and
@@ -3880,7 +3881,10 @@ function-prefix = "AiOwn_"
                 inventory: inventory.iter().map(|&(item, count)| NpcItem { item: item.0, count, equip: false }).collect(),
             });
             match build_base_form(&forms, FormId(CODEMOD_RUNTIME_FORM_BASE), &spec).data {
-                BaseData::Actor(a) => a.entries.iter().map(|e| (e.item, e.count as u32)).collect::<Vec<_>>(),
+                BaseData::Actor(a) => {
+                    assert!(a.entries.iter().all(|e| e.added == (e.item != clothes)), "the mod's own are marked, the cloned actor's are not");
+                    a.entries.iter().map(|e| (e.item, e.count as u32)).collect::<Vec<_>>()
+                }
                 _ => panic!("not an actor"),
             }
         };
