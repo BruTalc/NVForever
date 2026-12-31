@@ -579,15 +579,29 @@ fn report() {
 
 /// Whether Apple's offline compiler runs: `xcrun -f metal` finds a stub without the toolchain
 /// [observed 2026-12-30, Xcode 27.3], so ask it for its version.
+///
+/// On a Mac without Apple's developer tools `xcrun` is a stub that opens macOS's "install the
+/// command line developer tools" window over the game [observed 2026-12-31, macOS 27.3.1,
+/// MacBook Neo], so it runs only once `xcode-select -p`, which opens nothing, names a
+/// developer folder that is there.
 fn has_compiler() -> bool {
-    let found = Command::new("xcrun")
-        .args(["-sdk", "macosx", "metal", "--version"])
-        .output()
-        .is_ok_and(|o| o.status.success());
+    let found = developer_folder(Command::new("/usr/bin/xcode-select").arg("-p"))
+        && Command::new("xcrun")
+            .args(["-sdk", "macosx", "metal", "--version"])
+            .output()
+            .is_ok_and(|o| o.status.success());
     if !found {
         log::info!(target: "nvf_metal_shaders", "metal shaders: no offline Metal compiler; new libraries are left to macOS's cache");
     }
     found
+}
+
+/// Whether `ask` succeeds and prints a folder that is there.
+fn developer_folder(ask: &mut Command) -> bool {
+    ask.output().is_ok_and(|o| {
+        let path = String::from_utf8_lossy(&o.stdout);
+        o.status.success() && !path.trim().is_empty() && Path::new(path.trim()).is_dir()
+    })
 }
 
 fn compile(dir: &Path, key: &str, std: &str, min_os: &str, source: &str) -> Option<PathBuf> {
@@ -645,6 +659,16 @@ mod tests {
             assert!(!whole(&path));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_mac_without_developer_tools_is_not_asked_for_the_compiler() {
+        let sh = |script: &str| developer_folder(Command::new("/bin/sh").args(["-c", script]));
+        assert!(sh("echo /usr/bin"));
+        // No tools: `xcode-select -p` fails. A folder since removed: it still names it.
+        assert!(!sh("echo 'error: unable to get active developer directory' >&2; exit 2"));
+        assert!(!sh("echo /nonexistent/Developer"));
+        assert!(!sh("true"));
     }
 
     #[test]
