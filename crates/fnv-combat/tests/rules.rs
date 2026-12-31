@@ -414,10 +414,40 @@ fn knockdown_knockback_explosion_falloff() {
     assert!(close(damage::knockdown_chance(&r, 40.0, 5.0, 60.0, 100.0), 0.24));
     assert!(close(damage::knockback_force(&r, 10.0, 5.0), 90.0));
     let t = CombatTuning::default();
+    // Objects and corpses: our own line.
     assert!(close(damage::explosion_damage(&t, 100.0, 400.0, 0.0), 100.0));
     assert!(close(damage::explosion_damage(&t, 100.0, 400.0, 200.0), 62.5));
     assert!(close(damage::explosion_damage(&t, 100.0, 400.0, 400.0), 25.0));
     assert_eq!(damage::explosion_damage(&t, 100.0, 400.0, 401.0), 0.0);
+}
+
+#[test]
+fn a_blast_loses_the_square_of_its_distance() {
+    // Shares the original's targets lost, at damage and radius of our own
+    // (tools/capture/blast_falloff/counts/original-1.txt): radius, distance, share.
+    let t = CombatTuning::default();
+    for (radius, off, share) in [
+        (400.0, [0.0, 0.0, 0.0], 1.0),
+        (400.0, [80.0, 0.0, 60.0], 0.9375),
+        (400.0, [0.0, 0.0, 200.0], 0.75),
+        (400.0, [240.0, 240.0, 60.0], 0.2575),
+        (400.0, [360.0, 0.0, 60.0], 0.1675),
+        (400.0, [0.0, 0.0, 400.0], 0.0),
+        (200.0, [120.0, 0.0, 60.0], 0.55),
+        (200.0, [180.0, 0.0, 60.0], 0.1),
+        (800.0, [480.0, 0.0, 60.0], 0.6344),
+        (800.0, [840.0, 0.0, 60.0], 0.0),
+    ] {
+        for full in [50.0, 100.0] {
+            let took = damage::blast_damage(&t, full, radius, vec::len(off));
+            assert!((took - full * share).abs() < 0.006, "radius {radius}, {off:?}: {took}");
+        }
+    }
+    assert_eq!(damage::blast_damage(&t, 100.0, 0.0, 0.0), 0.0);
+    // The Explosion Radius Buff keeps its own line.
+    let buff = CombatTuning { explosion_inner: 0.3, explosion_inner_edge: 0.2, ..t };
+    assert_eq!(damage::blast_damage(&buff, 100.0, 100.0, 20.0), 100.0);
+    assert!(close(damage::blast_damage(&buff, 100.0, 100.0, 100.0), 20.0));
 }
 
 fn ops(point: u8, op: damage::PerkOp) -> damage::EntryOps {

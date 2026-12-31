@@ -27,7 +27,7 @@ them.
 | `recoil_base_deg`, `recoil_per_damage_deg`, `recoil_auto_mult` | 0.6°, 0.04°/damage, × 0.5 for automatics | view kick up per shot, with Camera Recoil on (off by default) |
 | `recoil_jitter`, `recoil_side_share`, `recoil_lean_flip` | ±25 %, up to 0.4 × the kick up, 30 % per shot | the climb's random pattern |
 | `melee_window`, `melee_rays`, `melee_arc_deg` | 0.1 s, 5, 35° | melee swing |
-| `explosion_edge` | 0.25 | blast damage at the edge of the radius |
+| `explosion_edge` | 0.25 | blast damage at the edge of the radius, for objects and corpses (§11) |
 | `default_bounce` | 0.3 | lobbers whose PROJ has no bounce value |
 | `auto_reload`, `fallback_reload` | true, 2 s | empty-trigger reload; reload without a clip length |
 | `stagger_cooldown` | 3 s | after a hit reaction ends, how long hits on a crippled part start no other (§12) |
@@ -131,7 +131,7 @@ Also in `damage.rs`:
 - Knockdown chance for explosions [documented: Explosion Knockdown Formula, with both
   health thresholds].
 - Melee knockback force [documented: Melee Knockback Formula].
-- Blast damage falloff [design].
+- Blast damage falloff (§11, "Blast damage and distance").
 
 Perks: the `PerkHooks` trait has one method per combat entry point (weapon damage,
 critical chance and damage, enemy critical chance, DT attacker/defender, gun spread),
@@ -603,8 +603,9 @@ between them in the original [observed: owner playtest, #2739].
   world blocks that ray (walls, ground, doors); another body, living or dead, does not,
   or the front of a pack shielded all behind it (`CombatWorld::cover_ray`) [design;
   owner's playtest 2026-10-23, a grenade into a mantis swarm killed half]. The damage
-  falls off [design]; the push is away from the centre with the EXPL force. In play the
-  player counts, at the middle of its capsule (design/combat.md §5.8).
+  falls off with the square of the distance to the actor's feet (§11, "Blast damage and
+  distance"); the push is away from the centre with the EXPL force. In play the player
+  counts too (design/combat.md §5.8).
 
 ## 6. CLI contract
 
@@ -1536,6 +1537,41 @@ poison; a moving player; third person; co-op.
     surface penetration, not arbitrary embedding. Whether an embedded origin caused
     the intermittent missed player damage reported in #1581 remains a hypothesis
     until repeated runtime checks [hypothesis];
+  - **Blast damage and distance** (`damage::blast_damage`). With d the straight distance from
+    the explosion to the target's feet (its position, as `GetPos` reads it) and R the
+    explosion's radius, the damage before armor is **the explosion's damage × (1 − (d ÷ R)²)**,
+    and nothing from R on [observed: the original, December 31, 2026, 3:56 to 4:02 PM US
+    Eastern, unmodified `FalloutNV.exe` 1.4.0.525, xNVSE 6.4.8, JIP LN 57.30 with its game
+    patches off, no other plugin, Normal, Searchlight Airport runway;
+    `tools/capture/blast_falloff`, its README.md for the steps, `counts/original-1.txt` for
+    every blast]:
+    - 160 blasts, each placed on an invisible marker with `PlaceAtMe`: 80 around the player,
+      40 around an NCR trooper, 40 around a giant radscorpion. 145 are the frag grenade's
+      explosion with a damage (50 or 100) and radius (200, 400 or 800) of our own; 15 are the
+      frag grenade's and the frag mine's at their own values, which the rule was not fitted to.
+    - The player's 65 hits and the trooper's 32 are within 0.00001 of the rule. The
+      radscorpion's are within 0.0004, but for one blast that went off while it was still
+      moving. No blast at or past the radius did any harm, and none inside it missed.
+    - **To the feet, not the body.** Straight above the target the damage is whole at the feet
+      and falls from there up: 0.99 at 40 units, 0.96 at 80, 0.75 at 200, of a radius of 400.
+    - **Round.** East, north, west and northeast follow the one rule, and so does the
+      radscorpion, a much wider body.
+    - The push was set to 0 in these runs, so that the target stayed where it was.
+    - [hypothesis] That other people and creatures, flying ones too, are measured the same way.
+    - Not measured: destructible objects and corpses. They keep our own straight line to a
+      quarter at the radius, from their nearest part (`damage::explosion_damage`) [design].
+      Nor walls, several targets in one blast, or a thrown or fired explosive (these were
+      placed by a script). Who a wall shields is unchanged.
+    - One older reading does not fit: 82.03 of the frag mine's 100 at 160.7 units (probe
+      w4d_13_explosion_falloff_outdoor, jip-hit-info.md §6). By this rule 82.03 is a blast
+      about half as far away. That probe logged the distance to its marker, not where the
+      explosion was; why the two differ is not known.
+    - Until then every actor took our own straight line, to its nearest body part's middle. A
+      mine under the player's feet counted as 64 units away and did 74.8 where the original
+      does 100, and the edge did a quarter where the original does nothing [observed:
+      NVForever at 7655952bb, December 31, 2026].
+    - The Explosion Radius Buff tweak, when on, keeps its own line, now from the feet too
+      [design];
   - rolls knockdown: always with "Knock Down - Always", by the documented formula with
     "By Formula". A knockdown is counted and logged; it is not animated yet;
   - damages destructible objects whose collision overlaps its radius;

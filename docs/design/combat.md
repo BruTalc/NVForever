@@ -632,8 +632,9 @@ engine:
 
 ### 5.8 Explosions
 
-- EXPL damage over its radius, falling off with distance [design: the record gives one
-  damage value; a linear falloff to 25 % at the edge is our tuning]. A line-of-sight
+- EXPL damage over its radius, falling off with the square of the distance to an actor's feet,
+  to nothing at the radius [observed: combat-rules.md §11, "Blast damage and distance"];
+  for destructible objects a linear falloff to 25 % at the edge [design]. A line-of-sight
   ray blocks it unless the EXPL ignores line of sight. Force goes to dynamic bodies in
   the radius, and living actors are knocked down per the EXPL's knockdown setting:
   always, never, or by the documented knockdown formula (§4.2) with its health
@@ -646,7 +647,7 @@ engine:
   run their DEST stages (§4.2): model swaps, burning down, the final explosion. This
   is how the Mojave's cars blow up, and it uses the same damage path.
 - Thrown weapons arc under gravity as lobbers.
-- **Who a blast reaches**: every actor's hit volume within the radius, and the player,
+- **Who a blast reaches**: every actor whose feet are within the radius, the player too,
   whose capsule stands in for a body (it has no hit volume). Until 2026-10-23 the player
   was never among them, so mines, grenades, missiles and an NPC's Incinerator (whose
   damage is its explosion's, `NVIncineratorFireBurst` 20 within 212 [observed]) did the

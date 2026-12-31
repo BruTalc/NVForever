@@ -612,8 +612,24 @@ pub fn knockback_force(r: &Rules, damage: f32, agility: f32) -> f32 {
     f.clamp(0.0, r.knockback_force_max)
 }
 
-/// Explosion damage at `distance` from the centre: full at the centre, falling linearly
-/// to `explosion_edge` of it at the radius, nothing beyond [design].
+/// What a blast does to an actor whose feet are `distance` from its centre: 1 − (distance ÷
+/// radius)² of its damage, so all of it at the centre and nothing from the radius on
+/// [observed: docs/spec-notes/combat-rules.md §11, "Blast damage and distance"; the player, an
+/// NCR trooper and a giant radscorpion]. The Explosion Radius Buff tweak keeps its own line.
+pub fn blast_damage(t: &CombatTuning, damage: f32, radius: f32, distance: f32) -> f32 {
+    if t.explosion_inner > 0.0 {
+        return explosion_damage(t, damage, radius, distance);
+    }
+    if radius <= 0.0 || distance >= radius {
+        return 0.0;
+    }
+    let k = (distance / radius).max(0.0);
+    damage * (1.0 - k * k)
+}
+
+/// Explosion damage at `distance` from the centre for what is not measured: destructible
+/// objects, and corpses. Full at the centre, falling linearly to `explosion_edge` of it at
+/// the radius, nothing beyond [design]. Actors: [`blast_damage`].
 pub fn explosion_damage(t: &CombatTuning, damage: f32, radius: f32, distance: f32) -> f32 {
     if radius <= 0.0 || distance > radius {
         return 0.0;

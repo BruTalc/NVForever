@@ -44,7 +44,7 @@ class Scripts(unittest.TestCase):
                         self.assertIn(wanted, files, name)
 
     def test_the_runner_plays_each_target_in_a_start_of_its_own(self):
-        self.assertEqual(run_original.runner.JOBS, ("try", "falloff"))
+        self.assertEqual(run_original.runner.JOBS, ("try", "falloff", "own"))
         self.assertEqual([len(p) for p in run_original.runner.make_scripts.parts("falloff")], [1, 1, 1])
 
 
@@ -61,6 +61,15 @@ class Reading(unittest.TestCase):
         near, far = case["blasts"].values()
         self.assertEqual((near["off"], near["lost"], near["base"], near["hits"]), ([0, 0, 60], 75.5, 75.5, 1))
         self.assertEqual((far["off"], far["hits"]), ([400, 0, 60], 0))
+        # 60 of 400 away the rule gives 0.9775.
+        self.assertIn("1 hits, 1 misses; largest gap from the rule 0.22250; 0 on the wrong side", analyze.fit(case))
+
+    def test_the_saved_output_holds_no_values_of_the_games_records(self):
+        text = (FOLDER / "counts/original-1.txt").read_text("ascii")
+        self.assertNotRegex(text, r"CHECK|SIZE|OWN")
+        self.assertEqual({int(m) for m in re.findall(r"^ +(\d+) +\d+ +\d+ +-?\d", text, re.M)}, set(range(analyze.OWN)))
+        first_own = next(i for i, w in enumerate(make_scripts.CASES["falloff"][0][2]) if not w[3])
+        self.assertEqual(analyze.OWN, first_own)
 
 
 if __name__ == "__main__":

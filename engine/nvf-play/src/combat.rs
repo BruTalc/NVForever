@@ -4634,6 +4634,8 @@ struct PhysView<'a> {
     // CombatWorld takes &self. Refresh the borrowed world only when a ray needs it.
     physics: std::cell::RefCell<&'a mut PhysWorld>,
     player: Option<Key>,
+    /// Where each of `actors` stands, in their order ([`CombatWorld::blast_feet`]).
+    feet: Vec<V3>,
     /// The characters of the actors another system walks (`PhysState::npcs`).
     npcs: Vec<Key>,
     actors: Vec<(ActorId, V3, f32)>,
@@ -4810,8 +4812,14 @@ impl CombatWorld for PhysView<'_> {
     }
 
     fn blast_targets_near(&self, point: V3, radius: f32) -> Vec<(ActorId, V3)> {
-        let near = |&&(id, c, r): &&(ActorId, V3, f32)| vec::len(vec::sub(c, point)) <= radius + r && !self.ghosts.contains(&id);
+        let within = |p: V3, reach: f32| vec::len(vec::sub(p, point)) <= reach;
+        // By the feet too: a tall body's middle can lie past its radius's reach over them.
+        let near = |&&(id, c, r): &&(ActorId, V3, f32)| (within(c, radius + r) || self.blast_feet(id).is_some_and(|f| within(f, radius))) && !self.ghosts.contains(&id);
         self.actors.iter().chain(&self.corpses).filter(near).map(|&(id, c, _)| (id, c)).collect()
+    }
+
+    fn blast_feet(&self, actor: ActorId) -> Option<V3> {
+        self.actors.iter().position(|&(id, ..)| id == actor).and_then(|i| self.feet.get(i)).copied()
     }
 
     fn aim_points(&self, actor: ActorId) -> Vec<V3> {
@@ -4901,6 +4909,17 @@ fn view<'p>(phys: &'p mut PhysState, script: Option<&ScriptState>, sim: Option<&
     let ghosts = ghosts(script, phys, sim);
     let mut actors: Vec<(ActorId, V3, f32)> =
         phys.world.actor_volumes().filter_map(|id| phys.world.actor_volume(id).map(|v| (id as ActorId, v.center(), v.radius))).collect();
+    // An actor's own position, as scripts read it: its volume's feet are the bottom middle of
+    // its drawn box, which a tail or a raised arm moves. Those stand in for one the
+    // simulation does not know.
+    let mut feet: Vec<V3> = actors
+        .iter()
+        .map(|&(id, center, _)| {
+            let id = id as u32;
+            let walks = phys.npcs.get(&id).map(|b| b.ch.feet);
+            walks.or_else(|| sim?.world.peek(FormId(id)).map(|s| s.pos)).or_else(|| phys.world.actor_volume(id).map(|v| v.feet)).unwrap_or(center)
+        })
+        .collect();
     // The player has no hit volume (its capsule is its body), so it was never among the
     // actors a blast reaches: mines, grenades and an NPC's incinerator did it no harm
     // (the owner's playtest list 7 items 19 and 29). Its capsule's middle stands in for
@@ -4908,6 +4927,7 @@ fn view<'p>(phys: &'p mut PhysState, script: Option<&ScriptState>, sim: Option<&
     if let Some(ch) = phys.player.as_ref() {
         let h = ch.params.height.max(0.0);
         actors.push((PLAYER, [ch.feet[0], ch.feet[1], ch.feet[2] + h / 2.0], ch.params.radius));
+        feet.push(ch.feet);
     }
     // A corpse's hit volume is dropped once its ragdoll is built (`crate::hitvol`): blasts
     // reach it by its ragdoll's bodies instead, or a mine or grenade beside a settled corpse
@@ -4923,7 +4943,7 @@ fn view<'p>(phys: &'p mut PhysState, script: Option<&ScriptState>, sim: Option<&
     let player = phys.player.as_ref().map(|c| c.key());
     let npcs = phys.npcs.values().map(|b| b.ch.key()).collect();
     let held = phys.world.held_key();
-    PhysView { physics: std::cell::RefCell::new(&mut phys.world), player, npcs, actors, actor_block_radii: &phys.actor_block_radii, corpses, ghosts, protected: Vec::new(), passes: layers::shot_ignores(), only: std::cell::Cell::new(None), held }
+    PhysView { physics: std::cell::RefCell::new(&mut phys.world), player, feet, npcs, actors, actor_block_radii: &phys.actor_block_radii, corpses, ghosts, protected: Vec::new(), passes: layers::shot_ignores(), only: std::cell::Cell::new(None), held }
 }
 
 fn coop_blocks_hit(script: Option<&ScriptState>, by: Option<FormId>, target: FormId) -> bool {
@@ -11763,6 +11783,29 @@ mod tests {
         assert_eq!(struck(&mut phys, &[0x1234]), Some(id as ActorId), "another's shot still strikes it");
         phys.world.release_grip(None);
         assert_eq!(struck(&mut phys, &[PLAYER]), Some(id as ActorId), "let go: struck again");
+    }
+
+    #[test]
+    fn a_blast_is_measured_to_where_an_actor_stands() {
+        // The original measures from the actor's position, not from its body's nearest part
+        // (combat-rules.md §11): the volume here is drawn 60 units off the character's feet.
+        let id = 0x77u32;
+        let mut phys = PhysState::default();
+        phys.world.set_actor_volume(id, fnv_phys::HitVolume { feet: [60.0, 0.0, 0.0], radius: 15.0, height: 100.0, dead: false });
+        let ch = phys.world.add_character(id, fnv_phys::CharacterParams::default(), [0.0; 3]);
+        let standing_height = ch.params.height;
+        phys.npcs.insert(id, NpcBody { prev_feet: ch.feet, ch, velocity: [0.0; 2], script_vel: Default::default(), jump: false, sink: 0.0, lift: Default::default(), standing_height, sneak_crouch: false });
+        phys.player = Some(phys.world.add_character(FormId::PLAYER_REF.0, fnv_phys::CharacterParams::default(), [0.0, 500.0, 0.0]));
+        let e = fnv_combat::data::ExplosionStats { damage: 100.0, radius: 200.0, force: 300.0, ..Default::default() };
+        let world = view(&mut phys, None, None);
+        for (who, stands) in [(id as ActorId, [0.0; 3]), (PLAYER, [0.0, 500.0, 0.0])] {
+            // On the feet, 100 above them, and level with them just inside and outside the radius.
+            for (off, share) in [([0.0; 3], 1.0), ([0.0, 0.0, 100.0], 0.75), ([-190.0, 0.0, 0.0], 0.0975), ([-201.0, 0.0, 0.0], 0.0), ([0.0, 0.0, 190.0], 0.0975)] {
+                let at = vec::add(stands, off);
+                let took = blast(&world, &CombatTuning::default(), &e, at, None).iter().find(|h| h.actor == who).map_or(0.0, |h| h.damage);
+                assert!((took - 100.0 * share).abs() < 0.01, "{who} at {off:?}: {took}");
+            }
+        }
     }
 
     #[test]

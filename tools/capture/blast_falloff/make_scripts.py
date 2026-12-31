@@ -1,8 +1,9 @@
 """Write the in-game scripts that measure how a blast's damage falls off with distance.
 
-Usage: python make_scripts.py OUTDIR [try|falloff] [moveto]      (run_original.py plays them; moveto: for NVForever only)
+Usage: python make_scripts.py OUTDIR [try|falloff|own] [moveto]      (run_original.py plays them; moveto: for NVForever only)
 Jobs: try, six blasts on the player, to see that the setup works; falloff, the measurement, on the player, an NCR trooper and a giant
-radscorpion. The way to the Searchlight Airport runway, the main loop and the log's first lines are ../creature_dt/make_scripts.py's.
+radscorpion; own, on the same three, the frag grenade and the frag mine at their own damage and radius only: for NVForever, whose blasts
+don't take SetExplosionTraitNumeric's values. The way to the Searchlight Airport runway, the main loop and the log's first lines are ../creature_dt/make_scripts.py's.
 Only documented script functions are used, and nothing reads or patches a game binary.
 
 An invisible marker is moved to an offset from the target's feet, and 0.7 s later an explosion is placed on it with PlaceAtMe. The
@@ -41,7 +42,8 @@ SCALE = [("east, radius 200", 0, 100, 200, (0, 0, UP), (20, 0, 0), 13), ("east, 
 OWN = [("frag grenade", 0, 0, 0, (75, 0, UP), (75, 0, 0), 7), ("frag mine", 1, 0, 0, (30, 0, UP), (30, 0, 0), 8)]
 SHAPE = [EAST, ABOVE, *AROUND]
 CASES = {"try": [("Player", PLAYER, [("east", 0, 100, 400, (0, 0, UP), (100, 0, 0), 3), ("frag mine", 1, 0, 0, (30, 0, UP), (60, 0, 0), 3)])],
-         "falloff": [("Player", PLAYER, [*SHAPE, *SCALE, *OWN]), ("NCR trooper", TROOPER, SHAPE), ("Giant radscorpion", SCORPION, SHAPE)]}
+         "falloff": [("Player", PLAYER, [*SHAPE, *SCALE, *OWN]), ("NCR trooper", TROOPER, SHAPE), ("Giant radscorpion", SCORPION, SHAPE)],
+         "own": [("Player", PLAYER, OWN), ("NCR trooper", TROOPER, OWN), ("Giant radscorpion", SCORPION, OWN)]}
 JOBS = tuple(CASES)
 SETTLE, NEXT = .7, 1.5   # seconds from moving the marker to the blast, and to the next move
 AWAY = 1000   # the target's distance from the player: past the largest radius

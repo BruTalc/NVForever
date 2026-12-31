@@ -131,6 +131,8 @@ record, which fnv-esm decodes; SetWeaponOnHitSetting changes it for the session.
   probes w1_3606_hit_3d_dir_and_base_damage and w4d_13_explosion_falloff_outdoor
   (tools/capture/nvse/catalogs/wave4d_extenders.json): d0(d=0.0,bd=100.00,hd=150.00,fl8=1)
   | d160.7(d=160.7,bd=82.03,hd=123.04,fl8=1); no DLL or source consulted]`.
+  How the damage falls with distance, and that the second reading does not fit the later
+  measurement: combat-rules.md §11, "Blast damage and distance".
 - `GetHitFatigueDamage`: returns fatigue damage dealt by the hit (from ammo `Fatigue Mod`
   effects or scripted `FakeHitEx` fatigue damage), or `0` when none.
 - `GetHit3DData`: type `0` returns `[x, y, z]` impact position, type `1` returns the unit
