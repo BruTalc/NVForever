@@ -10,22 +10,21 @@
 //! capture job `fx_screen_splatter_look` (screen-splatter.md §5, 2026-10-18):
 //!
 //! - count: that many splats; 100 darkened the screen about seven times as much as 10, so
-//!   `iBloodSplatterMaxCount` (25) does not cap a call [observed]. At most [`MAX_SPLATS`]
+//!   `iBloodSplatterMaxCount` does not cap a call [observed]. At most [`MAX_SPLATS`]
 //!   here [engineering choice];
-//! - size: a square, its side [`SIDE`] (2) times `fBloodSplatterMinSize` (0.12) to
-//!   `fBloodSplatterMaxSize` (0.18) of the screen's **height**, times the call's size
+//! - size: a square, its side [`SIDE`] (2) times `fBloodSplatterMinSize` to
+//!   `fBloodSplatterMaxSize` of the screen's **height**, times the call's size
 //!   factor [observed at 4:3; at 16:9 fitted to §5's table, screen-splatter.md §6];
-//! - opacity: between `fBloodSplatterMinOpacity` (0.5) and `fBloodSplatterMaxOpacity`
-//!   (1.0), or with the chance `fBloodSplatterOpacityChance` (0.3) between
-//!   `fBloodSplatterMinOpacity2` (0.3) and `fBloodSplatterMaxOpacity2` (0.6), times the
+//! - opacity: between `fBloodSplatterMinOpacity` and `fBloodSplatterMaxOpacity`, or with the chance `fBloodSplatterOpacityChance` between
+//!   `fBloodSplatterMinOpacity2` and `fBloodSplatterMaxOpacity2`, times the
 //!   call's opacity factor with no cap at 1 (§6). A texel's alpha is the shape's alpha
 //!   times the opacity, at most 1, so a strong splat's soft edge spreads;
 //! - strength: a splat leaves `(1 - alpha)²` of the shown picture's brightness, and of its
 //!   red more: the alpha times the colour atlas's red times a tint that grows from the
 //!   screen's top left to its bottom right (`screen_splatter/splat.wesl`) [observed, §6].
 //!   So its red is never brighter than what is behind it;
-//! - time: the call's duration (else `fBloodSplatterDuration`, 20 s); the splat stays as it
-//!   is for `fBloodSplatterFadeStart` (0.4) of it, then fades evenly to nothing at its end
+//! - time: the call's duration (else `fBloodSplatterDuration`); the splat stays as it
+//!   is for `fBloodSplatterFadeStart` of it, then fades evenly to nothing at its end
 //!   [observed, §6]. Whether SetScreenSplatterFade changes that cannot be seen, since the
 //!   call quits the original (§5); its share and switch are used as [hypothesis].
 //!
@@ -41,7 +40,7 @@
 //! explosion; not a fall, not DamageActorValue [observed]; not god mode) adds
 //! a tenth of the lost Health plus a random 1 to 3 splats, the fraction dropped, whatever
 //! the maximum Health, at the call factors 1 and the setting's duration, while the screen
-//! holds fewer than `iBloodSplatterMaxCount` (25) splats [observed]. ClearScreenSplatter
+//! holds fewer than `iBloodSplatterMaxCount` splats [observed]. ClearScreenSplatter
 //! leaves them [observed]; the console's ClearScreenBlood takes them too [documented].
 //!
 //! **No flare**: the original shows no light of its own in a splat at any opacity factor
@@ -80,7 +79,7 @@ pub const MAX_SPLATS: usize = 1000;
 /// Cells per side of the atlases (2×2) [observed: four splats in each].
 const ATLAS_SIDE: usize = 2;
 /// A splat's side in the size settings' unit, as shares of the screen's height: the
-/// original's 53 splats measured 0.250 to 0.369 of it, the settings 0.12 to 0.18
+/// original's 53 splats measured 0.250 to 0.369 of it, twice the settings' range
 /// [observed, screen-splatter.md §6].
 const SIDE: f32 = 2.0;
 /// A hit's splats: one for each `HURT_STEP` Health lost and a random number in
@@ -93,8 +92,9 @@ const HURT_CHANCE: [f32; 2] = [1.0, 3.0];
 const TINT: f32 = 0.58;
 const SHADER: &str = "embedded://nvf_play/screen_splatter/splat.wesl";
 
-/// The game settings that shape the splats, with the values FalloutNV.esm gives them
-/// [observed 2026-10-18] as defaults.
+/// The game settings that shape the splats. The load order gives them; the defaults, for one
+/// it lacks, are what the original's splats measured (screen-splatter.md §6): their sides
+/// and opacities at the least and the most, 20 s, 8 s of it unfaded, 25 on the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SplatterSettings {
     pub min_size: f32,
@@ -113,7 +113,7 @@ pub struct SplatterSettings {
 
 impl Default for SplatterSettings {
     fn default() -> Self {
-        SplatterSettings { min_size: 0.12, max_size: 0.18, min_opacity: 0.5, max_opacity: 1.0, min_opacity2: 0.3, max_opacity2: 0.6, opacity_chance: 0.3, duration: 20.0, fade_start: 0.4, max_count: 25.0 }
+        SplatterSettings { min_size: 0.125, max_size: 0.1845, min_opacity: 0.33, max_opacity: 0.96, min_opacity2: 0.33, max_opacity2: 0.96, opacity_chance: 0.0, duration: 20.0, fade_start: 0.4, max_count: 25.0 }
     }
 }
 
@@ -633,7 +633,7 @@ mod tests {
             _ => None,
         });
         assert_eq!(s.duration, 5.0);
-        assert_eq!(s.min_size, 0.12, "a setting that is not a number keeps the default");
+        assert_eq!(s.min_size, SplatterSettings::default().min_size, "a setting that is not a number keeps the default");
     }
 
     #[test]
