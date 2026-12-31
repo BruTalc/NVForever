@@ -1358,8 +1358,8 @@ pub(crate) fn close_keys(
     keys: crate::pad::PageKeys,
     prompt: Res<crate::menu::PromptKeys>,
     active: Res<crate::menu::ActiveMenu>,
-    (pip, repair, modding): (Res<PipBoy>, Res<repair::PipRepair>, Res<item_mod::PipItemMod>),
-    (taken, pad, script_tab, stats): (Res<KeysTaken>, Option<Res<crate::pad::MenuKeys>>, Option<Res<script_toggle::ScriptTab>>, Option<Res<stats::StatsView>>),
+    (pip, repair, modding, stats): (Res<PipBoy>, Res<repair::PipRepair>, Res<item_mod::PipItemMod>, Option<Res<stats::StatsView>>),
+    (taken, pad, script_tab): (Res<KeysTaken>, Option<Res<crate::pad::MenuKeys>>, Option<Res<script_toggle::ScriptTab>>),
     mut menu: MessageWriter<crate::menu::MenuInput>,
 ) {
     let keys = keys.snapshot();
