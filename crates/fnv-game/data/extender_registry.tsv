@@ -1793,7 +1793,7 @@ getvector3ddistance	nvse_plugins	implemented	Returns the Euclidean distance betw
 getviewmodelclipdistance	nvse_jg7	implemented	Returns the stored viewmodel clip distance. 0 is the default.
 getvisiblecontainerinventorycount	nvse_itr2	partial	Counts distinct item kinds in the subject inventory with no container type check (actors counted too). Leveled contents rest on rolled-at-fill [hypothesis]
 getwaterformeffect	nvse_lutana	review	Reads the water record's actor effect including SetWaterFormEffect session edits. Live probe w2_09_getwaterformeffect confirmed explicit WATR read/edit round-trip, 0 on non-WATR and null 0, and that 0-arg calls fail to compile, while nvse_lutana.rs maps explicit 0 to None and falls back to the player's cell water (untested in a water-effect cell).
-getwaterimmersionperc	nvse_jip2	partial	Returns only the swimming flag (0 or 1), without measuring partial immersion.
+getwaterimmersionperc	nvse_jip2	partial	The share of the actor's height under the surface, from the feet. The original's measure is not observed.
 getwaternoisetexture	nvse_jip4	partial	Returns WATR NNAM session override or authored string, but no WATR check on arg 0.
 getwatersound	nvse_jip4	partial	Returns WATR SNAM session override or authored SOUN form, but no WATR check on arg 0.
 getwatertrait	nvse_jip8	partial	Reads WATR traits 0-50 including session changes, but trait 15 returns the record's 0 instead of the original's runtime value.
@@ -2097,7 +2097,7 @@ isindialoguewithplayer	nvse_jg6	implemented	Returns 1 only when the calling refe
 isinkillcam	nvse_jip2	implemented	Reads the player's published kill camera state.
 isinvehicle	script	partial	Returns 1 when the player or following actor subject rides in the named vehicle, from source and CTDA. Native bytecode decoding of the vehicle argument is deferred.
 isinventoryref	nvse_data	implemented	Returns 1 when the calling reference is a live temporary inventory reference for a container item, else 0.
-isinwater	nvse_jip2	partial	Checks swimming only. Standing in shallow water is missed.
+isinwater	nvse_jip2	partial	Swimming, or the feet under the surface. The original's threshold is not observed.
 isitembarterhiddenex	nvse_jg7	stub	Always returns 0 without consulting the item and vendor flags set by HideItemBarterEx. Original probes only covered calls outside the barter menu.
 isitemunique	nvse_plugins	implemented	Returns 1 when ToggleItemUnique marked the base weapon or armor, which repair-part selection then excludes. Tested including form-list toggles and non-equipment forms staying 0.
 isjumping	nvse_showoff3	implemented	Delegates to IsInAir. Kept compiling in NVForever though the original's runtime compiler refused the bare spelling.
