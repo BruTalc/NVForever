@@ -197,6 +197,7 @@ impl Repl {
         self.poses_in.clear();
         self.parts_in.clear();
         self.parts_told.clear();
+        self.parts_there.clear();
         self.rest_to_lay.clear();
         self.laid_here.clear();
         // The same host can reconnect. An unchanged rest must still respect a local carry.
@@ -221,6 +222,7 @@ impl Repl {
     pub(super) fn drop_old_world(&mut self) {
         self.dismembered.clear();
         self.parts_in.clear();
+        self.parts_there.clear();
         self.inbox.retain_mut(|e| match e {
             // The inbox holds only NPC acts, including the old world's throws and lies.
             Event::Actors { .. } | Event::Acts { .. } => false,
@@ -384,10 +386,13 @@ pub(super) struct Repl {
     /// The host's: the parts each actor it tells of has lost, and since when
     /// ([`parts_gone`]).
     parts_gone: HashMap<u32, LostParts>,
-    /// A guest's: the lost parts the host told as state, to take off here ([`dismember_in`]),
-    /// and the bodies that lost one so, unseen here: where it lies is the host's to say
-    /// ([`corpses_in`]).
+    /// A guest's: the lost parts the host told as state, to take off here ([`dismember_in`]).
     parts_in: Vec<(u32, Vec<(u8, bool)>)>,
+    /// A guest's: the host's last word of them in an actor's present life there. A revive makes
+    /// the copy here whole, maybe after that word came: they are taken off again then.
+    parts_there: HashMap<u32, Vec<(i32, bool)>>,
+    /// A guest's: the bodies that lost a part unseen here: where it lies is the host's to say
+    /// ([`corpses_in`]).
     parts_told: HashSet<u32>,
     /// The host's: explosions to send on, with the guest each came from (None: this
     /// game's own) so it is not sent back; a guest's: none ([`blasts_out`] sends at once).
@@ -2392,12 +2397,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                 info!("replication: the host disabled {:#010X}: not followed here any more", c.reference);
                             }
                         }
-                        if let Value::Pose { bones } = &c.value {
-                            r.hear_pose(c.reference, now, bones.clone());
-                        }
-                        if let Value::Gone { parts } = &c.value {
-                            r.parts_in.push((c.reference, parts.clone()));
-                        }
+                        r.hear_body(&c, now);
                         if let Value::Destruction { stage, fresh } = c.value {
                             r.hear_stage(c.reference, stage, fresh);
                         }
@@ -2844,6 +2844,9 @@ fn apply_heard(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &Change, resi
     // before the new life's pose arrives, never on a forced repeat.
     if matches!(c.value, Value::Life { .. }) {
         r.forget_pose(c.reference);
+        // The host tells the lost parts of the new life after it.
+        r.parts_in.retain(|(id, _)| *id != c.reference);
+        r.parts_there.remove(&c.reference);
     }
     if matches!(c.value, Value::Enabled { .. } | Value::Exists { .. } | Value::Item { .. }) && !sim.is_actor(c.reference) {
         r.refreshed.push(c.reference);
@@ -3677,28 +3680,43 @@ pub(super) fn dismember_out(mut coop: ResMut<Coop>, mut gone: MessageReader<nvf_
 /// IsLimbGone) and drawn as the host's were (`crate::dismember`). Those it told as state
 /// ([`Value::Gone`]) went before this player was there: they are taken off the same way, but
 /// with no gore (#11126).
-pub(super) fn dismember_in(mut coop: ResMut<Coop>, mut script: Option<ResMut<nvf_play::script::ScriptState>>, mut out: MessageWriter<nvf_play::dismember::Dismembered>) {
-    if coop.repl.dismembered.is_empty() && coop.repl.parts_in.is_empty() || coop.link.as_ref().is_none_or(|l| l.is_host()) {
+pub(super) fn dismember_in(mut coop: ResMut<Coop>, mut script: Option<ResMut<nvf_play::script::ScriptState>>, rigs: Query<&crate::limbs::ActorRig>, mut out: MessageWriter<nvf_play::dismember::Dismembered>) {
+    let r = &coop.repl;
+    if r.dismembered.is_empty() && r.parts_in.is_empty() && r.parts_there.is_empty() || coop.link.as_ref().is_none_or(|l| l.is_host()) {
         return;
     }
+    let r = &mut coop.repl;
     let Some(g) = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game) else { return };
-    for e in std::mem::take(&mut coop.repl.dismembered) {
+    for e in std::mem::take(&mut r.dismembered) {
         let Effect::Dismember { actor, data, part, location, exploded, point, dir } = e else { continue };
         // Once: a digest may send it again.
         if g.dismember(FormId(actor), &[(location, exploded)], None).is_empty() {
             continue;
         }
-        // Cut here and now: its part lies where it falls here.
-        coop.repl.parts_told.remove(&actor);
+        // Cut here and now, its part lies where it falls here. The host tells every guest of
+        // the moment, also one that is elsewhere: no part fell there.
+        if rigs.iter().any(|rig| rig.reference == actor) {
+            r.parts_told.remove(&actor);
+        } else {
+            r.parts_told.insert(actor);
+        }
         info!("replication: the host's {actor:#010X} lost part {part} ({}): taken off here too", if exploded { "exploded" } else { "severed" });
         out.write(nvf_play::dismember::Dismembered { form_id: actor, data: FormId(data), part: usize::from(part), location, exploded, point, dir, dressing: false });
     }
     // After the moments that came with them, which have their gore.
-    for (actor, parts) in std::mem::take(&mut coop.repl.parts_in) {
-        let parts: Vec<(i32, bool)> = parts.into_iter().map(|(l, exploded)| (i32::from(l), exploded)).collect();
-        let new = g.dismember(FormId(actor), &parts, None);
+    let heard = std::mem::take(&mut r.parts_in);
+    let now: HashSet<u32> = heard.iter().map(|(id, _)| *id).collect();
+    r.parts_there.extend(heard.into_iter().map(|(id, parts)| (id, parts.into_iter().map(|(l, exploded)| (i32::from(l), exploded)).collect())));
+    for (&actor, parts) in &r.parts_there {
+        // Later only while it lives, or is dead, in both games: one that is up again here may
+        // be whole in its new life there, which its next [`Value::Life`] says.
+        let same_life = || r.slow.get(&actor).is_some_and(|s| s.dead) == g.is_dead(FormId(actor));
+        if !now.contains(&actor) && !same_life() {
+            continue;
+        }
+        let new = g.dismember(FormId(actor), parts, None);
         if !new.is_empty() {
-            coop.repl.parts_told.insert(actor);
+            r.parts_told.insert(actor);
             info!("replication: the host's {actor:#010X} had lost {} part(s) before: taken off here too", new.len());
         }
     }
@@ -3983,6 +4001,10 @@ const UNSEEN_FOR: f32 = 0.5;
 /// was shot off in the host's game and not in this one, and the body stays as it fell [design].
 const JOINED_GAP: f32 = 15.0;
 
+/// How far the trunk may lie from the host's for a part cut here to stay where it fell here,
+/// units: past it the host has moved the body, and the part goes with it (#10950) [design].
+const PART_STAYS: f32 = 256.0;
+
 struct HeardPose {
     at: f32,
     bones: Vec<Option<PoseBone>>,
@@ -4213,7 +4235,10 @@ pub(super) fn corpses_in(
         cut.sort_unstable();
         cut.dedup();
         let joints: Vec<(usize, usize)> = c.data.joints.iter().map(|j| (j.a, j.b)).collect();
-        let parts_fell_here = !r.parts_told.contains(&id) && !ragdolls.falling.contains_key(&id);
+        // The host moved the body since, or it fell far from there: its parts are not left behind.
+        let trunk = |pose: &[Option<fnv_collide::Iso>]| pose.first().copied().flatten().map(|i| Vec3::from_array(i.translation));
+        let far = trunk(&here).zip(trunk(&lay.pose)).is_some_and(|(a, b)| a.distance(b) > PART_STAYS);
+        let parts_fell_here = !far && !r.parts_told.contains(&id) && !ragdolls.falling.contains_key(&id);
         let pose = pose_over_cuts(&joints, if parts_fell_here { &cut } else { &[] }, &here, &lay.pose);
         if waits_here {
             if !lay.waits {
@@ -4258,6 +4283,15 @@ pub(super) fn corpses_in(
 }
 
 impl Repl {
+    /// What the host says of a body: the parts it has lost and the pose it lies in.
+    fn hear_body(&mut self, c: &Change, now: f32) {
+        match &c.value {
+            Value::Pose { bones } => self.hear_pose(c.reference, now, bones.clone()),
+            Value::Gone { parts } => self.parts_in.push((c.reference, parts.clone())),
+            _ => {}
+        }
+    }
+
     fn hear_pose(&mut self, id: u32, at: f32, bones: Vec<Option<PoseBone>>) {
         // host_side sends Life before Pose on the same ordered stream. A separate
         // actor sample can already show a later death in the guest's game.
@@ -7629,6 +7663,27 @@ mod tests {
         coop
     }
 
+    /// [`guest_coop`] and a game over no plugins.
+    fn guest_with_no_plugins() -> World {
+        let mut w = World::new();
+        w.insert_resource(guest_coop());
+        w.insert_resource(nvf_play::script::ScriptState::over_no_plugins());
+        w.init_resource::<Messages<nvf_play::dismember::Dismembered>>();
+        w
+    }
+
+    /// [`dismember_in`]: the parts it takes off with gore.
+    fn gore(w: &mut World) -> Vec<(u32, i32)> {
+        use bevy::ecs::system::RunSystemOnce;
+        w.run_system_once(dismember_in).unwrap();
+        w.resource_mut::<Messages<nvf_play::dismember::Dismembered>>().drain().map(|d| (d.form_id, d.location)).collect()
+    }
+
+    /// The parts [`BODY`] has lost in the game's record.
+    fn gone(w: &World) -> Vec<(i32, bool)> {
+        w.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game.limbs_gone(FormId(BODY))
+    }
+
     /// The host tells a guest which parts a body has lost once that is a second old, the moment
     /// itself being told first, and then where it lies; a part lost since starts the wait again.
     #[test]
@@ -7651,51 +7706,95 @@ mod tests {
     }
 
     /// A guest that was not there takes the lost parts off with no gore; the moment itself, when
-    /// it comes too, has its gore, whichever is read first in a frame.
+    /// it comes too, has its gore, whichever is read first in a frame. The part fell here only
+    /// if the body is drawn here at that moment.
     #[test]
     fn parts_lost_before_the_guest_came_go_without_gore() {
         use bevy::ecs::system::RunSystemOnce;
-        use nvf_play::dismember::Dismembered;
-        let mut w = World::new();
-        w.insert_resource(guest_coop());
-        w.insert_resource(nvf_play::script::ScriptState::over_no_plugins());
-        w.init_resource::<Messages<Dismembered>>();
-        let gore = |w: &mut World| {
-            w.run_system_once(dismember_in).unwrap();
-            w.resource_mut::<Messages<Dismembered>>().drain().map(|d| (d.form_id, d.location)).collect::<Vec<_>>()
-        };
-        let gone = |w: &World| w.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game.limbs_gone(FormId(BODY));
+        let mut w = guest_with_no_plugins();
         for _ in 0..2 {
             w.resource_mut::<Coop>().repl.parts_in.push((BODY, vec![(1, false), (4, true)]));
             assert!(gore(&mut w).is_empty());
             assert_eq!(gone(&w), [(1, false), (4, true)]);
         }
         assert!(w.resource::<Coop>().repl.parts_told.contains(&BODY));
-        let arm = Effect::Dismember { actor: BODY, data: 1, part: 3, location: 3, exploded: false, point: [0.0; 3], dir: [0.0; 3] };
-        w.resource_mut::<Coop>().repl.dismembered.push(arm);
+        let cut = |part: u16| Effect::Dismember { actor: BODY, data: 1, part, location: i32::from(part), exploded: false, point: [0.0; 3], dir: [0.0; 3] };
+        w.resource_mut::<Coop>().repl.dismembered.push(cut(3));
         w.resource_mut::<Coop>().repl.parts_in.push((BODY, vec![(1, false), (3, false), (4, true)]));
         assert_eq!(gore(&mut w), [(BODY, 3)]);
+        assert!(w.resource::<Coop>().repl.parts_told.contains(&BODY), "this player was elsewhere");
+        w.spawn(crate::limbs::ActorRig { reference: BODY, base: 1, body: 1, skeleton: String::new(), skel: Default::default(), nodes: Vec::new(), base_scale: 1.0 });
+        w.resource_mut::<Coop>().repl.dismembered.push(cut(5));
+        assert_eq!(gore(&mut w), [(BODY, 5)]);
         assert!(!w.resource::<Coop>().repl.parts_told.contains(&BODY), "cut before this player's eyes");
+        w.run_system_once(dismember_in).unwrap();
+        assert!(!w.resource::<Coop>().repl.parts_told.contains(&BODY));
+    }
+
+    /// The host revives an actor and leaves a part gone (ResurrectActor 1), or makes it whole
+    /// (0). A guest makes it whole when it sees it up, before or after it hears of its new life;
+    /// it then has the parts the host's has.
+    #[test]
+    fn a_revived_actor_has_the_parts_the_hosts_has() {
+        let (mut sim, mut commands_world) = (shared_world(), World::new());
+        for (kept, up_first) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut w = guest_with_no_plugins();
+            let mut shadow = repl::Shadow::default();
+            // What the host sends of it, through its shadow of the guest.
+            let mut told = |w: &mut World, dead: bool, parts: Option<Vec<(u8, bool)>>| {
+                let parts = parts.map(|p| (p, 0.0));
+                let vals = std::iter::once(Value::Life { dead }).chain(body_values(parts.as_ref(), None, 9.0));
+                for value in vals.collect::<Vec<_>>() {
+                    if shadow.take(BODY, &value) {
+                        let c = Change { reference: BODY, value };
+                        let mut coop = w.resource_mut::<Coop>();
+                        coop.repl.hear_body(&c, 9.0);
+                        super::apply_heard(&mut sim, &mut coop.repl, &c, None, &mut commands_world.commands(), LockRule::Own);
+                    }
+                }
+            };
+            let dies = |w: &mut World| w.resource_mut::<nvf_play::script::ScriptState>().rt.as_mut().unwrap().game.extra.entry(FormId(BODY)).or_default().dead = true;
+            let up = |w: &mut World| w.resource_mut::<nvf_play::script::ScriptState>().rt.as_mut().unwrap().game.coop_revive(FormId(BODY));
+            told(&mut w, true, Some(vec![(1, false)]));
+            dies(&mut w);
+            assert!(gore(&mut w).is_empty());
+            assert_eq!(gone(&w), [(1, false)]);
+            let head = kept.then(|| vec![(1, false)]);
+            if up_first {
+                up(&mut w);
+                gore(&mut w);
+                assert!(gone(&w).is_empty(), "not known yet whether it is whole there");
+                told(&mut w, false, head);
+            } else {
+                told(&mut w, false, head);
+                gore(&mut w);
+                up(&mut w);
+            }
+            gore(&mut w);
+            assert_eq!(gone(&w), if kept { vec![(1, false)] } else { vec![] }, "kept {kept}, up first {up_first}");
+        }
     }
 
     /// A severed head and the host's resting pose of the body, its ragdoll out of the world here.
-    /// It lies where the host's lies when it was not cut here (#11126), or has not come to rest
-    /// where a script moved the body (#10950); else where it fell here. No body is told apart as
-    /// being in other pieces, also when only the game's record knows of the cut.
+    /// It lies where the host's lies when it was not cut here (#11126), when the host has the body
+    /// far from here (moved while this player was away, #10950) or when this game moved the body
+    /// and it has not come to rest; else where it fell here. No body is told apart as being in
+    /// other pieces, also when only the game's record knows of the cut.
     #[test]
     fn a_severed_part_that_did_not_come_to_rest_here_lies_as_the_hosts_does() {
         use crate::ragdoll::tests::{game_record, set_aside_on_a_slope, KILLED};
         use bevy::ecs::system::RunSystemOnce;
-        let to = [2000.0, 3000.0, 800.0];
-        let host = [[2010.0, 3010.0, 810.0], [2060.0, 3000.0, 805.0]];
+        let near = [[2010.0, 2010.0, 810.0], [2060.0, 2000.0, 805.0]];
+        let away = [[2010.0, 3010.0, 810.0], [2060.0, 3000.0, 805.0]];
+        let here = [1500.0, 2000.0, 308.0];
         let iso = |at: [f32; 3]| Some(fnv_collide::Iso { translation: at, rotation: fnv_collide::Iso::IDENTITY.rotation });
-        for (case, head) in [("cut here", [1500.0, 2000.0, 308.0]), ("moved", host[1]), ("told", host[1])] {
-            let (mut w, e) = set_aside_on_a_slope([2000.0, 2000.0, 808.0], [1500.0, 2000.0, 308.0], false);
+        for (case, host, head) in [("cut here", near, here), ("the host moved it", away, away[1]), ("moved here", near, near[1]), ("told", near, near[1])] {
+            let (mut w, e) = set_aside_on_a_slope([2000.0, 2000.0, 808.0], here, false);
             game_record(&mut w, true);
             w.entity_mut(e).insert(GlobalTransform::IDENTITY);
             w.insert_resource(guest_coop());
-            if case == "moved" {
-                w.resource_mut::<crate::ragdoll::Ragdolls>().moved.push((KILLED, to));
+            if case == "moved here" {
+                w.resource_mut::<crate::ragdoll::Ragdolls>().moved.push((KILLED, [2000.0, 2000.0, 800.0]));
                 w.run_system_once(crate::ragdoll::move_bodies).unwrap();
             }
             if case == "told" {
@@ -7704,7 +7803,7 @@ mod tests {
             let bones = host.iter().map(|&at| iso(at).as_ref().map(pose_bone)).collect();
             let mut coop = w.resource_mut::<Coop>();
             coop.repl.slow.entry(KILLED).or_default().dead = true;
-            coop.repl.hear_pose(KILLED, 0.0, bones);
+            coop.repl.hear_body(&Change { reference: KILLED, value: Value::Pose { bones } }, 0.0);
             w.run_system_once(corpses_in).unwrap();
             let lies = w.resource::<crate::ragdoll::Ragdolls>().lies_at(KILLED, 2).expect("laid down").iter().map(|b| b.unwrap().translation).collect::<Vec<_>>();
             assert_eq!(lies, [host[0], head], "{case}");

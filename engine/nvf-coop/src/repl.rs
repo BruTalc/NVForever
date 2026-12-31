@@ -1402,6 +1402,8 @@ impl Shadow {
         // The next pose may arrive several ticks after the new life.
         if matches!(value, Value::Life { .. }) {
             self.forget_pose(reference);
+            // The guest makes a revived actor whole, also one the host leaves without a part.
+            self.held.remove(&(reference, comp::GONE));
         }
         self.owed.remove(&key);
         self.held.insert(key, value.clone());
@@ -1702,6 +1704,19 @@ mod tests {
         assert!(s.take(1, &Value::Life { dead: true }));
         assert!(!s.take(1, &Value::Life { dead: true }));
         assert!(s.take(1, &pose));
+    }
+
+    /// The lost parts of an actor go again with its next life, unchanged or not (#11126).
+    #[test]
+    fn lost_parts_after_a_life_change_are_told_again() {
+        let mut s = Shadow::default();
+        let gone = Value::Gone { parts: vec![(1, false)] };
+        for dead in [true, false, true] {
+            assert!(s.take(1, &Value::Life { dead }));
+            assert!(s.take(1, &gone));
+            assert!(!s.take(1, &Value::Life { dead }));
+            assert!(!s.take(1, &gone));
+        }
     }
 
     /// Piece 1's kinds are 0x00-0x0F and the world's 0x10-0x2F; every one is a kind the
