@@ -253,11 +253,7 @@ fn held_stance(game: &Game, actor: FormId) -> Option<i64> {
     weapon.and_then(|w| game.data.weapon_anim_types.get(&w).copied())
 }
 
-/// The two-handed weapon stances, by WEAP DNAM animation type: Melee (2 Hand) 2, the
-/// rifles 5-7, Handle (2 Hand) 8 and Launcher (2 Hand) 9 [documented: xEdit
-/// wbWeaponAnimTypeEnum, schemas/fnv/objects.json], the "(2 Hand)" types
-/// `fnv_combat::WeaponStats::two_handed` reads.
-pub const TWO_HANDED_ANIM_TYPES: [i64; 6] = [2, 5, 6, 7, 8, 9];
+pub use fnv_game::combat::TWO_HANDED_ANIM_TYPES;
 
 /// fMove2HBigPenalty when the load order does not set it [observed: 0.1 in FalloutNV.esm,
 /// as `fnv_combat::tuning` reads it].
@@ -498,6 +494,9 @@ pub enum AiEvent {
     /// In Alert or Lost it sets off to search at `to`, `away` units from it, a way of
     /// `length` units, for what `about` did (`crate::alert`).
     Search { about: FormId, to: [f32; 3], away: f32, length: f32 },
+    /// In Alert it goes for `target`, a player it only notices, `away` units from it: to
+    /// `to`, a way of `length` units, at a walk (#10426).
+    GoesForNoticed { target: FormId, to: [f32; 3], away: f32, length: f32 },
     /// It looks about at `at` for `seconds`.
     SearchLook { at: [f32; 3], seconds: f32 },
     /// In Combat it stops and faces `target`, `away` units from it.
