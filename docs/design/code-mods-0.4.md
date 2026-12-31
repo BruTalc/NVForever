@@ -642,5 +642,7 @@ implements all `0.1`–`0.3.1` modules (including `coop_net`) plus all non-motio
 0.4 interfaces extend existing Luau tables.
 
 - `container-rules` (`game.write`) exposes `inventory.set_rules`.
+- `water` (`game.read`) exposes `spatial.water_height`.
+- `coop-players` (`net.sync`) exposes `coop_net.friendly_fire`.
 
 Motion-tier interfaces remain Wasm-only.

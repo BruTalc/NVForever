@@ -109,6 +109,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
             "globals",
             "spatial-query",
             "spatial-query-ext",
+            "water",
             "forms-v04",
             "coop-revive-v04",
             "world-read-v04",
@@ -182,7 +183,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v03(
         "net.sync",
         "Sync code-mod messages and state in co-op",
-        &["coop-net"],
+        &["coop-net", "coop-players"],
     ),
     v03(
         "world.build",
@@ -461,6 +462,8 @@ const V04_GATED: &[&str] = &[
     "actor-control-v04",
     "container-rules",
     "screen-v04",
+    "water",
+    "coop-players",
     "events-v04",
 ];
 
@@ -668,6 +671,8 @@ pub(crate) fn import_any_permissions(
         "second-action-v04" => &["input.bind"],
         "actor-control-v04" | "container-rules" => &["game.write"],
         "screen-v04" => &["ui.overlay"],
+        "water" => &["game.read"],
+        "coop-players" => &["net.sync"],
         "world-read-v04" => &["game.read"],
         "coop-revive-v04" => match function {
             Some("set-revive-item") => &["game.write"],
@@ -698,6 +703,18 @@ mod tests {
         assert_eq!(import_permission("visual-share", Some("publish")), Some("visual.bones"));
         assert_eq!(import_permission("visual-share", Some("latest")), Some("visual.bones"));
         assert!(V03_GATED.contains(&"visual-share"));
+    }
+
+    #[test]
+    fn water_and_related_reads_require_v04() {
+        for (interface, permission) in [("water", "game.read"), ("coop-players", "net.sync")] {
+            assert!(import_rule(ApiVersion::V031, (0, 4, 0), interface).is_err());
+            assert_eq!(
+                import_rule(ApiVersion::V04, (0, 4, 0), interface).unwrap(),
+                ImportRule::Gated
+            );
+            assert_eq!(import_permission(interface, None), Some(permission));
+        }
     }
 
     #[test]
