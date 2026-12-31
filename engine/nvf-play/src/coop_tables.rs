@@ -12,7 +12,7 @@
 
 use fnv_util::words::{tr, trf};
 use bevy::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A view not heard again for this long is dropped (seconds; they come every
 /// [`VIEW_EVERY`]).
@@ -206,6 +206,13 @@ pub struct Tables {
     pub chat: bool,
     /// The host: players in the session that negotiated text chat (the host too).
     pub chat_peers: Vec<u8>,
+    /// Links with shared mechanisms (on a guest, the host's id only).
+    pub mechanism_peers: Vec<u8>,
+    /// The host: the objects of pending mechanism requests that it draws.
+    pub mechanisms_drawn: HashSet<u32>,
+    /// The host: guests whose game joined, left or started again since this was last read:
+    /// nothing opened for them before is on their screen.
+    pub started_over: Vec<u8>,
     /// Negotiated Listen to Conversation (`nvf_coop::net::LISTEN_FEATURE`) is active with our
     /// peer link (as [`Tables::chat`]).
     pub listen: bool,
@@ -221,9 +228,6 @@ pub struct Tables {
     pub party_down: Vec<u8>,
     /// DOWN seen since the last Party cleanup, even if the latest pose is upright.
     pub party_downed: Vec<u8>,
-    /// The host: the guests that joined or whose game started again since `crate::coop_party`
-    /// last took them: nothing opened for them before is on their screen.
-    pub party_restarted: Vec<u8>,
     /// [design] The first host stream keeps requests queued before it was heard.
     pub party_stream_seen: bool,
     /// Screens lost on a replacement stream, separate from a character restart.
