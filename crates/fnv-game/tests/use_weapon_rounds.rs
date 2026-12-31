@@ -17,6 +17,8 @@ use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
 
 const CELL_ID: FormId = FormId(0x200);
 const STAT_BASE: u32 = 0x810;
+/// The race of the actor aimed at.
+const TARGET_RACE: u32 = 0x820;
 /// The practice target (a placed STAT) and the one actor a package aims at.
 const TARGET_OBJ: FormId = FormId(0x320);
 const TARGET_NPC: FormId = FormId(0x321);
@@ -65,6 +67,9 @@ fn fixture() -> Fixture {
     let npc = |id: u32, edid: &str, package: Option<u32>| {
         let mut subs = vec![sub(b"EDID", z(edid))];
         subs.extend(package.map(|p| sub(b"PKID", p.to_le_bytes().to_vec())));
+        if id == 0x803 {
+            subs.push(sub(b"RNAM", TARGET_RACE.to_le_bytes().to_vec()));
+        }
         record(b"NPC_", 0, id, &subs)
     };
     let placed = |sig: &[u8; 4], id: FormId, base: u32| record(sig, 0, id.0, &[sub(b"NAME", u32s(&[base])), sub(b"DATA", vec![0; 24])]);
@@ -175,7 +180,7 @@ fn a_spent_package_at_an_actor_once_per_day_or_at_a_target_gone_stays_done() {
 
 /// #10965: a scripted kill (Always Hit, with damage) whose volleys left its target alive
 /// fires on at the next choice, from where it stands and without beginning afresh, until the
-/// target is dead; not at a ghost, whom no shot hurts.
+/// target is dead; not at one no shot kills: a ghost or an essential actor.
 #[test]
 fn a_spent_scripted_kill_fires_on_while_its_target_lives() {
     let f = fixture();
@@ -186,6 +191,10 @@ fn a_spent_scripted_kill_fires_on_while_its_target_lives() {
     assert_eq!(g.update_package(SHOOTER_KILL), Some(FormId(P_KILL)));
     assert!(g.weapon_use(SHOOTER_KILL).unwrap().done, "not at a ghost");
     g.extra.entry(TARGET_NPC).or_default().ghost = false;
+    g.extra.entry(TARGET_NPC).or_default().essential = Some(true);
+    assert_eq!(g.update_package(SHOOTER_KILL), Some(FormId(P_KILL)));
+    assert!(g.weapon_use(SHOOTER_KILL).unwrap().done, "not at an essential actor: knocked out, never dead");
+    g.extra.entry(TARGET_NPC).or_default().essential = None;
     for _ in 0..2 {
         assert_eq!(g.update_package(SHOOTER_KILL), Some(FormId(P_KILL)));
         let w = g.weapon_use(SHOOTER_KILL).unwrap();
@@ -201,6 +210,18 @@ fn a_spent_scripted_kill_fires_on_while_its_target_lives() {
     g.extra.entry(TARGET_NPC).or_default().dead = true;
     assert_eq!(g.update_package(SHOOTER_KILL), Some(FormId(P_KILL)));
     assert!(g.weapon_use(SHOOTER_KILL).unwrap().done, "its target is dead");
+}
+
+/// The same at a child, whom no shot hurts either: its one volley stays the only one.
+#[test]
+fn a_spent_scripted_kill_does_not_go_on_at_a_child() {
+    let mut f = fixture();
+    f.data.child_races.insert(FormId(TARGET_RACE));
+    let mut g = game(&f);
+    assert!(g.is_immune(TARGET_NPC));
+    spend_a_round(&mut g, SHOOTER_KILL, P_KILL);
+    assert_eq!(g.update_package(SHOOTER_KILL), Some(FormId(P_KILL)));
+    assert!(g.weapon_use(SHOOTER_KILL).unwrap().done);
 }
 
 #[test]

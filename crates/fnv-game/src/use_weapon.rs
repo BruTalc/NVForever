@@ -355,13 +355,16 @@ impl Game<'_> {
 
     /// Whether `package`, `actor`'s current Use Weapon package from its list, chosen again
     /// once its volleys are spent, is a scripted kill that has not killed yet: Always Hit,
-    /// not Do No Damage, aimed at an actor other than the player who is there, alive and no
-    /// ghost. It is given its volleys again ([`Game::set_package`]); its goal stays met, so
+    /// not Do No Damage, aimed at an actor other than the player who is there, alive and can
+    /// die: not essential, no ghost, no child and not invulnerable, whom it would be shooting
+    /// at without end. It is given its volleys again ([`Game::set_package`]); its goal stays met, so
     /// neither its begin nor its end script runs a second time, the reason
     /// [`Game::use_weapon_fires_again`] leaves such a package done.
     ///
     /// [hypothesis, #10965, from the data: 42 of the 49 finite packages of the masters with
-    /// these flags aim at a placed actor, and most are named for the kill; Honest Hearts'
+    /// these flags aim at a placed actor, and none is there only to wound: 30 are named for
+    /// the kill, the target of four is killed by its own OnHit script, two are ended by
+    /// their own end script, one goes over into a fight, and five no actor has. Honest Hearts'
     /// opening waits on five in a row for GetDead of the target, `NVDLC02IntroWLHStageEightKillJed`
     /// with one volley of 1 to 6 shots, and has no other way on. When its volley left Jed
     /// alive the White Leg stood there a ghost for good (player report R-C4QGBT8G). What the
@@ -378,7 +381,7 @@ impl Game<'_> {
         let Some(w) = self.weapon_uses.get(&actor).filter(|w| w.source == Source::Package(package) && w.done && w.always_hit && !w.no_damage) else { return false };
         let t = w.target;
         let person = t != FormId::PLAYER_REF && crate::functions::base_of(self, t).is_some_and(|b| crate::ai::is_actor_base(self.world.forms, b));
-        person && self.present(t) && !self.is_dead(t) && !self.is_ghost(t)
+        person && self.present(t) && !self.is_dead(t) && !self.is_immune(t) && !crate::functions::actor::essential(self, t)
     }
 
     /// The volleys of `actor`'s package `package` once more, from where it stands

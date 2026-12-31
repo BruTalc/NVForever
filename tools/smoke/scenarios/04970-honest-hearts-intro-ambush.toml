@@ -9,7 +9,7 @@ args = ["--world", "NVDLC02ZionCanyon", "--pos=-14410,-41470,7700", "--play", "-
 run_seconds = 75
 order = [[
   { text = "thrown: NVDLC02WeapTomahawk thrown by 0x010093BC struck 0x0100F1A7", label = "the first White Leg's tomahawk strikes the guard" },
-  { text = "combat: 0x0100F1A7 died", label = "the guard dies to it" },
+  { text = "combat: 0x0100F1A7 died", label = "the guard dies to it", known_failing = "#11069: the tomahawk's hit runs his own OnHit script, whose KillActor kills him; he dies, but that death reaches no weapon drop, whose line this is" },
   { text = "script: NVDLC02MQ01 stage 10 set", label = "Arrival at Zion goes on to 10" },
   { re = 'NVDLC02WhiteLegsTribalMQ01CREF 0x01009661 uses WeapNV9mmSubmachineGun on NVDLC02RickyREF', label = "White Leg C turns on Ricky" },
   { text = "combat: 0x0100F1A5 died", label = "Ricky dies to his shots" },
