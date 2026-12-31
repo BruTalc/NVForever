@@ -392,6 +392,29 @@ class Blasts(unittest.TestCase):
             self.assertEqual("fits: DR first" in least, "minimum" not in order)
             self.assertIn("1 cases valid, 0 NOT VALID", verdict)
 
+    def fired(self, hits):
+        """A log of the missile case: per step (DR, DT) its hits as damage before armor, loss, JIP's Health damage."""
+        lines = ["CASE|1|4|Trooper, missile"]
+        for k, ((dr, dt), got) in enumerate(hits.items()):
+            lines.append(f"STEP|2|4|{k}|{dr}|{dt}|{dr}|{dt}")
+            for base, lost, jip in got:
+                lines += [f"SHOT|3|4|{k}|1|700|0|0|0", f"HIT|3|4|{k}|{dr}|{dt}|{lost}", f"MORE|0|{jip}|{base}|0|-1|1"]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "creaturedt.log"
+            path.write_text("\n".join([*lines, "END|9|4"]))
+            return analyze_targets.read(path)[0][4]
+
+    def test_a_fired_blast_is_judged_by_its_own_damage(self):
+        case = self.fired({(50, 20): [(100, 30, 30), (80, 20, 20), (90, 60, 25)], (0, 0): [(95, 95, 95)], (50, 200): [(70, 14, 14)]})
+        self.assertIsNone(analyze_targets.not_valid(case))
+        self.assertEqual([h["base"] for h in analyze_targets.plain(case, case["steps"][0])], [100, 80], "two hits in one frame are left out")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            analyze_targets.report(case)
+        self.assertEqual(len(re.findall(r"fits: DR first$", out.getvalue(), re.M)), 2)
+        wrong = self.fired({(50, 20): [(100, 30, 30)], (0, 0): [(95, 70, 70)], (50, 200): [(70, 14, 14)]})
+        self.assertIn("base damage", analyze_targets.not_valid(wrong))
+
     def test_a_case_cut_short_is_not_valid(self):
         self.assertIn("not finished", self.read(self.log("DR first", ended=False))[1])
 

@@ -194,6 +194,12 @@ In NVForever: `make_targets.py OUT ammo moveto` (then `targets`, `creature`), an
 case takes the original's figures, to 0.01. Fewer shots counted than in the original. The step with both DR and DT rests on one counted
 hit for Hollow Point, Armor Piercing and the nightkin. The hits left out on other body parts lost the same.
 
+## More blasts
+
+`python tools/capture/creature_dt/run_original.py C:\CreatureDT more-blasts`, five starts, about 8 minutes: a placed frag grenade's blast on a
+nightkin and a protectron and at DR 85 on the trooper, and a thrown frag grenade and a missile, each fired at the ground before the
+trooper. A fired blast lies elsewhere every time, so each hit is judged by its own damage before armor, which JIP's `GetHitBaseWeaponDamage` gives.
+
 ## Repeating it in NVForever
 
 ```

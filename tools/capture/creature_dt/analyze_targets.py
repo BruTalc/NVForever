@@ -9,7 +9,9 @@ damage-armour.md). Both take the ammunition's multiplier before DT. Where it isn
   DR first, ammo last  max((D' x (1 - DR) - DT') x times, 0.2 x D'), the same with DT first, and one that compares with the minimum
   before it multiplies. A blast has a third: DT first with DR cutting the minimum too, NVForever's choice so far. A blast's D varies with where the target lies, so its
 orders are given as a range: D is worked back from every hit with at most one of the two and above the minimum, where the orders agree,
-and widened by 5 %.
+and widened by 5 %. A blast that was fired or thrown (FIRED in make_targets.py) lies elsewhere every time: its D is JIP's
+GetHitBaseWeaponDamage of the same hit, which has the distance in it and no armor. A hit counts only if JIP's Health damage is the loss,
+so that it is one hit, and the case only if D is the loss at DR 0 and DT 0.
 """
 import statistics as st
 import sys
@@ -33,7 +35,7 @@ def orders(name, d, dr, dt):
         out["DR first, ammo last"] = max(dr1 * times, least)
         out["DT first, ammo last"] = max(dt1 * times, least)
         out["DR first, ammo last, minimum checked first"] = dr1 * times if dr1 > least else least
-    if isinstance(kit, str):
+    if isinstance(kit, str) or name in mt.FIRED:
         out["DT first, DR cuts the minimum"] = max(d - t, low) * r
     return out
 
@@ -70,6 +72,8 @@ def plain(case, step, part=None):
         return []
     if case["name"] in mt.ANY_PART:
         return [h for h in step["hits"] if not h["crit"] and h["part"] != 1 and h["lost"] >= .5]
+    if case["name"] in mt.FIRED:
+        return [h for h in step["hits"] if not h["crit"] and h.get("blast") and h["base"] > 0 and abs(h["jip"] - h["lost"]) < .06]
     most = st.mode(h["part"] for h in every)
     return [h for h in step["hits"] if bool(h["crit"]) == crit and h["part"] == most and h["lost"] >= .5]
 
@@ -95,6 +99,8 @@ def not_valid(case):
         return "not finished"
     if not neither(case):
         return "no hit at DR 0 and DT 0"
+    if case["name"] in mt.FIRED and any(abs(h["base"] - h["lost"]) > .06 for s in case["steps"].values() if s["dr"] == s["dt"] == 0 for h in plain(case, s)):
+        return "JIP's base damage is not the loss at DR 0 and DT 0"
     empty = [f"DR {s['dr']:g} DT {s['dt']:g}" for s in case["steps"].values() if not plain(case, s)]
     if empty:
         return "no hit at " + ", ".join(empty)
@@ -114,6 +120,8 @@ def report(case):
         print(f"  NOT VALID: {why}")
     blast = isinstance(CASE[case["name"]][2], str)
     ds = blast_damage(case) if blast else neither(case)
+    if case["name"] in mt.FIRED:
+        return report_fired(case)
     for s in case["steps"].values():
         got, left_out = plain(case, s), [h for h in s["hits"]]
         left_out = [h for h in left_out if h not in got]
@@ -125,6 +133,20 @@ def report(case):
         print(line)
         for h in left_out:
             print(f"      left out: lost {h['lost']:.2f} on part {h['part']}{', critical' if h['crit'] else ''}")
+
+
+def report_fired(case):
+    """Each hit beside the orders for its own D, as a placed blast's."""
+    for s in case["steps"].values():
+        got = plain(case, s)
+        print(f"  DR {s['dr']:g} DT {s['dt']:g}: {s['shots']} shots, {len(got)} counted")
+        for h in got:
+            by = orders(case["name"], h["base"], s["dr"], s["dt"])
+            fits = [k for k, x in by.items() if abs(x - h["lost"]) < .06]
+            print(f"      {h['base']:.2f} before armor, lost {h['lost']:.2f}" + (" | " + ", ".join(f"{k} {x:.2f}" for k, x in by.items()) + " | fits: " + (", ".join(fits) or "NONE") if s["dr"] or s["dt"] else ""))
+        for h in s["hits"]:
+            if h not in got:
+                print(f"      left out: lost {h['lost']:.2f}, by an explosion: {h.get('blast', 0)}")
 
 
 def main(paths):
