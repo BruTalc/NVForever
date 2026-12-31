@@ -6840,21 +6840,16 @@ fn remote_hits(
         let mut through = 0.0;
         let mut guard_broken = false;
         // A hit on this player in the host's world, dealt against an actor that wears
-        // nothing there: this player's armour takes its part here, a shot or a blow in the
-        // order of `damage::hit`, a blast in that of `damage::blast_hit`.
+        // nothing there: this player's armour takes its part here, a shot, a blow or a blast
+        // in the order of `damage::hit` and `damage::blast_hit`.
         if let (FormId::PLAYER_REF, Some(c)) = (hit.target, combat.as_deref()) {
             // Of the place struck where DT and DR are localized, as a hit of this game's own.
             let (dt, dr) = target_armor_for_zone(c, script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, Some(relayed_zone(&hit)));
             let dr = dr.clamp(0.0, c.rules.max_armor_rating);
+            // DR first, then DT, and DR does not cut the floor.
             let mitigate = |damage: f32| {
-                if hit.more.blast.is_some() {
-                    // As `damage::blast_hit`: DT first, and DR cuts the floor too [design].
-                    (damage - dt).max(damage * c.tuning.dt_floor) * (1.0 - dr / 100.0)
-                } else {
-                    // As `damage::hit`: DR first, then DT, and DR does not cut the floor.
-                    let (left, floor) = damage::dr_then_dt(damage, damage, dt, dr, c.tuning.dt_floor);
-                    left.max(floor)
-                }
+                let (left, floor) = damage::dr_then_dt(damage, damage, dt, dr, c.tuning.dt_floor);
+                left.max(floor)
             };
             dealt = mitigate(hit.dealt);
             through = mitigate(hit.dealt / relayed_part_multiplier(c, parts.as_deref(), &hit));

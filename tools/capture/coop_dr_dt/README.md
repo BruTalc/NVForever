@@ -2,15 +2,17 @@
 
 Which comes off first, Damage Resistance (DR) or Damage Threshold (DT), when a non-player character
 run by the host hits a co-op guest (#10893). This is a check of NVForever, not a measurement of the original.
-It shows that a relayed shot takes DR first, as
-[damage-armour.md](../../../docs/spec-notes/damage-armour.md) §2 says, and that a relayed blast takes DT first,
-which is a choice of ours (`[design]`).
+The run below showed that a relayed shot takes DR first, as
+[damage-armour.md](../../../docs/spec-notes/damage-armour.md) §2 says, and that a relayed blast took DT first,
+which was a choice of ours. Since then blasts were measured in the original, and they take DR first too, so
+`check.py` now asks for DR first in both. On the log of the run below it would therefore say FAIL for the blasts.
+The run was not repeated after that change; `a_relayed_blast_takes_dr_off_before_dt` in `nvf-play` tests it.
 
 | File | What it is |
 |---|---|
 | `layer/` | script files that set the guest's Health, armor and DR. The prefix `gl_` runs only when a save is loaded, so only in player 2's game |
 | `check.py` | reads player 2's log and prints each hit beside both orders |
-| `counts/split-screen.txt` | what it printed for the run below |
+| `counts/split-screen.txt` | what it printed for the run below, when it still asked for DT first in blasts |
 
 ## The run
 

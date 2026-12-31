@@ -1,4 +1,4 @@
-"""Check player 2's log of the two-game run: a relayed shot takes DR off before DT, a relayed blast DT before DR.
+"""Check player 2's log of the two-game run: a relayed shot and a relayed blast take DR off before DT.
 Usage: python check.py <player 2's log>
 Reads what the host sent (D) and what player 2 lost (X). The armor's DT comes from the shots at DR 0: D - X."""
 import re
@@ -50,7 +50,8 @@ def main(path):
         if dr:
             score.setdefault(kind, []).append(fits)
     ok = all("NEITHER" not in v for v in score.values())
-    for kind, want in (("shot", "DR first"), ("blast", "DT first")):
+    want = "DR first"
+    for kind in ("shot", "blast"):
         got = score.get(kind, [])
         good = got.count(want) and all(f in (want, "both") for f in got)
         ok = ok and bool(good)

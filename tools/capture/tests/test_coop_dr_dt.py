@@ -27,12 +27,12 @@ class CoopDrDt(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 return check.main(path)
 
-    def test_a_shot_takes_dr_first_and_a_blast_dt_first(self):
-        self.assertEqual(self.run_on(25, 63), 0)
+    def test_a_shot_and_a_blast_take_dr_first(self):
+        self.assertEqual(self.run_on(25, 60), 0)
 
     def test_the_other_order_fails(self):
-        self.assertEqual(self.run_on(28, 63), 1)
-        self.assertEqual(self.run_on(25, 60), 1)
+        self.assertEqual(self.run_on(28, 60), 1)
+        self.assertEqual(self.run_on(25, 63), 1)
 
 
 if __name__ == "__main__":
