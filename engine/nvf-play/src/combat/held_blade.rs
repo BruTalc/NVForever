@@ -153,7 +153,7 @@ mod tests {
     fn a_blow_counts_as_a_critical_at_the_weapons_chance() {
         let blow = HeldBlow { per_second: 30.0, critical: 5.0, chance: 5.0 };
         for whole in [Some(1.0), None] {
-            let (mut rng, mut marked, mut sum) = (fnv_combat::rng::SplitMix::new(7), 0, 0.0);
+            let (mut rng, mut marked, mut sum) = (fnv_combat::rng::SplitMix(7), 0, 0.0);
             let mut r = Rate { begun: true, ..Rate::default() };
             for _ in 0..4000 {
                 r.since = 1.0;
