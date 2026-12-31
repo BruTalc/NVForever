@@ -1,4 +1,4 @@
-== swap, rest, pin
+== jobs swap rest pin
 reach: Gecko 84, Green Gecko 287, Deathclaw 304, Giant Radscorpion 211, Mole Rat 112, Giant Rat 90, Cazador 182, Night Stalker 134, Fire Gecko 241, Spore Carrier 180
 free, moved 20 units or more                                 291 blows, in reach at the key  27, went on  15 (56 %)
    free, moved 20 units or more: Deathclaw                     1 blows, in reach at the key   1, went on   1 (100 %)
@@ -27,7 +27,7 @@ put back every frame                                         403 blows, in reach
    put back every frame: Night Stalker, pinned                35 blows, in reach at the key  35, went on  19 (54 %)
    put back every frame: Spore Carrier, pinned                33 blows, in reach at the key  33, went on  30 (91 %)
 
-== chance
+== jobs chance
 reach: Mole Rat 113, Night Stalker 93
 left out, no position                                          1 blows, in reach at the key   0, went on   0
 put back every frame                                         470 blows, in reach at the key 470, went on 304 (65 %)
@@ -39,25 +39,18 @@ put back every frame                                         470 blows, in reach
    put back every frame: Night Stalker, Liberty Prime style, pinned  73 blows, in reach at the key  73, went on  51 (70 %)
    put back every frame: Night Stalker, radroach style, pinned  28 blows, in reach at the key  28, went on  23 (82 %)
 
-== fresh
-reach: Gecko 84, Green Gecko 286, Deathclaw 300, Giant Radscorpion 200, Mole Rat 112, Giant Rat 90, Cazador 169, Night Stalker 134, Fire Gecko 240
-at the fence                                                  90 blows, in reach at the key  87, went on  60 (69 %)
+== jobs fresh freshtrial
+reach: Gecko 84, Green Gecko 286, Deathclaw 302, Giant Radscorpion 200, Mole Rat 112, Giant Rat 90, Cazador 169, Night Stalker 134, Fire Gecko 240
+at the fence                                                 126 blows, in reach at the key 123, went on  81 (66 %)
    at the fence: Deathclaw, fence                             19 blows, in reach at the key  18, went on  14 (78 %)
-   at the fence: Green Gecko, fence                           49 blows, in reach at the key  49, went on  34 (69 %)
+   at the fence: Green Gecko, fence                           85 blows, in reach at the key  85, went on  55 (65 %)
    at the fence: Night Stalker, fence                         22 blows, in reach at the key  20, went on  12 (60 %)
-free, moved 20 units or more                                 202 blows, in reach at the key  11, went on   7 (64 %)
-   free, moved 20 units or more: Deathclaw                     4 blows, in reach at the key   4, went on   4 (100 %)
+free, moved 20 units or more                                 211 blows, in reach at the key  12, went on   7 (58 %)
+   free, moved 20 units or more: Deathclaw                     5 blows, in reach at the key   5, went on   4 (80 %)
    free, moved 20 units or more: Fire Gecko                    1 blows, in reach at the key   1, went on   0 (0 %)
    free, moved 20 units or more: Green Gecko                   4 blows, in reach at the key   4, went on   2 (50 %)
    free, moved 20 units or more: Night Stalker, gecko style    2 blows, in reach at the key   2, went on   1 (50 %)
 free, moved less                                               2 blows, in reach at the key   0, went on   0
    free, moved less: Giant Radscorpion                         2 blows, in reach at the key   0, went on   0
-left out, no position                                          3 blows, in reach at the key   0, went on   0
+left out, no position                                          4 blows, in reach at the key   0, went on   0
 
-== freshtrial
-reach: Deathclaw 302, Green Gecko 215
-at the fence                                                  36 blows, in reach at the key  34, went on  20 (59 %)
-   at the fence: Green Gecko, fence                           36 blows, in reach at the key  34, went on  20 (59 %)
-free, moved 20 units or more                                   9 blows, in reach at the key   1, went on   0 (0 %)
-   free, moved 20 units or more: Deathclaw                     1 blows, in reach at the key   1, went on   0 (0 %)
-left out, no position                                          1 blows, in reach at the key   0, went on   0
