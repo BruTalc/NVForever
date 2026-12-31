@@ -35,6 +35,18 @@ fn spent_items_follow_the_percentage_and_clear() {
 }
 
 #[test]
+fn projectile_count_is_bounded_only_in_combat() {
+    let mut f = fixture();
+    for (input, expected) in [(100_000_000, 255), (0, 0)] {
+        f.run(&format!("SetAmmoTraitNumeric SyncAmmo 1 {input}"));
+        refresh(&mut f);
+        let game = &f.state.rt.as_ref().unwrap().game;
+        assert_eq!(game.ammo_traits(AMMO).unwrap().projectiles_per_shot, input);
+        assert_eq!(f.forms.ammo[&AMMO].projectiles_per_shot, expected);
+    }
+}
+
+#[test]
 fn count_projectile_and_effects_reach_the_chain_once() {
     let mut f = fixture();
     let bolt = FormId(0x914);

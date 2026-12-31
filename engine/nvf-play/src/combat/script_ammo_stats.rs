@@ -65,7 +65,8 @@ pub(super) fn apply(game: &Game<'_>, forms: &mut CombatForms) {
             stats.weight = t.weight;
         }
         if changed("DAT2/projectiles_per_shot") {
-            stats.projectiles_per_shot = t.projectiles_per_shot.max(0) as u32;
+            // [design] Bound work per shot like the weapon byte count, leaving script reads intact.
+            stats.projectiles_per_shot = t.projectiles_per_shot.clamp(0, 255) as u32;
         }
         if changed("DAT2/projectile") {
             stats.projectile = t.projectile.and_then(|p| {

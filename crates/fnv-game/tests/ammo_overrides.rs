@@ -389,6 +389,16 @@ SetFunctionValue s"#,
 }
 
 #[test]
+fn ammo_field_name_survives_load() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, r#"SetAmmoName "Brook" 0 OwnedAmmoA"#);
+    let mut restored = game(&f);
+    restored.put_session(g.take_session());
+    assert_eq!(restored.ammo_traits(FormId(AMMO_A)).unwrap().full_name.as_deref(), Some("Brook"));
+}
+
+#[test]
 fn ammo_revision_tracks_independent_sources_and_session_restore() {
     let f = fixture();
     let mut g = game(&f);
@@ -398,7 +408,9 @@ fn ammo_revision_tracks_independent_sources_and_session_restore() {
     assert_eq!(g.ammo_stat_revision(), 0);
     g.set_name_override(FormId(WEAP_A), "Orchid".into());
     assert!(g.ammo_stat_changes().is_empty());
-    g.set_name_override(id, "Pebble".into());
+    let original = g.ammo_traits(id).unwrap().full_name;
+    q(&mut g, r#"SetName "Pebble" OwnedAmmoA"#);
+    assert_eq!(g.ammo_traits(id).unwrap().full_name.as_deref(), Some("Pebble"));
     let named = g.ammo_stat_revision();
     assert_ne!(named, 0);
     g.set_item_playable(id, false);
@@ -412,10 +424,11 @@ fn ammo_revision_tracks_independent_sources_and_session_restore() {
     assert_ne!(rev, effects);
     q(&mut g, "SetAmmoTraitNumeric OwnedAmmoA 3 21");
     assert_eq!(g.ammo_stat_revision(), rev);
-    let expected = g.ammo_traits(id);
+    let mut expected = g.ammo_traits(id).unwrap();
+    expected.full_name = original;
     let mut restored = game(&f);
     restored.put_session(g.take_session());
     assert_ne!(restored.ammo_stat_revision(), rev);
-    assert_eq!(restored.ammo_traits(id), expected);
+    assert_eq!(restored.ammo_traits(id).unwrap(), expected);
     assert_eq!(restored.ammo_stat_changes(), [id].into());
 }
