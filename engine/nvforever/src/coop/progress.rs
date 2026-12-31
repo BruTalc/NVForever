@@ -263,7 +263,7 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
     if is_host {
         p.send_waiting(|id, item| {
             let what = net_of(item.clone());
-            if !link.send_reliable(Some(id), what.encode()) {
+            if !link.send_to_same_guest(id, what.encode()) {
                 return false;
             }
             if let Some((_, quest, stage)) = offers(&what) {
@@ -448,15 +448,101 @@ mod tests {
         assert!(!p.joint_sent, "a restart detected only by the new stream");
     }
 
+    /// A host with a guest in slot 1, all events taken. With `replaced`, a second run said
+    /// Hello from that address since, and its events wait.
+    fn host_with_a_guest(replaced: bool) -> Coop {
+        use std::net::SocketAddr;
+        use std::sync::Mutex;
+
+        // Pass only the Hellos to the host. No acknowledgements can change pending().
+        type Packet = (Vec<u8>, SocketAddr);
+        struct Hellos {
+            here: SocketAddr,
+            host: SocketAddr,
+            queue: Arc<Mutex<VecDeque<Packet>>>,
+        }
+        impl Transport for Hellos {
+            fn send_to(&self, bytes: &[u8], to: SocketAddr) -> std::io::Result<usize> {
+                if to == self.host {
+                    self.queue.lock().unwrap().push_back((bytes.to_vec(), self.here));
+                }
+                Ok(bytes.len())
+            }
+            fn recv_from(&mut self, buf: &mut [u8]) -> std::io::Result<Option<(usize, SocketAddr)>> {
+                if self.here != self.host {
+                    return Ok(None);
+                }
+                Ok(self.queue.lock().unwrap().pop_front().map(|(bytes, from)| {
+                    buf[..bytes.len()].copy_from_slice(&bytes);
+                    (bytes.len(), from)
+                }))
+            }
+            fn local_addr(&self) -> std::io::Result<SocketAddr> { Ok(self.here) }
+        }
+        let host = SocketAddr::from(([127, 0, 0, 1], 1));
+        let guest = SocketAddr::from(([127, 0, 0, 1], 2));
+        let queue = Arc::new(Mutex::new(VecDeque::new()));
+        let endpoint = |here| Box::new(Hellos { here, host, queue: queue.clone() });
+        let secret = || Box::new(SharedSecret::new(7).unwrap());
+        let mut session = Session::host_on(endpoint(host), secret());
+        let hello = |token| Session::join_on(endpoint(guest), secret(), &[host], 0, "A", token).tick(std::time::Instant::now());
+        hello(1);
+        session.tick(std::time::Instant::now());
+        assert!(session.take_events().iter().any(|e| matches!(e, Event::Joined { id: 1, .. })));
+        if replaced {
+            hello(2);
+            session.tick(std::time::Instant::now());
+        }
+        let mut coop = Coop::new("Host".into());
+        coop.link = Some(Link::new(session).unwrap());
+        coop
+    }
+
+    fn pending(coop: &Coop) -> usize {
+        coop.link.as_ref().unwrap().traffic()[0].pending
+    }
+
     #[test]
-    fn live_and_catch_up_carry_the_same_award_before_identification() {
+    fn a_catch_up_never_goes_to_the_slots_next_run() {
+        let mut coop = host_with_a_guest(true);
+        let what = Out::Reward { quest: 0, award: 7, xp: 50, caps: 0 };
+        let mut p = CoopProgress {
+            role: Role::Host,
+            connected: [1].into(),
+            joint_peers: [(1, (81, false))].into(),
+            outbox: vec![Out::For { to: 1, what: Box::new(what.clone()) }],
+            ..Default::default()
+        };
+        send_out(&mut coop, &mut p);
+        assert_eq!(pending(&coop), 0, "the new run gets nothing of the old character's");
+        assert!(p.has_waiting());
+        // The host's game hears of the new run: the award waits for its character.
+        assert!(coop.link.as_ref().unwrap().events().contains(&Event::Restarted { id: 1 }));
+        p.forget_join(1);
+        p.joint_peers = [(1, (82, false)), (2, (81, false))].into();
+        p.connected.insert(2);
+        send_out(&mut coop, &mut p);
+        assert_eq!(pending(&coop), 0);
+        let (_, back) = p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, std::time::Instant::now());
+        assert_eq!(back[0].items, [Out::For { to: 2, what: Box::new(what) }]);
+    }
+
+    #[test]
+    fn a_numbered_live_award_before_identification_is_sent_and_kept_for_the_catch_up() {
+        let mut coop = host_with_a_guest(false);
         let full = Out::Reward { quest: 0, award: 42, xp: 50, caps: 0 };
-        let live = net_of(full.clone());
-        assert_eq!(addressee(&live), None);
-        let back = net_of(Out::For { to: 2, what: Box::new(full) });
-        assert_eq!(addressee(&back), Some(2));
-        let Some(Item::Progress(Progress::For { what, .. })) = wire::from_host(0, &back.encode()) else { panic!() };
-        assert_eq!(*what, live);
+        let mut p = CoopProgress { role: Role::Host, joint_peers: [(1, (81, false))].into(), ..Default::default() };
+        p.forget_join(1);
+        let now = std::time::Instant::now();
+        p.returns.record(&full, |_| None, now);
+        p.outbox.push(full.clone());
+        // Slot 1 is taken again, by a player who has not said which character it is.
+        p.connected.insert(1);
+        send_out(&mut coop, &mut p);
+        assert_eq!(pending(&coop), 1, "live");
+        p.joint_peers.insert(1, (81, false));
+        let (_, back) = p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, now);
+        assert_eq!(back[0].items, [Out::For { to: 1, what: Box::new(full) }], "the same award again, by number");
     }
 
     #[test]

@@ -1716,6 +1716,13 @@ impl Session {
         Some(self.send_reliable(Some(id), item))
     }
 
+    // Progress is one character's. While its slot may hold another run, keep it with the
+    // caller instead of discarding it: the next event drain moves it to that character.
+    fn send_to_same_guest(&mut self, id: u8, item: Vec<u8>) -> bool {
+        let changed = self.events.iter().chain(&self.guest_changes).any(|e| e.guest_change() == Some(id));
+        !changed && self.send_to_current_guest(id, item) == Some(true)
+    }
+
     fn radio_sync(&self) -> bool {
         // Pre-stream items survive repeated Welcomes. Wait for the agreed
         // stream so a new host agreement cannot inherit queued radio actions.
@@ -3981,6 +3988,13 @@ impl Link {
     #[must_use = "retry an unresolved run and handle a full stream"]
     pub fn send_to_current_guest(&self, id: u8, item: Vec<u8>) -> Option<bool> {
         self.with(|s| s.send_to_current_guest(id, item))
+    }
+
+    /// As [`Self::send_to_current_guest`], for progress kept for one character: false, and
+    /// nothing sent, while the slot may have changed hands or the stream is full.
+    #[must_use = "keep what was not sent for its character"]
+    pub fn send_to_same_guest(&self, id: u8, item: Vec<u8>) -> bool {
+        self.with(|s| s.send_to_same_guest(id, item))
     }
 
     /// [`Session::send_codemod_unreliable`].
@@ -6872,6 +6886,26 @@ mod tests {
         host.push_event(Event::Restarted { id: 1 });
         assert_eq!(host.send_to_current_guest(1, vec![9]), Some(true));
         assert_eq!(host.peers[0].rel.pending(), 1, "a restart in overflow also blocks the reply");
+    }
+
+    #[test]
+    fn a_characters_progress_is_kept_until_its_slot_is_known_to_be_its_own() {
+        let (_hub, mut host, _a, clock) = host_with_raw_guest();
+        host.take_events();
+        assert!(host.send_to_same_guest(1, vec![7]));
+        // The same key, perhaps with another character: its first state or ping tells.
+        let hello = Msg::Hello { token: 1, lobby: 0, proof: secret().hello(), name: "A".into(), offer: Default::default() };
+        host.host_take(hello, Some(1), addr(2), clock);
+        host.take_events();
+        assert!(!host.send_to_same_guest(1, vec![8]));
+        host.host_take(Msg::Ping, Some(1), addr(2), clock);
+        assert!(!host.send_to_same_guest(1, vec![8]), "the game has not heard of the new run");
+        assert_eq!(host.peers[0].rel.pending(), 0);
+        assert!(host.take_events().contains(&Event::Restarted { id: 1 }));
+        assert!(host.send_to_same_guest(1, vec![9]));
+        assert_eq!(host.peers[0].rel.pending(), 1);
+        host.drop_peer(1);
+        assert!(!host.send_to_same_guest(1, vec![10]), "nobody is there to take it");
     }
 
     #[test]

@@ -551,6 +551,7 @@ quest) is not told a second time:
    During catch-up a joining slot's gifts and endings wait for its character
    ID so a return can receive the stage first. A full reliable stream leaves
    the unsent part of a deferred or returning character's queue in order for retry.
+   So does a slot that may hold another run: that queue goes back to its character.
 
 [design] Optional feature 9684 revision 4 uses the original slot in the existing
 item byte. Missing or unmatched revisions leave choices local in either direction.
