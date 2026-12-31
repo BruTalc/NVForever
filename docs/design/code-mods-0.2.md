@@ -419,6 +419,11 @@ across Rust SDK (`nvforever_codemod::v02`) and Luau (`content`, `ai_patrols`/`ai
     `.gltf`, or `procedural:*`), `spawn-world-ref`, additive `inject-leveled-item` /
     `inject-leveled-actor`, and non-destructive layered `patch-form-layer` / `clear-form-layer`,
     including Base-Object-Swapper-style `.glb`/`.gltf` model swaps (`engine/nvforever/src/codemod_content.rs`).
+  - `define-npc` with `clone-from`: the NPC carries the cloned actor's items and, on top of
+    them, the mod's `inventory` (#11013); an empty `inventory` leaves the cloned actor's
+    alone. Read and checked but not used yet: an item's `equip` (the NPC puts on and holds
+    what any actor would of what it carries; `actors.equip` after the spawn chooses for it),
+    and the NPC's `level` and `health` (#10951).
   - `define-perk` registers a PERK the engine treats as a plugin's (#6540, step 1): the
     game's data holds it (`GameData::perk`, `perk_ids`), so the level-up list offers it
     when it is playable and its least level is 1 or more, the Pip-Boy lists it once

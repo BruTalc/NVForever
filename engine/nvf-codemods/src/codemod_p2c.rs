@@ -2309,11 +2309,7 @@ fn build_base_form(forms: &fnv_sim::FormStore, id: FormId, spec: &RuntimeFormSpe
             BaseData::Item(Item::minimal(ItemKind::Misc, m.value.map(|v| v as i32), Some(m.weight.unwrap_or(1.0))))
         }
         RuntimeFormSpec::Npc(n) => BaseData::Actor(fnv_sim::forms::ActorBase {
-            entries: n
-                .inventory
-                .iter()
-                .map(|i| Entry::new(FormId(i.item), i.count as i32))
-                .collect(),
+            entries: npc_entries(n).collect(),
             attributes: None,
         }),
         RuntimeFormSpec::WorldObject(wo) => match wo.kind {
@@ -2393,8 +2389,19 @@ fn apply_spec_to_base_form(base: &mut BaseForm, spec: &RuntimeFormSpec) {
                 }
             }
         }
+        // On top of what the cloned actor carries (#11013).
+        RuntimeFormSpec::Npc(n) => {
+            if let BaseData::Actor(ref mut actor) = base.data {
+                actor.entries.extend(npc_entries(n));
+            }
+        }
         _ => {}
     }
+}
+
+/// The items a mod gives its NPC, as an actor base carries them.
+fn npc_entries(npc: &fnv_codemod::phase2c::NpcDef) -> impl Iterator<Item = Entry> + '_ {
+    npc.inventory.iter().map(|i| Entry::new(FormId(i.item), i.count as i32))
 }
 
 /// Process pending `open-dialogue` calls, keyboard/click choice selection, and
@@ -3841,5 +3848,45 @@ function-prefix = "AiOwn_"
             assert_eq!(actor_value(&mut rt.game, npc, AGGRESSION).unwrap(), 1.0);
             assert_eq!(actor_value(&mut rt.game, npc, CONFIDENCE).unwrap(), 2.0);
         });
+    }
+
+    /// An NPC a mod defines from another actor carries that actor's things and the mod's
+    /// own; one with no list of its own, the cloned actor's alone (#11013).
+    #[test]
+    fn a_cloned_npc_carries_the_mods_items_on_top_of_the_cloned_actors() {
+        use fnv_codemod::phase2c::{NpcDef, NpcItem};
+        let (source, clothes, rifle, ammo) = (FormId(0x0001_5001), FormId(0x0001_5002), FormId(CODEMOD_RUNTIME_FORM_BASE + 1), FormId(0x0001_5003));
+        let mut forms = fnv_sim::FormStore::default();
+        forms.bases.insert(source, BaseForm {
+            id: source,
+            sig: *b"NPC_",
+            edid: None,
+            name: None,
+            script: None,
+            prompt: None,
+            voice_filter: false,
+            data: BaseData::Actor(fnv_sim::forms::ActorBase { entries: vec![Entry::new(clothes, 1)], attributes: None }),
+        });
+        let npc = |clone_from: Option<FormId>, inventory: &[(FormId, u32)]| {
+            let spec = RuntimeFormSpec::Npc(NpcDef {
+                key: "scout".into(),
+                clone_from: clone_from.map(|f| f.0),
+                name: "Scout".into(),
+                race: None,
+                female: false,
+                level: 1,
+                health: None,
+                factions: Vec::new(),
+                inventory: inventory.iter().map(|&(item, count)| NpcItem { item: item.0, count, equip: false }).collect(),
+            });
+            match build_base_form(&forms, FormId(CODEMOD_RUNTIME_FORM_BASE), &spec).data {
+                BaseData::Actor(a) => a.entries.iter().map(|e| (e.item, e.count as u32)).collect::<Vec<_>>(),
+                _ => panic!("not an actor"),
+            }
+        };
+        let own = [(rifle, 1), (ammo, 40)];
+        assert_eq!(npc(Some(source), &own), [(clothes, 1), (rifle, 1), (ammo, 40)]);
+        assert_eq!(npc(Some(source), &[]), [(clothes, 1)]);
+        assert_eq!(npc(None, &own), own);
     }
 }

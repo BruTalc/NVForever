@@ -755,6 +755,8 @@ declare content: {
     define_misc: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     define_perk: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     define_faction: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
+    -- With clone_from: `inventory` comes on top of the cloned actor's items. An item's
+    -- `equip`, and `level` and `health`, are checked but not used yet.
     define_npc: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     define_world_object: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     resolve_runtime_form: (key: string) -> FormId?,
