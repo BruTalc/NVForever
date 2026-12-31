@@ -331,8 +331,16 @@ the latest main, and with those queued before it, and merges only what passes.
   one before is on main.
 - One the queue throws out has a real conflict or failure with the latest main: read its
   `merge_group` run and fix it, don't queue it again unchanged.
-- Going around the queue (`--admin`, a direct push) is for repairing a red main while the
-  queue itself is stuck. Tell the owner when you do.
+- **Squash merges** (a branch whose early commits must stay out of main's history) go in
+  around the queue with the maintainer's bypass, only for pull requests the owner names, one
+  yes per pull request. The queue is empty and stays so meanwhile; `ci` has passed on the
+  latest main with the pull request's head merged in (push that merge as a temporary
+  `claude/ci-check-<n>` branch, run `ci` on it with `gh workflow run`, delete it
+  afterwards). Then `gh pr merge <n> --squash --admin --match-head-commit <sha>`, and check
+  that main's tree is the tested one. GitHub writes the author's account email into the
+  squash commit unless they keep it private in their settings.
+- Otherwise going around the queue (`--admin`, a direct push) is only for repairing a red
+  main while the queue itself is stuck. Tell the owner when you do.
 
 ## While main is red, only the fix is merged
 
