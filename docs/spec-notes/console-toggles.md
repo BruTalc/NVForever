@@ -38,8 +38,9 @@ printed output: [tools/capture/console_toggles](../../tools/capture/console_togg
 
 ## Hardcore mode
 
-The same setup, 2026-12-30, with JIP LN NVSE loaded for the three new games, not for the
-loads over loads.
+The same setup, 2026-12-30 and again on 2026-12-31 with the same result, with JIP LN NVSE
+57.30 loaded for the three new games, not for the loads over loads (`hardcore_carry_over.py`
+in the same folder, with its printed output).
 `player.IsHardcore` printed, each new game read in Doc Mitchell's house before he speaks:
 
 | Before it | Printed |
