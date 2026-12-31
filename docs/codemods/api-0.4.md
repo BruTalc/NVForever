@@ -241,6 +241,11 @@ are Wasm-only.
   response, `<= 32` headers, `<= 8` in-flight HTTP, `<= 4` open WebSockets at
   `<= 256 KiB`/msg), and deliver responses via `events-v04`
   (`net-http-response`, `net-ws-message`, `net-ws-closed`).
+- The host silently drops mod-supplied `Host`, `Connection`, and
+  `Content-Length` headers. It sends the actual body length, including zero
+  for empty `POST`, `PUT`, and `PATCH` requests. It refuses `Transfer-Encoding`,
+  `TE`, `Upgrade`, `Proxy-Connection`, `Keep-Alive`, and `Trailer`.
+- UDP telemetry always maps `localhost` to `127.0.0.1` without DNS.
 - **What is blocked:** `net.localhost` allows loopback only (`127.0.0.0/8`,
   `::1`, IPv4-mapped `::ffff:127.0.0.0/104`, plus loopback UDP
   `telemetry-broadcast` at `<= 120` msgs/s, `<= 8192` B). `net.http` allows

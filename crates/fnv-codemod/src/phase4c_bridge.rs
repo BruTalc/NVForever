@@ -340,7 +340,8 @@ pub fn validate_http_request(spec: &HttpRequestSpec) -> Result<ParsedEndpoint, S
         {
             return Err(format!("invalid HTTP header name {:?}", h.name));
         }
-        if is_host_managed_http_header(&h.name) {
+        if is_host_managed_http_header(&h.name) && !h.name.eq_ignore_ascii_case("content-length")
+        {
             return Err(format!(
                 "HTTP header {:?} is managed by the host and cannot be set by code mods",
                 h.name
@@ -656,8 +657,6 @@ mod tests {
     #[test]
     fn http_validation_rejects_framing_and_hop_by_hop_headers() {
         for forbidden in [
-            "Content-Length",
-            "content-length",
             "Transfer-Encoding",
             "TE",
             "Upgrade",

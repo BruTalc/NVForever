@@ -510,16 +510,17 @@ impl Phase4cBridgeHost for Phase4cBridge {
             IpAddr::V6(_) => (&self.udp_v6, "[::1]:0"),
         };
         let mut sock_guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
-        if sock_guard.is_none() {
-            let sock = UdpSocket::bind(bind_addr)
-                .map_err(|e| format!("telemetry loopback UDP bind failed: {e}"))?;
-            *sock_guard = Some(sock);
+        if let Some(sock) = sock_guard.as_ref() {
+            if sock.send_to(&datagram, target_addr).is_ok() {
+                return Ok(());
+            }
+            *sock_guard = None;
         }
-        sock_guard
-            .as_ref()
-            .expect("reusable telemetry UDP socket initialized")
-            .send_to(&datagram, target_addr)
+        let sock = UdpSocket::bind(bind_addr)
+            .map_err(|e| format!("telemetry loopback UDP bind failed: {e}"))?;
+        sock.send_to(&datagram, target_addr)
             .map_err(|e| format!("telemetry loopback UDP send failed: {e}"))?;
+        *sock_guard = Some(sock);
         Ok(())
     }
 
@@ -613,7 +614,10 @@ fn execute_http_once(
         }
         req.push_str(&format!("{}: {}\r\n", h.name, h.value));
     }
-    if !spec.body.is_empty() {
+    use fnv_codemod::phase4c_bridge::HttpMethod;
+    if !spec.body.is_empty()
+        || matches!(spec.method, HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch)
+    {
         req.push_str(&format!("Content-Length: {}\r\n", spec.body.len()));
     }
     req.push_str("\r\n");
@@ -1265,6 +1269,51 @@ mod tests {
     }
 
     #[test]
+    fn empty_http_requests_ignore_guest_length_and_frame_body_methods() {
+        for method in [
+            HttpMethod::Post,
+            HttpMethod::Put,
+            HttpMethod::Patch,
+            HttpMethod::Get,
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let spec = HttpRequestSpec {
+                method,
+                url: format!("http://{}/", listener.local_addr().unwrap()),
+                headers: vec![HttpHeader {
+                    name: "cOnTeNt-LeNgTh".into(),
+                    value: "99".into(),
+                }],
+                body: vec![],
+                timeout_ms: 2000,
+            };
+            let endpoint = validate_http_request(&spec).unwrap();
+            let timeout = Duration::from_secs(2);
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(timeout)).unwrap();
+                let lengths: Vec<_> = BufReader::new(&stream)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|line| !line.is_empty())
+                    .filter(|line| line.to_ascii_lowercase().starts_with("content-length:"))
+                    .collect();
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap();
+                lengths
+            });
+            execute_http_once(&endpoint, true, &spec, timeout).unwrap();
+            let lengths = server.join().unwrap();
+            if method == HttpMethod::Get {
+                assert!(lengths.is_empty());
+            } else {
+                assert_eq!(lengths, ["Content-Length: 0"]);
+            }
+        }
+    }
+
+    #[test]
     fn loopback_http_get_post_and_3xx_non_redirect() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1574,7 +1623,7 @@ mod tests {
         let bridge = Phase4cBridge::new();
         let o = owner("framing-mod", 1);
         bridge.set_mod_policy("framing-mod", &["127.0.0.1:8080".into()], true);
-        for hdr in ["Content-Length", "Transfer-Encoding", "TE", "Upgrade"] {
+        for hdr in ["Transfer-Encoding", "TE", "Upgrade"] {
             let err = bridge
                 .http_request(
                     &o,
@@ -1687,5 +1736,15 @@ mod tests {
         let (_, from1) = recv_sock.recv_from(&mut buf).unwrap();
         let (_, from2) = recv_sock.recv_from(&mut buf).unwrap();
         assert_eq!(from1, from2, "telemetry should reuse the bound loopback UDP socket");
+
+        // Force a cached send failure by supplying the wrong address family.
+        *bridge.udp_v4.lock().unwrap() = Some(UdpSocket::bind("[::1]:0").unwrap());
+        bridge
+            .telemetry_broadcast(&o, "ch".into(), b"retry".to_vec())
+            .unwrap();
+        let (len, source) = recv_sock.recv_from(&mut buf).unwrap();
+        assert_eq!(&buf[..len], b"\x02\x00chretry");
+        let cached = bridge.udp_v4.lock().unwrap();
+        assert_eq!(cached.as_ref().unwrap().local_addr().unwrap(), source);
     }
 }
