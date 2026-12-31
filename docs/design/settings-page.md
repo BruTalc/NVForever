@@ -236,6 +236,7 @@ matching `KNOWN` in `engine/nvf-play/src/settings_layout.rs` and the per-row ent
 `settings_layout.rs::the_table_names_each_key_once_in_one_of_the_tabs`). The default-off
 `child-world-door-handoff` switch (#4286) is on Debug since #9746.
 The default-off `menu-list-virtualization` row is included in `KNOWN` and shown under Tweaks › Menus › Pip-Boy Items.
+The default-off `native-mcm` row is included in `KNOWN`, shown under Display › Interface in both the pause menu and the launcher, persisted as `[UI] NativeMCM` (preserving existing INI files), and takes effect at the next start.
 Beyond the #1953
 table above, added rows include #1966's `quality`, the overhaul's `menu-font` (#1966's `enhanced` is gone),
 #2014's nine `fps-counter-*` rows, #2242's `fps-counter-upscaling`, #5092's `fps-counter-version` (after it, not greyed: the text overlay follows it too), #2317's
