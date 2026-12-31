@@ -2176,6 +2176,9 @@ impl PhysState {
             // taken away: asleep they hung there and held up the tribal who drops in].
             let woken = self.world.wake_ref(form_id);
             debug!("collision of {form_id:08X} restored{}", if woken > 0 { format!(": {woken} dynamic bodies awake") } else { String::new() });
+        } else if !self.ref_cell.contains_key(&form_id) {
+            // Moved into a loaded cell while it was disabled, and enabled only now (#10949).
+            self.moved_across(ctx, form_id);
         }
     }
 
@@ -2217,6 +2220,11 @@ impl PhysState {
     /// A placed reference moved in from a cell that is not loaded gets its collision here,
     /// one moved to another place loses it ([`Self::moved_across`], #10949).
     pub fn repose_ref(&mut self, ctx: &LoadCtx, id: u32, now: f64) {
+        // Asked first, of a followed body too: the host of a co-op game moves its items to
+        // another place as well.
+        if self.moved_across(ctx, id) {
+            return;
+        }
         let Some(s) = ctx.sim.world.peek(FormId(id)) else { return };
         let single = match self.created.get(&id) {
             Some(cb) => cb.local.filter(|_| cb.dynamic).map(|l| (l, 1.0)),
@@ -2233,9 +2241,6 @@ impl PhysState {
                 self.followed += 1;
                 return;
             }
-        }
-        if self.moved_across(ctx, id) {
-            return;
         }
         let (pos, rot) = match single {
             Some((local, scale)) => {

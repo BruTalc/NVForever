@@ -993,13 +993,43 @@ fn a_placed_item_moved_in_from_an_unloaded_cell_gets_its_collision() {
         let s = sim.world.get(FormId(id)).expect("placed");
         (s.cell, s.pos) = (Some(FormId(here)), to);
     }
-    p.fake = Some(|job| fake_cell(&Job { cell: if job.refs.len() == 1 { PhysCell::Exterior(9, 0) } else { job.cell }, refs: job.refs.clone(), land: None, lands: Default::default(), surface: job.surface, poses: job.poses.clone(), scales: job.scales.clone(), models: job.models.clone() }));
+    let one: Option<fn(&Job) -> Prepared> = Some(|job| fake_cell(&Job { cell: if job.refs.len() == 1 { PhysCell::Exterior(9, 0) } else { job.cell }, refs: job.refs.clone(), land: None, lands: Default::default(), surface: job.surface, poses: job.poses.clone(), scales: job.scales.clone(), models: job.models.clone() }));
+    p.fake = one;
     p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.1);
     let body = |p: &PhysState| p.world.ref_bodies(id).first().copied();
     let b = body(&p).expect("it has its body now");
     assert!((0..3).all(|i| (b.translation[i] - to[i]).abs() < 1e-2) && !b.sleeping, "{b:?}");
     assert_eq!(p.ref_cell.get(&id), Some(&near));
     assert!(p.placed_dynamic.contains_key(&id), "its fall is written back");
+    // Moved in while disabled, enabled in a later frame: solid from then on.
+    {
+        let mut p = state(true);
+        p.worldspace = 0x3C;
+        p.fake = Some(fake_cell);
+        p.load(&LoadCtx { d: &d, sim: &sim, data: None }, near);
+        p.fake = one;
+        sim.world.set_enabled(FormId(id), false).unwrap();
+        p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.1);
+        assert!(!p.has_collision(id), "disabled");
+        sim.world.set_enabled(FormId(id), true).unwrap();
+        p.sync_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id);
+        assert!(body(&p).is_some_and(|b| !b.sleeping), "enabled where it was put");
+    }
+    // Followed by a co-op guest and moved into a house by the host: its collision goes too.
+    {
+        let mut p = state(true);
+        p.worldspace = 0x3C;
+        p.fake = Some(fake_cell);
+        p.load(&LoadCtx { d: &d, sim: &sim, data: None }, near);
+        p.fake = one;
+        p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.1);
+        p.follow_only.insert(id);
+        assert!(body(&p).is_some() && p.placed_dynamic.contains_key(&id));
+        sim.world.get(FormId(id)).expect("placed").cell = Some(FormId(house));
+        p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.2);
+        assert!(body(&p).is_none() && !p.ref_cell.contains_key(&id), "nothing unseen is left of a followed item");
+        sim.world.get(FormId(id)).expect("placed").cell = Some(FormId(here));
+    }
     // Its own square comes and goes: the one body stays.
     p.load(&LoadCtx { d: &d, sim: &sim, data: None }, far);
     assert_eq!(p.world.ref_bodies(id).len(), 1);
