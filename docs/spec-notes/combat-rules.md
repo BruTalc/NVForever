@@ -544,7 +544,9 @@ between them in the original [observed: owner playtest, #2739].
   - **A thrown grenade rolls** (issue #1785; owner 2026-11-06: only thrown grenades
     roll, launcher rounds go off where they first land). At a contact the speed into the
     surface keeps `fGrenadeRestitution` of itself, out of it (0.01 in FalloutNV.esm
-    [observed]; its meaning [hypothesis: from its name]), the speed along it keeps
+    [observed]; its meaning [hypothesis: from its name]; held between none and all of the
+    speed, as is every share a contact keeps, so one never adds speed: a mod may set it far
+    below 0 [design; what the original does with such a value is not checked]), the speed along it keeps
     `grenade_roll_keep` (0.6) at the first landing, and the grenade goes on along the
     surface; on ground (a normal at least 0.7 up) it rolls, losing 140 units/s every
     second (`grenade_roll_friction`), until it is slower than 40 units/s or its fuse

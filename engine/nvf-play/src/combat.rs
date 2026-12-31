@@ -2090,7 +2090,11 @@ impl Combat {
     pub fn from_forms(forms: CombatForms) -> Self {
         let rules = Rules::from_forms(&forms);
         // A thrown grenade's restitution (combat-rules.md §5).
-        let grenade_restitution = forms.setting(live_settings::GRENADE_RESTITUTION).unwrap_or(CombatTuning::default().grenade_restitution);
+        let restitution = forms.setting(live_settings::GRENADE_RESTITUTION).unwrap_or(CombatTuning::default().grenade_restitution);
+        let grenade_restitution = fnv_combat::projectile::speed_share(restitution);
+        if grenade_restitution != restitution {
+            info!("combat: fGrenadeRestitution {restitution} is no share of a speed: read as {grenade_restitution}");
+        }
         let fists = forms.by_edid("Fists");
         Combat {
             forms,
