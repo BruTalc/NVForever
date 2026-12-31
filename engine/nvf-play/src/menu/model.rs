@@ -571,7 +571,7 @@ fn listing_from(world: &mut World<'_>, holder: FormId, remote: Option<&fnv_sim::
             name: if extra.live { live_name(name) } else { name },
             count,
             weight: it.as_ref().and_then(|i| i.weight),
-            value: it.as_ref().and_then(|i| i.worth()),
+            value: None, // below, as `quest`
             kind,
             equipped: extra.equipped,
             quest: false, // below, once the inventory is no longer borrowed
@@ -591,6 +591,7 @@ fn listing_from(world: &mut World<'_>, holder: FormId, remote: Option<&fnv_sim::
     for r in &mut rows {
         r.quest = world.is_quest_item(r.item);
         r.icon = world.item_icon(r.item);
+        r.value = world.effective_worth(r.item);
     }
     sort_rows(&mut rows);
     let value = rows.iter().map(|r| (r.value.unwrap_or(0) + r.mods_value) as i64 * r.count as i64).sum();
@@ -618,7 +619,7 @@ fn add_dropped_beside(world: &World<'_>, holder: FormId, l: &mut Listing) {
             name: modded_name(display_name(world, s.base), s.extra.mods),
             count: s.count.max(1),
             weight: it.as_ref().and_then(|i| i.weight),
-            value: it.as_ref().and_then(|i| i.worth()),
+            value: world.effective_worth(s.base),
             kind,
             equipped: false,
             quest: world.is_quest_item(s.base),
@@ -1509,7 +1510,7 @@ fn add_owned_loose(world: &World<'_>, merchant: FormId, l: &mut Listing) {
         }
         let it = forms.item(item);
         l.weight += f64::from(it.as_ref().and_then(|i| i.weight).unwrap_or(0.0)) * f64::from(count);
-        l.value += it.as_ref().and_then(|i| i.worth()).unwrap_or(0) as i64 * count as i64;
+        l.value += world.effective_worth(item).unwrap_or(0) as i64 * count as i64;
         if let Some(row) = l.rows.iter_mut().find(|row| row.item == item && row.at.is_none() && row.mods == 0) {
             row.count += count;
             continue;
@@ -1520,7 +1521,7 @@ fn add_owned_loose(world: &World<'_>, merchant: FormId, l: &mut Listing) {
             name: display_name(world, item),
             count,
             weight: it.as_ref().and_then(|i| i.weight),
-            value: it.as_ref().and_then(|i| i.worth()),
+            value: world.effective_worth(item),
             kind: it.as_ref().map(|i| i.kind),
             equipped: false,
             quest: world.is_quest_item(item),

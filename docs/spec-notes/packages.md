@@ -975,7 +975,7 @@ normal package behavior"]:
     reached within three times the arrival distance), then buys one: the cheapest such
     item it can pay for (lowest form ID on a tie), among what the vendor sells by its
     services (vendor-services.md §4; 2026-10-21). The price is what the player would
-    pay at the actor's own Barter skill: the item's value (SetItemValue's, else the
+    pay at the actor's own Barter skill: the item's value (a script's, else the
     record's; condition not counted) times `fBarterBuyBase + Barter × fBarterBuyMult /
     100`, never under the value, rounded to the nearest cap, halves up. Its caps go into
     the merchant container, where the vendor's caps are, and the item comes out of it.

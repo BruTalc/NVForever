@@ -1168,6 +1168,28 @@ fn shared_vendor_refuses_a_stale_payout_without_taking_the_sale() {
     assert_eq!((count(&mut guest, 0x14, CAPS), count(&mut guest, 0x14, PISTOL)), (5, 1));
 }
 
+/// A price a script set is the one the lists show and the trade asks.
+#[test]
+fn a_script_set_price_is_listed_and_asked() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let price = |w: &mut World<'_>| {
+        let m = barter(w);
+        let row = m.list(Side::Player).rows.iter().find(|r| r.item == FormId(PISTOL)).unwrap();
+        (row.value, row.price.unwrap())
+    };
+    let (value, asked) = price(&mut w);
+    assert_eq!(value, Some(100));
+    w.mutate_item_override(FormId(PISTOL), |o| o.value = Some(300));
+    let (value, now) = price(&mut w);
+    assert_eq!(value, Some(300));
+    assert!((now - 3.0 * asked).abs() < 0.01, "{asked} -> {now}");
+    // The column's total too.
+    w.mutate_item_override(FormId(RIFLE), |o| o.value = Some(40));
+    let m = MenuModel::open_container(&mut w, FormId(BOX_REF)).unwrap();
+    assert_eq!(m.list(Side::Container).value, 200 + 4 + 40 + 1);
+}
+
 #[test]
 fn barter_lists_prices_without_caps_or_quest_items() {
     let f = fixture();

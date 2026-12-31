@@ -13504,6 +13504,9 @@ impl<'a> Game<'a> {
         g.restored_onload = s.restored_onload.clone();
         g.coop_trigger_spent = s.perk_triggers_spent.iter().map(|t| (*t, FormId::PLAYER_REF)).collect();
         g.forms = s.forms.clone();
+        for (&item, &v) in &g.forms.item_values {
+            g.world.mutate_item_override(item, |ov| ov.value = Some(v.max(0)));
+        }
         g.names_changed();
         g.refresh_actor_inventory_sources(true);
         g.effects = s
