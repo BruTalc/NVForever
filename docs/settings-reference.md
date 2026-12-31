@@ -1074,7 +1074,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 ### `loading-screen-brightness`: Loading screen brightness
 
 - On the page: How bright loading screens are: 100% as the original. Lower dims the picture, its tip and the emblem,
-  for screens that are much brighter than the dark places a door leads from (most of all with HDR output).
+  for screens much brighter than the dark places a door leads from (most of all with HDR).
 - In full: Default 100%, 10% to 100% in steps of 5%. Every loading screen comes up out of black over 0.6 s
   (`SCREEN_FADE_IN`); the black stops at what the row leaves, so the screen keeps that part of its light
   (`docs/design/loading-screen.md`).
