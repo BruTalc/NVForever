@@ -7,8 +7,9 @@
 //! - The game changing it itself (a script's or the console's SetHardcore, a loaded save
 //!   that has it set) moves the switch, so the page shows what the game plays by. That is
 //!   the state of the game played, not the player's choice on the page: the INI keeps what
-//!   it had, so a new game after a loaded Hardcore save plays by the player's own choice
-//!   until the opening asks ([`follow`]) [design].
+//!   it had ([`follow`]) [design]. As in the original, the loaded game's Hardcore mode goes
+//!   on into a new game begun before the program is closed, until the opening asks
+//!   (`crate::console_carry`) [observed: docs/spec-notes/console-toggles.md].
 //! - A new game that never set it plays by the switch.
 
 use crate::script::{with_world, ScriptState};
@@ -18,7 +19,7 @@ use bevy::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The row's key.
-const KEY: &str = "hardcore";
+pub(crate) const KEY: &str = "hardcore";
 
 /// The switch, for the process: the settings page (and the INI) set it.
 static ON: AtomicBool = AtomicBool::new(false);
@@ -77,9 +78,12 @@ fn step(set: Option<bool>, plays: bool, switch: bool, agreed: Option<bool>) -> S
 /// The switch follows the game, for this run only: until the player changes the row on the
 /// page, a change of another row does not write the game's state to the INI
 /// ([`keep_saved`]).
-fn follow(world: &mut World, on_now: bool) {
+pub(crate) fn follow(world: &mut World, on_now: bool) {
     keep_saved(world, KEY, on());
     set_on(on_now);
+    if let Some(mut s) = world.get_resource_mut::<crate::console_carry::Switched>() {
+        s.hardcore(on_now);
+    }
 }
 
 /// Keep the switch and the running game agreeing (module notes), and log a change.

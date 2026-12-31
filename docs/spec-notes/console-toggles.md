@@ -30,3 +30,18 @@ so printing the same words both times means that the event had put it back.
 - With both on, `tgm` turns off god mode and demigod mode [observed].
 
 [hypothesis] `tlv` lasts as the others do.
+
+## Hardcore mode
+
+The same setup, 2026-12-30, with JIP LN NVSE loaded for the first two readings.
+`player.IsHardcore` printed, each new game read in Doc Mitchell's house before he speaks:
+
+| Before it | Printed |
+|---|---|
+| the game started, New | 0 [observed] |
+| a Hardcore save loaded, quit to the main menu, New | 1 [observed] |
+| a Hardcore save loaded, the game closed and started again, New | 0 [observed] |
+| a Hardcore save, one with it off, the first again, each loaded over the last | 1, 0, 1 [observed] |
+
+So a save sets the mode, and a new game does not reset it: it lasts until something sets it
+or the program ends. The opening's question sets it either way (aid-items.md, Hardcore).

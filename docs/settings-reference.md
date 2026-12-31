@@ -96,7 +96,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   weight and crippled limbs heal only with a doctor's bag or a doctor. Off: none of that;
   turning it off clears your thirst, hunger and tiredness and their effects. A loaded save
   that has its own setting moves the row for that game only; what you choose here is kept for
-  new games, until the opening asks. (console: SetHardcore 1/0)
+  new games, until the opening asks. A new game begun right after a Hardcore save starts in
+  Hardcore, as in the original. (console: SetHardcore 1/0)
 - Registered in `engine/nvf-play/src/hardcore.rs`
 
 ## Gameplay › Rules

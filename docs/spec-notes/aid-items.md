@@ -726,8 +726,9 @@ Rules (`crates/fnv-game/src/needs.rs`):
   console or a loaded save sets Hardcore, and a new game that never set it plays by the
   switch (`nvf_play::hardcore`). Followed that way, the switch's state is not written to
   the INI with another row's change: it is that game's, and only the player's own change on
-  the page is the choice for new games [design]. In the New Vegas opening that choice lasts
-  only until the game asks: VCG01CasualHardcoreMessageREF (0011F293, script 0011F291) calls
+  the page is kept [design]. A new game begun before the program is closed starts in the
+  loaded game's Hardcore mode [observed: console-toggles.md]. In the New Vegas opening either
+  lasts only until the game asks: VCG01CasualHardcoreMessageREF (0011F293, script 0011F291) calls
   SetHardcore with 1 for yes and 0 for no, so either answer replaces it [observed:
   FalloutNV.esm, the script read with fnvtool, 2026-12-30].
 - Only the player has needs [design].
