@@ -8,15 +8,16 @@ toggles".
 
 Fallout: New Vegas 1.4.0.525 (Steam, unmodified), 2026-12-30, with xNVSE 6.4.8. Loaded:
 FalloutNV.esm, the four pre-order packs, GunRunnersArsenal, HonestHearts, LonesomeRoad,
-OldWorldBlues and DeadMoney; JIP LN NVSE for the main menu run only. The save stands indoors in the
-Tops. Each toggle was typed once, then again after the event; a toggle prints its new state,
+OldWorldBlues and DeadMoney; JIP LN NVSE for the main menu run only. The save stands on the Tops Casino's
+main floor at 12:32 PM; the pictures were taken outdoors at Goodsprings at 12:00. Each toggle was typed once, then again after the event; a toggle prints its new state,
 so printing the same words both times means that the event had put it back.
 
 | Toggle | After loading a save in the same run | After save, quit, start and load |
 |---|---|---|
 | `tgm`, `tdm`, `tcl`, `tai`, `tcai`, `tdetect`, `tg`, `ts`, `tws`, `tt`, `tlik`, `temo`, `twf`, `ToggleFootIK`, `tfow` | still switched [observed] | back to normal [observed] |
-| `tm` | menus still hidden [observed, by picture] | not measured |
-| `tlv`, `ToggleLODLand` | not known: their words are the same both times [observed] | not known |
+| `tm` | menus still hidden [observed, by picture] | shown again [observed, by picture] |
+| `ToggleLODLand` | the far mountain and the water tower still gone [observed, by picture] | back [observed, by picture] |
+| `tlv` | not known: its words are the same both times, and a view without leafy trees shows no difference [observed] | not known |
 | `ToggleNavmesh` | the game closes when it is typed [observed, twice] | |
 | `tscr` | not measured | not measured |
 
@@ -28,4 +29,4 @@ so printing the same words both times means that the event had put it back.
   program: not to the save, and not to a settings file.
 - With both on, `tgm` turns off god mode and demigod mode [observed].
 
-[hypothesis] `tlv` and `ToggleLODLand` last as the others do.
+[hypothesis] `tlv` lasts as the others do.
