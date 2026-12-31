@@ -26,6 +26,10 @@ pub(super) struct Rate {
     pub scale: f32,
     /// The part of a critical's roll left over.
     pub owed: f32,
+    /// The time touched since the last blow, and whether one has landed: what a blow that
+    /// goes over whole is worth ([`Rate::struck`]).
+    pub since: f32,
+    pub begun: bool,
     /// How the contact pushes the target back, renewed every step ([`held_push`]); none for
     /// one that is not pushed.
     pub push: Option<Knockback>,
@@ -35,12 +39,16 @@ impl Rate {
     /// A blow landed, worth `blow`: what of it comes off now, and whether with a critical.
     /// Here that is the step's `secs` (or `now`, its part worked out already) and the rest
     /// follows step by step. `whole`: the target's health is another player's game's to
-    /// change (a co-op guest's hits, hits on another player), which gets the blow whole, the
-    /// time since the last one; nothing then follows here.
+    /// change (a co-op guest's hits, hits on another player), which gets the blows whole, one
+    /// each `whole` seconds; nothing then follows here. Such a blow is worth the time touched
+    /// since the last one, and the first, which has none behind it, half of `whole`: what a
+    /// hold pays is then within half a blow of the time it touched, over as often as under
+    /// [design]. (A whole first blow made a guest's hold worth a second more than the host's.)
     pub fn struck(&mut self, blow: HeldBlow, secs: f32, whole: Option<f32>, now: Option<(f32, bool)>, roll: impl FnMut() -> f32) -> (f32, bool) {
         self.blow = if whole.is_some() { HeldBlow::default() } else { blow };
+        let (since, begun) = (std::mem::take(&mut self.since), std::mem::replace(&mut self.begun, true));
         match (whole, now) {
-            (Some(every), _) => blow.part(every, &mut self.owed, roll),
+            (Some(every), _) => blow.part(if begun { since.min(every) } else { every / 2.0 }, &mut self.owed, roll),
             (None, Some(now)) => now,
             (None, None) => blow.part(secs, &mut self.owed, roll),
         }
@@ -114,14 +122,20 @@ mod tests {
     }
 
     /// In co-op a held blade's damage goes over as whole blows, and none of it comes off here
-    /// as well; alone it comes step by step. Both make the same damage a second.
+    /// as well; alone it comes step by step. Holds of any length are worth the same both ways,
+    /// to half a blow, and on average (#10479: a guest's hold of 3 s was paid as 4).
     #[test]
     fn a_blow_for_another_players_game_is_whole_and_nothing_follows_here() {
         let blow = HeldBlow { per_second: 30.0, critical: 0.0, chance: 0.0 };
-        let run = |whole: Option<f32>| {
+        // `from`: the step of the blows' round at which the target is first touched, which
+        // gets it a blow out of turn.
+        let run = |whole: Option<f32>, from: u32, held: u32| {
             let (mut r, mut blows, mut steps) = (Rate::default(), 0.0, 0.0);
-            for i in 0..180 {
-                if i % 60 == 0 {
+            for i in from..from + held {
+                if i > from {
+                    r.since += 1.0 / 60.0;
+                }
+                if i == from || i % 60 == 0 {
                     blows += r.struck(blow, 1.0 / 60.0, whole, None, || 1.0).0;
                 } else {
                     let own = r.blow;
@@ -130,9 +144,17 @@ mod tests {
             }
             (blows, steps)
         };
-        let (blows, steps) = run(Some(1.0));
-        assert!((blows - 90.0).abs() < 0.01 && steps == 0.0, "{blows} {steps}");
-        let (blows, steps) = run(None);
+        for from in [0, 20, 45] {
+            let (mut sum, mut least, mut most) = (0.0, 0.0f32, 0.0f32);
+            for held in 121..=180 {
+                let (blows, steps) = run(Some(1.0), from, held);
+                assert_eq!(steps, 0.0);
+                let over = blows - held as f32 / 60.0 * 30.0;
+                (sum, least, most) = (sum + over, least.min(over), most.max(over));
+            }
+            assert!(least > -15.6 && most < 15.6 && (sum / 60.0).abs() < 0.5, "from {from}: {least} to {most}, {sum}");
+        }
+        let (blows, steps) = run(None, 0, 180);
         assert!((blows + steps - 90.0).abs() < 0.01 && blows < 2.0, "{blows} {steps}");
         assert_eq!(Rate::default().struck(blow, 1.0, None, Some((7.0, true)), || 1.0), (7.0, true), "rolled already");
     }
