@@ -2629,6 +2629,11 @@ impl Combat {
         Some((self.weapon?.0, cy.magazine))
     }
 
+    /// The weapon in hand and the type of ammo it is loaded with (`Game::player_loaded`).
+    pub fn loaded_ammo(&self) -> Option<(FormId, FormId)> {
+        self.weapon.zip(self.ammo)
+    }
+
     /// Write the rounds in the weapon in hand onto its equipped unit in the player's
     /// inventory, so what takes that unit out (a drop) carries them
     /// ([`stash_magazine`], undone by [`unstash_magazine`] once the command is done).

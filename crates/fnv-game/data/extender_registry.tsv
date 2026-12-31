@@ -990,7 +990,7 @@ getcrosshairref	nvse_other	implemented	Returns the current crosshair reference o
 getcrosshairrefex	nvse_other	implemented	Returns the reference first met by the crosshair ray at any range as published by the engine, or a null form.
 getcrosshairwater	nvse_gaps	implemented	Checks whether the current crosshair target is water.
 getcurobjid	script	implemented	Returns the active quest's first displayed incomplete objective index, retaining the last one after completion or ClearActiveQuest.
-getcurrentammo	nvse_amata	partial	Picks the first carried compatible ammo or the first listed type. Can miss a manually selected ammo type.
+getcurrentammo	nvse_amata	partial	For the player's weapon in hand the ammo it is loaded with. For other actors the first carried compatible ammo or the first listed type.
 getcurrentammorounds	nvse_gaps	implemented	Reads the player magazine rounds for the player reference only by delegating to the player ammo round commands and other actors and inventory references read 0.
 getcurrentclimate	nvse_gaps	implemented	Returns the active worldspace climate including overrides, or zero indoors.
 getcurrentdialogue	nvse_itr2	implemented	Returns the active response text for the speaking actor in the player conversation and empty text otherwise matching what probes saw in the original game.
@@ -1542,7 +1542,7 @@ getplayercamfov	nvse_jg9	implemented	Reads world FOV for 0, first-person FOV for
 getplayercanpickpocketequippeditems	nvse_showoff4	implemented	Returns the pickpocket-worn-items switch (alias GetPCCanStealEqItems) consulted by Game::pickpocket_worn. Round-trip tested.
 getplayercontrolsdisabledalt	nvse_other	review	Checks disabled control groups for the current plugin, any plugin or vanilla controls by scope. Verify omitted flags, negative scopes and combined vanilla state.
 getplayercontrolsdisabledaltex	nvse_other	implemented	Returns 1 when any requested player-control group is AltEx-disabled for the chosen scope (own plugin, any plugin, or including DisablePlayerControls), otherwise 0.
-getplayercurrentammo	nvse_items	partial	Selects the first compatible ammo carried, falling back to the first listed type. Does not track manual ammo selection.
+getplayercurrentammo	nvse_items	partial	The ammo the weapon in hand is loaded with, the player's selection included. Without the engine the first compatible ammo carried.
 getplayercurrentammorounds	nvse_items	implemented	Reads the published player magazine count, falling back to clip capacity limited by carried ammo.
 getplayerkarmatitle	nvse_jg9	implemented	Returns the player's karma title by level for argument 0 or the alignment tier word for argument 1, as the Pip-Boy stats page shows them.
 getplayerperks	nvse_gaps	implemented	Returns a list array of the player's perk forms (one per perk held), or the null array when the player has none.
@@ -1927,7 +1927,7 @@ grl	script	implemented	Returns the repair list (REPL) form for an item, or 0 whe
 gsiv	script	partial	Session map supports readback only. No aiming code uses these values.
 hasactionref	nvse_unlisted2	partial	Returns 1 for an active action ref, furniture use, a non-player actor with an AI package, or a scripted DOOR base, else 0. Action refs are never cleared, so activated containers stay 1 after the menu closes (the original clears), and the package/scripted-door generalizations are hypothesis.
 hasakimboset	nvse_pp	stub	Always false. Devkit akimbo sets are not loaded.
-hasammoequipped	nvse_items	implemented	Returns 1 when ammo_in_use for the subject, the first carried NAM0 choice else the first choice, equals the ammo argument, matching the settled probes.
+hasammoequipped	nvse_items	implemented	Returns 1 when ammo_in_use for the subject equals the ammo argument, matching the settled probes: the ammo the player's weapon in hand is loaded with, else the first carried NAM0 choice, else the first choice.
 hascof	script	partial	Alias of HasConsoleOutputFileName: reports whether Con_SCOF set a console output file name, but the engine console scof command sets separate state and does not set it.
 hasconsoleoutputfilename	nvse_other	implemented	Returns 1 when Con_SCOF set an output filename (probed).
 haseffectshader	nvse_jip3	partial	Counts script-started shaders only. Active magic effects and perk shaders are excluded.

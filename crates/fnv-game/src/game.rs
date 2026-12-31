@@ -2835,6 +2835,9 @@ pub struct Game<'a> {
     /// The rounds in the player's magazine, as the engine's combat has them (None without
     /// the engine).
     pub player_magazine: Option<u32>,
+    /// The player's weapon in hand and the type of ammo it is loaded with, the one the player
+    /// selected, as the engine's combat has them (None without the engine or an ammo).
+    pub player_loaded: Option<(FormId, FormId)>,
     /// SetIsPlayable's changes, for the session.
     pub playable_overrides: std::collections::HashMap<FormId, bool>,
     /// What GetNextRef gives next (GetFirstRef's walk).
@@ -4609,7 +4612,7 @@ pub(crate) const LAMBDA_SNAPSHOT_FORMAT: &str = "fnv.game.state/2-lambda-handles
 /// `fnv_save::remap_json_with`: in a save's JSON such a tuple looks like a list of form
 /// IDs, and the remap must not shorten it when a plugin is gone (#1981). Every such
 /// field is listed, saved or not (`tests/save_pairs.rs` reads the sources for them).
-pub const SAVE_PAIR_FIELDS: [&str; 16] = ["coop_trigger_run", "trespassing", "then", "tape_playing", "talking_through", "speaking_as", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside", "line_after_menu", "greeted_in", "listen_offered"];
+pub const SAVE_PAIR_FIELDS: [&str; 17] = ["coop_trigger_run", "trespassing", "then", "tape_playing", "talking_through", "speaking_as", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside", "line_after_menu", "greeted_in", "listen_offered", "player_loaded"];
 
 /// What the default action of the player's own activation did
 /// ([`Game::default_activation_by_hand`]).
@@ -5237,6 +5240,7 @@ impl<'a> Game<'a> {
             corpses_laid_out: BTreeSet::new(),
             playable_overrides: std::collections::HashMap::new(),
             player_magazine: None,
+            player_loaded: None,
             console_out: Vec::new(),
             plugin_questions: None,
             plugin_version_overrides: BTreeMap::new(),
