@@ -1,6 +1,7 @@
 //! Frame a spawned vehicle after the normal camera has been placed.
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
+use bevy::ui::{CalculatedClip, ComputedUiRenderTargetInfo, UiGlobalTransform};
 use fnv_codemod::phase3f::PreviewFraming;
 use nvf_play::PlayerCamera;
 use nvf_codemods::codemod_p2a::fnv_codemod;
@@ -10,7 +11,7 @@ use nvf_codemods::codemod_p2b::{BodyVisibility, CameraLayerSpec, CameraLayerStat
 use bevy::ecs::system::SystemParam;
 
 use crate::codemod_ui_menus::{
-    CodemodUiMenusState, OrbitView, PREVIEW_FOCUS_SWAY_DEG, VEHICLE_UNITS_PER_METRE,
+    CodemodUiMenusState, LivePreviewArea, OrbitView, PREVIEW_FOCUS_SWAY_DEG, VEHICLE_UNITS_PER_METRE,
     preview_projection_params,
 };
 use crate::codemod_vehicles::CodemodVehiclesRenderState;
@@ -19,6 +20,79 @@ pub const LIVE_CAMERA_EASE_SECS: f32 = 0.4;
 const LIVE_SWAY_RATE: f32 = 0.8;
 const LAYER_OWNER: &str = "engine:vehicle-preview";
 const LAYER_NAME: &str = "live-camera";
+/// [design] Share of the preview area a fitted vehicle may fill.
+const FIT_MARGIN: f32 = 0.9;
+/// [design] Nearest a fitted shot lets a corner of the vehicle come to the camera (game units).
+const FIT_NEAR: f32 = 35.0;
+
+/// The part of the screen the vehicle shows in: centre and half size in NDC (-1 left and
+/// bottom .. 1 right and top).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenArea {
+    pub center: Vec2,
+    pub half: Vec2,
+}
+
+impl ScreenArea {
+    pub const FULL: Self = Self { center: Vec2::ZERO, half: Vec2::ONE };
+
+    /// From a rectangle in pixels, cut to the screen. `None` when nothing of it shows.
+    pub fn from_pixels(area: Rect, screen: Vec2) -> Option<Self> {
+        let r = area.intersect(Rect::from_corners(Vec2::ZERO, screen));
+        if !(r.width() >= 1.0 && r.height() >= 1.0) || !screen.is_finite() {
+            return None;
+        }
+        let mid = r.center() / screen;
+        Some(Self {
+            center: Vec2::new(mid.x * 2.0 - 1.0, 1.0 - mid.y * 2.0),
+            half: r.size() / screen,
+        })
+    }
+
+    /// The part of a laid-out node its panel lets show. `None` before the first layout.
+    fn of_node(
+        node: &ComputedNode,
+        at: &UiGlobalTransform,
+        target: &ComputedUiRenderTargetInfo,
+        clip: Option<&CalculatedClip>,
+    ) -> Option<Self> {
+        let mut area = Rect::from_center_size(at.translation, node.size());
+        if let Some(clip) = clip {
+            for c in clip.rects()? {
+                let back = c.world_to_clip_local.inverse();
+                area = area.intersect(Rect::from_corners(
+                    back.transform_point2(c.rect.min),
+                    back.transform_point2(c.rect.max),
+                ));
+            }
+        }
+        Self::from_pixels(area, target.physical_size().as_vec2())
+    }
+}
+
+/// A vehicle's bounding box in its own space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalBounds {
+    pub center: Vec3,
+    pub half: Vec3,
+}
+
+impl LocalBounds {
+    fn corners(self) -> [Vec3; 8] {
+        box_corners(self.center, self.half)
+    }
+}
+
+fn box_corners(center: Vec3, half: Vec3) -> [Vec3; 8] {
+    std::array::from_fn(|i| {
+        let s = Vec3::new(
+            if i & 1 == 0 { -1.0 } else { 1.0 },
+            if i & 2 == 0 { -1.0 } else { 1.0 },
+            if i & 4 == 0 { -1.0 } else { 1.0 },
+        );
+        center + half * s
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VehicleFrame {
@@ -77,60 +151,120 @@ fn look_from(eye: Vec3, target: Vec3, fallback_forward: Vec3) -> Transform {
     Transform::from_translation(eye).looking_at(target, Vec3::Y)
 }
 
-pub fn live_sway_yaw(
-    base_yaw: f32,
-    framing: &PreviewFraming,
-    auto_spin: f32,
-    sway_phase: f32,
-) -> f32 {
+/// How far the slow sway may turn a shot either way (degrees).
+pub fn live_sway_max(framing: &PreviewFraming, auto_spin: f32) -> f32 {
     if framing.first_person || auto_spin.abs() <= 1e-4 {
-        base_yaw
+        0.0
     } else {
-        base_yaw + PREVIEW_FOCUS_SWAY_DEG * sway_phase.sin()
+        PREVIEW_FOCUS_SWAY_DEG
     }
 }
 
-pub fn live_camera_target(
-    framing: &PreviewFraming,
-    view: OrbitView,
-    frame: VehicleFrame,
-    focus_node_local: Option<Vec3>,
-    eye_node_local: Option<Vec3>,
-    bounds_local: (Vec3, f32),
-) -> LiveCameraTarget {
+/// Unit vector from the focus to an orbiting camera, in the vehicle's own space.
+fn orbit_dir(yaw_deg: f32, pitch_deg: f32) -> Vec3 {
+    let yaw = yaw_deg.to_radians();
+    let pitch = pitch_deg.clamp(-85.0, 85.0).to_radians();
+    Vec3::new(
+        pitch.cos() * yaw.sin(),
+        pitch.sin(),
+        pitch.cos() * yaw.cos(),
+    )
+}
+
+/// The least distance along `dir` (unit, focus to camera) at which every corner shows inside
+/// `area` with the focus at its centre. `tan` is the tangent of half the horizontal and
+/// vertical fields of view.
+fn fit_distance(
+    corners: [Vec3; 8],
+    focus: Vec3,
+    dir: Vec3,
+    forward: Vec3,
+    tan: Vec2,
+    area: ScreenArea,
+) -> f32 {
+    // The camera's turn depends on the direction to the focus only, not on the distance.
+    let tf = offset_toward_screen(look_from(focus + dir, focus, forward), focus, area.center * tan);
+    let back = tf.rotation.inverse();
+    let ray = back * -dir;
+    let depth = (-ray.z).max(1e-3);
+    let low = (area.center - area.half * FIT_MARGIN) * tan;
+    let high = (area.center + area.half * FIT_MARGIN) * tan;
+    // How much room each side gains per unit of distance. A steep view cannot always put the
+    // focus at the centre, so keep a share of the usual room.
+    let least = (area.half * FIT_MARGIN * tan * depth * 0.25).max(Vec2::splat(1e-4));
+    let room_low = (ray.truncate() - low * depth).max(least);
+    let room_high = (high * depth - ray.truncate()).max(least);
+    let mut distance = 0.0f32;
+    for corner in corners {
+        let q = back * (corner - focus);
+        distance = distance
+            .max(((q.truncate() + high * q.z) / room_high).max_element())
+            .max(((-q.truncate() - low * q.z) / room_low).max_element())
+            .max((q.z + FIT_NEAR) / depth);
+    }
+    distance
+}
+
+/// What one shot is made from. `view` has the widget's own angles, `sway_deg` is how far the
+/// sway has turned it now and `sway_max_deg` how far it can, so a fitted distance is steady.
+#[derive(Clone, Copy, Debug)]
+pub struct ShotInput<'a> {
+    pub framing: &'a PreviewFraming,
+    pub view: OrbitView,
+    pub sway_deg: f32,
+    pub sway_max_deg: f32,
+    pub frame: VehicleFrame,
+    pub focus_node_local: Option<Vec3>,
+    pub eye_node_local: Option<Vec3>,
+    pub bounds: LocalBounds,
+    pub area: ScreenArea,
+    pub aspect: f32,
+}
+
+pub fn live_camera_target(input: &ShotInput) -> LiveCameraTarget {
+    let ShotInput { framing, view, frame, bounds, area, .. } = *input;
     let per_m = frame.metres_to_local(1.0);
     let (fov, _) = preview_projection_params(framing);
-    let focus_local = match focus_node_local {
+    let focus_local = match input.focus_node_local {
         Some(p) => p + Vec3::from_array(framing.focus_offset) * per_m,
-        None => bounds_local.0,
+        None => bounds.center,
     };
     let focus = frame.to_world(focus_local);
     let forward = frame.rotation * Vec3::NEG_Z;
+    let tan_v = (fov * 0.5).tan();
+    let tan = Vec2::new(tan_v * input.aspect.max(0.1), tan_v);
+    let aim = area.center * tan;
     if framing.first_person {
-        if let Some(eye) = eye_node_local {
+        if let Some(eye) = input.eye_node_local {
             let eye_world = frame.to_world(eye + Vec3::from_array(framing.eye_offset) * per_m);
+            let tf = look_from(eye_world, focus, forward);
             return LiveCameraTarget {
-                transform: look_from(eye_world, focus, forward),
+                // A seated view keeps its own height of gaze.
+                transform: offset_toward_screen(tf, focus, Vec2::new(aim.x, 0.0)),
                 focus,
                 fov,
                 first_person: true,
             };
         }
     }
-    let yaw = view.yaw_deg.to_radians();
-    let pitch = view.pitch_deg.clamp(-85.0, 85.0).to_radians();
-    let dist_local = match framing.distance {
-        Some(d) => (d * per_m).max(0.02 * per_m),
-        None => (2.6 / view.zoom.clamp(0.2, 10.0)).max(0.3) * bounds_local.1.max(1e-3),
+    let world_dir = |sway: f32| frame.rotation * orbit_dir(view.yaw_deg + sway, view.pitch_deg);
+    let zoom = view.zoom.clamp(0.2, 10.0);
+    let distance = if let Some(d) = framing.distance {
+        d.max(0.02) * per_m * frame.scale
+    } else if input.focus_node_local.is_some() {
+        // A close-up of one part: the vehicle around it may run off the area.
+        (2.6 / zoom).max(0.3) * bounds.half.length() * frame.scale
+    } else {
+        let corners = bounds.corners().map(|c| frame.to_world(c));
+        let fit = [-input.sway_max_deg, 0.0, input.sway_max_deg]
+            .map(|sway| fit_distance(corners, focus, world_dir(sway), forward, tan, area))
+            .into_iter()
+            .fold(0.0, f32::max);
+        fit / zoom
     };
-    let dir = Vec3::new(
-        pitch.cos() * yaw.sin(),
-        pitch.sin(),
-        pitch.cos() * yaw.cos(),
-    );
-    let cam = frame.to_world(focus_local + dir * dist_local);
+    let cam = focus + world_dir(input.sway_deg) * distance;
     LiveCameraTarget {
-        transform: look_from(cam, focus, forward),
+        transform: offset_toward_screen(look_from(cam, focus, forward), focus, aim),
         focus,
         fov,
         first_person: false,
@@ -156,33 +290,26 @@ pub fn blend_pose(from: Transform, to: Transform, e: f32) -> Transform {
     }
 }
 
-pub fn screen_offset_yaw(vfov: f32, aspect: f32, ndc_x: f32) -> f32 {
-    let half_h = (aspect.max(0.1) * (vfov * 0.5).tan()).max(0.0);
-    (ndc_x * half_h).atan()
-}
-
-/// `tf` (at the eye, looking at `focus`) turned so `focus` shows `turn` radians right of
-/// the screen's middle ([`screen_offset_yaw`]) at the middle's height, with the horizon
-/// kept level: the camera stays upright (world Y up), so a pitched shot does not roll.
-/// Turning about the camera's own Y would roll it whenever it looks up or down; turning
-/// about world Y alone would drift the subject off the requested place when pitched.
-pub fn offset_toward_screen_x(tf: Transform, focus: Vec3, turn: f32) -> Transform {
+/// `tf` (at the eye, looking at `focus`) turned so `focus` shows at `aim`, the tangents of
+/// its angles right of and above the screen's middle, with the horizon kept level: the
+/// camera stays upright (world Y up), so a pitched shot does not roll. Turning about the
+/// camera's own axes would roll it whenever it looks up or down.
+pub fn offset_toward_screen(tf: Transform, focus: Vec3, aim: Vec2) -> Transform {
     let d = (focus - tf.translation).normalize_or_zero();
-    let flat = Vec3::new(d.x, 0.0, d.z);
-    if !turn.is_finite() || turn.abs() <= 1e-5 || flat.length_squared() < 1e-8 {
+    let flat = Vec2::new(d.x, d.z);
+    if !aim.is_finite() || aim.length_squared() <= 1e-10 || flat.length_squared() < 1e-8 {
         return tf;
     }
-    let (s, c) = turn.sin_cos();
-    // The view's pitch puts the subject's height on the middle row: d.y = cos(turn) * sin(pitch).
-    let sin_p = (d.y / c).clamp(-0.999, 0.999);
-    let cos_p = (1.0 - sin_p * sin_p).sqrt();
-    // Seen from above, the subject lies `alpha` from the view's heading toward its right.
-    let alpha = s.atan2(c * cos_p);
-    let heading = Quat::from_rotation_y(alpha) * flat.normalize();
-    let forward = heading * cos_p + Vec3::Y * sin_p;
+    let v = aim.extend(-1.0).normalize();
+    // Pitch first, so the ray through `aim` has the focus's height: v.y cos(p) + v.z sin(p) = d.y.
+    let reach = v.y.hypot(v.z);
+    let pitch = (d.y / reach).clamp(-0.999, 0.999).asin() - v.y.atan2(-v.z);
+    let pitched = Quat::from_rotation_x(pitch) * v;
+    // Then the heading that brings that ray onto the focus, seen from above.
+    let yaw = d.x.atan2(d.z) - pitched.x.atan2(pitched.z);
     Transform {
         translation: tf.translation,
-        rotation: Transform::IDENTITY.looking_to(forward, Vec3::Y).rotation,
+        rotation: Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch),
         scale: tf.scale,
     }
 }
@@ -194,7 +321,9 @@ pub struct LiveVehicleCamera {
     progress: f32,
     last_out: Option<(Transform, f32)>,
     sway_phase: f32,
-    bounds: Option<(Entity, Vec3, f32)>,
+    bounds: Option<(Entity, LocalBounds)>,
+    /// The last laid-out area, kept over the frame in which a panel is rebuilt.
+    area: Option<ScreenArea>,
     layer_set: bool,
 }
 
@@ -241,22 +370,15 @@ fn local_bounds(
     root: Entity,
     children: &Query<&Children>,
     aabbs: &Query<(&GlobalTransform, &Aabb)>,
-) -> Option<(Vec3, f32)> {
+) -> Option<LocalBounds> {
     let mut min = Vec3::splat(f32::INFINITY);
     let mut max = Vec3::splat(f32::NEG_INFINITY);
     for e in std::iter::once(root).chain(children.iter_descendants(root)) {
         let Ok((gt, aabb)) = aabbs.get(e) else {
             continue;
         };
-        let c = Vec3::from(aabb.center);
-        let h = Vec3::from(aabb.half_extents);
-        for i in 0..8u8 {
-            let s = Vec3::new(
-                if i & 1 == 0 { -1.0 } else { 1.0 },
-                if i & 2 == 0 { -1.0 } else { 1.0 },
-                if i & 4 == 0 { -1.0 } else { 1.0 },
-            );
-            let l = frame.to_local(gt.transform_point(c + h * s));
+        for corner in box_corners(aabb.center.into(), aabb.half_extents.into()) {
+            let l = frame.to_local(gt.transform_point(corner));
             if l.is_finite() {
                 min = min.min(l);
                 max = max.max(l);
@@ -266,16 +388,26 @@ fn local_bounds(
     if !min.is_finite() || !max.is_finite() {
         return None;
     }
-    Some(((min + max) * 0.5, ((max - min).length() * 0.5).max(1e-3)))
+    Some(LocalBounds { center: (min + max) * 0.5, half: ((max - min) * 0.5).max(Vec3::splat(1e-3)) })
 }
 
-/// The scene queries the live camera reads a vehicle's nodes and bounds through.
+type AreaNode = (
+    &'static LivePreviewArea,
+    &'static ComputedNode,
+    &'static UiGlobalTransform,
+    &'static ComputedUiRenderTargetInfo,
+    Option<&'static CalculatedClip>,
+);
+
+/// The scene queries the live camera reads a vehicle's nodes and bounds through, and the
+/// menu nodes it shows in.
 #[derive(SystemParam)]
 pub struct VehicleNodes<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     transforms: Query<'w, 's, (&'static Transform, Option<&'static ChildOf>), Without<PlayerCamera>>,
     globals: Query<'w, 's, &'static GlobalTransform>,
     aabbs: Query<'w, 's, (&'static GlobalTransform, &'static Aabb)>,
+    areas: Query<'w, 's, AreaNode>,
 }
 
 impl VehicleNodes<'_, '_> {
@@ -356,44 +488,49 @@ pub fn live_vehicle_camera_system(
         };
         let cached = cam_state.bounds;
         let bounds = match cached {
-            Some((r, c, rad)) if r == root => (c, rad),
+            Some((r, b)) if r == root => b,
             // Bounds come from one propagated snapshot, including its root.
             _ => match nodes.globals.get(root).ok().and_then(|gt| {
                 local_bounds(VehicleFrame::from_global(gt), root, &nodes.children, &nodes.aabbs)
             }) {
-                Some((c, rad)) => {
-                    cam_state.bounds = Some((root, c, rad));
-                    (c, rad)
+                Some(b) => {
+                    cam_state.bounds = Some((root, b));
+                    b
                 }
-                None => (Vec3::ZERO, frame.metres_to_local(2.5)),
+                None => LocalBounds {
+                    center: Vec3::ZERO,
+                    half: Vec3::splat(frame.metres_to_local(1.5)),
+                },
             },
         };
+        let laid_out = nodes.areas.iter().find(|(a, ..)| a.shows(&shot))
+            .and_then(|(_, node, at, target, clip)| ScreenArea::of_node(node, at, target, clip));
+        cam_state.area = laid_out.or(cam_state.area);
         if !shot.framing.first_person && shot.auto_spin_deg_per_sec.abs() > 1e-4 {
             cam_state.sway_phase =
                 (cam_state.sway_phase + LIVE_SWAY_RATE * dt) % std::f32::consts::TAU;
         }
-        let yaw = live_sway_yaw(
-            shot.yaw_deg,
-            &shot.framing,
-            shot.auto_spin_deg_per_sec,
-            cam_state.sway_phase,
-        );
-        let target = live_camera_target(
-            &shot.framing,
-            OrbitView { yaw_deg: yaw, pitch_deg: shot.pitch_deg, zoom: shot.zoom },
+        let sway_max_deg = live_sway_max(&shot.framing, shot.auto_spin_deg_per_sec);
+        let target = live_camera_target(&ShotInput {
+            framing: &shot.framing,
+            view: OrbitView { yaw_deg: shot.yaw_deg, pitch_deg: shot.pitch_deg, zoom: shot.zoom },
+            sway_deg: sway_max_deg * cam_state.sway_phase.sin(),
+            sway_max_deg,
             frame,
-            focus_local,
-            eye_local,
+            focus_node_local: focus_local,
+            eye_node_local: eye_local,
             bounds,
-        );
-        let turn = screen_offset_yaw(target.fov, aspect, shot.screen_x_ndc);
-        let tf = offset_toward_screen_x(target.transform, target.focus, turn);
+            area: cam_state.area.unwrap_or(ScreenArea::FULL),
+            aspect,
+        });
+        let tf = target.transform;
         if tf.translation.is_finite() && tf.rotation.is_finite() && target.focus.is_finite() {
             desired = Some((shot.key, tf, target.fov));
         }
     }
     if desired.is_none() {
         cam_state.bounds = None;
+        cam_state.area = None;
     }
 
     let normal = (*cam_tf, base_fov);
@@ -510,61 +647,149 @@ mod tests {
         assert!((game_units.metres_to_local(2.0) - 140.0).abs() < 1e-4);
     }
 
-    #[test]
-    fn whole_vehicle_shot_uses_bounds_and_zoom() {
-        let f = car_frame();
-        let framing = PreviewFraming {
-            vehicle: Some(9),
-            ..Default::default()
-        };
-        let centre = Vec3::new(0.1, 0.8, 0.0);
-        let t = live_camera_target(
-            &framing,
-            OrbitView { yaw_deg: 32.0, pitch_deg: 12.0, zoom: 0.92 },
-            f,
-            None,
-            None,
-            (centre, 2.5),
-        );
-        let focus = f.to_world(centre);
-        assert!(close(t.focus, focus, 1e-3));
-        let want = (2.6 / 0.92) * 2.5 * 70.0;
-        assert!(((t.transform.translation - focus).length() - want).abs() < 1e-1);
-        assert!(
-            t.transform.translation.y > focus.y,
-            "pitch 12 looks down from above"
-        );
+    fn car_bounds() -> LocalBounds {
+        LocalBounds { center: Vec3::new(0.1, 0.8, 0.0), half: Vec3::new(1.1, 0.9, 2.5) }
     }
 
-    #[test]
-    fn screen_offset_puts_subject_at_requested_x() {
-        assert_eq!(screen_offset_yaw(0.7, 1.77, 0.0), 0.0);
-        let vfov = 38f32.to_radians();
-        let aspect = 16.0 / 9.0;
-        let turn = screen_offset_yaw(vfov, aspect, 0.45);
-        assert!(turn > 0.0);
-        // Level and pitched shots (jojokengly's review of #8895: the code turned about the
-        // camera's own Y, the test about world Y; the two agreed only at 0 pitch).
-        for eye in [Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 6.0, 8.0), Vec3::new(3.0, -4.0, 9.0)] {
-            let cam = Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y);
-            let turned = offset_toward_screen_x(cam, Vec3::ZERO, turn);
-            let local = turned.rotation.inverse() * (Vec3::ZERO - turned.translation);
-            let ndc_x = (local.x / -local.z) / (aspect * (vfov * 0.5).tan());
-            assert!((ndc_x - 0.45).abs() < 1e-4, "{eye}: {ndc_x}");
-            assert!(local.y.abs() / -local.z < 1e-4, "{eye}: the subject stays on the middle row");
-            let right = turned.rotation * Vec3::X;
-            assert!(right.y.abs() < 1e-4, "{eye}: the horizon stays level (right {right})");
+    fn input(framing: &PreviewFraming, view: OrbitView, area: ScreenArea, aspect: f32) -> ShotInput<'_> {
+        ShotInput {
+            framing,
+            view,
+            sway_deg: 0.0,
+            sway_max_deg: 0.0,
+            frame: car_frame(),
+            focus_node_local: None,
+            eye_node_local: None,
+            bounds: car_bounds(),
+            area,
+            aspect,
         }
     }
 
-    /// The old turn about the camera's own Y rolled a pitched shot; the new one keeps it level.
+    fn whole_vehicle() -> PreviewFraming {
+        PreviewFraming { vehicle: Some(9), ..Default::default() }
+    }
+
+    fn far(t: &LiveCameraTarget) -> f32 {
+        (t.transform.translation - t.focus).length()
+    }
+
+    /// Every corner of the box shows inside the area, at a useful size and with a level horizon.
+    fn assert_fits(i: &ShotInput) {
+        let t = live_camera_target(i);
+        let tan_v = (t.fov * 0.5).tan();
+        let tan = Vec2::new(tan_v * i.aspect, tan_v);
+        let (mut min, mut max) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        for c in i.bounds.corners() {
+            let p = t.transform.rotation.inverse() * (i.frame.to_world(c) - t.transform.translation);
+            assert!(p.z < 0.0, "a corner behind the camera: {p}");
+            let ndc = p.truncate() / -p.z / tan;
+            min = min.min(ndc);
+            max = max.max(ndc);
+        }
+        let (low, high) = (i.area.center - i.area.half, i.area.center + i.area.half);
+        assert!(min.cmpge(low).all() && max.cmple(high).all(), "{min} {max} outside {low} {high}: {i:?}");
+        let share = (max - min) / (i.area.half * 2.0);
+        assert!(share.max_element() > 0.5, "too far off: {share}: {i:?}");
+        assert!((t.transform.rotation * Vec3::X).y.abs() < 1e-4, "the horizon stays level");
+    }
+
+    const WINDOWS: [Vec2; 3] = [Vec2::new(1920.0, 1080.0), Vec2::new(1024.0, 768.0), Vec2::new(2560.0, 1080.0)];
+
+    /// A full-width and a right-hand split column, a carousel's box and the whole screen.
+    fn areas(w: Vec2) -> [ScreenArea; 4] {
+        let area = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            ScreenArea::from_pixels(Rect::new(x0 * w.x, y0 * w.y, x1 * w.x, y1 * w.y), w).unwrap()
+        };
+        [area(0.45, 0.07, 1.0, 0.72), area(0.835, 0.1, 1.0, 1.0), area(0.27, 0.26, 0.73, 0.65), ScreenArea::FULL]
+    }
+
     #[test]
-    fn camera_local_turn_rolls_a_pitched_shot() {
-        let cam = Transform::from_translation(Vec3::new(0.0, 6.0, 8.0)).looking_at(Vec3::ZERO, Vec3::Y);
-        let old = cam.rotation * Quat::from_rotation_y(0.4);
-        assert!((old * Vec3::X).y.abs() > 0.1);
-        let new = offset_toward_screen_x(cam, Vec3::ZERO, 0.4).rotation;
-        assert!((new * Vec3::X).y.abs() < 1e-4);
+    fn whole_vehicle_fits_split_and_carousel_areas_on_every_window() {
+        let framing = whole_vehicle();
+        for window in WINDOWS {
+            for area in areas(window) {
+                for (yaw_deg, pitch_deg) in [(32.0, 12.0), (0.0, 0.0), (90.0, 0.0), (200.0, -30.0), (140.0, 55.0)] {
+                    let view = OrbitView { yaw_deg, pitch_deg, zoom: 1.0 };
+                    let mut shot = input(&framing, view, area, window.x / window.y);
+                    assert_fits(&shot);
+                    // A long thin one, and one built in game units.
+                    shot.bounds = LocalBounds { center: Vec3::ZERO, half: Vec3::new(0.2, 0.2, 6.0) };
+                    assert_fits(&shot);
+                    shot.frame.scale = 1.0;
+                    shot.bounds = LocalBounds { center: Vec3::new(0.0, 24.0, 0.0), half: Vec3::new(60.0, 24.0, 44.0) };
+                    assert_fits(&shot);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fitted_distance_is_steady_and_holds_over_the_sway() {
+        let framing = whole_vehicle();
+        let view = OrbitView { yaw_deg: 60.0, pitch_deg: 12.0, zoom: 1.0 };
+        let mut shot = input(&framing, view, areas(WINDOWS[0])[0], 16.0 / 9.0);
+        shot.sway_max_deg = live_sway_max(&framing, 5.0);
+        let still = far(&live_camera_target(&shot));
+        for i in -4..=4 {
+            shot.sway_deg = shot.sway_max_deg * i as f32 / 4.0;
+            assert_fits(&shot);
+            assert!((far(&live_camera_target(&shot)) - still).abs() < 1e-2);
+        }
+    }
+
+    #[test]
+    fn zoom_divides_the_fitted_distance_and_other_framings_keep_theirs() {
+        let view = |zoom| OrbitView { yaw_deg: 32.0, pitch_deg: 12.0, zoom };
+        for area in areas(WINDOWS[0]) {
+            let framing = whole_vehicle();
+            let fitted = far(&live_camera_target(&input(&framing, view(1.0), area, 1.6)));
+            let zoomed = far(&live_camera_target(&input(&framing, view(2.0), area, 1.6)));
+            assert!((zoomed - fitted / 2.0).abs() < 1e-1, "{zoomed} against {fitted}");
+            let given = PreviewFraming { distance: Some(3.0), fov_deg: Some(50.0), ..whole_vehicle() };
+            for zoom in [0.5, 2.0] {
+                let t = live_camera_target(&input(&given, view(zoom), area, 1.6));
+                assert!((far(&t) - 210.0).abs() < 1e-1, "{}", far(&t));
+                assert!((t.fov - 50f32.to_radians()).abs() < 1e-6);
+            }
+            // A close-up of one part stays 2.6 bounding radii off.
+            let mut part = input(&framing, view(2.0), area, 1.6);
+            part.focus_node_local = Some(Vec3::new(0.0, 1.0, -2.0));
+            let want = 1.3 * car_bounds().half.length() * 70.0;
+            assert!((far(&live_camera_target(&part)) - want).abs() < 1e-1);
+        }
+    }
+
+    #[test]
+    fn area_from_pixels_is_cut_to_the_screen() {
+        let screen = Vec2::new(1000.0, 500.0);
+        let area = |x0, y0, x1, y1| ScreenArea::from_pixels(Rect::new(x0, y0, x1, y1), screen);
+        assert_eq!(area(0.0, 0.0, 1000.0, 500.0), Some(ScreenArea::FULL));
+        let b = area(700.0, 50.0, 1100.0, 150.0).unwrap();
+        assert!((b.center - Vec2::new(0.7, 0.6)).length() < 1e-5, "{:?}", b.center);
+        assert!((b.half - Vec2::new(0.3, 0.2)).length() < 1e-5, "{:?}", b.half);
+        assert_eq!(area(500.0, 250.0, 500.0, 250.0), None);
+        assert_eq!(area(2000.0, 250.0, 2010.0, 260.0), None);
+        assert_eq!(ScreenArea::from_pixels(Rect::new(0.0, 0.0, 9.0, 9.0), Vec2::ZERO), None);
+    }
+
+    #[test]
+    fn aim_puts_the_focus_at_the_requested_place() {
+        let tan_v = (38f32.to_radians() * 0.5).tan();
+        let tan = Vec2::new(tan_v * 16.0 / 9.0, tan_v);
+        // Level and pitched shots (jojokengly's review of #8895: turning about the camera's
+        // own Y rolls a pitched one).
+        for ndc in [Vec2::new(0.45, 0.0), Vec2::new(0.0, 0.3), Vec2::new(-0.4, -0.25)] {
+            for eye in [Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 6.0, 8.0), Vec3::new(3.0, -4.0, 9.0)] {
+                let cam = Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y);
+                let turned = offset_toward_screen(cam, Vec3::ZERO, ndc * tan);
+                let local = turned.rotation.inverse() * (Vec3::ZERO - turned.translation);
+                let got = local.truncate() / -local.z / tan;
+                assert!((got - ndc).length() < 1e-4, "{eye} {ndc}: {got}");
+                let right = turned.rotation * Vec3::X;
+                assert!(right.y.abs() < 1e-4, "{eye}: the horizon stays level (right {right})");
+            }
+        }
     }
 
     #[test]

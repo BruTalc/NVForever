@@ -387,12 +387,6 @@ impl CodemodUiMenusState {
                     }
                     let UiWidgetKind::Preview3d(p) = &w.kind else { return None };
                     let framing = live_vehicle_framing(&p.asset_path)?;
-                    let screen_x_ndc = match panel_layout(&panel.spec.title).0 {
-                        PanelLayoutKind::SplitWork => {
-                            live_preview_screen_x_ndc(panel.spec.x, panel.spec.w, MENU_FRACTION)
-                        }
-                        _ => 0.0,
-                    };
                     Some(LiveVehiclePreview {
                         key: format!(
                             "{}:{}:{}:{}:{:.3}:{:.3}:{:.3}",
@@ -403,7 +397,9 @@ impl CodemodUiMenusState {
                         pitch_deg: p.pitch_deg,
                         zoom: p.zoom,
                         auto_spin_deg_per_sec: p.auto_spin_deg_per_sec,
-                        screen_x_ndc,
+                        owner: owner.clone(),
+                        token: *token,
+                        widget_id: wid.clone(),
                     })
                 })
             })
@@ -506,8 +502,27 @@ pub struct LiveVehiclePreview {
     pub pitch_deg: f32,
     pub zoom: f32,
     pub auto_spin_deg_per_sec: f32,
-    /// Horizontal screen position (NDC, -1 left .. 1 right) the subject is framed at.
-    pub screen_x_ndc: f32,
+    /// The panel and widget asking for the shot: their [`LivePreviewArea`] is where it shows.
+    pub owner: OwnerScope,
+    pub token: HandleToken,
+    pub widget_id: String,
+}
+
+/// The node a live vehicle shows through: a preview's box, or with no `widget_id` the space
+/// right of the split screen's list. The camera fits the vehicle to its laid-out rectangle.
+#[derive(Component)]
+pub struct LivePreviewArea {
+    owner: OwnerScope,
+    token: HandleToken,
+    widget_id: Option<String>,
+}
+
+impl LivePreviewArea {
+    pub fn shows(&self, shot: &LiveVehiclePreview) -> bool {
+        self.owner == shot.owner
+            && self.token == shot.token
+            && self.widget_id.as_ref().is_none_or(|id| *id == shot.widget_id)
+    }
 }
 
 /// Framing of a `preview-3d` asset path when it names a live vehicle (`vehicle=`), else `None`.
@@ -516,18 +531,6 @@ pub fn live_vehicle_framing(asset_path: &str) -> Option<PreviewFraming> {
         .ok()
         .map(|(_, f)| f)
         .filter(|f| f.vehicle.is_some())
-}
-
-/// NDC x of the middle of the part of a panel right of its menu column (`menu_frac` of its
-/// width), clamped so the subject never leaves the screen.
-pub fn live_preview_screen_x_ndc(panel_x: f32, panel_w: f32, menu_frac: f32) -> f32 {
-    let mid = panel_x + panel_w * (menu_frac + (1.0 - menu_frac) * 0.5);
-    let ndc = mid * 2.0 - 1.0;
-    if ndc.is_finite() {
-        ndc.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    }
 }
 
 fn rgba_to_color(c: Rgba) -> Color {
@@ -1285,6 +1288,9 @@ fn rebuild_panel_ui(
             overflow: Overflow::clip(),
             ..default()
         }, ChildOf(row))).id());
+        if let Some(column) = preview_parent.filter(|_| live) {
+            commands.entity(column).insert(LivePreviewArea { owner: owner.clone(), token, widget_id: None });
+        }
         menu
     } else {
         commands.spawn((body_node, ChildOf(panel_root))).id()
@@ -1951,6 +1957,11 @@ fn rebuild_panel_ui(
                         ChildOf(body),
                     ))
                     .id();
+                if in_world {
+                    commands.entity(frame).insert(LivePreviewArea {
+                        owner: owner.clone(), token, widget_id: Some(widget.widget_id.clone()),
+                    });
+                }
                 if let Some(live) = panel.previews.get(&widget.widget_id) {
                     commands.spawn((
                         ImageNode::new(live.image.clone()),
@@ -3608,33 +3619,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn split_preview_centres_on_free_space() {
-        assert!((live_preview_screen_x_ndc(0.0, 1.0, MENU_FRACTION) - 0.45).abs() < 1e-5);
-        assert_eq!(live_preview_screen_x_ndc(f32::NAN, 1.0, MENU_FRACTION), 0.0);
-    }
-
-    #[test]
-    fn right_aligned_split_projects_focus_into_the_free_column() {
-        use crate::codemod_ui_live_camera::{offset_toward_screen_x, screen_offset_yaw};
-
-        let panel = fnv_codemod::phase3f::validate_panel_spec(&UiPanelSpec {
-            title: "layout:split_work|Garage".into(),
-            x: 0.70,
-            w: 0.30,
-            ..sample_panel_spec(true)
-        }).unwrap();
-        let x = live_preview_screen_x_ndc(panel.x, panel.w, MENU_FRACTION);
-        let fov = 38_f32.to_radians();
-        let aspect = 16.0 / 9.0;
-        let cam = Transform::from_xyz(0.0, 0.0, 10.0);
-        let turned = offset_toward_screen_x(cam, Vec3::ZERO, screen_offset_yaw(fov, aspect, x));
-        let local = turned.rotation.inverse() * -turned.translation;
-        let ndc = (local.x / -local.z) / (aspect * (fov * 0.5).tan());
-        // The menu ends at 83.5% and the panel ends at 100%.
-        assert!(((ndc + 1.0) * 0.5 - 0.9175).abs() < 1e-4);
-    }
-
     fn framing_nodes() -> BTreeMap<String, Vec3> {
         let mut m = BTreeMap::new();
         m.insert("trunk".to_owned(), Vec3::new(0.0, 0.5, 2.0));
@@ -4412,6 +4396,98 @@ mod tests {
         bridge.apply_actions(&[Phase2dAction::Scope(release.clone())]);
         app.world().resource::<Phase3fBridge>().apply_actions(&[Phase3fAction::Scope(release)]);
         assert!((settled_x(&mut app) - 400.0).abs() < 1e-3);
+    }
+
+    /// The real menu nodes, laid out: a preview without a distance shows the whole vehicle in
+    /// the split screen's free column and in the carousel's box, on wide and narrow windows.
+    #[test]
+    fn default_live_shot_fits_the_laid_out_preview_area() {
+        use crate::codemod_ui_live_camera::{live_vehicle_camera_system, LiveVehicleCamera};
+        use crate::codemod_vehicles::CodemodVehiclesRenderState;
+        use bevy::app::{HierarchyPropagatePlugin, PropagateSet};
+        use bevy::camera::{primitives::Aabb, ComputedCameraValues, RenderTargetInfo};
+        use bevy::ui::update::{propagate_ui_target_cameras, update_clipping_system};
+        use bevy::ui::{
+            ui_layout_system, ui_surface::UiSurface, ComputedUiRenderTargetInfo, ComputedUiTargetCamera,
+            UiGlobalTransform, UiScale,
+        };
+        use nvf_play::PlayerCamera;
+
+        for (tag, x, w) in [("split_work", 0.0, 1.0), ("split_work", 0.5, 0.5), ("carousel", 0.15, 0.7)] {
+            for window in [UVec2::new(1920, 1080), UVec2::new(1024, 768), UVec2::new(2560, 1080)] {
+                let view = UiWidgetSpec {
+                    widget_id: "view".into(), parent_tab: None, order: 1, grid_span: 1,
+                    kind: UiWidgetKind::Preview3d(UiPreview3dSpec {
+                        asset_path: "assets/a.glb?vehicle=9".into(),
+                        width_px: 512, height_px: 512, yaw_deg: 32.0, pitch_deg: 12.0,
+                        zoom: 1.0, auto_spin_deg_per_sec: 0.0,
+                        bg_color: sample_panel_spec(true).bg_color,
+                    }),
+                };
+                let (mut app, own, tok) = arrows_app(&format!("layout:{tag}|Garage"), vec![view]);
+                {
+                    let mut menus = app.world_mut().resource_mut::<CodemodUiMenusState>();
+                    let panel = menus.panels.get_mut(&(own, tok)).unwrap();
+                    (panel.spec.x, panel.spec.y, panel.spec.w, panel.spec.h) = (x, 0.1, w, 0.65);
+                    panel.dirty = true;
+                }
+                app.add_plugins((
+                    HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(PostUpdate),
+                    HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(PostUpdate),
+                ))
+                .init_resource::<UiScale>()
+                .init_resource::<UiSurface>()
+                .init_resource::<bevy::text::FontCx>()
+                .init_resource::<bevy::text::RemSize>()
+                .add_systems(PostUpdate, (propagate_ui_target_cameras, ui_layout_system, update_clipping_system).chain())
+                .configure_sets(PostUpdate, (
+                    PropagateSet::<ComputedUiTargetCamera>::default()
+                        .after(propagate_ui_target_cameras).before(ui_layout_system),
+                    PropagateSet::<ComputedUiRenderTargetInfo>::default()
+                        .after(propagate_ui_target_cameras).before(ui_layout_system),
+                ));
+                app.world_mut().spawn((Camera2d, Camera {
+                    computed: ComputedCameraValues {
+                        target_info: Some(RenderTargetInfo { physical_size: window, scale_factor: 1.0 }),
+                        ..default()
+                    },
+                    ..default()
+                }));
+                let half = Vec3::new(60.0, 24.0, 44.0);
+                let root = app.world_mut().spawn((
+                    Transform::IDENTITY, Aabb { center: Vec3::ZERO.into(), half_extents: half.into() },
+                )).id();
+                let screen = window.as_vec2();
+                let camera = app.world_mut().spawn((PlayerCamera, Transform::from_xyz(0.0, 0.0, 900.0),
+                    Projection::Perspective(PerspectiveProjection { aspect_ratio: screen.x / screen.y, ..default() }))).id();
+                app.insert_resource(CodemodVehiclesRenderState::preview_fixture(HandleToken::new(9).unwrap(), root, root))
+                    .init_resource::<LiveVehicleCamera>()
+                    .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)))
+                    .add_systems(Update, live_vehicle_camera_system);
+                for _ in 0..10 {
+                    app.update();
+                }
+                let world = app.world_mut();
+                let mut areas = world.query_filtered::<(&ComputedNode, &UiGlobalTransform), With<LivePreviewArea>>();
+                let (node, at) = areas.single(world).unwrap();
+                let area = Rect::from_center_size(at.translation, node.size());
+                assert!(area.width() > 40.0 && area.height() > 40.0, "{tag} {window}: {area:?}");
+                if tag == "split_work" {
+                    let left = (x + w * MENU_FRACTION) * screen.x;
+                    assert!((area.min.x - left).abs() < 4.0, "{window}: right of the list at {left}, {area:?}");
+                }
+                let tf = *world.get::<Transform>(camera).unwrap();
+                let tan = (38_f32.to_radians() * 0.5).tan();
+                for i in 0..8 {
+                    let side = |bit: i32| if i & bit == 0 { -1.0 } else { 1.0 };
+                    let corner = half * Vec3::new(side(1), side(2), side(4));
+                    let p = tf.rotation.inverse() * (corner - tf.translation);
+                    let ndc = Vec2::new(p.x / (tan * screen.x / screen.y), p.y / tan) / -p.z;
+                    let px = Vec2::new(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * screen;
+                    assert!(p.z < 0.0 && area.contains(px), "{tag} {window}: {px} outside {area:?}");
+                }
+            }
+        }
     }
 
     #[test]

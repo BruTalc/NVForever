@@ -198,6 +198,14 @@ and the [Render FX design](../design/code-mods-0.3.md) for the budgets and
   still be valid. A non-modal panel loads that path as an isolated model
   without looking up the vehicle. Hosts predating framing reject queries.
   Retry with a plain path there.
+- [design] A live shot is centred in the space the menu leaves for it: right
+  of the list in split work, else the preview's own box. Without `distance`
+  and `focus_node` the camera stands just far enough for the whole vehicle
+  to fit that space in width and height, with a tenth to spare, on any
+  window shape. `zoom` divides that distance, so a zoom above 1 may cut the
+  vehicle off. With `distance`, fitting is up to the mod. The horizon stays
+  level, so a view from over about 60° above or below can leave a narrow
+  column at the side of the screen.
 - [design] For isolated `preview-3d` models, use 1 model unit per metre
   without `vehicle=` and 70 model units per metre with `vehicle=`. Supply
   `distance`, `focus_offset` and `eye_offset` in metres in both cases.
