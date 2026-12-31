@@ -84,8 +84,11 @@ Large packages with assets beyond `32 MiB` compressed are split automatically in
 independent `.zip` parts: Part 1 stays at or under `32 MiB` (holding `codemod.toml`
 and small files so older `v0.10.x` launchers can still load the source catalog),
 while Parts 2+ (`<id>-<version>.part2.zip`, ...) roll at `1.9 GiB` by default
-(under GitHub Releases' `2 GiB` asset limit). Override the Part 2+ target with
-`--part-size <bytes>`. Small single-part releases omit `parts` and `expanded_bytes`.
+(under GitHub Releases' `2 GiB` asset limit). The --part-size option sets a smaller or larger
+limit below 2 GiB, including ZIP headers. The first part always respects the
+32 MiB cap. Each file must fit in a single part. The packager stores files
+larger than 4 KiB uncompressed if deflating them would exceed the launcher's
+100-fold expansion limit. Small single-part releases omit `parts` and `expanded_bytes`.
 
 ```sh
 python3 scripts/generate_index.py --repo OWNER/REPO --tag v1.0.0 \

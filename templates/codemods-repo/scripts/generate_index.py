@@ -592,12 +592,13 @@ def _zip_entry_info(name):
     entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
     entry.create_system = 3
     entry.external_attr = (stat.S_IFREG | 0o644) << 16
-    entry.compress_type = zipfile.ZIP_DEFLATED
     return entry
 
 
-def _write_zip_entry(archive, name, source):
+def _write_zip_entry(archive, name, source, method):
     entry = _zip_entry_info(name)
+    entry.compress_type = method
+    entry.file_size = source.stat().st_size
     with source.open("rb") as src, archive.open(entry, "w", force_zip64=False) as dst:
         while chunk := src.read(ZIP_CHUNK_BYTES):
             dst.write(chunk)
@@ -613,30 +614,38 @@ def _measure_deflated_size(source):
     return total
 
 
-def _entry_zip_overhead(name):
-    # Local header (30) + central directory header (46) + 2x filename + conservative ZIP64 extra
-    # + data descriptor slack so greedy part splitting never silently exceeds the target limit.
-    name_len = len(name.encode("utf-8"))
-    return 30 + 46 + 2 * name_len + 64
+def _plan_entry(name, source):
+    raw = source.stat().st_size
+    packed = _measure_deflated_size(source)
+    # Match the launcher's per-entry expansion guard, including its small-file exemption.
+    if raw > 4096 and raw > 100 * packed:
+        method, packed = zipfile.ZIP_STORED, raw
+    else:
+        method = zipfile.ZIP_DEFLATED
+    # Seekable output, no comments or descriptors. zipfile reserves a ZIP64 local
+    # header when the uncompressed file is close to the 2 GiB boundary.
+    overhead = 30 + 46 + 2 * len(name.encode("utf-8"))
+    if raw * 1.05 > zipfile.ZIP64_LIMIT:
+        overhead += 20
+    if raw > zipfile.ZIP64_LIMIT:
+        overhead += 20
+    return method, packed + overhead
 
 
-def _write_part_zip(output_path, staged, part_names):
+def _write_part_zip(output_path, staged, part_names, methods, limit):
     with zipfile.ZipFile(output_path, "x", allowZip64=True) as archive:
         for name in part_names:
-            _write_zip_entry(archive, name, staged / name)
+            _write_zip_entry(archive, name, staged / name, methods[name])
     size = output_path.stat().st_size
-    if size > GITHUB_ASSET_LIMIT:
-        print(
-            f"Warning: {output_path.name} is {size} bytes, exceeding GitHub Releases' 2 GiB asset limit.",
-            file=sys.stderr,
-        )
+    expect(size <= limit, f"{output_path.name} exceeds the {limit}-byte part limit")
     with output_path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return size, digest
 
 
 def package(folder, info, component, output_dir, stem, fnvtool, *, part_size=DEFAULT_PART_SIZE):
-    expect(type(part_size) is int and part_size >= 1, "--part-size must be a positive integer")
+    expect(type(part_size) is int and 1 <= part_size < GITHUB_ASSET_LIMIT,
+           "--part-size must be a positive integer below 2 GiB")
     files = {"codemod.toml": folder / "codemod.toml"}
     if info.get("runtime", "wasm") == "wasm":
         expect(component.is_file() and not component.is_symlink(), f"Missing Wasm component: {component}")
@@ -724,62 +733,38 @@ def package(folder, info, component, output_dir, stem, fnvtool, *, part_size=DEF
         part1_name = f"{stem}.zip"
         part1_path = output_dir / part1_name
 
-        # Fast path: try building a single ZIP when total raw size is plausible for Part 1,
-        # or always write single ZIP first and split if it exceeds part1_limit.
-        ordered_for_split = ["codemod.toml", *(n for n in sorted_names if n != "codemod.toml")]
-        single_size, single_digest = _write_part_zip(part1_path, staged, sorted_names)
-        if single_size <= part1_limit:
-            emit_expanded = (
-                expanded_bytes if (expanded_bytes > LEGACY_MAX_EXPANDED or path_count > LEGACY_MAX_FILES) else None
-            )
-            return single_size, single_digest, None, emit_expanded
+        # Measure each entry once before emitting any parts. Never build a trial
+        # multi-GiB archive or split a file across independently readable ZIPs.
+        methods = {}
+        part_groups = [[]]
+        limit = part1_limit
+        used = 22  # End of central directory.
+        for name in ["codemod.toml", *(n for n in sorted_names if n != "codemod.toml")]:
+            methods[name], size = _plan_entry(name, staged / name)
+            group = part_groups[-1]
+            # A ZIP64 trailer and locator are needed past 65535 entries.
+            trailer = 76 if len(group) == zipfile.ZIP_FILECOUNT_LIMIT else 0
+            if group and used + size + trailer > limit:
+                group = []
+                part_groups.append(group)
+                used, trailer, limit = 22, 0, part_size
+            expect(used + size + trailer <= limit,
+                   f"{name} cannot fit in a {limit}-byte ZIP part. Split the file or raise --part-size.")
+            group.append(name)
+            used += size + trailer
 
-        # Multi-part split path: Part 1 keeps codemod.toml + small files within part1_limit
-        # (<= 32 MiB for v0.10.x catalog compatibility); Parts 2+ roll at part_size.
-        part1_path.unlink()
-        zip_end_overhead = 98  # EOCD + optional ZIP64 EOCD + locator
-        part_groups = []
-        current_group = []
-        current_est = zip_end_overhead
-        current_limit = part1_limit
-        for name in ordered_for_split:
-            src_path = staged / name
-            overhead = _entry_zip_overhead(name)
-            raw_size = src_path.stat().st_size
-            if current_group:
-                # If raw size alone fits within the remaining budget, no need to pre-compress.
-                if current_est + overhead + raw_size <= current_limit:
-                    est_add = overhead + raw_size
-                else:
-                    est_add = overhead + _measure_deflated_size(src_path)
-                if current_est + est_add > current_limit:
-                    part_groups.append(current_group)
-                    current_group = []
-                    current_est = zip_end_overhead
-                    current_limit = part_size
-                    est_add = overhead + (
-                        raw_size if current_est + overhead + raw_size <= current_limit
-                        else _measure_deflated_size(src_path)
-                    )
-            else:
-                if name == "codemod.toml":
-                    est_add = overhead + _measure_deflated_size(src_path)
-                else:
-                    est_add = overhead + (
-                        raw_size if current_est + overhead + raw_size <= current_limit
-                        else _measure_deflated_size(src_path)
-                    )
-            current_group.append(name)
-            current_est += est_add
-        if current_group:
-            part_groups.append(current_group)
+        if len(part_groups) == 1:
+            # Keep the original member order and hashes for small packages.
+            size, digest = _write_part_zip(part1_path, staged, sorted_names, methods, part1_limit)
+            large = expanded_bytes > LEGACY_MAX_EXPANDED or path_count > LEGACY_MAX_FILES
+            return size, digest, None, expanded_bytes if large else None
 
-        p1_size, p1_digest = _write_part_zip(part1_path, staged, part_groups[0])
+        p1_size, p1_digest = _write_part_zip(part1_path, staged, part_groups[0], methods, part1_limit)
         extra_parts = []
         for idx, group in enumerate(part_groups[1:], start=2):
             p_name = f"{stem}.part{idx}.zip"
             expect(token(p_name, 180), f"Part asset name is too long: {p_name}")
-            p_size, p_digest = _write_part_zip(output_dir / p_name, staged, group)
+            p_size, p_digest = _write_part_zip(output_dir / p_name, staged, group, methods, part_size)
             extra_parts.append({
                 "filename": p_name,
                 "sha256": p_digest,

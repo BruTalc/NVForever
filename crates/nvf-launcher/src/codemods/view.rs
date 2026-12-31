@@ -353,8 +353,6 @@ impl Browser {
         self.local = None;
     }
 
-    // Wired into app.rs in #8481 PR 2.
-    #[allow(dead_code)]
     pub(crate) fn poll_background(&mut self) -> bool {
         let Some(receiver) = &self.operation else {
             return false;
@@ -370,14 +368,10 @@ impl Browser {
         true
     }
 
-    // Wired into app.rs in #8481 PR 2.
-    #[allow(dead_code)]
     pub(crate) fn install_running(&self) -> bool {
         self.operation.is_some() && self.install_progress.is_some()
     }
 
-    // Wired into app.rs in #8481 PR 2.
-    #[allow(dead_code)]
     pub(crate) fn install_summary(&self) -> Option<String> {
         let progress = self.install_progress.as_ref()?;
         let (phase, part_idx, part_count, done, total) = progress.snapshot();
@@ -399,8 +393,6 @@ impl Browser {
         }
     }
 
-    // Wired into app.rs in #8481 PR 2.
-    #[allow(dead_code)]
     pub(crate) fn stop_install(&mut self) {
         if let Some(cancel) = &self.install_cancel {
             cancel.store(true, Ordering::Relaxed);

@@ -476,6 +476,28 @@ class GeneratorTests(unittest.TestCase):
         self.assertNotIn("parts", entry2)
         self.assertEqual(entry2["expanded_bytes"], entry["expanded_bytes"])
 
+    def test_expansion_guard_stores_highly_compressible_files(self):
+        assets = self.mod() / "assets"
+        assets.mkdir()
+        (assets / "zeros.bin").write_bytes(bytes(8192))
+        (assets / "small.bin").write_bytes(bytes(4096))
+        out = self.generate("ratio")
+        with zipfile.ZipFile(next(out.glob("*.zip"))) as archive:
+            self.assertEqual(archive.getinfo("assets/zeros.bin").compress_type, zipfile.ZIP_STORED)
+            self.assertEqual(archive.getinfo("assets/small.bin").compress_type, zipfile.ZIP_DEFLATED)
+            self.assertEqual(archive.read("assets/zeros.bin"), bytes(8192))
+
+    def test_oversized_member_includes_zip_overhead_and_leaves_no_partial_release(self):
+        assets = self.mod() / "assets"
+        assets.mkdir()
+        (assets / "zeros.bin").write_bytes(bytes(8192))
+        out = self.root / "oversize"
+        with self.assertRaisesRegex(ValueError, "zeros.bin cannot fit"):
+            generate(self.root, out, REPO, "v1.0.0", STAMP, part_size=8192)
+        self.assertFalse(list(out.glob("*.zip")))
+        with self.assertRaisesRegex(ValueError, "below 2 GiB"):
+            generate(self.root, self.root / "too-large", REPO, "v1.0.0", STAMP, part_size=2**31)
+
     def test_multipart_split_and_history_detects_part_change(self):
         import random
         rng = random.Random(42)

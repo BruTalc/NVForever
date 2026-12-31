@@ -2457,3 +2457,25 @@ fn details_and_turn_on_show_tags_unrecognized_count_and_author_reasons() {
     assert!(has(&words, "Has settings"), "{words:?}");
     assert!(!has(&words, "Author says:"), "{words:?}");
 }
+
+#[test]
+fn stopping_waits_for_the_worker_even_when_the_store_is_closed() {
+    let (send, receive) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut browser = Browser {
+        operation: Some(receive),
+        install_progress: Some(Arc::new(install::InstallProgress::new(2))),
+        install_cancel: Some(Arc::clone(&cancel)),
+        ..Browser::default()
+    };
+    assert!(browser.install_running());
+    assert!(browser.install_summary().is_some());
+    browser.stop_install();
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(!browser.poll_background());
+    assert!(browser.install_running());
+    send.send(Err("Cancelled".into())).unwrap();
+    assert!(browser.poll_background());
+    assert!(!browser.install_running());
+    assert!(browser.install_summary().is_none());
+}
