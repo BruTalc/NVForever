@@ -1,6 +1,6 @@
 [[scenario]]
 name = "hardcore-follow-write"
-source = "a loaded Hardcore save's mode was written to NVForever.ini with any other row, so later new games started in Hardcore: here the game turns Hardcore on (as SetHardcore and a loaded save do), then another row changes; hardcore-follow-read starts from what this run keeps"
+source = "a loaded Hardcore save's mode was written to NVForever.ini with any other row, so a later game that had not set it yet (a new one, until the opening asks) was in Hardcore: here the game turns Hardcore on (as SetHardcore and a loaded save do), then another row changes; hardcore-follow-read starts from what this run keeps"
 note = "hit-markers is flipped twice, so every row is written after the switch followed the game. A home an older build left with hardcore=1 fails here: delete the home."
 areas = ["hardcore", "settings"]
 paths = ["engine/nvf-play/src/hardcore.rs", "engine/nvf-play/src/settings.rs"]

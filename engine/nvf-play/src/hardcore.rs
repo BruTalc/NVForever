@@ -8,7 +8,7 @@
 //!   that has it set) moves the switch, so the page shows what the game plays by. That is
 //!   the state of the game played, not the player's choice on the page: the INI keeps what
 //!   it had, so a new game after a loaded Hardcore save plays by the player's own choice
-//!   ([`follow`]) [design].
+//!   until the opening asks ([`follow`]) [design].
 //! - A new game that never set it plays by the switch.
 
 use crate::script::{with_world, ScriptState};
