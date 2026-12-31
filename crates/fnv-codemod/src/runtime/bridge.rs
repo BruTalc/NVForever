@@ -406,7 +406,7 @@ impl GuestCall<'_> {
                 });
                 if value.is_err() {
                     let scope = &tier.store.data().scope;
-                    scope.state().callback_failed(&scope.owner);
+                    scope.state().discard_failed_callback(&scope.owner);
                 }
                 return Ok(GuestOutput::Function(value));
             }

@@ -667,15 +667,14 @@ impl Host {
         let linker_v03 = v03_linker(engine)?;
         let script_engine = script_host_engine()?;
         let mut script_linker_v04 = v04_linker(script_engine)?;
-        // Private to the bundled interpreter. A warned callback still returns normally.
-        script_linker_v04.root().func_wrap(
-            "callback-failed",
-            |store: wasmtime::StoreContextMut<'_, Data>, ()| {
+        // The interpreter logs recoverable event errors and returns normally to Wasmtime.
+        script_linker_v04
+            .root()
+            .func_wrap("discard-failed-callback", |store, (): ()| {
                 let scope = &store.data().scope;
-                scope.state().callback_failed(&scope.owner);
+                scope.state().discard_failed_callback(&scope.owner);
                 Ok(())
-            },
-        )?;
+            })?;
         let linker_v031 = v031_linker(engine)?;
         let linker_v04 = v04_linker(engine)?;
         let cache = cache_trust.and_then(|trust| match Cache::open(trust) {
@@ -3536,6 +3535,16 @@ impl Host {
                 tier.store.data().scope.begin();
                 let outcome = contain_host_panic(|| {
                     let mut edits = Vec::new();
+                    // Keep one outer transaction for traps, with a savepoint between
+                    // exports, so a Luau error undoes only its own callback.
+                    let mut ran_export = false;
+                    let mut begin_export = |tier: &Tier| {
+                        if ran_export {
+                            let scope = &tier.store.data().scope;
+                            scope.state().callback_savepoint(&scope.owner);
+                        }
+                        ran_export = true;
+                    };
                     if !started.is_empty() && tier.store.data().audio_hook_registered {
                         if let Some(func) = tier.on_sounds_start {
                             let cats = tier.store.data().audio_hook_categories.clone();
@@ -3548,10 +3557,10 @@ impl Host {
                                 }
                             }
                             if !batch.is_empty() {
+                                begin_export(tier);
                                 let (decisions,) = Bridge::without_game(
                                     func.call_async(&mut tier.store, (batch,)),
                                 )?;
-                                tier.store.data().scope.finish_audio_callback();
                                 for (slot, raw_dec) in
                                     matching_indices.into_iter().zip(decisions)
                                 {
@@ -3567,14 +3576,15 @@ impl Host {
                     }
                     if !stopped.is_empty() {
                         if let Some(func) = tier.on_sounds_stop {
+                            begin_export(tier);
                             Bridge::without_game(
                                 func.call_async(&mut tier.store, (stopped.to_vec(),)),
                             )?;
-                            tier.store.data().scope.finish_audio_callback();
                         }
                     }
                     if dt > 0.0 && dt.is_finite() {
                         if let Some(func) = tier.on_audio_tick {
+                            begin_export(tier);
                             Bridge::without_game(func.call_async(&mut tier.store, (dt,)))?;
                         }
                     }
