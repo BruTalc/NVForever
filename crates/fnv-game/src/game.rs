@@ -2088,7 +2088,7 @@ pub mod menus {
     /// inventory menu without making it [`Game::menu`] (MenuMode does not report it); it
     /// stands in [`Game::ui_prompt`] for the tile tree (T15a).
     pub const QUANTITY: u16 = 1016;
-    /// The companion wheel (`crate::companion_wheel`) [hypothesis: the code, see there].
+    /// The companion wheel (`crate::companion_wheel`) [observed, see there].
     pub const COMPANION_WHEEL: u16 = crate::companion_wheel::MENU_CODE;
 
     /// The codes of the Pip-Boy's menus, which `MenuMode 1` answers for: its three pages

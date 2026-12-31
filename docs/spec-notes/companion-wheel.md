@@ -108,7 +108,9 @@ scripts do the work [observed, FalloutNV.esm]:
 - **The wheel sets `FollowerSwitchAggressive` itself**, at once, on every press of
   Aggressive / Passive, whatever the companion's line does [observed: Veronica, Arcade and
   Cass in the original, 20 presses, the variable read after each,
-  `tools/capture/companion_wheel`; it stays with the wheel closed]. Several companions' lines
+  `tools/capture/companion_wheel`]. It stays when the wheel closes [observed: Arcade, closed
+  while aggressive and still so when opened again, `printed/creopen.txt`; the other two were
+  passive each time their wheel closed, so their runs do not show it]. Several companions' lines
   have no result script: both of Veronica's lines to be aggressive, Arcade's and all but one of Cass's
   [observed: FalloutNV.esm, INFO 0x0014F151, 0x0014F152, 0x00166DB4, 0x0015CA7D to 0x0015CA81;
   Cass's 0x0015CA82 has one]. So a wheel that left it to the line did nothing for Veronica and
