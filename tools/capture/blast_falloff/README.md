@@ -36,9 +36,9 @@ explosion's own place, which was the marker's every time.
 | 8 | east, 60 up | 400 | 50 |
 | 9, 10 | east, 60 up: the frag grenade, the frag mine | their own | their own |
 
-- `counts/original-1.txt` leaves out sweeps 9 and 10, the check lines and the Health the radscorpion lost after its armor,
-  because they would give values of the game's records away (CONTRIBUTING rule 8). The line under each target counts those blasts
-  all the same: the largest gap from the rule and the number on the wrong side of the radius.
+- `counts/original-1.txt` gives sweeps 9 and 10 as parts of the radius, without lengths, and leaves out the check lines and the Health the
+  radscorpion lost after its armor, because they would give values of the game's records away (CONTRIBUTING rule 8). The line under
+  each target counts every blast: the largest gap from the rule and the number on the wrong side of the radius.
 - The radscorpion was still being moved when its first blast went off. That blast is marked and not counted.
 - A first try started nothing: a file was missing from the folder the scripts were copied to.
 - `FalloutNV.exe` SHA-256: `3a87f92f011e5dc9179ddf733cf08be2b39ea6e5b7a8a9e3a9a72dafcc1b104d`
@@ -55,7 +55,7 @@ python tools/capture/blast_falloff/analyze.py C:\BlastFalloff\creaturedt-falloff
 **What counts as agreement**: the largest gap from the rule is under 0.001, and no blast is on the wrong side of the radius.
 
 In NVForever, whose blasts don't take `SetExplosionTraitNumeric`'s damage and radius, use the job `own`, the frag grenade and the frag mine
-on the same three targets, about a minute and a half:
+on the same three targets, from the center to past the edge, about a minute and a half. It also runs in the original, with `run_original.py`:
 
 ```
 python tools/capture/blast_falloff/make_scripts.py OUT own moveto

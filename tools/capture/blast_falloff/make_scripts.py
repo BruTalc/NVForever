@@ -2,8 +2,8 @@
 
 Usage: python make_scripts.py OUTDIR [try|falloff|own] [moveto]      (run_original.py plays them; moveto: for NVForever only)
 Jobs: try, six blasts on the player, to see that the setup works; falloff, the measurement, on the player, an NCR trooper and a giant
-radscorpion; own, on the same three, the frag grenade and the frag mine at their own damage and radius only: for NVForever, whose blasts
-don't take SetExplosionTraitNumeric's values. The way to the Searchlight Airport runway, the main loop and the log's first lines are ../creature_dt/make_scripts.py's.
+radscorpion; own, on the same three, the frag grenade and the frag mine at their own damage and radius only, from the
+center to past the edge: for both games, because NVForever's blasts don't take SetExplosionTraitNumeric's values. The way to the Searchlight Airport runway, the main loop and the log's first lines are ../creature_dt/make_scripts.py's.
 Only documented script functions are used, and nothing reads or patches a game binary.
 
 An invisible marker is moved to an offset from the target's feet, and 0.7 s later an explosion is placed on it with PlaceAtMe. The
@@ -40,10 +40,12 @@ AROUND = [("north", 0, 100, 400, (0, 80, UP), (0, 120, 0), 3), ("west", 0, 100, 
 SCALE = [("east, radius 200", 0, 100, 200, (0, 0, UP), (20, 0, 0), 13), ("east, radius 800", 0, 100, 800, (0, 0, UP), (120, 0, 0), 9),
          ("east, damage 50", 0, 50, 400, (80, 0, UP), (120, 0, 0), 3)]
 OWN = [("frag grenade", 0, 0, 0, (75, 0, UP), (75, 0, 0), 7), ("frag mine", 1, 0, 0, (30, 0, UP), (30, 0, 0), 8)]
+# The same two from the center to past the edge, close to the ground, as #11176 asks.
+ACROSS = [("frag grenade", 0, 0, 0, (0, 0, 10), (160, 0, 0), 7), ("frag mine", 1, 0, 0, (0, 0, 10), (40, 0, 0), 6)]
 SHAPE = [EAST, ABOVE, *AROUND]
 CASES = {"try": [("Player", PLAYER, [("east", 0, 100, 400, (0, 0, UP), (100, 0, 0), 3), ("frag mine", 1, 0, 0, (30, 0, UP), (60, 0, 0), 3)])],
          "falloff": [("Player", PLAYER, [*SHAPE, *SCALE, *OWN]), ("NCR trooper", TROOPER, SHAPE), ("Giant radscorpion", SCORPION, SHAPE)],
-         "own": [("Player", PLAYER, OWN), ("NCR trooper", TROOPER, OWN), ("Giant radscorpion", SCORPION, OWN)]}
+         "own": [("Player", PLAYER, ACROSS), ("NCR trooper", TROOPER, ACROSS), ("Giant radscorpion", SCORPION, ACROSS)]}
 JOBS = tuple(CASES)
 SETTLE, NEXT = .7, 1.5   # seconds from moving the marker to the blast, and to the next move
 AWAY = 1000   # the target's distance from the player: past the largest radius

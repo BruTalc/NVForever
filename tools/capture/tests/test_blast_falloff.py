@@ -67,7 +67,9 @@ class Reading(unittest.TestCase):
     def test_the_saved_output_holds_no_values_of_the_games_records(self):
         text = (FOLDER / "counts/original-1.txt").read_text("ascii")
         self.assertNotRegex(text, r"CHECK|SIZE|OWN")
+        # With lengths, the sweeps at values of our own; the others as parts of the radius.
         self.assertEqual({int(m) for m in re.findall(r"^ +(\d+) +\d+ +\d+ +-?\d", text, re.M)}, set(range(analyze.OWN)))
+        self.assertEqual({int(m) for m in re.findall(r"^ +(\d+) +\d\.\d{3} \|", text, re.M)}, {analyze.OWN, analyze.OWN + 1})
         first_own = next(i for i, w in enumerate(make_scripts.CASES["falloff"][0][2]) if not w[3])
         self.assertEqual(analyze.OWN, first_own)
 

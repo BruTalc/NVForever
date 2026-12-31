@@ -4,8 +4,9 @@ Usage: python analyze.py [--public] LOG [LOG ...]
 Offsets are the explosion's place less the target's feet, both as logged. "feet" is the straight distance between the two.
 The share is the Health lost over the explosion's damage; "base" is the same for JIP's damage before armor. A dash: no hit.
 The last line of a target sets every blast beside the rule, 1 - (feet / radius)^2, and nothing from the radius on.
---public leaves out what would give a game record's values away (CONTRIBUTING rule 8): the sweeps at the grenade's and the mine's own
-damage and radius (their fit to the rule is still counted), a target's DT and size, and its loss after that DT.
+--public leaves out what would give a game record's values away (CONTRIBUTING rule 8): a target's DT and size, its loss after that DT, and
+for the grenade and the mine at their own damage and radius every length: those blasts show only their distance as a part of the radius.
+"old" is NVForever's rule before #11176 at the same distance, if it measured from the feet too: a line from 1 to a quarter at the radius.
 """
 import math
 import sys
@@ -82,6 +83,12 @@ def report(case, public=False):
     sweep, own = None, max(k for k, _ in case["blasts"]) < 2   # the job own
     for (k, _), b in case["blasts"].items():
         if public and (own or k >= OWN):
+            if k != sweep:
+                sweep = k
+                print("  sweep " + ("frag grenade" if k in (0, OWN) else "frag mine") + "\n        feet / radius |   base |   rule |    old")
+            q = math.hypot(*b["off"]) / b["radius"]
+            base = f"{b['base'] / b['damage']:.4f}" if b["hits"] else "     -"
+            print(f"  {k:5} {q:13.3f} | {base} | {rule(b):.4f} | {1 - .75 * q if q <= 1 else 0:.4f}" + " | the target was moving" * b["moving"])
             continue
         if k != sweep:
             sweep = k
