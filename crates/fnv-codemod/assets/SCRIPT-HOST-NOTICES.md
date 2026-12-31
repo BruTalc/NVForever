@@ -5,8 +5,8 @@ NVForever ships one unified `wasm32-wasip2` script-host component serving API ve
 
 - `luau_host.wasm`: corresponding source: [the Luau Script Host guest](../luau-host/) (`mlua 0.12.3`, `luau0-src 0.24.1+luau748`, `wit-bindgen 0.64.0`)
 
-The bundled `luau_host.wasm` is 2,929,895 bytes, SHA-256
-`bfa5ee12a079a4ae6e9c89b252fe3d79bb4e928664793215fade707d5737fff5`.
+The bundled `luau_host.wasm` is 2,931,280 bytes, SHA-256
+`874e00e0c914c5d5c0a186f6e0c42fc2d3369aa882fbf1d91c22bba616e83633`.
 The build records and link maps below describe earlier binaries. In the
 audit, "shipped guest" refers to the binary distributed at the time.
 
