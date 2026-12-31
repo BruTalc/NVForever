@@ -795,6 +795,12 @@ Plays slots, blackjack and roulette in the original by script and counts the win
 (docs/spec-notes/casino-luck.md §2), with a small run anyone with the game can repeat:
 [casino_luck/README.md](casino_luck/README.md).
 
+## The companion wheel's buttons (`companion_wheel/`)
+
+Presses the wheel's buttons on three companions in the original and reads their variables after
+each press (docs/spec-notes/companion-wheel.md §4):
+[companion_wheel/README.md](companion_wheel/README.md).
+
 ## Creatures' hits, guns and armor (`creature_dt/`)
 
 Lets creatures and an armed NCR trooper hit a player who stands still, at set DT, DR and difficulty
