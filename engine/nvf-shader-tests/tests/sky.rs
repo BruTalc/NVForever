@@ -85,6 +85,7 @@ fn the_sky_reads_the_views_fog() {
     for blend in [&[][..], &["PREMULTIPLY_ALPHA", "BLEND_PREMULTIPLIED_ALPHA"][..]] {
         for fogged in [true, false] {
             let mut defs = blend.to_vec();
+            defs.push("PCSS_SAMPLERS_AVAILABLE"); // the sky's sampler, as in the game's builds (#7096)
             if fogged {
                 defs.push("DISTANCE_FOG");
             }
