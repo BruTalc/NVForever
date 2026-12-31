@@ -1324,7 +1324,7 @@ getmediasettraitsound	nvse_jg3	implemented	Returns trait 0 HNAM or 1 INAM SOUN f
 getmediasettraitstring	nvse_jg3	implemented	Returns NAM2-NAM7 path for traits 0-5 under Data\Music\ from the record or as set, empty if none. Bad trait on an MSET fails the call, tested.
 getmenuitemfilter	nvse_jip12	partial	Returns the open filter by menu and side, keeping the last closed value, with defaults 1 for inventory and -1 for other menus before first open. Barter keeps its retained value after close instead of the observed -1.
 getmenuitemlistrefs	nvse_jip12	partial	Returns the top item menu rows as inventory references keyed by shown row place. Folder rows are omitted, repair menus give none, and live lists mark every row shown so the all argument changes nothing.
-getmenutargetref	nvse_jip3	partial	Reports dialogue and supported inventory menu targets. Other targets such as VATS and map markers are missing.
+getmenutargetref	nvse_jip3	partial	Reports dialogue, item menu, perk, trait, companion wheel and Caravan targets. Others such as VATS and map markers are missing.
 getmerchantcontainer	nvse_amata	implemented	Returns the merchant container associated with the calling actor.
 getmessagedisabled	nvse_jip6	implemented	Returns 1 when SetMessageDisabled disabled the MESG, else 0, MESG-checked. Tested including form-list disabling.
 getmessagedisplaytime	nvse_lutana	source-text	Source query returns the spelling as text. Direct dispatch can read message time.
