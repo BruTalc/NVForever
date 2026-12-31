@@ -26,7 +26,9 @@ pub(super) struct CodemodSync {
 impl CodemodSync {
     // Observe the ordered stream here. World replication can be held for SoloBase
     // and may still have effects from the previous host run in its inbox.
-    pub(super) fn observe_guest_rule(&mut self, event: &Event, wants_rules: bool) {
+    // The rule is kept whether or not a mod reads it: the host sends it once per stream,
+    // and a mod turned on later needs it.
+    pub(super) fn observe_guest_rule(&mut self, event: &Event) {
         use nvf_coop::repl::{unpack_effects, Effect};
         match event {
             Event::HostLost
@@ -38,11 +40,6 @@ impl CodemodSync {
                 self.guest_friendly_fire = None;
             }
             Event::Reliable { id: 0, item } => {
-                if !wants_rules {
-                    // A later live enable must not reuse a policy from before this packet.
-                    self.guest_friendly_fire = None;
-                    return;
-                }
                 if let Some(effects) = unpack_effects(item) {
                     for effect in effects {
                         if let Effect::Rules { friendly_fire } = effect {
