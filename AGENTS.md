@@ -317,10 +317,35 @@ End commit messages with the session's attribution lines and sign them off
 (`git commit -s`, the Developer Certificate of Origin; CONTRIBUTING.md). Keep commits focused; write
 what changed and what was verified.
 
+## Merging: through the queue
+
+Main has a merge queue since 2026-12-31 (#9647): GitHub tests a pull request together with
+the latest main, and with those queued before it, and merges only what passes.
+
+- **`gh pr merge <n>`, never with `--admin`.** Only when the pull request's own `ci` and
+  `guard` are green and its game runs are done: on one whose checks still run, the same
+  command turns on auto-merge instead, which sessions never do.
+- Every merge through the queue is a merge commit titled by the pull request, so the title
+  says what changed. A squash or a hand-written merge message is not possible there.
+- Pull requests that must land in order are queued one after the other: the next once the
+  one before is on main.
+- One the queue throws out has a real conflict or failure with the latest main: read its
+  `merge_group` run and fix it, don't queue it again unchanged.
+- **Squash merges** (a branch whose early commits must stay out of main's history) go in
+  around the queue with the maintainer's bypass, only for pull requests the owner names, one
+  yes per pull request. The queue is empty and stays so meanwhile; `ci` has passed on the
+  latest main with the pull request's head merged in (push that merge as a temporary
+  `claude/ci-check-<n>` branch, run `ci` on it with `gh workflow run`, delete it
+  afterwards). Then `gh pr merge <n> --squash --admin --match-head-commit <sha>`, and check
+  that main's tree is the tested one. GitHub writes the author's account email into the
+  squash commit unless they keep it private in their settings.
+- Otherwise going around the queue (`--admin`, a direct push) is only for repairing a red
+  main while the queue itself is stuck. Tell the owner when you do.
+
 ## While main is red, only the fix is merged
 
-Main has no merge queue and cannot require up-to-date branches (#7891), so two pull
-requests that each passed can break main together. **Before merging anything:
+The queue keeps most breaks out; a merge around it, or a check that passes only sometimes,
+can still turn main red. **Before merging anything:
 `python tools/release/main_red.py status`** (exit code 1 and the commits since the last
 green run when main's `ci` is red). While it is red, or while an issue titled "CI: main is
 red …" is open (`.github/workflows/main-red.yml` opens and closes it), merge only the pull
