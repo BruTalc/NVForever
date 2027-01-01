@@ -63,6 +63,9 @@ pub(super) const VENDOR_TERMS: u32 = 10692;
 /// Which players are cloaked (#10905, [`crate::cloak`]), both ways. A peer without it is told
 /// of none and tells none: its player is measured and drawn as not cloaked, as before.
 pub(super) const CLOAK: u32 = 10905;
+/// A guest's hit on the weapon an NPC holds ([`super::HitView::WEAPON`], #11002), guest to host
+/// only. A host without it is sent none: that weapon takes no harm from the guest.
+pub(super) const WEAPON_HITS: u32 = 11002;
 /// A guest's item through a trap's volume (#10904): [`crate::repl::Trap::Crossed`], guest to
 /// host only. Neither side sends it without the feature: a guest's item then sets off no
 /// tripwire, as before.
@@ -104,6 +107,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         7779 => Some("Perk Triggers"),
         8119 => Some("Friendly Fire Effects"),
         8120 => Some("Quest Log Sync"),
+        WEAPON_HITS => Some("Hits on Held Weapons"),
         PARTY_GUEST_MENU => Some("Party Guest Menu"),
         SCENE_CLONES => Some("Temporary Scene Clones"),
         CHAT => Some("Co-op Chat"),
