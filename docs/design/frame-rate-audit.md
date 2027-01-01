@@ -195,7 +195,11 @@ so they are not a default build's milliseconds. With the collector on as well, t
 read 9.3 ± 1.2 ms; why was not looked into, so leave the collector off for GPU numbers.
 
 `schedule{name=Main}`, which `summarise.py` prints as "main", read only 0.25 ms in these
-captures, less than the schedules inside it. Read `main app` instead until #10988 is fixed.
+captures, less than the schedules inside it: a span made under `crash::early_log` was released
+on the log plugin's subscriber, which closed the zone of `time_system` there and ended the
+zones around it early. Fixed in #10988: it agrees with `main app` again (19.27 and 19.28 ms
+in one capture of the same scene) [observed 2027-01-01]. For a capture of an older build, read
+`main app`.
 
 How it was measured:
 
