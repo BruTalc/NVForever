@@ -1172,15 +1172,37 @@ fn pick_replacement<'a>(found: &'a [String], clip: &str, is_stock: impl Fn(&str)
 #[cfg(test)]
 mod override_prefetch_tests;
 
-/// Files of the player's sets with a condition handed to the read pool in one frame: all at
-/// once, over a thousand of a mod's stood before the files of the set in use and of the
-/// world around [design].
-const AHEAD_PER_FRAME: usize = 8;
+/// Files of the player's sets with a condition being read at one time: all at once, over a
+/// thousand of a mod's stood before the files of the set in use and of the world around
+/// [design].
+const AHEAD_AT_ONCE: usize = 8;
 
-/// The next files to read ahead. None while a set that applies now waits for its own.
-fn ahead_this_frame(ahead: &mut std::collections::VecDeque<String>, waiting: bool) -> Vec<String> {
-    let n = if waiting { 0 } else { ahead.len().min(AHEAD_PER_FRAME) };
-    ahead.drain(..n).collect()
+/// The files of the player's sets with a condition that are read ahead.
+#[derive(Default)]
+struct AheadReads {
+    /// Not asked for yet.
+    waiting: std::collections::VecDeque<String>,
+    /// Asked for and not in yet.
+    reading: Vec<String>,
+}
+
+impl AheadReads {
+    /// Take the game's new list, if there is one: an empty one ends the last one too.
+    fn renew(&mut self, list: Option<Vec<String>>) -> bool {
+        let Some(list) = list else { return false };
+        self.waiting = list.into();
+        true
+    }
+
+    /// The next files to ask for, so that at most [`AHEAD_AT_ONCE`] are being read. None
+    /// while a set that applies now waits for its own (`held`).
+    fn next(&mut self, held: bool, mut is_in: impl FnMut(&str) -> bool) -> Vec<String> {
+        self.reading.retain(|p| !is_in(p));
+        let room = if held { 0 } else { AHEAD_AT_ONCE.saturating_sub(self.reading.len()) };
+        let next: Vec<String> = self.waiting.drain(..room.min(self.waiting.len())).collect();
+        self.reading.extend_from_slice(&next);
+        next
+    }
 }
 
 #[derive(Default)]
@@ -7221,18 +7243,18 @@ fn apply_anim_overrides(
     mut parts: Option<ResMut<ActorParts>>,
     data: Option<Res<nvf_assets::GameData>>,
     mut current: Local<[PlayerOverrides; 2]>,
-    mut ahead: Local<std::collections::VecDeque<String>>,
+    mut ahead: Local<AheadReads>,
 ) {
     let (Some(rt), Some(mut sim)) = (script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) else { return };
     let forced = rt.game.take_player_anim_refresh() || std::mem::take(&mut state.force_anim_refresh);
     // The files of the player's sets with a condition, read before it turns true: read only
     // then, the old stance stayed until the last of them was in [design].
-    if !rt.game.anim_folders.ahead.is_empty() {
-        *ahead = std::mem::take(&mut rt.game.anim_folders.ahead).into();
-        info!("player rigs: {} kNVSE file(s) with a condition to read ahead", ahead.len());
+    if ahead.renew(rt.game.anim_folders.ahead.take()) {
+        info!("player rigs: {} kNVSE file(s) with a condition to read ahead", ahead.waiting.len());
     }
     if let (Some(parts), Some(data)) = (parts.as_deref_mut(), data.as_deref()) {
-        for p in ahead_this_frame(&mut ahead, current.iter().any(|c| c.pending.is_some())) {
+        let held = current.iter().any(|c| c.pending.is_some());
+        for p in ahead.next(held, |p| parts.prefetched_clip_ready(&format!("meshes\\{p}"))) {
             parts.prefetch_clip(data, &format!("meshes\\{p}"));
         }
     }

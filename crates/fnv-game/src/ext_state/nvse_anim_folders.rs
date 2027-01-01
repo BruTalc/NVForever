@@ -40,9 +40,9 @@ pub struct AnimFolders {
     /// [`AnimFolders::ahead`] was last filled for them.
     pub conditional: (Vec<usize>, u8),
     /// The files of the player's entries with a condition, whether it holds or not, for the
-    /// engine to read before the condition turns true. Filled when the entries change, taken
-    /// by the engine [design].
-    pub ahead: Vec<String>,
+    /// engine to read before the condition turns true. Filled when the entries change, with an
+    /// empty list when no such entry fits any more; `None` once the engine took it [design].
+    pub ahead: Option<Vec<String>>,
 }
 
 /// The authored entries and their lazily built form index. Mutable access to
@@ -250,7 +250,7 @@ impl AnimFolders {
             picks: HashMap::new(),
             evaluating_condition: false,
             conditional: Default::default(),
-            ahead: Vec::new(),
+            ahead: None,
         }
     }
 }

@@ -1015,14 +1015,14 @@ impl NvseAnimFoldersOwn for Game<'_> {
     /// The player's entries with a condition (`conditional`, holding or not) changed: their
     /// files, up to [`AHEAD_LIMIT`], are for the engine to read ahead (`AnimFolders::ahead`),
     /// so that a set is played the moment its condition turns true. Read only then, the old
-    /// stance stayed until the last file of the set was in [observed: 0.2-1.4 s the first
-    /// time a mod's crouched or prone set came on].
+    /// stance stayed until the last file of the set was in [observed: NVForever,
+    /// 0.2-1.4 s the first time a mod's crouched or prone set came on].
     fn note_conditional_files(&mut self, entries: &[FolderEntry], conditional: Vec<usize>, weapon_mods: u8) {
         let now = (conditional, weapon_mods);
         if self.anim_folders.conditional == now {
             return;
         }
-        self.anim_folders.ahead = now.0.iter().filter_map(|&i| entries.get(i)).flat_map(|e| e.files_with(weapon_mods)).take(AHEAD_LIMIT).cloned().collect();
+        self.anim_folders.ahead = Some(now.0.iter().filter_map(|&i| entries.get(i)).flat_map(|e| e.files_with(weapon_mods)).take(AHEAD_LIMIT).cloned().collect());
         self.anim_folders.conditional = now;
     }
 
