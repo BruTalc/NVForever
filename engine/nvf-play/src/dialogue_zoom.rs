@@ -474,7 +474,8 @@ pub(crate) fn track(
     // framing, seen from that player's eye. Never with a conversation of this player's own.
     let heard = listen.as_deref().and_then(|l| l.now).filter(|_| conv.is_none());
     // Who is framed and from where: (actor, through a talking activator, the eye).
-    let talk = conv.map(|c| (c.actor, c.through.is_some(), None)).or(heard.map(|h| (h.actor, h.through, Some(h.eye))));
+    let shown = game.and_then(fnv_game::Game::shown_speaker);
+    let talk = conv.map(|c| (shown.unwrap_or(c.actor), c.through.is_some(), None)).or(heard.map(|h| (h.actor, h.through, Some(h.eye))));
     // The Vigor Tester has the field of view for itself (`crate::chargen::vigor`).
     let vigor = game.is_some_and(|g| g.menu == Some(menus::LOVE_TESTER));
     // Something else has the camera.

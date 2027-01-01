@@ -1051,7 +1051,7 @@ pub const SECTIONS: &[Section] = &[
             "tweak-tab-closes-terminals",
         ],
     ),
-    group_section("Menus", "Messages and Conversations", &["tweak-need-icons", "tweak-keep-acting-notes", "tweak-no-pointer-dialogue", "tweak-no-pointer-message-box"]),
+    group_section("Menus", "Messages and Conversations", &["tweak-need-icons", "tweak-keep-acting-notes", "tweak-show-line-speaker", "tweak-no-pointer-dialogue", "tweak-no-pointer-message-box"]),
     group_section("Menus", "Main and Pause Menus", &["tweak-continue-shows-save", "tweak-no-loading-tips", "tweak-quick-load-in-menus", "tweak-tab-back-in-pause"]),
     group_section(
         "Menus",

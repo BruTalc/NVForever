@@ -3812,6 +3812,9 @@ pub struct Game<'a> {
     /// The actor that last answered the player's own talk with its Goodbye greeting, and
     /// the package it was in then ([`Game::greeted_in`]). Not saved.
     pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
+    /// Whose line the player's conversation is saying, or said last, when its actor says it
+    /// for somebody else ([`Game::shown_speaker`]). Not saved.
+    pub line_speaker: Option<FormId>,
     /// Co-op, the host's setting "Players can kill NPCs in conversation" (on by default).
     pub coop_talk_kill: bool,
     /// Co-op "Listen to Conversation": the highest skill and attribute values among the
@@ -5642,6 +5645,7 @@ impl<'a> Game<'a> {
             break_after_line: None,
             cut_talks: BTreeMap::new(),
             greeted_in: None,
+            line_speaker: None,
             coop_talk_kill: true,
             coop_listen_boost: BTreeMap::new(),
             listen_boost_on: false,
