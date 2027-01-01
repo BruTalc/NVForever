@@ -326,7 +326,11 @@ pub fn build_named(ui: &mut Ui, word: &dyn Fn(&str, &'static str) -> String) {
     // them: the box's own file works `x` out as `_x` less half its width and leaves `_x` at 0
     // [documented: text_box.xml], and the original's box is at x 72 when 176 wide and at 123
     // when 74 wide [observed: hud.md §14.1], so `_x` is 160 there (#11194).
-    if let Some(tile) = ui.find_tile("HUDMainMenu/Info/justify_center_hotrect") {
+    // A HUD mod may keep the box under `InfoWrap`, as the names' writes allow for.
+    if let Some(tile) = ui
+        .find_tile("HUDMainMenu/Info/justify_center_hotrect")
+        .or_else(|| ui.find_tile("HUDMainMenu/InfoWrap/Info/justify_center_hotrect"))
+    {
         num(ui, tile, "_x", 160.0);
     }
     // [observed: private jobs hud_prompt2 p0-p8, hud_enemy2 e5; hud.md §14.8].
