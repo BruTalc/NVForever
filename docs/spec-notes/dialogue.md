@@ -842,9 +842,10 @@ somebody else, and the line's own `GetIsID <actor> == 1` lets the actor say it. 
 holds the whole talk with the Think Tank that way: it is a conversation with Dr. Klein, and the
 other four take part through him.
 
-**Counts** [observed: the records; a throw-away read of them on 2027-01-01, to be repeated with
-`fnvtool dialogue said-for` (§8)], topic lines of the retail FalloutNV.esm, Dead Money, Honest
-Hearts, Old World Blues, Lonesome Road and Gun Runners' Arsenal:
+**Counts** [observed: the records, `fnvtool dialogue said-for` (§8) on 2027-01-01; Dr. Klein's
+own lines and the cell's name are not in its output and come from a separate read of the same
+records], topic lines of the retail FalloutNV.esm, Dead Money, Honest Hearts, Old World Blues,
+Lonesome Road and Gun Runners' Arsenal:
 
 - Quest NVDLC03DialogueKlein: 140 lines (171 responses) are said through Klein for another: 49
   for Dr. O, 40 for Dala, 27 for Borous, 24 for Dr. 8. 221 are his own. Each of the five has
