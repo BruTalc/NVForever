@@ -2543,6 +2543,21 @@ impl Plugin for PausePlugin {
                 slider: None,
             },
         );
+        app.init_resource::<mods_native::NativeMcmSetting>();
+        add_setting(
+            app,
+            Setting {
+                key: mods_native::SETTING_KEY,
+                group: GROUP_MENUS,
+                label: "Native MCM",
+                note: "On: NVForever's own Mods page for MCM, JSON and code mod settings. Off: MCM's menu and scripts. Takes effect at the next start.",
+                switches: "",
+                get: |w| w.resource::<mods_native::NativeMcmSetting>().0,
+                set: |w, on| w.resource_mut::<mods_native::NativeMcmSetting>().0 = on,
+                slider: None,
+            },
+        );
+        crate::settings::set_applies_at_start(app, mods_native::SETTING_KEY);
     }
 }
 
