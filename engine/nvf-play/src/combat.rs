@@ -14064,7 +14064,10 @@ mod tests {
         fn a_guests_guard_takes_its_share_of_each_blow_of_a_held_blade() {
             let held = |guard: Option<[f32; 2]>| {
                 let mut app = guest_app(guard);
-                app.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&FISTS).unwrap().automatic = true;
+                let mut c = app.world_mut().resource_mut::<Combat>();
+                let blade = c.forms.weapons.get_mut(&FISTS).unwrap();
+                // Its clips play at their own speed.
+                (blade.automatic, blade.anim_mult, blade.attack_mult) = (true, 1.0, 1.0);
                 use_key(&mut app, true);
                 step(&mut app, 0.05);
                 // The body's clip: struck at 0.2 s, held round its loop until 1 s.
