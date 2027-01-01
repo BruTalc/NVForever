@@ -1098,7 +1098,8 @@ pub fn slider_positions(s: &Slider) -> Vec<f32> {
 }
 
 /// Put row `i` back to `v` (the page's Defaults): flip a switch, set a slider, pick a
-/// list's choice of that index.
+/// list's choice of that index. A switch that a console toggle already put there is saved
+/// so ([`KeptRows`]).
 pub fn restore(world: &mut World, i: usize, v: f32) {
     let Some(settings) = world.get_resource::<Settings>() else { return };
     if settings.disabled_status(world, i).is_some() {
@@ -1106,6 +1107,17 @@ pub fn restore(world: &mut World, i: usize, v: f32) {
     }
     let Some(s) = settings.list().get(i).copied() else { return };
     if settings.value(world, i) == v && settings.choices(i).is_none() {
+        // There already, but by a console toggle or a key: the INI still has the value from
+        // before it, which the next start would read, so the row is the page's now. One that
+        // a test run keeps at the command line's state stays kept: what Defaults goes back to
+        // is that state too (StartStates), not the player's choice.
+        let aside = world.get_resource::<KeptRows>().is_some_and(|k| k.0.iter().any(|(r, _)| *r == i));
+        let given = world.get_resource::<GivenSwitches>().is_some_and(|g| g.keeping(s.switches).is_some());
+        if aside && !given {
+            info!("settings: {} {} saved", s.key, if v > 0.5 { "on" } else { "off" });
+            own(world, i);
+            store(world);
+        }
         return;
     }
     if let Some(c) = settings.choices(i) {
@@ -2083,6 +2095,46 @@ menu-scale=bad
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Defaults saves a switch that a console toggle had already put at its default: the INI
+    /// does not go back to the value from before the toggle, now or at a later write.
+    #[test]
+    fn defaults_after_a_console_toggle_are_saved() {
+        let dir = std::env::temp_dir().join(format!("nvf-settings-console-defaults-{}", std::process::id()));
+        let path = dir.join("NVForever.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 1. Saved off; the default is on.
+        std::fs::write(&path, "[Settings]\nlamp=0\n").unwrap();
+        let start = || {
+            let mut app = App::new();
+            app.insert_resource(Lamp(true)).insert_resource(Reach(1.0));
+            app.insert_resource(SettingsFile(Some(path.clone())));
+            add_setting(&mut app, setting("lamp", "Test"));
+            add_setting(&mut app, slider("reach"));
+            app.add_systems(PostStartup, apply_stored);
+            app.update();
+            app
+        };
+        let saved = || ini_get(&std::fs::read_to_string(&path).unwrap(), SECTION, "lamp");
+        let mut app = start();
+        let world = app.world_mut();
+        assert!(!world.resource::<Lamp>().0);
+        // 2. On by the console.
+        world.resource_mut::<Lamp>().0 = true;
+        keep_saved(world, "lamp", false);
+        // 3. Defaults, every row as the page does it.
+        for (i, v) in world.resource::<StartStates>().0.clone().into_iter().enumerate() {
+            restore(world, i, v);
+        }
+        // 4. Saved on, at a later write and for the next start too.
+        assert!(world.resource::<Lamp>().0);
+        assert_eq!(saved().as_deref(), Some("1"), "saved at once");
+        step_slider(world, 1, -1);
+        assert_eq!(saved().as_deref(), Some("1"), "and at the next write");
+        assert!(start().world().resource::<Lamp>().0, "the next start has it on");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Turned off for good outside the page: an INI that has the switch on is mended at once,
     /// one that has not is not written.
     #[test]
@@ -2128,6 +2180,9 @@ reach=0.5
 "), "another row changed: the kept row stays as the INI had it: {}", ini());
         assert!(ini().contains("reach=0.55
 "), "{}", ini());
+        restore(app.world_mut(), 0, 1.0);
+        assert!(ini().contains("lamp=0
+"), "Defaults goes back to the command line's state: not the player's choice either: {}", ini());
         flip(app.world_mut(), 0);
         flip(app.world_mut(), 0);
         assert!(ini().contains("lamp=1

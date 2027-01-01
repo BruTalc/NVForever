@@ -266,7 +266,8 @@ Load tweak still ends god mode at a load.
 Not saved holds for the toggles that are also rows
 of the settings page (`tgm`, `tg`, `ToggleLODLand`, `ToggleNavmesh`, `tlik`, `Con_TFIK`):
 changing another row writes every row to `NVForever.ini`, but such a row is written as it
-was before the console switched it, until the player changes it on the page
+was before the console switched it, until the player changes it on the page or presses
+Defaults there
 (`settings::keep_saved`). One exception: `tgm` turning god mode off also takes a saved
 `god-mode=1` out of the file (`settings::save_off`), so the next start does not bring it back
 [design].
