@@ -9,6 +9,7 @@ use crate::custom_theme::{self as custom, Across, Custom, Down, Fit, Panels, ICO
 use crate::readable::{self, Floor};
 use crate::skin::{BuiltIn, Trouble, STYLES};
 use crate::picture_loader::Slot;
+use crate::skin_anim::GovernorState;
 use crate::skin_paint;
 use crate::theme::{builtin, Field, Palette, Theme, THEMES};
 use crate::theme_picture::Reason;
@@ -256,14 +257,12 @@ impl App {
             in_use: &in_use,
             customs: &customs,
             editable: current.as_ref().map(|(name, based_on)| (name.as_str(), builtin(based_on))),
-            animations_on: self.style_animations(),
-            anim_note: self.anim_gov.note(),
-            anim_paused: self.anim_gov.state() == crate::skin_anim::GovernorState::Paused,
         };
+        let animation = self.style_animations().map(|enabled| AnimationControls { enabled, state: self.anim_gov.state() });
         // As wide as the place a style's bar has for it.
         let end = skin_paint::metrics(ui).map_or(0.0, |m| ui.clip_rect().left() + m.theme_box_end);
         let width = (end - ui.cursor().left()).max(130.0);
-        let combo = theme_box(&shown, width).show_ui(ui, |ui| dropdown(ui, &view, &mut lines));
+        let combo = theme_box(&shown, width).show_ui(ui, |ui| dropdown(ui, &view, &mut lines, animation));
         let open = combo.inner.is_some();
         let picked = combo.inner.unwrap_or_default();
         let mut pick = picked.theme;
@@ -718,10 +717,13 @@ pub(super) struct Dropdown<'a> {
     pub(super) customs: &'a [(String, String, String)],
     /// The name of the player's theme in use, which Edit… opens, and the built-in it was made from.
     pub(super) editable: Option<(&'a str, &'static Theme)>,
-    /// None hides the controls. Some(false) still lets the player opt in.
-    pub(super) animations_on: Option<bool>,
-    pub(super) anim_note: Option<&'a str>,
-    pub(super) anim_paused: bool,
+}
+
+/// Only offered for a style with moving parts, even when the player hasn't opted in yet.
+#[derive(Clone, Copy)]
+pub(super) struct AnimationControls {
+    pub(super) enabled: bool,
+    pub(super) state: GovernorState,
 }
 
 /// What was clicked in it.
@@ -744,9 +746,9 @@ pub(super) fn theme_box(shown: &str, width: f32) -> egui::ComboBox<'_> {
 
 /// The dropdown's contents: the themes, the styles, the scanlines switch, Customise…, Edit… and the way back to
 /// the built-in a player's theme was made from.
-pub(super) fn dropdown(ui: &mut egui::Ui, v: &Dropdown, lines: &mut theme::Scanlines) -> Picked {
+pub(super) fn dropdown(ui: &mut egui::Ui, v: &Dropdown, lines: &mut theme::Scanlines, animation: Option<AnimationControls>) -> Picked {
     let mut picked = Picked::default();
-    let list_height = if v.animations_on.is_some() {
+    let list_height = if animation.is_some() {
         THEME_LIST_HEIGHT_ANIMATED
     } else if v.styles.is_empty() {
         THEME_LIST_HEIGHT
@@ -782,16 +784,16 @@ pub(super) fn dropdown(ui: &mut egui::Ui, v: &Dropdown, lines: &mut theme::Scanl
             }
         });
     });
-    if let Some(mut anim) = v.animations_on {
+    if let Some(AnimationControls { mut enabled, state }) = animation {
         ui.horizontal(|ui| {
-            let tip = match v.anim_note.filter(|_| anim) {
+            let tip = match state.note().filter(|_| enabled) {
                 Some(note) => format!("Animate decorative style parts (lamps, glow) while focused.\n{note}"),
                 None => "Animate decorative style parts (lamps, glow) while focused. Pauses while the game runs or the window is unfocused.".to_string(),
             };
-            if ui.checkbox(&mut anim, "Animations").on_hover_text(tip).clicked() {
-                picked.animations = Some(anim);
+            if ui.checkbox(&mut enabled, "Animations").on_hover_text(tip).clicked() {
+                picked.animations = Some(enabled);
             }
-            if anim && v.anim_paused && ui.add(theme::button(theme::Kind::Regular, "Re-enable").small()).clicked() {
+            if enabled && state == GovernorState::Paused && ui.add(theme::button(theme::Kind::Regular, "Re-enable").small()).clicked() {
                 picked.anim_reenable = true;
             }
         });

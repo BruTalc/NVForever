@@ -86,9 +86,11 @@ impl Spec {
                     && min_alpha <= max_alpha
             }
             Spec::Frames { files, hz, phase } => {
+                // A repeated A-B pair blinks twice per loop, unlike a four-step chase.
+                let repeats = matches!(files.as_slice(), [a, b, c, d] if a == c && b == d);
                 (MIN_FRAMES..=MAX_FRAMES).contains(&files.len())
                     && files.iter().all(|f| !f.is_empty())
-                    && valid_hz(*hz)
+                    && valid_hz(if repeats { *hz * 2.0 } else { *hz })
                     && valid_phase(*phase)
             }
         }
@@ -207,6 +209,17 @@ pub enum GovernorState {
     Paused,
 }
 
+impl GovernorState {
+    /// Plain-English dropdown note when the governor has stepped down or paused animations.
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            GovernorState::Full => None,
+            GovernorState::Stepped => Some("Animations stepped down to 2 Hz to save CPU/battery."),
+            GovernorState::Paused => Some("Animations paused for this session to save CPU/battery."),
+        }
+    }
+}
+
 /// Session-only weak-hardware governor. Never writes `NVForever.ini`.
 #[derive(Default)]
 pub struct Governor {
@@ -240,15 +253,6 @@ impl Governor {
             GovernorState::Full => Some(FOCUSED_STEP),
             GovernorState::Stepped => Some(STEPPED_STEP),
             GovernorState::Paused => None,
-        }
-    }
-
-    /// Plain-English dropdown note when the governor has stepped down or paused animations.
-    pub fn note(&self) -> Option<&'static str> {
-        match self.state {
-            GovernorState::Full => None,
-            GovernorState::Stepped => Some("Animations stepped down to 2 Hz to save CPU/battery."),
-            GovernorState::Paused => Some("Animations paused for this session to save CPU/battery."),
         }
     }
 
@@ -375,6 +379,13 @@ mod tests {
     }
 
     #[test]
+    fn repeating_the_same_blink_in_a_loop_counts_twice() {
+        let pair = |hz| Spec::Frames { files: ["off", "on", "off", "on"].map(String::from).to_vec(), hz, phase: 0.0 };
+        assert!(pair(1.0).validate());
+        assert!(!pair(2.0).validate());
+    }
+
+    #[test]
     fn timing_is_deterministic_at_zero_and_wall_clock_consistent() {
         assert!((overlay_alpha(OverlayMode::Pulse, 1.0, 0.2, 0.8, 0.0, 0.0) - 0.2).abs() < 1e-5);
         assert!((overlay_alpha(OverlayMode::Pulse, 1.0, 0.2, 0.8, 0.0, 0.5) - 0.8).abs() < 1e-5);
@@ -418,18 +429,18 @@ mod tests {
         g.observe(t0 + Duration::from_secs(5), Some(Duration::from_millis(200)), 4.0);
         assert_eq!(g.observe(t0 + Duration::from_secs(7), Some(Duration::from_millis(400)), 4.0), GovernorState::Stepped);
         assert_eq!(g.step(), Some(STEPPED_STEP));
-        assert!(g.note().is_some());
+        assert!(g.state().note().is_some());
 
         // P95 > 16 ms over another 3 s pauses for the session.
         g.observe(t0 + Duration::from_secs(8), Some(Duration::from_millis(410)), 20.0);
         g.observe(t0 + Duration::from_secs(9), Some(Duration::from_millis(420)), 20.0);
         assert_eq!(g.observe(t0 + Duration::from_secs(11), Some(Duration::from_millis(430)), 20.0), GovernorState::Paused);
         assert_eq!(g.step(), None);
-        assert!(g.note().is_some());
+        assert!(g.state().note().is_some());
 
         g.re_enable();
         assert_eq!(g.state(), GovernorState::Full);
-        assert!(g.note().is_none());
+        assert!(g.state().note().is_none());
     }
 
     #[test]

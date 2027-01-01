@@ -1253,32 +1253,43 @@ pub(crate) mod tests {
 
     #[test]
     fn cropped_centre_and_readout_wings_follow_the_frame_clock() {
-        let json = r#"{"format":1,"author":"A","top_bar_centre":{"file":"c.png","insets":[30,0,30,0],
-            "anim":{"kind":"frames","files":["c.png","lit.png"],"hz":1.0}},
-            "top_bar_readout":{"file":"r.png"}}"#;
+        use crate::skin_anim::{set_frame_time, Uploaded};
         let pictures = [("c.png", skins::framed(200, 40, 0, 9)), ("lit.png", skins::framed(200, 40, 0, 99)), ("r.png", skins::framed(60, 40, 0, 20))];
-        let (skin, ctx) = skins::load(skins::styles(&[("s", json, &pictures)]), "s");
-        let worn = skin.worn().unwrap();
-        let art = worn.art("top_bar_centre").unwrap();
-        let Some(crate::skin_anim::Uploaded::Frames { frames, .. }) = &art.anim else { panic!("expected frames") };
-        for readout_visible in [false, true] {
-            let draw = |time| {
-                crate::skin_anim::set_frame_time(time);
-                let shapes = frame(&ctx, Some(worn.clone()), |ui| {
-                    if readout_visible {
-                        readout(ui, 100.0, 900.0, 168.0).unwrap();
-                    } else {
-                        centre(ui, 100.0, 600.0);
+        for anim in [r#"{"kind":"frames","files":["c.png","lit.png"],"hz":1}"#, r#"{"kind":"overlay","file":"lit.png","hz":1}"#] {
+            let json = format!(r#"{{"format":1,"top_bar_centre":{{"file":"c.png","insets":[30,0,30,0],"anim":{anim}}},"top_bar_readout":{{"file":"r.png"}}}}"#);
+            let (skin, ctx) = skins::load(skins::styles(&[("s", &json, &pictures)]), "s");
+            let worn = skin.worn().unwrap();
+            let art = worn.art("top_bar_centre").unwrap();
+            for readout_visible in [false, true] {
+                let draw = |time| {
+                    set_frame_time(time);
+                    let mut shapes = frame(&ctx, Some(worn.clone()), |ui| {
+                        if readout_visible {
+                            readout(ui, 100.0, 900.0, 168.0).unwrap();
+                        } else {
+                            centre(ui, 100.0, 600.0);
+                        }
+                    });
+                    set_frame_time(None);
+                    shapes.pop().expect("ornament")
+                };
+                let Shape::Mesh(base) = draw(None) else { panic!("expected ornament mesh") };
+                assert_eq!(base.texture_id, art.texture.id());
+                assert_eq!(base.vertices.len(), if readout_visible { 8 } else { 4 });
+                assert_eq!(draw(Some(0.0)), Shape::Mesh(base.clone()));
+                let mut lit = (*base).clone();
+                let expected = match art.anim.as_ref().unwrap() {
+                    Uploaded::Frames { frames, .. } => {
+                        lit.texture_id = frames[1].id();
+                        Shape::mesh(lit)
                     }
-                });
-                crate::skin_anim::set_frame_time(None);
-                let Some(Shape::Mesh(mesh)) = shapes.last() else { panic!("expected ornament mesh") };
-                (mesh.texture_id, mesh.vertices.clone())
-            };
-            let (texture, vertices) = draw(None);
-            assert_eq!(texture, art.texture.id());
-            assert_eq!(vertices.len(), if readout_visible { 8 } else { 4 });
-            assert_eq!(draw(Some(0.5)), (frames[1].id(), vertices));
+                    Uploaded::Overlay { texture, .. } => {
+                        lit.texture_id = texture.id();
+                        Shape::Vec(vec![Shape::Mesh(base), Shape::mesh(lit)])
+                    }
+                };
+                assert_eq!(draw(Some(0.5)), expected);
+            }
         }
     }
 

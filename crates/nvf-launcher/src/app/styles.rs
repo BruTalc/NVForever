@@ -75,7 +75,7 @@ fn rests(worn: bool, show: bool) -> bool {
 
 /// Only the style being painted can offer animation, even while a replacement is loading.
 fn style_animations(skins: &skin::Skins, editor_show: bool, ini: &str) -> Option<bool> {
-    let animated = skins.worn().is_some_and(|w| w.has_animations);
+    let animated = skins.worn().is_some_and(|w| w.has_animations());
     rests(animated, editor_show).then(|| crate::skin_anim::animations_enabled(ini))
 }
 
@@ -464,7 +464,8 @@ impl ThemeFonts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::themes::{dropdown, theme_box, Dropdown};
+    use crate::app::themes::{dropdown, theme_box, AnimationControls, Dropdown};
+    use crate::skin_anim::GovernorState;
 
     static TWO: [BuiltIn; 2] = [
         BuiltIn { id: "riveted", name: "Riveted Metal", made_for: "mojave", json: r#"{"format":1,"author":"Certified Unlucky"}"#, pictures: &[], fonts: &[] },
@@ -607,18 +608,28 @@ mod tests {
 
     #[test]
     fn animation_row_requires_a_moving_style_and_resume_requires_opt_in() {
-        use crate::skin_anim::GovernorState::{Paused, Stepped};
+        use GovernorState::{Paused, Stepped};
         for (animations_on, state) in [(None, Paused), (Some(false), Paused), (Some(true), Stepped), (Some(true), Paused)] {
             let ctx = egui::Context::default();
             let view = Dropdown {
-                styles: &THREE, style: Some("a"), trouble: None, editing: false, in_use: "mojave",
-                customs: &[], editable: None, animations_on, anim_note: Some("Saving CPU"), anim_paused: state == Paused,
+                styles: STYLES, style: Some("atomic"), trouble: None, editing: false, in_use: "mojave",
+                customs: &[], editable: None,
             };
-            let (_, drawn) = frame(&ctx, Vec::new(), |ui| dropdown(ui, &view, &mut theme::Scanlines::Strong));
+            let animation = animations_on.map(|enabled| AnimationControls { enabled, state });
+            let (_, drawn) = frame(&ctx, Vec::new(), |ui| dropdown(ui, &view, &mut theme::Scanlines::Strong, animation));
             let shows = |label: &str| drawn.words.iter().any(|(w, _)| w == label);
             assert_eq!(shows("Animations"), animations_on.is_some());
             assert_eq!(shows("Re-enable"), animations_on == Some(true) && state == Paused);
         }
+    }
+
+    fn dropdown_cases() -> impl Iterator<Item = (&'static theme::Theme, Option<AnimationControls>)> {
+        let controls = [
+            None,
+            Some(AnimationControls { enabled: false, state: GovernorState::Full }),
+            Some(AnimationControls { enabled: true, state: GovernorState::Paused }),
+        ];
+        theme::THEMES.iter().flat_map(move |t| controls.map(|animation| (t, animation)))
     }
 
     /// All of the open dropdown fits under the tallest top bar at the smallest window there is
@@ -626,27 +637,25 @@ mod tests {
     #[test]
     fn the_dropdown_fits_the_smallest_window() {
         let customs: Vec<(String, String, String)> = (0..40).map(|i| (format!("custom:{i}"), format!("Theme {i}"), String::new())).collect();
-        for (animations_on, anim_paused) in [(None, false), (Some(false), false), (Some(true), true)] {
-            for t in theme::THEMES {
-                let height = theme::scoped(&egui::Context::default(), t.palette, || {
-                    let ctx = egui::Context::default();
-                    theme::apply(&ctx);
-                    let view = Dropdown { styles: &THREE, style: Some("a"), trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)), animations_on, anim_note: None, anim_paused };
-                    let draw = |ui: &mut egui::Ui| {
-                        ui.scope(|ui| {
-                            ui.set_max_width(160.0);
-                            let mut lines = theme::Scanlines::Strong;
-                            dropdown(ui, &view, &mut lines);
-                        })
-                        .response
-                        .rect
-                        .height()
-                    };
-                    frame(&ctx, Vec::new(), draw);
-                    frame(&ctx, Vec::new(), draw).0 + ctx.global_style().spacing.menu_margin.sum().y
-                });
-                assert!((200.0..=560.0 - 88.0).contains(&height), "{}: {height}", t.id);
-            }
+        for (t, animation) in dropdown_cases() {
+            let height = theme::scoped(&egui::Context::default(), t.palette, || {
+                let ctx = egui::Context::default();
+                theme::apply(&ctx);
+                let view = Dropdown { styles: &THREE, style: Some("a"), trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)) };
+                let draw = |ui: &mut egui::Ui| {
+                    ui.scope(|ui| {
+                        ui.set_max_width(160.0);
+                        let mut lines = theme::Scanlines::Strong;
+                        dropdown(ui, &view, &mut lines, animation);
+                    })
+                    .response
+                    .rect
+                    .height()
+                };
+                frame(&ctx, Vec::new(), draw);
+                frame(&ctx, Vec::new(), draw).0 + ctx.global_style().spacing.menu_margin.sum().y
+            });
+            assert!((200.0..=560.0 - 88.0).contains(&height), "{}: {height}", t.id);
         }
     }
 
@@ -654,27 +663,25 @@ mod tests {
     #[test]
     fn the_opened_dropdown_shows_its_last_line() {
         let customs: Vec<(String, String, String)> = (0..5).map(|i| (format!("custom:{i}"), format!("Theme {i}"), String::new())).collect();
-        for (animations_on, anim_paused) in [(None, false), (Some(false), false), (Some(true), true)] {
-            for t in theme::THEMES {
-                let drawn = theme::scoped(&egui::Context::default(), t.palette, || {
-                    let ctx = egui::Context::default();
-                    theme::apply(&ctx);
-                    let view = Dropdown { styles: &THREE, style: None, trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)), animations_on, anim_note: None, anim_paused };
-                    let draw = |ui: &mut egui::Ui| {
-                        let mut lines = theme::Scanlines::Strong;
-                        theme_box("Theme 1", 130.0).show_ui(ui, |ui| dropdown(ui, &view, &mut lines)).response.rect.center()
-                    };
-                    let at = frame(&ctx, Vec::new(), draw).0;
-                    let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
-                    frame(&ctx, vec![egui::Event::PointerMoved(at)], draw);
-                    frame(&ctx, vec![press(true)], draw);
-                    frame(&ctx, vec![press(false)], draw);
-                    frame(&ctx, Vec::new(), draw);
-                    frame(&ctx, Vec::new(), draw).1
-                });
-                let edit = "Edit Theme 1…";
-                assert!(drawn.words.iter().any(|(w, _)| *w == edit), "{}: no {edit:?} in {:?}", t.id, drawn.words);
-            }
+        for (t, animation) in dropdown_cases() {
+            let drawn = theme::scoped(&egui::Context::default(), t.palette, || {
+                let ctx = egui::Context::default();
+                theme::apply(&ctx);
+                let view = Dropdown { styles: &THREE, style: None, trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)) };
+                let draw = |ui: &mut egui::Ui| {
+                    let mut lines = theme::Scanlines::Strong;
+                    theme_box("Theme 1", 130.0).show_ui(ui, |ui| dropdown(ui, &view, &mut lines, animation)).response.rect.center()
+                };
+                let at = frame(&ctx, Vec::new(), draw).0;
+                let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                frame(&ctx, vec![egui::Event::PointerMoved(at)], draw);
+                frame(&ctx, vec![press(true)], draw);
+                frame(&ctx, vec![press(false)], draw);
+                frame(&ctx, Vec::new(), draw);
+                frame(&ctx, Vec::new(), draw).1
+            });
+            let edit = "Edit Theme 1…";
+            assert!(drawn.words.iter().any(|(w, _)| *w == edit), "{}: no {edit:?} in {:?}", t.id, drawn.words);
         }
     }
 
