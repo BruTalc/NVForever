@@ -1485,6 +1485,7 @@ impl Game<'_> {
             return Reply::refused(Refusal::NotAvailable);
         }
         let before = talk.conv.lines;
+        let bout = self.bout_before(info);
         self.party_echo_stop(guest);
         let mut lines = Vec::new();
         self.party.acting_at = at;
@@ -1504,6 +1505,7 @@ impl Game<'_> {
             }
         });
         self.party.acting_at = None;
+        self.bout_signed(bout, at);
         match picked {
             Ok(()) => {
                 let then = self.party_then(guest, at, conv, talk.speaker);
