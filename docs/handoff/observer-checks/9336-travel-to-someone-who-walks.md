@@ -14,4 +14,6 @@ package is still the one chosen [hypothesis].
 Find a Travel package with a person as its location (Fallout 3's MS08, 0x0A063BEA in TTW, has
 Harkness go up to Zimmer). Start it, move the person 2,000 units off while the walker is on
 the way, and log the walker's position, procedure and destination every second. Then, once it
-has arrived, move the person away again and see whether it sets off after them.
+has arrived, move the person away again and see whether it sets off after them. Last, have
+the person go through a load door, on the way and after the arrival, and do that with the
+player as the person too.

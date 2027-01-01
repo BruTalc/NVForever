@@ -2995,6 +2995,61 @@ fn a_walk_to_someone_goes_where_they_have_gone() {
     }
 }
 
+/// On the way to someone, and at them already, it waits while there is no way to them, and
+/// goes on once there is one: its package is not set aside for a game hour (review of
+/// #11307).
+#[test]
+fn a_walk_to_someone_waits_while_there_is_no_way_to_them() {
+    let f = fixture();
+    for arrived_first in [false, true] {
+        let mut s = sim(&f, &[R_HUNTER]);
+        let hunter = FormId(R_HUNTER);
+        let at = |s: &mut Sim, pos: [f32; 3]| {
+            let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+            (p.cell, p.pos) = (Some(FormId(CELL_A)), pos);
+        };
+        at(&mut s, [350.0, 350.0, 0.0]);
+        s.run(if arrived_first { 20.0 } else { 0.5 });
+        assert_eq!(s.ai.agents[&hunter].activity, if arrived_first { Activity::There } else { Activity::Travelling });
+        // Far off the navmesh.
+        at(&mut s, [3000.0, 350.0, 0.0]);
+        s.run(7.0);
+        let ev = s.events(R_HUNTER);
+        let tries = ev.iter().filter(|e| matches!(e, AiEvent::FollowNoWay { .. })).count();
+        assert!((1..=4).contains(&tries), "{tries} tries: {ev:?}");
+        assert!(!ev.iter().any(|e| matches!(e, AiEvent::Unreachable { .. })), "{ev:?}");
+        assert!(s.game.extra[&hunter].package_blocked.is_empty());
+        assert_eq!(s.ai.agents[&hunter].activity, Activity::There);
+        // Back within reach.
+        at(&mut s, [50.0, 350.0, 0.0]);
+        s.run(25.0);
+        assert!(dist(s.feet(R_HUNTER), [50.0, 350.0, 0.0]) < 40.0, "{:?}", s.events(R_HUNTER));
+    }
+}
+
+/// Someone who keeps moving beside the navmesh, where the way ends outside the radius: the
+/// way is looked for again every half second at most, not at every frame (review of #11307).
+#[test]
+fn a_walk_to_someone_beside_the_navmesh_is_not_planned_every_frame() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_HUNTER]);
+    let at = |s: &mut Sim, y: f32| {
+        let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+        (p.cell, p.pos) = (Some(FormId(CELL_A)), [700.0, y, 0.0]);
+    };
+    at(&mut s, 100.0);
+    s.run(20.0);
+    let before = s.events(R_HUNTER).iter().filter(|e| matches!(e, AiEvent::Trip { .. })).count();
+    // 10 seconds at 20 updates a second, a unit at each.
+    for i in 0..200 {
+        at(&mut s, 100.0 + i as f32);
+        s.game.time += 0.05;
+        s.ai.update(&mut s.game, &s.nav, 0.05);
+    }
+    let trips = s.events(R_HUNTER).iter().filter(|e| matches!(e, AiEvent::Trip { .. })).count() - before;
+    assert!((1..=21).contains(&trips), "{trips} plans in 10 seconds");
+}
+
 /// A follower after a target that runs, stops and then walks on catches up and stands
 /// while the target stands, and sets off again when it goes on (smoke sunny-wells:
 /// Cheyenne after Sunny; she never counted as caught up on main 8ec4062d).

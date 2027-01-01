@@ -3215,13 +3215,24 @@ impl Ai {
     /// design: the way is planned again when that one has moved [`REPLAN_DISTANCE`] or a
     /// tenth of the distance between them, if that is more, at most every
     /// [`REPLAN_SECONDS`]; one that has arrived sets off again, while the package is still
-    /// its own, when that one is [`REPLAN_DISTANCE`] out of the radius].
+    /// its own, when that one is [`REPLAN_DISTANCE`] out of the radius]. Where there is no
+    /// way to them just now it stands and tries again ([`Ai::no_way`]).
     fn travel_after(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
-        let Some((package, now, radius)) = self.travel_target(game, actor) else { return };
+        let Some((who, package, now, radius)) = self.travel_target(game, actor) else { return };
         let reach = radius.max(self.cfg.arrive);
         let a = &self.agents[&actor];
         let feet = Place { space: a.walker.space, pos: a.walker.feet };
         let far = if feet.space == now.space { goal::dist(feet.pos, now.pos) } else { FAR_OFF };
+        // No way to them a moment ago: until the retry is due, or they come to it.
+        if a.activity == Activity::There && a.follow_no_way.is_some_and(|r| r.package == package && r.target == who) {
+            if feet.space == now.space && far <= reach {
+                self.agents.get_mut(&actor).expect("listed").follow_no_way = None;
+                self.arrived(game, nav, actor);
+            } else if !self.no_way_pending(game, actor, package, who) {
+                self.travel_on(game, nav, actor, package, now);
+            }
+            return;
+        }
         let Some(Goal::Near { place, .. }) = &a.goal else { return };
         let moved = place.space != now.space || goal::dist(place.pos, now.pos) > (far / 10.0).max(REPLAN_DISTANCE);
         let again = match a.activity {
@@ -3241,17 +3252,22 @@ impl Ai {
             *place = now;
         }
         self.plan(game, nav, actor, package, now, None);
+        // A way found again: the next failure starts afresh.
+        let a = self.agents.get_mut(&actor).expect("listed");
+        if a.activity == Activity::Travelling {
+            a.follow_no_way = None;
+        }
     }
 
-    /// The package of an actor on its own way to a Travel package's place that is an actor,
-    /// where that one is now, and the radius.
-    fn travel_target(&self, game: &Game, actor: FormId) -> Option<(FormId, Place, f32)> {
+    /// For an actor on its own way to a Travel package's place that is an actor: that
+    /// one, the package, where that one is now, and the radius.
+    fn travel_target(&self, game: &Game, actor: FormId) -> Option<(FormId, FormId, Place, f32)> {
         let a = &self.agents[&actor];
         let (Some(package), Some(Goal::Near { radius, reference: Some(r), .. })) = (a.package, &a.goal) else { return None };
-        let own = a.errand.is_none() && a.talk.is_none() && a.chat.is_none() && a.search.is_none() && a.weapon_order.is_none() && a.sandbox.is_none();
+        let own = a.errand.is_none() && a.talk.is_none() && a.chat.is_none() && a.search.is_none() && a.walk_up.is_none() && a.weapon_order.is_none() && a.sandbox.is_none();
         let travels = own && *r != actor && crate::arrive::is_actor(game, *r) && game.package_def(&package).is_some_and(|d| d.ty == PackageType::Travel);
         let now = goal::place_of_ref(game, *r).filter(|_| travels && game.present(*r))?;
-        Some((package, now, *radius))
+        Some((*r, package, now, *radius))
     }
 
     /// One update of a Follow or Accompany package ([`Goal::Follow`]): an actor that
@@ -5066,10 +5082,18 @@ impl Ai {
     ///
     /// A Find package's walk after an actor ([`Ai::find_chases`]) is not set aside: the
     /// actor moves, so it waits and tries again shortly ([`Ai::follow_no_way`], #7047).
+    /// Nor is a Travel package's to an actor ([`Ai::travel_after`], #9336), except where
+    /// the out of sight rule above puts it there.
     #[allow(clippy::too_many_arguments)]
     fn no_way(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, package: FormId, from: Place, to: Place, patrol_point: Option<FormId>, e: PathError, params: &PathParams) {
         if let Some(after) = self.find_chases(game, actor) {
             return self.follow_no_way(game, nav, actor, package, after, from, to, e, false);
+        }
+        if let Some((who, _, now, _)) = self.travel_target(game, actor) {
+            let put_there = !self.is_high(actor) && matches!(e, PathError::Unreachable { .. }) && nav.joined_by_doors(from, to) == Some(false);
+            if now == to && patrol_point.is_none() && !put_there {
+                return self.follow_no_way(game, nav, actor, package, who, from, to, e, false);
+            }
         }
         let escorts = matches!(self.agents[&actor].goal, Some(Goal::Escort(_)));
         // The place off the navmesh; or the walk as far as there is a way, not found either.
@@ -5576,12 +5600,16 @@ impl Ai {
             a.following = None;
             return;
         }
-        // At the end of the way to someone who has walked on: after them.
-        if let Some((package, now, radius)) = self.travel_target(game, actor) {
+        // At the end of the way to someone who has walked on: after them, no sooner than
+        // [`REPLAN_SECONDS`] after the last plan.
+        if let Some((_, package, now, radius)) = self.travel_target(game, actor) {
             let a = &self.agents[&actor];
             let gone = matches!(&a.goal, Some(Goal::Near { place, .. }) if *place != now);
             if gone && a.short_of.is_none() && !self.within(Place { space: a.walker.space, pos: a.walker.feet }, now, radius) {
-                return self.travel_on(game, nav, actor, package, now);
+                if game.time >= a.trip_started + REPLAN_SECONDS {
+                    self.travel_on(game, nav, actor, package, now);
+                }
+                return;
             }
         }
         let a = self.agents.get_mut(&actor).expect("listed");
