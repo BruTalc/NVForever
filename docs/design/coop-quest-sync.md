@@ -206,6 +206,50 @@ guest's copy of the stock. Without Party mode this holds for every such device; 
 script reads a story box's button already run on the host (§8). Scripts that open a screen
 menu such as a workbench stay local.
 
+### 6.2 What a guest's mods open or take
+
+[design] A mod on a guest's game can do for its player what the menus do: unlock a door, a
+container or a terminal, take from a container or a body, or activate a door itself after it
+stopped the player's use to play an animation. The guest's game keeps a list of these
+(`fnv_game::coop_script_acts`) and tells the host with the messages the menus use: the unlock
+(with its key, when the key opened it), the door's new state, and, with Shared loot on, the take
+(coop-social.md, Shared loot). The host checks each as it checks the player's own.
+
+- **What is told**: an unlock and a use by a function script, an event handler or the console, and
+  a take into the player's inventory (`RemoveItemTarget`) by any script, within 300 units of the
+  player. Farther containers are often a mod's own storage, and the host would refuse them.
+- **What is not**: an unlock or a use by an object's, a quest's or an effect's own script, which
+  runs on the host too; anything done to a reference made at run time, which has another number in
+  each game; a take from a container that is more than 300 units from where its plugin places it
+  (a mod moved it to the player, and the host's may still be elsewhere).
+- **What the guest's scripts put into a container is the guest's own.** The host is not told of
+  the put, so it would refuse the take back, and the guest would lose the item. The guest's game
+  counts what its scripts put into each container, by item (`ScriptStock`), takes that much back
+  without asking, and asks for the rest only. It counts `RemoveItemTarget`, `RemoveMeIR`,
+  `RemoveMeIRAlt`, and any removal and gift of the same item in one frame (`RemoveAllItems` and
+  its kin with a target, `RemoveItem` with `AddItem`). Where the count is in doubt the guest keeps
+  the item, and the host's copy may stay too. When the player opens the container's menu and the
+  host accepts, what is left there goes to the host as a put and the count ends; refused, it stays
+  as it is. Each player's game counts its own.
+- **Pace**: the host's guard drops what comes too fast without an answer (`nvf_coop::guard`), so
+  the takes go out at 12 messages at once and 7.5 a second (three for a container) and the unlocks
+  at 2 and 1.5 a second; the rest wait their turn, a container's take until its unlock has gone.
+- **Known limits**:
+  - `RemoveAllItems`, `RemoveMeIR`, `RemoveMeIRAlt`, and `AddItem` with `RemoveItem` are not told
+    as takes.
+  - A mod's own loot menu can still list what the guest's copy held, not what the host's holds.
+  - An item a script only makes in a container (`AddItem`), moves there from the ground
+    (`MoveToContainer`), or takes from the player in one frame and adds there in a later one is not
+    counted as the guest's: the host can refuse it. The host's game may have run the same script,
+    and counted it would be there twice.
+  - `RemoveItemTarget`, `RemoveMeIR` and `RemoveMeIRAlt` make new items at the other end, without
+    condition and mods, for a guest as in single player.
+  - A player who walks out of reach before a waiting take's turn gets it refused: the items go
+    back to the host's container.
+  - The count is not saved. A guest's save has the containers as its own game had them
+    (coop-save.md §5), so what its scripts left in one during a visit is not in the save, as
+    before.
+
 ## 7. The quest lines on a guest
 
 [design] A guest shows "Quest added" and the objective-shown / objective-done lines for **every**
