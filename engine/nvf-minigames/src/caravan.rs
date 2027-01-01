@@ -684,6 +684,13 @@ fn scripts_open(script: Option<ResMut<ScriptState>>, state: Res<State<PlayState>
     rt.game.caravan_requests.clear();
 }
 
+/// Tell the scripts whom the player is playing against (GetMenuTargetRef 1083
+/// [documented: ext-menus.md §1]), before the menu opens and until after it closes.
+fn tell_opponent(rt: &mut nvf_play::script::Runtime, opponent: Option<FormId>) {
+    let target = opponent.map(fnv_game::game::MenuPick::Form);
+    rt.game.set_menu_picks(MENU_CARAVAN, fnv_game::game::MenuPicks { target, selected: None });
+}
+
 fn seed(opponent: FormId, now: f32) -> u64 {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
     t ^ ((opponent.0 as u64) << 20) ^ now.to_bits() as u64
@@ -917,6 +924,7 @@ fn open(
         deck.len()
     );
     let _ = rng.next_u32();
+    tell_opponent(rt, Some(r.opponent));
     rt.game.open_menu(MENU_CARAVAN);
     let mut s = Session {
         opponent: r.opponent,
@@ -1349,6 +1357,7 @@ fn open_pvp(
     let stake = crate::stake::Stake::new(o.leads, funds, [o.mate]);
     wire.out.push(PvpOut::Bet { funds, offer: None, agreed: false });
     info!("caravan: open against {} (a player, {}): {} cards owned, a saved deck of {}; {}; the player has {funds} caps to stake", o.name, o.reference, owned.len(), deck.len(), if o.leads { "this player deals and proposes the stake" } else { "the other deals and proposes the stake" });
+    tell_opponent(rt, Some(o.reference));
     rt.game.open_menu(MENU_CARAVAN);
     let status = if o.leads { tr("Set a stake with Raise, then Accept. A stake of 0 plays for nothing.").to_string() } else { trf("Waiting for {name} to offer a stake.", &[("name", &o.name)]) };
     let mut s = Session {
@@ -2064,6 +2073,7 @@ fn close(mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimState>, script: O
     if rt.game.menu == Some(MENU_CARAVAN) {
         rt.game.close_menu();
     }
+    tell_opponent(rt, None);
 }
 
 fn report(mut exit: MessageReader<AppExit>, stats: Res<CaravanStats>) {
@@ -2663,6 +2673,30 @@ mod pvp_flow {
             assert_eq!(g.turn, OPPONENT);
             rules::choose(&g, OPPONENT, 0.5, &mut ChaCha8Rng::seed_from_u64(1)).expect("a first move")
         }
+    }
+
+    /// GetMenuTargetRef 1083: the opponent from when the menu opens until it closes.
+    #[test]
+    fn the_menu_tells_the_scripts_the_opponent_until_it_closes() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_game::game::MenuPick;
+        let other = FormId(0xFF00_0801);
+        let mut r = Rig::new(true, 0, 100);
+        let w = r.app.world_mut();
+        w.insert_resource(CaravanScreen(None));
+        w.insert_resource(State::new(PlayState::Playing));
+        w.insert_resource(Paused(false));
+        w.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.player.caravan.cards = forms(MINE);
+        w.resource_mut::<PvpWire>().open = Some(PvpOpen { mate: 1, name: "Other".into(), reference: other, leads: true, seed: 7 });
+        let told = |w: &World| w.resource::<ScriptState>().rt.as_ref().unwrap().game.menu_picks(MENU_CARAVAN).target;
+        assert_eq!(told(w), None);
+        w.run_system_once(open_pvp).unwrap();
+        assert!(w.resource::<CaravanScreen>().0.is_some(), "the menu opened");
+        assert_eq!(told(w), Some(MenuPick::Form(other)));
+        w.run_system_once(close).unwrap();
+        // Open again by its code alone: the last opponent is not kept.
+        w.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.open_menu(MENU_CARAVAN);
+        assert_eq!(told(w), None);
     }
 
     #[test]
