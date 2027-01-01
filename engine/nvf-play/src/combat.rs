@@ -1465,6 +1465,10 @@ impl RelayedHit {
 /// location is -1 or a body part's index): its hit blocks run on the host.
 pub const OBJECT_LOCATION: i32 = -1000;
 
+/// [`RelayedHit::location`] of a hit on the weapon the target actor holds (§17): it wears that
+/// weapon in the host's world, and the actor is not hurt (#11002).
+pub const WEAPON_LOCATION: i32 = -1001;
+
 /// A hit from another game (a co-op guest's, [`RelayedHit`]) to apply here as `by`'s.
 #[derive(Message, Debug, Clone, Copy)]
 pub struct RemoteHit {
@@ -1513,6 +1517,17 @@ pub struct SharedImpact {
 }
 
 impl CombatStats {
+    /// A hit of `by`'s for `points` on the weapon `target` holds, in a co-op guest's game: the
+    /// player's own goes to the host, whose world wears and drops that weapon, and nothing is
+    /// worn here ([`WEAPON_LOCATION`], #11002) [design]. False in any other game, which wears it.
+    fn relay_weapon_hit(&mut self, target: FormId, points: f32, info: &HitInfo) -> bool {
+        let Some(out) = self.relay.as_mut() else { return false };
+        if info.attacker == Some(FormId::PLAYER_REF) {
+            out.push(RelayedHit::of(target, points, info, false, None, None));
+        }
+        true
+    }
+
     /// The impacts this game showed since the last take, for the other players' games.
     pub fn take_shared_impacts(&mut self) -> Vec<SharedImpact> {
         self.shared_impacts.as_mut().map(std::mem::take).unwrap_or_default()
@@ -6603,7 +6618,8 @@ fn wear_actor_weapon(
     at: V3,
     parts: Option<&mut ActorParts>,
 ) {
-    if actor == FormId::PLAYER_REF || points <= 0.0 || !npc_weapon_wears(forms, item) {
+    // A co-op guest's NPCs are the host's, whose world wears their weapons (#11002).
+    if actor == FormId::PLAYER_REF || points <= 0.0 || stats.relay.is_some() || !npc_weapon_wears(forms, item) {
         return;
     }
     let Some(w) = wear_weapon(forms, sim, stats, None, Some(broken), script, actor, item, points, Some(at)) else { return };
@@ -6629,10 +6645,13 @@ fn player_equips(sim: &SimState, item: FormId) -> bool {
 
 /// A hit landed on the weapon `target` holds (§17): the hit's damage comes off the
 /// weapon's condition; the actor is not hurt [design: the owner's rule, 2026-10-11].
-/// The weapon is the one the renderer put in the hand (`PosedParts::weapon`); when the
+/// The weapon is the one the renderer put in the hand (`PosedParts::weapon`), or for an actor
+/// it does not draw (a guest's hit in a place only that guest is in) the one its simulation
+/// has equipped; when the
 /// simulation's inventory, rolled on its own, lacks it, one is added first [design]. One
 /// that breaks has left the hand, so the rest of the frame's hits find none
-/// ([`ActorParts::weapon_left`], #10999).
+/// ([`ActorParts::weapon_left`], #10999). Another co-op player's weapon is that player's own:
+/// a hit on the one in their stand-in's hand does nothing here (#11002) [design].
 #[allow(clippy::too_many_arguments)]
 fn strike_weapon(
     forms: &CombatForms,
@@ -6644,9 +6663,17 @@ fn strike_weapon(
     parts: &mut ActorParts,
     target: FormId,
     points: f32,
-    at: V3,
+    at: Option<V3>,
 ) {
-    let Some(item) = parts.by_ref.get(&target.0).and_then(|p| p.weapon) else { return };
+    if script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(target)) {
+        debug!("combat: a hit on the weapon {target} holds does nothing: another player's");
+        return;
+    }
+    let held = match parts.by_ref.get(&target.0) {
+        Some(p) => p.weapon,
+        None => sim.world.equipment(target).unwrap_or_default().into_iter().find(|&i| sim.forms.item(i).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Weapon)),
+    };
+    let Some(item) = held else { return };
     // The player's tweak: shots do not wear the weapon in hand [design: docs/design/tweaks.md].
     if script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.weapons_unhurt_by_hits) {
         return;
@@ -6655,7 +6682,7 @@ fn strike_weapon(
         let _ = sim.world.add_item(target, item, 1);
     }
     stats.weapon_hits += 1;
-    match wear_weapon(forms, sim, stats, hud, Some(broken), script, target, item, points, Some(at)) {
+    match wear_weapon(forms, sim, stats, hud, Some(broken), script, target, item, points, at) {
         Some(w) => {
             info!("combat: hit {target}'s {} for {points:.1}: condition {:.1}% -> {:.1}%", item_name(sim, item), w.before * 100.0, w.after * 100.0);
             if w.broke {
@@ -6741,7 +6768,7 @@ fn remote_hits_land(state: Res<State<PlayState>>, hold: Option<Res<crate::coop_h
     matches!(state.get(), PlayState::Playing | PlayState::Dialogue) || crate::coop_hold::world_goes_on(*state.get(), hold.as_deref().copied().unwrap_or_default())
 }
 
-type RemoteHitContext<'w> = (Option<ResMut<'w, Combat>>, Option<ResMut<'w, PhysState>>, MessageWriter<'w, ActorPush>, Guard<'w>, Option<Res<'w, ActorParts>>);
+type RemoteHitContext<'w> = (Option<ResMut<'w, Combat>>, Option<ResMut<'w, PhysState>>, MessageWriter<'w, ActorPush>, Guard<'w>, Option<ResMut<'w, ActorParts>>, MessageWriter<'w, WeaponBroken>);
 
 /// Hits from another game ([`RemoteHit`]: a co-op guest's on this host's actors), applied
 /// as this game's own are. Only co-op writes a [`RemoteHit`].
@@ -6752,9 +6779,18 @@ fn remote_hits(
     mut script: Option<ResMut<ScriptState>>,
     mut feedback: ResMut<HitFeedback>,
     mut messages: MessageWriter<ActorHit>,
-    (mut combat, mut phys, mut pushes, guard, parts): RemoteHitContext,
+    (mut combat, mut phys, mut pushes, guard, mut parts, mut broken): RemoteHitContext,
 ) {
     for RemoteHit { by, hit, from_guest } in remote.read().copied() {
+        // A guest's hit on the weapon an NPC holds: this world's weapon takes it, as a shot of
+        // this game's own does (#11002).
+        if hit.location == WEAPON_LOCATION {
+            if let (Some(c), Some(parts)) = (combat.as_deref(), parts.as_deref_mut()) {
+                info!("combat: {by}'s hit (another game's) on the weapon {} holds", hit.target);
+                strike_weapon(&c.forms, &mut sim, &mut stats, None, &mut broken, script.as_deref_mut(), parts, hit.target, hit.dealt, hit.more.hit_pos);
+            }
+            continue;
+        }
         // A shot on a placed object (not an actor): its hit blocks run, as `by`'s, and it
         // takes the damage, as a shot of this game's own does (the projectile branch).
         if hit.location == OBJECT_LOCATION && !sim.is_actor(hit.target.0) {
@@ -8307,7 +8343,10 @@ fn melee(
             let (ap, tp) = hit_perks(script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, id, Some(target));
             if hit.part == Some(WEAPON_PART) {
                 let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
-                strike_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), &mut broken, script.as_deref_mut(), &mut parts, target, d.raw, hit.point);
+                let info = HitInfo { attacker: Some(FormId::PLAYER_REF), weapon: Some(id), location: WEAPON_LOCATION, hit_pos: Some(hit.point), hit_dir: fnv_game::combat::unit_hit_dir(player.look_dir()), ..HitInfo::default() };
+                if !stats.relay_weapon_hit(target, d.raw, &info) {
+                    strike_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), &mut broken, script.as_deref_mut(), &mut parts, target, d.raw, Some(hit.point));
+                }
                 continue;
             }
             let resist = target_resist(script.as_deref_mut(), &mut sim, target, &w);
@@ -10459,7 +10498,10 @@ fn fly(
         let (ap, tp) = hit_perks(script.as_deref_mut(), &mut sim, shooter, id, Some(target));
         if p.part == Some(WEAPON_PART) {
             let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
-            strike_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), &mut effects.3, script.as_deref_mut(), &mut parts, target, d.raw, p.point);
+            let info = HitInfo { attacker: Some(shooter), weapon: Some(id), location: WEAPON_LOCATION, hit_pos: Some(p.point), hit_dir: fnv_game::combat::unit_hit_dir(p.dir), ammo: shot_ammo, ..HitInfo::default() };
+            if !stats.relay_weapon_hit(target, d.raw, &info) {
+                strike_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), &mut effects.3, script.as_deref_mut(), &mut parts, target, d.raw, Some(p.point));
+            }
             continue;
         }
         // A piece of gore (an exploded part's bits, dismemberment.md §6) is seen hit, no more.
@@ -13566,7 +13608,7 @@ mod tests {
         #[test]
         fn host_blocks_guest_blows_once_and_a_power_attack_opens_the_guard() {
             let mut app = make_app(false, false);
-            app.add_message::<RemoteHit>().add_systems(Update, remote_hits.after(melee));
+            app.add_message::<RemoteHit>().add_message::<WeaponBroken>().add_systems(Update, remote_hits.after(melee));
             app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
             let blow = |app: &mut App, from_guest, power, y| {
                 app.world_mut().resource_mut::<SimState>().world.get(TARGET_REF).unwrap().pos = [0.0, y, 0.0];

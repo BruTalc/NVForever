@@ -520,13 +520,17 @@ pub(crate) struct Coop {
     reactions: Vec<(nvf_coop::acts::Who, u8, f32)>,
     /// A guest's: the blows the host's NPCs died of, until their bodies fall here.
     killed: HashMap<u32, acts::Killed>,
+    /// A guest's: the host's NPCs that lost the weapon in their hand, and which, until
+    /// [`acts::disarms_in`] takes it from their copies here.
+    disarmed: Vec<(u32, FormId)>,
     /// A guest's: the lying bodies this game's own shots shoved, and when (seconds of `Time`).
     shoved: HashMap<u32, f32>,
     /// A guest's: the falls of the host's knocked-down NPCs here ([`lies`]).
     falls: HashMap<u32, lies::Fall>,
     /// A host's: its knocked-down NPCs as the guests were told where they lie ([`lies`]).
     lying: HashMap<u32, lies::Told>,
-    /// A host's: the kills told once, and when, to be told again ([`acts::kills_out`]).
+    /// A host's: the kills and disarms told once, and when, to be told again
+    /// ([`acts::kills_out`], [`acts::disarms_out`]).
     kills_again: Vec<(nvf_coop::acts::Act, f32)>,
     /// A host's: what its NPCs were asked to play last frame, told this frame ([`acts`]).
     npc_begun: Vec<PlayAttack>,
@@ -732,6 +736,7 @@ impl Coop {
             npc_limps: HashMap::new(),
             reactions: Vec::new(),
             killed: HashMap::new(),
+            disarmed: Vec::new(),
             shoved: HashMap::new(),
             falls: HashMap::new(),
             lying: HashMap::new(),
@@ -985,7 +990,7 @@ impl Plugin for CoopPlugin {
             .add_systems(Update, late_throws.after(follow_npcs).run_if(coop_runs))
             .add_systems(Update, traps::traps.after(replication::replicate).run_if(coop_runs))
             .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate)).run_if(coop_runs))
-            .add_systems(Update, ((acts::reactions_out, acts::kills_out).before(replication::replicate).after(share_npcs), (acts::own_shoves, acts::kill_shoves.after(replication::corpses_in)).chain().after(replication::replicate), acts::reactions_in.after(replication::replicate), acts::remote_limps.after(take_events)).run_if(coop_runs))
+            .add_systems(Update, ((acts::reactions_out, (acts::kills_out, acts::disarms_out).chain()).before(replication::replicate).after(share_npcs), acts::disarms_in.after(replication::replicate), (acts::own_shoves, acts::kill_shoves.after(replication::corpses_in)).chain().after(replication::replicate), acts::reactions_in.after(replication::replicate), acts::remote_limps.after(take_events)).run_if(coop_runs))
             .add_systems(Update, (replication::blasts_out.before(replication::replicate), replication::blasts_in.after(replication::replicate)).run_if(coop_runs))
             .add_systems(Update, (replication::shots_out.before(replication::replicate), replication::shots_in.after(replication::replicate)).run_if(coop_runs))
             .add_systems(Update, (replication::impacts_out.before(replication::replicate), replication::impacts_in.after(replication::replicate)).run_if(coop_runs))
@@ -3177,6 +3182,10 @@ fn hit_view(h: &RelayedHit) -> HitView {
 /// `kind`: what the target is here, when it is loaded; `destructible`: it has destruction
 /// stages.
 fn host_takes_hit(h: &RelayedHit, actor: bool, kind: Option<checks::ThingKind>, destructible: bool) -> bool {
+    // The weapon of one of the host's actors (#11002); another player's is that player's own.
+    if h.location == HitView::WEAPON {
+        return actor && !is_puppet(h.target.0);
+    }
     if h.location != HitView::OBJECT {
         // A shot that struck scenery is no hit on anyone: sent as one, the host refused
         // it as a hit on a thing that takes no hits (the Ultra-Luxe's bar counter, 47
@@ -3723,6 +3732,11 @@ fn take_events(
                 }
                 // The guest's presentation does not decide what the host accepts.
                 let on_player = h.target == FormId::PLAYER_REF || coop.peers.values().any(|p| p.actor == Some(h.target));
+                // A player's weapon is that player's own, and wears in its own game (#11002).
+                if h.location == HitView::WEAPON && on_player {
+                    info!("co-op: player {}'s hit on the weapon {} holds dropped: a player's", id + 1, h.target);
+                    continue;
+                }
                 if !coop.friendly_fire && (on_player || rt.as_deref().is_some_and(|rt| rt.game.is_coop_companion(h.target))) {
                     info!("co-op: player {}'s hit on {} dropped: friendly fire is off", id + 1, h.target);
                     continue;
@@ -3932,6 +3946,7 @@ fn take_events(
                             info!("co-op: the host's {r:08X} died of a blow (location {location}, shoved by {dv:?})");
                             coop.killed.insert(r, acts::Killed { at: now, location, point: point.map(|v| v as f32), dv: dv.map(f32::from) });
                         }
+                        (nvf_coop::acts::Who::Npc(r), nvf_coop::acts::What::Disarmed { weapon }) => coop.disarmed.push((r, FormId(weapon))),
                         (nvf_coop::acts::Who::Npc(r), nvf_coop::acts::What::Limps { on }) => {
                             coop.npc_limps.insert(r, (on, now));
                         }
@@ -5230,6 +5245,7 @@ fn follow_npcs(
             coop.npc_limps.clear();
             coop.reactions.clear();
             coop.killed.clear();
+            coop.disarmed.clear();
             coop.shoved.clear();
             // One in flight falls on by itself.
             for (r, _) in coop.falls.drain() {
@@ -5373,7 +5389,12 @@ fn follow_npcs(
         info!("replication: this guest runs no world logic; the host's world is drawn");
     }
     if let (Some(out), Some(link)) = (stats.relay.as_mut(), coop.link.as_ref()) {
+        let weapon_hits = link.supports_peer(0, nvf_coop::net::WEAPON_HITS_FEATURE);
         for h in out.drain(..) {
+            let on_weapon = h.location == HitView::WEAPON;
+            if on_weapon && !weapon_hits {
+                continue;
+            }
             let actor = sim.as_deref().is_none_or(|s| s.is_actor(h.target.0));
             let kind = sim.as_deref().and_then(|s| {
                 use checks::HostWorld as _;
@@ -5386,7 +5407,7 @@ fn follow_npcs(
             info!("co-op: the host gets this game's hit on {} for {:.1}", h.target, h.dealt);
             link.send_hit(hit_view(&h));
             if let Some(t) = coop.npcs.get_mut(&h.target.0) {
-                t.struck_at = (!h.power && h.more.blast.is_none() && is_melee(actor_world.as_deref(), h.weapon)).then_some(now);
+                t.struck_at = (!on_weapon && !h.power && h.more.blast.is_none() && is_melee(actor_world.as_deref(), h.weapon)).then_some(now);
             }
         }
     }
@@ -7333,6 +7354,17 @@ mod tests {
         assert!(host_takes_hit(&on(0x0010_4C80, 0), true, Some(ThingKind::Actor), false));
         assert!(host_takes_hit(&on(PUPPET_REF + 1, 0), false, None, false));
         assert!(!host_takes_hit(&on(0x0013_DA2F, HitView::NO_PART), false, Some(ThingKind::Other), false));
+    }
+
+    /// #11002: a guest's hit on the weapon an NPC holds is the host's to take; one on another
+    /// player's weapon is not sent.
+    #[test]
+    fn a_guests_hit_on_a_held_weapon_goes_to_the_host() {
+        assert_eq!(HitView::WEAPON, nvf_play::combat::WEAPON_LOCATION);
+        let on = |target: u32| relayed_hit(&HitView { target, dealt: 20.0, weapon: 7, location: HitView::WEAPON, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0, poison: 0, at: None });
+        assert!(host_takes_hit(&on(0x0010_4C80), true, Some(checks::ThingKind::Actor), false));
+        assert!(!host_takes_hit(&on(0x0013_DA2F), false, Some(checks::ThingKind::Other), true));
+        assert!(!host_takes_hit(&on(PUPPET_REF + 1), true, None, false));
     }
 
     /// An empty Username joins as "Courier" (#7301): messages about a player name its character.
