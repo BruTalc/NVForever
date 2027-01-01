@@ -148,6 +148,8 @@ pub const PARTY_BOX_VARS_FEATURE: u32 = features::PARTY_BOX_VARS;
 pub const REWARD_EARLY_FEATURE: u32 = features::REWARD_EARLY;
 /// Temporary scene placements with guest-local base identities.
 pub const SCENE_CLONES_FEATURE: u32 = features::SCENE_CLONES;
+/// Negotiated optional hits on held weapons (`engine/nvf-coop/features/weapon-hits.wire`, #11002).
+pub const WEAPON_HITS_FEATURE: u32 = features::WEAPON_HITS;
 /// Negotiated optional items through a trap's volume (`engine/nvf-coop/features/item-crossings.wire`, #10904).
 pub const CROSSINGS_FEATURE: u32 = features::CROSSINGS;
 /// Lock changes and digests name the reference that owns the lock.
@@ -443,7 +445,8 @@ pub mod revive_perk {
 /// host's NPCs' on a guest's player (to that guest). `target` is the reference hit (in
 /// the load order every game runs), `dealt` the damage the hitter's game rolled,
 /// `weapon` the WEAP FormID (0: none, unarmed), `location` the body part hit (-1: none;
-/// [`HitView::OBJECT`]: a placed object that is not an actor), and `limb` what the hit
+/// [`HitView::OBJECT`]: a placed object that is not an actor; [`HitView::WEAPON`]: the weapon
+/// an actor holds), and `limb` what the hit
 /// did to the part's condition.
 ///
 /// The rest says what the hit was, for the game that applies it to give it the effects
@@ -508,6 +511,10 @@ impl HitView {
     /// [`HitView::location`] of a shot on a placed object that is not an actor: its hit
     /// blocks run on the host.
     pub const OBJECT: i32 = -1000;
+    /// [`HitView::location`] of a hit on the weapon the target actor holds: the host's world
+    /// wears that weapon and the actor is not hurt. Sent only to a host with
+    /// [`WEAPON_HITS_FEATURE`].
+    pub const WEAPON: i32 = -1001;
     /// [`HitView::location`] of a hit on no body part.
     pub const NO_PART: i32 = -1;
 }
