@@ -134,30 +134,36 @@ Issue #2345. Code: `fnv_world::WorldIndex::take_parent_data`, `WorldIndex::lod_w
   glows. Drawn there, they hid the ruins behind flat blocks: owner's screenshot,
   2026-10-11]. The renderer takes the camera's position for the player's
   (`engine/nvforever/src/imposters.rs`).
-- **A listed reference without the Imposter flag is displayed in its region too when it is
-  persistent** (#11287) [observed: the original, 2027-01-01]. LonesomeRoad.esm's two nuclear
-  clouds, 0x0100CEDF and 0x0100CEE0, each told `PlayGroup Forward 1`, were drawn 68,000 and
-  151,000 units from the player at (−73042, −48064) in WastelandNV, over the distant land,
-  covered by near hills and not faded out by the fog; before the call nothing showed. They
-  store no `XSRF`, are persistent (0x400), and are all that the region
-  `vMapCanSupportPCHere` (0x0015F432), in which the player stood, lists [observed: the
-  records]. The editor draws a listed reference only with the flag [documented: GECK wiki
-  "Reference"].
-  - **Not persistent: not displayed** [observed: the same day]: two sheets of the Divide's
-    sandstorm, 0x0100CF44 and 0x0100CF45 (`DLC04SandStorm2x1.NIF`), listed by
-    `NVDLC04DivideRadioTowers`, were not seen from 34,000 to 42,000 units inside or outside
-    the region, where `IsFormValid` gave 0 for them; from 10,700 units both were drawn.
+- **What is drawn from afar: a reference that is listed, persistent and enabled, while the
+  player is inside the region's area; its own Imposter flag does not decide it** (#11287)
+  [observed: the original, 2027-01-01, each condition taken away alone].
+  - LonesomeRoad.esm's two nuclear clouds, 0x0100CEDF and 0x0100CEE0, each told
+    `PlayGroup Forward 1`, were drawn 68,000 and 151,000 units from the player at
+    (−73042, −48064) in WastelandNV, over the distant land, covered by near hills and not
+    faded out by the fog; before the call nothing showed. They store no `XSRF`, are
+    persistent (0x400), and are all that the region `vMapCanSupportPCHere` (0x0015F432), in
+    which the player stood, lists [observed: the records]. The editor draws a listed
+    reference only with the flag [documented: GECK wiki "Reference"].
+  - *Outside the area*: the first cloud was not drawn from 68,165 units, and was from 68,230
+    inside it.
+  - *Not persistent*: the five sheets of the Divide's sandstorm that
+    `NVDLC04DivideRadioTowers` lists, 0x0100CF42 to 0x0100CF46, three of them (42, 43, 46)
+    with the flag, were not drawn from 31,600 to 42,000 units inside the region, where
+    `IsFormValid` gave 0 for them; the two without the flag were drawn from 10,700 units.
+  - *On no list*: a persistent radio dish of Black Mountain, 0x0016D552, was not drawn from
+    30,000 and 60,000 units.
+  - Not known: whether the original shows the flagged ones that are not persistent from near,
+    and whether the player's or the camera's place counts.
   - Census of the base game and the add-ons [observed: every `RDID` against the flags and
-    `XSRF` of what it names]: 317 listed references are flagged and persistent, 5 flagged and
-    not persistent (0x00171400, 0x001730C2, 0x0100CF42, 0x0100CF43, 0x0100CF46), 2 persistent
-    without the flag (the clouds), 3 neither (the sheets and 0x0010E8F6). Whether the original
-    shows the 5 from afar is not known; ours does, by their flag [hypothesis].
-  - Ours: a persistent one without the flag is an ordinary reference of its cell as well, so
-    the list draws it only while its cell is not loaded and no option draws it there, and
-    leaves one that is visible when distant to the distant land's blocks [design].
-  - Whether the original draws persistent references that no region lists beyond the loaded
-    cells is not known: the other far ones seen that day, 0x0015D283 and 0x00172671, are
-    flagged and listed imposters.
+    `XSRF` of what it names]: 317 listed references are flagged and persistent, 2 persistent
+    without the flag (the clouds), 5 flagged and not persistent (the three sheets, 0x00171400
+    and 0x001730C2), 3 neither (the other two sheets and 0x0010E8F6).
+  - Ours: a flagged reference is never drawn by its cell, so one that is not persistent is
+    drawn from the list while its cell is loaded [design: 0x00171400, a flat stand-in, stands
+    on the full building's walls, outside the regions that list it]. A persistent one without
+    the flag is an ordinary reference of its cell as well: the list draws it only while its
+    cell is not loaded and no option draws it there, and leaves one that is visible when
+    distant to the distant land's blocks [design].
 - **Engine-defined base objects** [observed]: 102 WastelandNV references name a base
   FormID below 0x800 that no master defines (e.g. 0x17 on references carrying portal /
   occlusion box data in XPRM/XOCP). These are built into the engine [hypothesis] and are

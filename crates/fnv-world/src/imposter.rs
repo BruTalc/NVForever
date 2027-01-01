@@ -10,10 +10,9 @@
 //! buildings they stand in for, e.g. Bldg03Imposter02 0015EFBC on the BLD11 pieces
 //! south-east of the Poseidon gas station, and the region there (StripImposterClose)
 //! lists only the near versions of the Strip's light glows; drawing them hid the ruins
-//! behind flat blocks, owner's screenshot 2026-10-11]. A listed reference without the flag
-//! is displayed there too when it is persistent [observed: the two nuclear clouds after
-//! Lonesome Road, and two sheets of sandstorm, not persistent, that are not; #11287,
-//! docs/spec-notes/world.md §2].
+//! behind flat blocks, owner's screenshot 2026-10-11]. From afar it
+//! is displayed when it is listed, persistent and enabled and the player is inside the region's
+//! area, with or without its own flag [observed: #11287, docs/spec-notes/world.md §2].
 
 use crate::fields::{formid_of, global, num, Fields};
 use crate::placed::ref_flags;

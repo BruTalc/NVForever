@@ -1,16 +1,17 @@
-//! Imposters: references with the XSRF Imposter flag are drawn while the camera stands
-//! in a region whose imposter list names them, at any distance, and not otherwise; cells
-//! never draw them (`world::load_cell`). The rule and its sources: `fnv_world::imposter`,
+//! Imposters: references drawn while the camera stands in a region whose imposter list
+//! names them, at any distance. The rule and its sources: `fnv_world::imposter`,
 //! docs/spec-notes/world.md §2.
 //!
-//! A listed reference without the flag is drawn from the list too when it is persistent
-//! (#11287: the two nuclear clouds after Lonesome Road, 68,000 and 151,000 units from the
-//! Canyon Wreckage [observed in the original, 2027-01-01]); one that is not persistent is not
-//! (two sheets of the Divide's sandstorm [observed there too]: from afar the game does not
-//! have the reference). It is an ordinary reference of its cell as well, so the list
-//! draws it only while nothing else does ([`from_list`]): not while its cell is loaded or
-//! drawn by the full-detail ring or the distant objects, and not when it is visible when
-//! distant, which the distant land's own blocks hold [design].
+//! From afar the list draws a reference when it is persistent, whether or not it carries the
+//! Imposter flag (XSRF) itself (#11287) [observed in the original, 2027-01-01: the two
+//! nuclear clouds after Lonesome Road, listed, persistent and not flagged, are drawn 68,000
+//! and 151,000 units away; five listed sheets of the Divide's sandstorm, not persistent,
+//! three of them flagged, are not]. What the flag still decides [design]: cells never draw a
+//! flagged reference (`world::load_cell`), so a persistent one comes from the list alone and
+//! one that is not persistent from the list while its own cell is loaded. One without the
+//! flag is an ordinary reference of its cell as well, so the list draws it only while nothing
+//! else does: not while its cell is loaded or drawn by the full-detail ring or the distant
+//! objects, and not when it is visible when distant, which the distant land's own blocks hold.
 //!
 //! WastelandNV's are the Strip's walls, hotels and light glows and the South Vegas
 //! buildings, as flat stand-ins seen from far vantage points (StripImposter,
@@ -44,8 +45,9 @@ pub struct Imposters {
     chosen: Option<(u32, Vec<usize>)>,
     /// What those regions list, and whether the list may draw each.
     listed: Vec<(fnv_world::Placement, Listed)>,
-    /// The listed references another path drew when the drawn set was chosen.
-    covered: Vec<u32>,
+    /// Of the listed references whose drawing depends on their cells, those drawn from the
+    /// list when the set was chosen.
+    by_cell: Vec<u32>,
     /// Reference → the entity holding its model (a child of the world root).
     drawn: HashMap<u32, Entity>,
 }
@@ -53,10 +55,13 @@ pub struct Imposters {
 /// What a region's list means for a reference it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Listed {
-    /// An imposter by its own flag: drawn from the list alone.
-    Flagged,
-    /// Persistent and without the flag, drawn with its cell too; the grid square it stands in.
-    Plain((i32, i32)),
+    /// Flagged and persistent: drawn from the list alone, at any distance.
+    Always,
+    /// Persistent without the flag: at any distance while its grid square's own drawing does
+    /// not show it.
+    Far((i32, i32)),
+    /// Flagged, not persistent: only while its grid square is loaded.
+    Near((i32, i32)),
     /// Never drawn from the list: off at the start, neither flagged nor persistent, or held
     /// by the distant land's blocks.
     Never,
@@ -64,24 +69,24 @@ enum Listed {
 
 /// The kind of a listed reference; `distant`: it is visible when distant.
 fn listed_kind(p: &fnv_world::Placement, enabled: bool, distant: bool) -> Listed {
-    if !enabled {
-        Listed::Never
-    } else if p.imposter {
-        Listed::Flagged
-    } else if p.flags & ref_flags::PERSISTENT == 0 || distant || !p.draws_base_model() {
-        Listed::Never
-    } else {
-        Listed::Plain(fnv_world::cell_of(p.position[0], p.position[1]))
+    let cell = fnv_world::cell_of(p.position[0], p.position[1]);
+    let persistent = p.flags & ref_flags::PERSISTENT != 0;
+    match (p.imposter, persistent) {
+        _ if !enabled => Listed::Never,
+        (true, true) => Listed::Always,
+        (true, false) => Listed::Near(cell),
+        (false, true) if !distant && p.draws_base_model() => Listed::Far(cell),
+        _ => Listed::Never,
     }
 }
 
-/// Whether the list draws a reference of this kind; `covered` is asked only for one without
-/// the flag: whether its grid square's own drawing shows it.
-fn from_list(kind: Listed, covered: impl FnOnce((i32, i32)) -> bool) -> bool {
+/// Whether the list draws a reference whose drawing depends on its cell: `loaded`, the grid
+/// square is; `drawn`, its own drawing (a loaded cell or an option's) shows the reference.
+fn by_cell(kind: Listed, loaded: impl FnOnce((i32, i32)) -> bool, drawn: impl FnOnce((i32, i32)) -> bool) -> bool {
     match kind {
-        Listed::Flagged => true,
-        Listed::Plain(cell) => !covered(cell),
-        Listed::Never => false,
+        Listed::Far(cell) => !drawn(cell),
+        Listed::Near(cell) => loaded(cell),
+        Listed::Always | Listed::Never => false,
     }
 }
 
@@ -127,18 +132,18 @@ pub fn update(
             })
             .collect();
     }
-    let drawn_there = |r: u32, c: (i32, i32)| streamer.loaded.contains_key(&c) || ring.draws(c, r) || far.draws(c, r);
-    let covered: Vec<u32> = state
+    let loaded = |c: (i32, i32)| streamer.loaded.contains_key(&c);
+    let now: Vec<u32> = state
         .listed
         .iter()
-        .filter(|(p, kind)| matches!(kind, Listed::Plain(_)) && !from_list(*kind, |c| drawn_there(p.form_id, c)))
+        .filter(|(p, kind)| by_cell(*kind, loaded, |c| loaded(c) || ring.draws(c, p.form_id) || far.draws(c, p.form_id)))
         .map(|(p, _)| p.form_id)
         .collect();
-    if !moved && state.covered == covered {
+    if !moved && state.by_cell == now {
         return;
     }
     let want: Vec<fnv_world::Placement> =
-        state.listed.iter().filter(|(p, kind)| from_list(*kind, |_| covered.contains(&p.form_id))).map(|(p, _)| p.clone()).collect();
+        state.listed.iter().filter(|(p, kind)| *kind == Listed::Always || now.contains(&p.form_id)).map(|(p, _)| p.clone()).collect();
     let gone: Vec<u32> = state.drawn.keys().filter(|r| !want.iter().any(|p| p.form_id == **r)).copied().collect();
     for r in &gone {
         if let Some(e) = state.drawn.remove(r) {
@@ -169,7 +174,7 @@ pub fn update(
         names.join(", ")
     );
     state.chosen = Some(key);
-    state.covered = covered;
+    state.by_cell = now;
     hand_to_scripts(&mut script, &state.drawn);
 }
 
@@ -190,26 +195,34 @@ mod tests {
     use super::*;
     use crate::world::tests::flagged_placement;
 
-    /// #11287: a listed persistent reference is drawn from the list with or without its own
-    /// Imposter flag; without it only while its cell's own drawing does not show it. One that
-    /// is neither flagged nor persistent stays away.
+    /// #11287: from afar the list draws persistent references, with or without their own
+    /// Imposter flag, and no others; none is drawn by the list and its cell at once.
     #[test]
-    fn a_listed_persistent_reference_needs_no_flag() {
-        let flagged = flagged_placement(true, false);
-        let mut plain = flagged_placement(false, false);
-        plain.position = [-93_165.0, -113_259.0, 13_170.0];
-        assert_eq!(listed_kind(&plain, true, false), Listed::Never, "not persistent: only with its cell");
-        plain.flags = ref_flags::PERSISTENT;
-        let kind = listed_kind(&plain, true, false);
-        assert_eq!(kind, Listed::Plain((-23, -28)));
-        assert!(from_list(kind, |_| false), "its cell is not drawn: the list shows it");
-        assert!(!from_list(kind, |c| c == (-23, -28)), "drawn with its cell: not twice");
-        assert_eq!(listed_kind(&plain, true, true), Listed::Never, "the distant land's blocks hold it");
-        assert_eq!(listed_kind(&plain, false, false), Listed::Never, "off at the start");
-        let volume = fnv_world::Placement { flags: ref_flags::PERSISTENT, ..flagged_placement(false, true) };
+    fn a_listed_reference_is_far_drawn_when_persistent() {
+        let cell = (-23, -28);
+        let at = |imposter: bool, persistent: bool| fnv_world::Placement {
+            position: [-93_165.0, -113_259.0, 13_170.0],
+            flags: if persistent { ref_flags::PERSISTENT } else { 0 },
+            ..flagged_placement(imposter, false)
+        };
+        let kind = |imposter, persistent| listed_kind(&at(imposter, persistent), true, false);
+        assert_eq!(kind(true, true), Listed::Always);
+        assert_eq!(kind(false, false), Listed::Never, "only with its cell");
+
+        let far = kind(false, true);
+        assert_eq!(far, Listed::Far(cell));
+        assert!(by_cell(far, |_| false, |_| false), "its cell is not drawn: the list shows it");
+        assert!(!by_cell(far, |_| true, |c| c == cell), "drawn with its cell: not twice");
+
+        let near = kind(true, false);
+        assert_eq!(near, Listed::Near(cell));
+        assert!(!by_cell(near, |_| false, |_| false), "flagged, not persistent: not from afar");
+        assert!(by_cell(near, |c| c == cell, |_| false), "its cell leaves it to the list");
+
+        assert_eq!(listed_kind(&at(false, true), true, true), Listed::Never, "the distant land's blocks hold it");
+        assert_eq!(listed_kind(&at(true, true), true, true), Listed::Always);
+        assert_eq!(listed_kind(&at(true, true), false, false), Listed::Never, "off at the start");
+        let volume = fnv_world::Placement { primitive: true, ..at(false, true) };
         assert_eq!(listed_kind(&volume, true, false), Listed::Never, "an editor volume");
-        let kind = listed_kind(&flagged, true, true);
-        assert_eq!(kind, Listed::Flagged, "as before, persistent or not, also when visible when distant");
-        assert!(from_list(kind, |_| panic!("not asked: cells never draw it")));
     }
 }
