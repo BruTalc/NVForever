@@ -11,6 +11,10 @@ pub fn reward_xp(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     if g.coop_replaying {
         return none();
     }
+    // A lesson the other player had first: this XP went to every player there (`crate::lessons`).
+    if g.lesson_paid() {
+        return none();
+    }
     let n = a.num(0)?.trunc();
     // The revision's XP given back: the experience was never taken (`crate::revision`).
     if crate::revision::keeps(ctx, FormId::PLAYER_REF, || format!("the experience ({n} XP not given again)")) {
