@@ -849,6 +849,10 @@ fn init_mod_file_roots_with_home(d: &nvf_assets::GameData, home: Option<&fnv_ins
     // the HUD and Pip-Boy were coloured 0 0 0, black]. (Walking the 1,665 mod folders on disk
     // instead was tried: every lookup then walked them, and the start never finished.)
     let list_vfs = d.vfs.clone();
+    // The archives' paths, for the listings that take them in (kNVSE's animation folders,
+    // `mod_files::files_under_with_archives`).
+    let paths_vfs = d.vfs.clone();
+    fnv_game::mod_files::set_archive_paths(Some(std::sync::Arc::new(move |keep: &dyn Fn(&str) -> bool| paths_vfs.paths(keep))));
     let legacy = home.map(fnv_install::EngineHome::mods);
     fnv_game::mod_files::update_roots(move |r| {
         r.legacy = legacy;
