@@ -507,6 +507,9 @@ fn an_escort_and_the_one_it_leads_do_not_wait_for_each_other() {
         assert!(ev.iter().any(|e| matches!(e, AiEvent::Arrived { .. })), "guarded {guarded}: {ev:?}");
         assert!(dist(s.feet(R_LEADER), [1850.0, 150.0, 0.0]) < 40.0, "guarded {guarded}: {:?}", s.feet(R_LEADER));
         assert!(dist(s.feet(R_GUEST), s.feet(R_LEADER)) < 150.0);
+        // It walks along, and does not start and stop all the way.
+        let starts = s.events(R_GUEST).iter().filter(|e| matches!(e, AiEvent::Follow { .. })).count();
+        assert!(starts <= 6, "guarded {guarded}: {starts} starts");
     }
 }
 

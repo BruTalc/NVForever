@@ -713,6 +713,9 @@ pub const FOLLOW_SLOWEST: f32 = 0.5;
 /// step with: it goes on at the target's pace within its distance rather than stopping
 /// there and setting off again [our choice].
 pub const FOLLOW_MOVING: f32 = 20.0;
+/// How far inside the distance at which it sets off one led by the actor it follows stops
+/// ([`Ai::leads`]), game units [design].
+const LED_STOP_INSET: f32 = 16.0;
 /// In a column of followers ([`Ai::ahead_in_column`]), how near each one after the first
 /// keeps to the one ahead of it, game units, at most the package's own distance [our
 /// choice: the owner's playtest of 2026-10-24 asked for followers of one leader to walk
@@ -3339,6 +3342,8 @@ impl Ai {
             // has not stood about since (a second more without the way planned again).
             let in_step = following.is_some_and(|(_, replan, pace)| pace.is_some_and(|v| v >= FOLLOW_MOVING) && (moved || game.time < replan + 1.0));
             let stop_at = follow_stop_at(keep, self.cfg.arrive, in_step, ahead.is_some());
+            // It starts again at `keep`: a little inside, or it starts and stops by turns.
+            let stop_at = if led.is_some() { stop_at.min((keep - LED_STOP_INSET).max(self.cfg.arrive)) } else { stop_at };
             if away <= stop_at && (feet.pos[2] - target.pos[2]).abs() <= 256.0 {
                 let a = self.agents.get_mut(&actor).expect("listed");
                 (a.walker.follower, a.activity, a.following, a.follow_no_way) = (None, Activity::There, None, None);
