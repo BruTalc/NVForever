@@ -531,6 +531,7 @@ fn a_guests_mods_unlocks_and_takes_are_told() {
     let s = g.world.get(FormId::PLAYER_REF).unwrap();
     (s.cell, s.pos) = (Some(FormId(ROOM)), [0.0; 3]);
     let (near, far, junk) = (FormId(CHEST_REF), FormId(FAR_CHEST_REF), FormId(MISC));
+    let asks = |g: &Game| g.coop_script_stock.asking().into_iter().map(|r| (r, g.coop_script_stock.asks(r))).collect::<Vec<_>>();
     let play = |g: &mut Game| {
         for r in [near, far] {
             g.world.lock(r, Some(50)).unwrap();
@@ -539,10 +540,10 @@ fn a_guests_mods_unlocks_and_takes_are_told() {
         q(g, "TestChestRef.Unlock\nTestChestRef.Unlock\nFarChestRef.Unlock\nTestChestRef.RemoveItemTarget TestJunk PlayerREF 2\nFarChestRef.RemoveItemTarget TestJunk PlayerREF 2\nTestChestRef.RemoveItemTarget TestJunk FarChestRef 1");
         g.take_coop_script_acts()
     };
-    assert!(play(&mut g).is_empty(), "alone or the host: nobody to tell");
+    assert!(play(&mut g).is_empty() && asks(&g).is_empty(), "alone or the host: nobody to tell");
     g.coop_guest = true;
-    let told = [ScriptAct::Unlocked { reference: near, terminal: false }, ScriptAct::Took { from: near, item: junk, count: 2 }];
-    assert_eq!(play(&mut g), told, "once for the lock, the player's own take only");
+    assert_eq!(play(&mut g), [ScriptAct::Unlocked { reference: near, terminal: false }], "once for the lock");
+    assert_eq!(asks(&g), [(near, vec![(junk, 2)])], "the player's own take near by only");
     assert!(g.take_coop_script_acts().is_empty());
     // Activated for the player: told as the player's use, with the key when it was locked.
     let used = |g: &mut Game, source: &str| {
@@ -556,4 +557,56 @@ fn a_guests_mods_unlocks_and_takes_are_told() {
     // A mod that stops the player's use, plays an animation and activates it itself.
     let opened = ScriptAct::Used { reference: FormId(KEY_CHEST_REF), key: Some(junk) };
     assert_eq!(used(&mut g, "KeyChestRef.Activate PlayerREF 1"), [opened]);
+}
+
+/// What a guest's scripts put into a container is the guest's own: taken back by any of the
+/// ways scripts move items, whole or in part, the host is not asked for it. Only what is taken
+/// beyond it is asked for.
+#[test]
+fn a_guests_scripts_take_back_what_they_put_without_asking() {
+    use fnv_sim::inventory::Extra;
+    let f = fixture();
+    let mut g = game(&f);
+    let (me, near, far, junk) = (FormId::PLAYER_REF, FormId(CHEST_REF), FormId(FAR_CHEST_REF), FormId(MISC));
+    let s = g.world.get(me).unwrap();
+    (s.cell, s.pos) = (Some(FormId(ROOM)), [0.0; 3]);
+    g.coop_guest = true;
+    let have = |g: &mut Game, of: FormId| g.world.item_count(of, junk).unwrap();
+    let worn = Extra { condition: Some(0.5), ..Extra::default() };
+    g.world.add_item_extra(me, junk, 6, worn).unwrap();
+    // Each pair of scripts puts 3 of the player's 6 into the chest and takes them back.
+    for (put, back) in [
+        ("player.RemoveItemTarget TestJunk TestChestRef 3", "TestChestRef.RemoveItemTarget TestJunk PlayerREF 3"),
+        ("player.RemoveItemTarget TestJunk TestChestRef 3", "TestChestRef.RemoveItemTarget TestJunk PlayerREF 1\nTestChestRef.RemoveItemTarget TestJunk PlayerREF 2"),
+        ("player.RemoveAllItems TestChestRef\nTestChestRef.RemoveItemTarget TestJunk PlayerREF 3", "TestChestRef.RemoveAllItems PlayerREF"),
+        // By way of another container.
+        ("player.RemoveItemTarget TestJunk FarChestRef 3\nFarChestRef.RemoveAllItems TestChestRef", "TestChestRef.RemoveItemTarget TestJunk PlayerREF 3"),
+    ] {
+        q(&mut g, put);
+        assert_eq!((have(&mut g, near), g.coop_script_stock.own(near, junk)), (3, 3), "{put}");
+        g.take_coop_script_acts();
+        q(&mut g, back);
+        assert_eq!((have(&mut g, me), have(&mut g, near)), (6, 0), "{back}");
+        assert_eq!(g.coop_script_stock, Default::default(), "{back}: nothing to ask, nothing left");
+    }
+    // The scripts that destroy and make the item, in either order.
+    for put in ["player.RemoveItem TestJunk 2\nTestChestRef.AddItem TestJunk 2", "TestChestRef.AddItem TestJunk 2\nplayer.RemoveItem TestJunk 2"] {
+        q(&mut g, put);
+        assert_eq!(g.coop_script_stock.own(near, junk), 2, "{put}");
+        q(&mut g, "TestChestRef.RemoveItemTarget TestJunk PlayerREF 2");
+        assert_eq!(g.coop_script_stock, Default::default());
+    }
+    // An item only made in the chest was never the player's.
+    q(&mut g, "TestChestRef.AddItem TestJunk 4\nplayer.RemoveItemTarget TestJunk TestChestRef 1");
+    assert_eq!(g.coop_script_stock.own(near, junk), 1);
+    // Beyond the player's own: the rest only is asked for, until the host has been asked.
+    q(&mut g, "TestChestRef.RemoveItemTarget TestJunk PlayerREF 3");
+    assert_eq!(g.coop_script_stock.asks(near), [(junk, 2)]);
+    g.coop_script_stock.asked(near);
+    assert_eq!(g.coop_script_stock, Default::default());
+    // A chest a mod moved to the player: the host's is elsewhere, nothing in it is asked for.
+    g.world.add_item(far, junk, 5).unwrap();
+    g.world.get(far).unwrap().pos = [50.0, 0.0, 0.0];
+    q(&mut g, "FarChestRef.RemoveItemTarget TestJunk PlayerREF 5");
+    assert_eq!(g.coop_script_stock, Default::default());
 }

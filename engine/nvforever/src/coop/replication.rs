@@ -386,9 +386,8 @@ pub(super) struct Repl {
     /// Shared loot's messages heard this frame (the sender; 0 for the host's), and what the
     /// host and this guest keep of it.
     pub(super) loot_in: Vec<(u8, nvf_coop::loot::Loot)>,
-    /// A guest's: what its mods took from a container or a body for the player (container,
-    /// item, count), for `loot::tick` to ask of the host.
-    pub(super) script_takes: Vec<(u32, u32, i32)>,
+    /// A guest's: the unlocks by its scripts told lately (`share_doors`).
+    pub(super) unlock_pace: super::loot::Pace,
     pub(super) loot: super::loot::State,
     pub(super) vendors: super::vendors::State,
     /// The host's: each guest's perks as its game last told them, until the guest's actor
@@ -2467,12 +2466,14 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         // A look dresses this game's copy of an actor, adding a worn item it
                         // lacks: not a put into a body the player has open (`loot::flush`).
                         let dressing = matches!(c.value, Value::Look { .. }) && r.loot.watching(c.reference);
+                        // What its scripts keep in there is no take either (`loot`, module notes).
+                        let stock = script.as_deref().and_then(|s| s.rt.as_ref()).filter(|_| dressing).map(|rt| rt.game.coop_script_stock.clone()).unwrap_or_default();
                         if dressing {
-                            super::loot::flush(link, &mut r.loot, sim, c.reference);
+                            super::loot::flush(link, &mut r.loot, sim, &stock, c.reference);
                         }
                         let applied = apply_heard(sim, r, &c, residents.as_deref_mut(), commands, locks);
                         if dressing {
-                            super::loot::resync(&mut r.loot, sim, c.reference);
+                            super::loot::resync(&mut r.loot, sim, &stock, c.reference);
                         }
                         if matches!(c.value, Value::Look { .. }) {
                             let id = FormId(c.reference);
@@ -7386,7 +7387,7 @@ mod tests {
                 w.resource_scope(|w, mut sim: Mut<SimState>| {
                     let mut coop = w.resource_mut::<Coop>();
                     let coop = &mut *coop;
-                    loot::flush(coop.link.as_ref().unwrap(), &mut coop.repl.loot, &mut sim, SAFE);
+                    loot::flush(coop.link.as_ref().unwrap(), &mut coop.repl.loot, &mut sim, &Default::default(), SAFE);
                     coop.host_lobby = off();
                 });
             } else {
