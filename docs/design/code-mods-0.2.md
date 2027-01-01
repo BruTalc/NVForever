@@ -534,7 +534,11 @@ and Luau (`vehicles`) strictly when `api = "0.2"`:
     stays where it is with whoever sits in it, out of the simulation: no gravity, no drive
     (a route of `ai-drive` and an aircraft in the air too), and its speed reads 0. It goes
     on from there, at the speed it had, once the ground is back. Vehicles joined to one
-    that waits wait with it. The save keeps the place a vehicle stands in.
+    that waits wait with it. The save keeps the place a vehicle stands in. A vehicle
+    belongs to the place the player is in when it is spawned. In any other place it is not
+    drawn, hit or entered, and pushes on it are dropped. A joint attached while its
+    vehicles wait is made when they are back; one between vehicles in two places ends as
+    `invalid-target`.
   - Named child nodes inside sandboxed `.glb`/`.gltf` vehicle models are tracked per vehicle
     so `set-part-transform` animates spinning wheels, steering wheels, rotors, and turrets in
     real time atop upright `view_rotation` chassis poses.

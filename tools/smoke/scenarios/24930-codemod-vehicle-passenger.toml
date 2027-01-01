@@ -3,7 +3,7 @@ name = "codemod-vehicle-passenger"
 source = "[design] #11266, docs/design/code-mods-0.2.md section 12: a code mod calls Easy Pete (0x00104C80) into a car's seat with mount_actor; before, he was marked as seated but stayed, drawn and hit, where he stood"
 note = "the log gives the seat's place beside the 'actor feet' line of his drawn body: they must agree in x and y. The shot is for looking at: he stands upright in the box, there is no sitting pose. The save at 24 s is for codemod-vehicle-passenger-load"
 areas = ["codemod", "actors", "save"]
-paths = ["crates/fnv-game/src/vehicle_riders.rs", "crates/fnv-ai/src/rider.rs", "engine/nvf-codemods/src/codemod_p2d.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/residents/vehicle_seat_tests.rs", "tools/smoke/fixtures/vehicle-passenger/**"]
+paths = ["crates/fnv-game/src/vehicle_riders.rs", "crates/fnv-ai/src/rider.rs", "crates/fnv-phys/src/vehicles.rs", "engine/nvf-codemods/src/codemod_p2d.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/residents/vehicle_seat_tests.rs", "tools/smoke/fixtures/vehicle-passenger/**"]
 env = { NVFOREVER_HOME = "vehicle-passenger-home", NVF_TEST_ACTOR_FEET = "23:6000", NVF_PLAY_TEST_FACE = "22:00104C80", NVF_PLAY_TEST_SHOTS = "23.5:vehicle_passenger.png", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "24:save smoke-passenger;24.5:close" }
 args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--codemod", "{repo}/tools/smoke/fixtures/vehicle-passenger"]
 run_seconds = 48

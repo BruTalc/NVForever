@@ -2,7 +2,7 @@
 name = "codemod-vehicle-passenger-load"
 source = "[design] #11266: the second half: the save codemod-vehicle-passenger made with Easy Pete in the car's seat; he is in it again without a new mount_actor, and goes with the car as before"
 areas = ["codemod", "actors", "save"]
-paths = ["crates/fnv-game/src/vehicle_riders.rs", "crates/fnv-ai/src/rider.rs", "engine/nvf-codemods/src/codemod_p2d.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/residents/vehicle_seat_tests.rs", "tools/smoke/fixtures/vehicle-passenger/**"]
+paths = ["crates/fnv-game/src/vehicle_riders.rs", "crates/fnv-ai/src/rider.rs", "crates/fnv-phys/src/vehicles.rs", "engine/nvf-codemods/src/codemod_p2d.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/residents/vehicle_seat_tests.rs", "tools/smoke/fixtures/vehicle-passenger/**"]
 env = { NVFOREVER_HOME = "vehicle-passenger-home", NVF_TEST_ACTOR_FEET = "23:6000", NVF_PLAY_TEST_FACE = "22:00104C80", NVF_PLAY_TEST_SHOTS = "23.5:vehicle_passenger_load.png" }
 args = ["--play", "--load", "smoke-passenger", "--no-voice", "--no-messages", "--codemod", "{repo}/tools/smoke/fixtures/vehicle-passenger"]
 run_seconds = 48

@@ -71,6 +71,8 @@ pub struct VehicleRenderItem {
     pub pos: [f32; 3],
     pub rot: [f32; 4],
     pub part_transforms: BTreeMap<String, PartTransform>,
+    /// It waits in a place the player is not in: neither drawn nor hit.
+    pub away: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -150,9 +152,23 @@ struct Phase2dState {
     next_phys_offset: u32,
     next_trunk_offset: u32,
     holding_player_seat: bool,
+    /// The player's place.
+    here: Option<Location>,
 }
 
 impl Phase2dState {
+    fn set_here(&mut self, here: Location) {
+        self.here = Some(here);
+        for v in self.vehicles.values_mut() {
+            v.place.get_or_insert(here);
+        }
+    }
+
+    /// Whether `v` waits in a place the player is not in.
+    fn is_away(&self, v: &LiveVehicle) -> bool {
+        self.here.zip(v.place).is_some_and(|(here, place)| !same_place(place, here))
+    }
+
     fn alloc_phys_id(&mut self) -> u32 {
         for _ in 0..MAX_PHYS_SLOTS {
             let id = VEHICLE_PHYS_ID_BASE + (self.next_phys_offset % MAX_PHYS_SLOTS);
@@ -477,7 +493,8 @@ pub struct Phase2dBridge {
 
 impl Phase2dBridge {
     pub(crate) fn vehicles_snapshot(&self) -> Vec<VehicleSeatSnapshot> {
-        self.lock().vehicles.values().map(|v| VehicleSeatSnapshot {
+        let st = self.lock();
+        st.vehicles.values().filter(|v| !st.is_away(v)).map(|v| VehicleSeatSnapshot {
             name: v.spec.name.clone(),
             pos: v.last_state.pos,
             rot: v.last_state.rot,
@@ -524,8 +541,14 @@ impl Phase2dBridge {
                 pos: v.last_state.pos,
                 rot: v.last_state.rot,
                 part_transforms: v.part_transforms.clone(),
+                away: st.is_away(v),
             })
             .collect()
+    }
+
+    /// The player is in `here`. A vehicle just spawned stands in the player's place.
+    pub fn set_here(&self, here: Location) {
+        self.lock().set_here(here);
     }
 
     /// Snapshot live 2D.1 vehicle joint endpoint segments `(anchor_a_world, anchor_b_world)`
@@ -534,7 +557,7 @@ impl Phase2dBridge {
         let st = self.lock();
         let mut out = Vec::new();
         for joint in st.joints.values() {
-            let Some(va) = st.vehicles.get(&joint.spec.vehicle_a) else {
+            let Some(va) = st.vehicles.get(&joint.spec.vehicle_a).filter(|v| !st.is_away(v)) else {
                 continue;
             };
             let pa = [
@@ -863,6 +886,7 @@ pub(crate) fn pre_physics_vehicles(
     bridge: Option<Res<Phase2dBridge>>,
     p2c: Option<Res<crate::codemod_p2c::Phase2cBridge>>,
     phys: Option<ResMut<nvf_play::phys::PhysState>>,
+    staged: Option<ResMut<nvf_play::phys::StagedPhys>>,
     mut seat: ResMut<nvf_play::furniture::PlayerSeat>,
     mut player: ResMut<nvf_play::player::Player>,
 ) {
@@ -879,23 +903,53 @@ pub(crate) fn pre_physics_vehicles(
             .unwrap_or(raw)
     };
 
-    // 1. Remove retired vehicle joints and rigid bodies from PhysWorld.
-    for jid in st.pending_despawn_joints.drain(..) {
+    let here = phys.location();
+    st.set_here(here);
+
+    // 1. Remove retired vehicle joints and rigid bodies from PhysWorld, and from the place
+    // beyond a seamless door, which goes on being stepped: the vehicles left there wait.
+    let (gone_joints, gone) = (std::mem::take(&mut st.pending_despawn_joints), std::mem::take(&mut st.pending_despawn_phys));
+    for &jid in &gone_joints {
         phys.world.remove_vehicle_joint(jid);
     }
-    for pid in st.pending_despawn_phys.drain(..) {
+    for &pid in &gone {
         phys.world.remove_vehicle(pid);
+    }
+    if !(gone_joints.is_empty() && gone.is_empty() && st.vehicles.is_empty()) {
+        if let Some(beyond) = staged.and_then(|s| s.into_inner().0.as_deref_mut()) {
+            for &jid in &gone_joints {
+                beyond.world.remove_vehicle_joint(jid);
+            }
+            for &pid in &gone {
+                beyond.world.remove_vehicle(pid);
+            }
+            for v in st.vehicles.values() {
+                if beyond.world.vehicle_state(v.phys_id).is_none() {
+                    continue;
+                }
+                if st.is_away(v) {
+                    beyond.world.hold_vehicle(v.phys_id);
+                } else {
+                    // Left over from another way out of there: its body is in this world.
+                    beyond.world.remove_vehicle(v.phys_id);
+                }
+            }
+            beyond.world.drain_vehicle_joints_broken();
+        }
     }
 
     // 2. Spawn new vehicles into PhysWorld and push controls/AI/forces/torques. One whose
     // place the player is not in has no body before the player is there; one whose body
     // went with the physics world of a place left by a seamless door gets a new one.
-    let here = phys.location();
+    let mut new_bodies = BTreeSet::new();
     let tokens: Vec<HandleToken> = st.vehicles.keys().copied().collect();
     for tok in tokens {
         let Some(v) = st.vehicles.get_mut(&tok) else { continue };
         let mut just_spawned = false;
         if !same_place(*v.place.get_or_insert(here), here) {
+            // Pushes do not add up while it waits, as on a held body.
+            v.pending_forces.clear();
+            v.pending_torques.clear();
             continue;
         }
         if phys.world.vehicle_state(v.phys_id).is_none() {
@@ -907,6 +961,7 @@ pub(crate) fn pre_physics_vehicles(
                 Ok(()) => {
                     v.spawned_in_phys = true;
                     just_spawned = true;
+                    new_bodies.insert(tok);
                 }
                 Err(e) => {
                     warn!("codemod[vehicles]: failed to spawn physics body for {}: {e}", v.vehicle_key);
@@ -958,7 +1013,19 @@ pub(crate) fn pre_physics_vehicles(
         }
     }
 
-    // 2b. Spawn new vehicle joints & apply winch length updates into PhysWorld.
+    // A joint of an earlier body went with that body: it is made again.
+    for j in st.joints.values_mut().filter(|j| j.spawned_in_phys) {
+        let b = match j.spec.target {
+            VehicleJointTarget::Vehicle(b) => Some(b),
+            VehicleJointTarget::WorldRef(_) => None,
+        };
+        if new_bodies.contains(&j.spec.vehicle_a) || b.is_some_and(|b| new_bodies.contains(&b)) {
+            (j.spawned_in_phys, j.winch_dirty) = (false, matches!(j.spec.kind, VehicleJointKind::Winch));
+        }
+    }
+
+    // 2b. Spawn new vehicle joints & apply winch length updates into PhysWorld. A joint
+    // waits while a vehicle of it waits without a body here.
     let joint_tokens: Vec<HandleToken> = st.joints.keys().copied().collect();
     for jtok in joint_tokens {
         let Some((spec, spawned, target_len, winch_dirty)) = st
@@ -968,28 +1035,39 @@ pub(crate) fn pre_physics_vehicles(
         else {
             continue;
         };
-        if !spawned {
-            let phys_a = st
-                .vehicles
-                .get(&spec.vehicle_a)
-                .filter(|v| v.spawned_in_phys)
-                .map(|v| v.phys_id);
-            let phys_target = match spec.target {
-                VehicleJointTarget::Vehicle(vb) => st
-                    .vehicles
-                    .get(&vb)
-                    .filter(|v| v.spawned_in_phys)
-                    .map(|v| PhysVehicleJointTarget::Vehicle(v.phys_id)),
-                VehicleJointTarget::WorldRef(raw) => {
-                    let resolved = p2c.as_deref().map(|b| b.resolve_world_ref(raw)).unwrap_or(raw);
-                    Some(PhysVehicleJointTarget::WorldRef(resolved))
+        let Some(a) = st.vehicles.get(&spec.vehicle_a) else {
+            warn!("codemod[vehicles]: retiring joint {} because endpoint is missing", jtok.get());
+            st.retire_joint(jtok, Some("endpoint-removed"));
+            continue;
+        };
+        let has_body = |v: &LiveVehicle| v.spawned_in_phys && phys.world.vehicle_state(v.phys_id).is_some();
+        let mut waits = !has_body(a);
+        let target_phys = match spec.target {
+            VehicleJointTarget::Vehicle(vb) => {
+                let Some(b) = st.vehicles.get(&vb) else {
+                    warn!("codemod[vehicles]: retiring joint {} because endpoint is missing", jtok.get());
+                    st.retire_joint(jtok, Some("endpoint-removed"));
+                    continue;
+                };
+                if a.place.zip(b.place).is_some_and(|(a, b)| !same_place(a, b)) {
+                    warn!("codemod[vehicles]: retiring joint {} between vehicles in two places", jtok.get());
+                    st.retire_joint(jtok, Some("invalid-target"));
+                    continue;
                 }
-            };
-            let (Some(va_phys), Some(target_phys)) = (phys_a, phys_target) else {
-                warn!("codemod[vehicles]: retiring joint {} because endpoint is missing", jtok.get());
-                st.retire_joint(jtok, Some("endpoint-removed"));
-                continue;
-            };
+                waits |= !has_body(b);
+                PhysVehicleJointTarget::Vehicle(b.phys_id)
+            }
+            VehicleJointTarget::WorldRef(raw) => {
+                // While the vehicle waits, the reference is not loaded either.
+                waits |= !spawned && phys.world.vehicle_held(a.phys_id);
+                PhysVehicleJointTarget::WorldRef(p2c.as_deref().map(|b| b.resolve_world_ref(raw)).unwrap_or(raw))
+            }
+        };
+        let va_phys = a.phys_id;
+        if waits {
+            continue;
+        }
+        if !spawned {
             let phys_spec = PhysVehicleJointSpec {
                 kind: match spec.kind {
                     VehicleJointKind::Hitch => PhysVehicleJointKind::Hitch,
@@ -1248,7 +1326,7 @@ pub(crate) fn post_physics_vehicles(
                 if !v.spawned_in_phys && !away {
                     continue;
                 }
-                if away {
+                if away || phys.world.vehicle_held(v.phys_id) {
                     (v.last_state.linear_vel, v.last_state.angular_vel, v.last_state.speed_kmh) = ([0.0; 3], [0.0; 3], 0.0);
                 } else if let Some(tel) = phys.world.vehicle_state(v.phys_id) {
                     v.last_state = VehicleState {
@@ -1904,51 +1982,73 @@ mod tests {
         assert_eq!(bridge.lock().vehicles[&token].seats, [None, None]);
     }
 
+    use nvf_play::phys::cells::{PhysCell, Space};
+    use nvf_play::phys::{LoadedCell, PhysState, StagedPhys, SwapArrival};
+    use nvf_play::script::ScriptState;
+    use nvf_play::sim::{test_world, SimState};
+    const NPC: u32 = 0x801;
+    const HOUSE: u32 = 0x900;
+
+    fn rolling_spec() -> VehicleSpec {
+        let wheel = |x: f32, y: f32| fnv_codemod::phase2d::WheelSpec {
+            mount: [x, y, -14.0], radius: 22.0, travel: 24.0, stiffness: 24_000.0, damping: 3_200.0,
+            steerable: y > 0.0, driven: y < 0.0, max_steer_rad: 0.5, grip: 1.6,
+        };
+        VehicleSpec { wheels: vec![wheel(-40.0, 70.0), wheel(40.0, 70.0), wheel(-40.0, -70.0), wheel(40.0, -70.0)], ..sample_spec(false) }
+    }
+
+    /// Ground of 8000 by 8000 units in the first exterior cell.
+    fn floor(phys: &mut PhysState) {
+        let solid = fnv_phys::primitive::Primitive { bounds: [4000.0, 4000.0, 20.0], kind: fnv_phys::primitive::PrimitiveKind::Box, layer: Some(u32::from(fnv_phys::layers::GROUND)) };
+        let solid = fnv_phys::primitive::primitive_object(&solid, fnv_phys::primitive::BoundsMeaning::HalfExtents).unwrap();
+        let pose = fnv_phys::RefPose { form_id: 1, position: [2000.0, 2000.0, -20.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 };
+        phys.world.add_ref(&pose, &[solid]);
+        phys.cells.insert(PhysCell::Exterior(0, 0), LoadedCell { refs: vec![1], ..Default::default() });
+    }
+
+    /// What the three systems read, with one NPC.
+    fn waiting_world() -> World {
+        let mut base = test_world::item_base(0x800);
+        (base.sig, base.data) = (*b"NPC_", BaseData::Actor(fnv_sim::forms::ActorBase { entries: Vec::new(), attributes: None }));
+        let mut npc = test_world::placed(NPC, 0x800);
+        npc.sig = *b"ACHR";
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<PhysState>();
+        world.init_resource::<StagedPhys>();
+        world.init_resource::<nvf_play::furniture::PlayerSeat>();
+        world.init_resource::<Messages<nvf_play::OpenContainer>>();
+        world.init_resource::<NextState<nvf_play::PlayState>>();
+        world.insert_resource(State::new(nvf_play::PlayState::Playing));
+        world.insert_resource(nvf_play::player::Player {
+            heading: 0.0, pitch: 0.0, eye_height: 0.0, feet: [7.0; 3],
+            body_eye: None, body_view: None, placed: None,
+        });
+        world.insert_resource(ScriptState::over_no_plugins());
+        world.insert_resource(test_world::sim(vec![base], vec![npc]));
+        world
+    }
+
+    /// Frames in the game's order, the place beyond a seamless door stepped with its streaming.
+    fn frames(world: &mut World, n: usize) {
+        for _ in 0..n {
+            world.run_system_once(pre_physics_vehicles).unwrap();
+            if let Some(beyond) = world.resource_mut::<StagedPhys>().0.as_deref_mut() {
+                beyond.world.step();
+            }
+            world.run_system_once(hold_vehicles).unwrap();
+            world.resource_mut::<PhysState>().world.step();
+            world.run_system_once(post_physics_vehicles).unwrap();
+        }
+    }
+
     /// The player leaves a driving vehicle with an NPC in it, through a door and by walking
     /// off, for some seconds: both are where they were, and go on once the ground is back.
     /// A save made indoors has the vehicle outside when it is loaded there.
     #[test]
     fn a_vehicle_waits_with_its_npc_while_its_ground_is_not_loaded() {
-        use nvf_play::phys::cells::{PhysCell, Space};
-        use nvf_play::phys::{LoadedCell, PhysState};
-        use nvf_play::script::ScriptState;
-        use nvf_play::sim::{test_world, SimState};
-        const NPC: u32 = 0x801;
-        const HOUSE: u32 = 0x900;
-
-        let floor = |phys: &mut PhysState| {
-            let solid = fnv_phys::primitive::Primitive { bounds: [4000.0, 4000.0, 20.0], kind: fnv_phys::primitive::PrimitiveKind::Box, layer: Some(u32::from(fnv_phys::layers::GROUND)) };
-            let solid = fnv_phys::primitive::primitive_object(&solid, fnv_phys::primitive::BoundsMeaning::HalfExtents).unwrap();
-            let pose = fnv_phys::RefPose { form_id: 1, position: [2000.0, 2000.0, -20.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 };
-            phys.world.add_ref(&pose, &[solid]);
-            phys.cells.insert(PhysCell::Exterior(0, 0), LoadedCell { refs: vec![1], ..Default::default() });
-        };
-        let new_world = || {
-            let mut base = test_world::item_base(0x800);
-            (base.sig, base.data) = (*b"NPC_", BaseData::Actor(fnv_sim::forms::ActorBase { entries: Vec::new(), attributes: None }));
-            let mut npc = test_world::placed(NPC, 0x800);
-            npc.sig = *b"ACHR";
-            let mut world = World::new();
-            world.init_resource::<Time>();
-            world.init_resource::<PhysState>();
-            world.init_resource::<nvf_play::furniture::PlayerSeat>();
-            world.init_resource::<Messages<nvf_play::OpenContainer>>();
-            world.init_resource::<NextState<nvf_play::PlayState>>();
-            world.insert_resource(State::new(nvf_play::PlayState::Playing));
-            world.insert_resource(nvf_play::player::Player {
-                heading: 0.0, pitch: 0.0, eye_height: 0.0, feet: [7.0; 3],
-                body_eye: None, body_view: None, placed: None,
-            });
-            world.insert_resource(ScriptState::over_no_plugins());
-            world.insert_resource(test_world::sim(vec![base], vec![npc]));
-            world
-        };
         let (own, token) = (owner("driver"), HandleToken::new(1).unwrap());
-        let wheel = |x: f32, y: f32| fnv_codemod::phase2d::WheelSpec {
-            mount: [x, y, -14.0], radius: 22.0, travel: 24.0, stiffness: 24_000.0, damping: 3_200.0,
-            steerable: y > 0.0, driven: y < 0.0, max_steer_rad: 0.5, grip: 1.6,
-        };
-        let spec = VehicleSpec { wheels: vec![wheel(-40.0, 70.0), wheel(40.0, 70.0), wheel(-40.0, -70.0), wheel(40.0, -70.0)], ..sample_spec(false) };
+        let spec = rolling_spec();
         let spawn = |bridge: &Phase2dBridge| {
             let commands = [
                 Phase2dCommand::DefineVehicle { spec: spec.clone() },
@@ -1956,26 +2056,18 @@ mod tests {
             ];
             bridge.apply_actions(&commands.map(|command| Phase2dAction::Command { owner: own.clone(), command }));
         };
-        let frames = |world: &mut World, n: usize| {
-            for _ in 0..n {
-                world.run_system_once(pre_physics_vehicles).unwrap();
-                world.run_system_once(hold_vehicles).unwrap();
-                world.resource_mut::<PhysState>().world.step();
-                world.run_system_once(post_physics_vehicles).unwrap();
-            }
-        };
         let car = |bridge: &Phase2dBridge| bridge.lock().vehicles[&token].last_state.clone();
         let npc = |world: &World| world.resource::<SimState>().world.peek(FormId(NPC)).unwrap().pos;
 
         let bridge = Phase2dBridge::new();
-        let mut world = new_world();
+        let mut world = waiting_world();
         world.insert_resource(bridge.clone());
         floor(&mut world.resource_mut::<PhysState>());
         spawn(&bridge);
         let command = |command| Phase2dAction::Command { owner: own.clone(), command };
         bridge.apply_actions(&[
             command(Phase2dCommand::MountActor { token, seat_index: 0, actor: NPC }),
-            command(Phase2dCommand::SetControls { token, controls: VehicleControls { throttle: 1.0, ..Default::default() } }),
+            command(Phase2dCommand::SetControls { token, controls: VehicleControls { throttle: 0.4, ..Default::default() } }),
         ]);
         frames(&mut world, 120);
         let rolling = |s: &VehicleState| s.pos[1] > 1010.0 && s.speed_kmh > 1.0 && s.pos[2] > 0.0;
@@ -1995,6 +2087,30 @@ mod tests {
             assert!(rolling(&now) && now.pos[1] > at.pos[1] && npc(&world) != seat, "{why}: it goes on: {now:?}");
         }
 
+        // Through a seamless door and back: its physics world goes on beside the player's.
+        let cross = |world: &mut World, feet: [f32; 3]| {
+            let mut staged = world.resource_mut::<StagedPhys>().0.take().unwrap();
+            world.resource_mut::<PhysState>().swap_place(&mut staged, SwapArrival { feet, heading_deg: 0.0 });
+            world.resource_mut::<StagedPhys>().0 = Some(staged);
+        };
+        let mut house = PhysState::default();
+        house.reset(indoors);
+        world.resource_mut::<StagedPhys>().0 = Some(Box::new(house));
+        let (at, seat) = (car(&bridge), npc(&world));
+        assert!(at.speed_kmh > 1.0);
+        cross(&mut world, [0.0; 3]);
+        frames(&mut world, 300);
+        let now = car(&bridge);
+        assert_eq!((now.pos, now.rot, now.speed_kmh, npc(&world)), (at.pos, at.rot, 0.0, seat), "beyond a seamless door");
+        assert!(bridge.render_snapshot()[0].away && bridge.vehicles_snapshot().is_empty(), "not to be seen or entered in the house");
+        cross(&mut world, [3000.0, 3000.0, 10.0]);
+        frames(&mut world, 1);
+        let now = car(&bridge);
+        assert!(now.pos.iter().zip(at.pos).all(|(a, b)| (a - b).abs() < 20.0), "no jump: {now:?} after {at:?}");
+        frames(&mut world, 60);
+        assert!(rolling(&car(&bridge)) && car(&bridge).pos[1] > at.pos[1], "it goes on: {:?}", car(&bridge));
+        assert!(!bridge.render_snapshot()[0].away && bridge.vehicles_snapshot().len() == 1);
+
         // Saved indoors and loaded there: the vehicle is not in the house, and waits.
         world.resource_mut::<PhysState>().reset(indoors);
         frames(&mut world, 10);
@@ -2003,7 +2119,7 @@ mod tests {
         assert_eq!(section.vehicles[0].place, Some(SavedVehiclePlace { world: 0, interior: None }));
         let loaded = Phase2dBridge::new();
         loaded.restore_from_save(Some(section));
-        let mut after = new_world();
+        let mut after = waiting_world();
         after.insert_resource(loaded.clone());
         after.resource_mut::<PhysState>().space = indoors;
         spawn(&loaded);
@@ -2015,6 +2131,72 @@ mod tests {
         floor(&mut after.resource_mut::<PhysState>());
         frames(&mut after, 60);
         assert!((car(&loaded).pos[2] - at.pos[2]).abs() < 15.0 && car(&loaded).wheels.iter().any(|w| w.grounded), "{:?}", car(&loaded));
+    }
+
+    /// A mod hitches its trailer on a load indoors, where neither vehicle has a body: the
+    /// hitch waits for them, and is made again when they get new bodies.
+    #[test]
+    fn a_hitch_waits_for_the_bodies_and_follows_them() {
+        let own = owner("driver");
+        let [car, trailer, hitch] = [1, 2, 3].map(|t| HandleToken::new(t).unwrap());
+        let command = |command| Phase2dAction::Command { owner: own.clone(), command };
+        let spawn = |bridge: &Phase2dBridge| {
+            bridge.apply_actions(&["car", "trailer"].map(|key| command(Phase2dCommand::DefineVehicle {
+                spec: VehicleSpec { vehicle_key: key.into(), ..rolling_spec() },
+            })));
+            bridge.apply_actions(&[(car, "car", 1000.0), (trailer, "trailer", 760.0)].map(|(token, key, y)| command(Phase2dCommand::SpawnVehicle {
+                token, vehicle_key: key.into(), pos: [2000.0, y, 40.0], rot: [0.0, 0.0, 0.0, 1.0],
+            })));
+        };
+        let outside = Phase2dBridge::new();
+        let mut world = waiting_world();
+        world.insert_resource(outside.clone());
+        floor(&mut world.resource_mut::<PhysState>());
+        spawn(&outside);
+        frames(&mut world, 1);
+        let section = outside.build_save_section(world.resource::<SimState>()).unwrap();
+
+        let bridge = Phase2dBridge::new();
+        bridge.restore_from_save(Some(section));
+        let mut world = waiting_world();
+        world.insert_resource(bridge.clone());
+        world.resource_mut::<PhysState>().reset(Space::Interior(HOUSE));
+        spawn(&bridge);
+        bridge.apply_actions(&[command(Phase2dCommand::AttachVehicleJoint {
+            token: hitch,
+            spec: VehicleJointSpec {
+                kind: VehicleJointKind::Hitch, vehicle_a: car, target: VehicleJointTarget::Vehicle(trailer),
+                anchor_a: [0.0, -120.0, 0.0], anchor_b: [0.0, 120.0, 0.0], rest_length: 0.0, break_force: 0.0, winch_speed: 0.0,
+            },
+        })]);
+        let made = |bridge: &Phase2dBridge| bridge.lock().joints.get(&hitch).map(|j| j.spawned_in_phys);
+        for _ in 0..20 {
+            bridge.lock().vehicles.get_mut(&car).unwrap().pending_forces.push(([0.0, 9.0e9, 0.0], [0.0; 3]));
+            frames(&mut world, 1);
+        }
+        assert_eq!(made(&bridge), Some(false), "it waits");
+        assert!(bridge.lock().vehicles[&car].pending_forces.is_empty(), "pushes do not add up");
+
+        let apart = |bridge: &Phase2dBridge| {
+            let st = bridge.lock();
+            let [a, b] = [car, trailer].map(|t| st.vehicles[&t].last_state.pos);
+            (a[0] - b[0]).hypot(a[1] - b[1])
+        };
+        world.resource_mut::<PhysState>().reset(Space::Exterior);
+        floor(&mut world.resource_mut::<PhysState>());
+        bridge.apply_actions(&[command(Phase2dCommand::SetControls { token: car, controls: VehicleControls { throttle: 1.0, ..Default::default() } })]);
+        frames(&mut world, 120);
+        let y = bridge.lock().vehicles[&car].last_state.pos[1];
+        assert!(made(&bridge) == Some(true) && y > 1010.0 && (apart(&bridge) - 240.0).abs() < 15.0, "{y}, {}", apart(&bridge));
+
+        // Their physics world is let go while the player is elsewhere, and another one comes.
+        let mut other = PhysState::default();
+        floor(&mut other);
+        *world.resource_mut::<PhysState>() = other;
+        frames(&mut world, 120);
+        let on = bridge.lock().vehicles[&car].last_state.pos[1];
+        assert!(made(&bridge) == Some(true) && on > y && (apart(&bridge) - 240.0).abs() < 15.0, "{on}, {}", apart(&bridge));
+        assert!(bridge.lock().pending_joint_broken_events.is_empty());
     }
 
     #[test]
