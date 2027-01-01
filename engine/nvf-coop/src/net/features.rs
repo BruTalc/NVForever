@@ -28,8 +28,14 @@ pub(super) const PARTY_BOX_VARS: u32 = 8621;
 pub(super) const REWARD_EARLY: u32 = 8652;
 /// Real-time V.A.T.S. and its co-op style lock (#5257).
 const VATS_STYLE_LOCK: u32 = 5257;
+/// A guest's terminal choice (#9684). Revision 4 names the item by its original TERM slot.
+/// Nested script XP stays with the host, and the choice carries no payment.
+pub(super) const TERMINAL_CHOICE: u32 = 9684;
 /// What an attack or a reload was (#6398, [`crate::acts`]). A peer without it plays plain ones.
 pub(super) const ACTS: u32 = 6398;
+/// What the host's quests lend and take back ([`crate::progress::Progress::Loan`],
+/// #10934). A guest without it keeps what it was lent, as before.
+pub(super) const QUEST_LOANS: u32 = 10934;
 /// The host's actors' stealth fields and script shaders (#9147, [`crate::stealth`]): host to
 /// guest only. A guest without it draws them from its own game, as before.
 pub(super) const STEALTH: u32 = 9147;
@@ -60,10 +66,16 @@ pub(super) const VENDOR_TERMS: u32 = 10692;
 /// Which players are cloaked (#10905, [`crate::cloak`]), both ways. A peer without it is told
 /// of none and tells none: its player is measured and drawn as not cloaked, as before.
 pub(super) const CLOAK: u32 = 10905;
+/// A guest's hit on the weapon an NPC holds ([`super::HitView::WEAPON`], #11002), guest to host
+/// only. A host without it is sent none: that weapon takes no harm from the guest.
+pub(super) const WEAPON_HITS: u32 = 11002;
 /// A guest's item through a trap's volume (#10904): [`crate::repl::Trap::Crossed`], guest to
 /// host only. Neither side sends it without the feature: a guest's item then sets off no
 /// tripwire, as before.
 pub(super) const CROSSINGS: u32 = 10904;
+/// The body parts an actor has lost, as state ([`crate::repl::Value::Gone`], #11126), host to
+/// guest. A guest without it hears of a part only as it comes off, as before.
+pub(super) const PARTS_GONE: u32 = 11126;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -101,6 +113,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         7779 => Some("Perk Triggers"),
         8119 => Some("Friendly Fire Effects"),
         8120 => Some("Quest Log Sync"),
+        WEAPON_HITS => Some("Hits on Held Weapons"),
         PARTY_GUEST_MENU => Some("Party Guest Menu"),
         SCENE_CLONES => Some("Temporary Scene Clones"),
         CHAT => Some("Co-op Chat"),
@@ -111,6 +124,8 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         10012 => Some("Guest Quest Tools"),
         REWARD_EARLY => Some("Early Quest Rewards"),
         VATS_STYLE_LOCK => Some("V.A.T.S. Style Lock"),
+        TERMINAL_CHOICE => Some("Guest Terminal Choices"),
+        QUEST_LOANS => Some("Quest Loans"),
         SNEAK => Some("Guest Sneak"),
         STEALTH => Some("Stealth Fields"),
         LOCKOUT => Some("Terminal Lockout"),
@@ -121,6 +136,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         LINE_SOURCES => Some("Spatial Subtitles"),
         VENDOR_TERMS => Some("Vendor Price Settings"),
         CLOAK => Some("Player Cloaks"),
+        PARTS_GONE => Some("Lost Body Parts"),
         CROSSINGS => Some("Items Through Traps"),
         LISTEN => Some("Listen to Conversation"),
         _ => None,
@@ -249,6 +265,12 @@ impl Offer {
 
     pub(crate) fn without_feature(&mut self, id: u32) {
         self.features.retain(|f| f.id != id);
+    }
+
+    pub(crate) fn terminal_revision(&mut self, revision: u16) {
+        let terminal = self.features.iter_mut().find(|f| f.id == TERMINAL_CHOICE).unwrap();
+        assert_eq!((terminal.id, terminal.revision, terminal.required), (9684, 4, false));
+        terminal.revision = revision;
     }
 
     pub(crate) fn bump_revision(&mut self, id: u32) {

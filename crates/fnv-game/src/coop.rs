@@ -1051,6 +1051,9 @@ pub struct Character {
     /// What it was paid of its hosts' awards (`crate::coop_rewards::CoopAwards`): with its XP.
     #[serde(skip_serializing_if = "crate::coop_rewards::CoopAwards::is_empty", default)]
     pub coop_awards: crate::coop_rewards::CoopAwards,
+    /// What its hosts' quests lent it (`crate::coop_loans`): with its items.
+    #[serde(skip_serializing_if = "crate::coop_loans::CoopLoans::is_empty", default)]
+    pub coop_loans: crate::coop_loans::CoopLoans,
 }
 
 impl Character {
@@ -1079,6 +1082,7 @@ impl Character {
             claims: p.claims.clone(),
             quest_sync: p.quest_sync.clone(),
             coop_awards: p.coop_awards.clone(),
+            coop_loans: p.coop_loans.clone(),
         }
     }
 }
@@ -1110,6 +1114,7 @@ impl Character {
         p.claims = self.claims.clone();
         p.quest_sync = self.quest_sync.clone();
         p.coop_awards = self.coop_awards.clone();
+        p.coop_loans = self.coop_loans.clone();
     }
 }
 
@@ -1252,6 +1257,7 @@ impl Game<'_> {
         self.coop_host_ended.clear();
         self.coop_host_objectives.clear();
         self.coop_rewards_taken.clear();
+        self.coop_rewards.choice = Default::default();
     }
 
     /// The host's: its story now, for the guests ([`HostStory`]): each quest with a state
@@ -1702,9 +1708,10 @@ impl Game<'_> {
     /// ([`Game::coop_perk_trigger`]), and one that only sets the world up, a random
     /// encounter's among them, for all ([`Game::coop_shared_trigger`]) unless its volume is
     /// its model's (`from_model`: a trap, which that player's own game springs). Every other
-    /// trigger waits for the host's own player.
+    /// trigger waits for the host's own player, but the fighter's in an arena
+    /// ([`Game::bout_admits`]).
     pub fn trigger_admits(&self, t: FormId, actor: FormId, from_model: bool) -> bool {
-        !self.is_coop_actor(actor) || self.coop_perk_trigger(t) || (!from_model && self.coop_shared_trigger(t))
+        !self.is_coop_actor(actor) || self.coop_perk_trigger(t) || (!from_model && (self.coop_shared_trigger(t) || self.bout_admits(t, actor)))
     }
 
     /// Whether a player other than `player` is among the (trigger, actor) pairs `inside`
@@ -1770,7 +1777,7 @@ impl Game<'_> {
         if !def.buttons.is_empty() || self.message_flags(m) & 1 != 0 || self.message_disabled(m) {
             return false;
         }
-        let Some(text) = def.text.as_deref().and_then(|t| crate::functions::misc::format_message(t, &[])) else { return false };
+        let Some(text) = self.message_text(m).and_then(|t| crate::functions::misc::format_message(&t, &[])) else { return false };
         let (icon, seconds) = (def.icon, def.display_seconds);
         let text = self.expand_codes(&text);
         self.emit(crate::trace::EventKind::MessageShown { message: m, text: Some(text.clone()), buttons: Vec::new(), hidden: Vec::new() });
