@@ -75,7 +75,7 @@ pub struct Loading {
     pub placing_capped: bool,
     /// A screen is up for a [`CoverRequest`].
     pub cover: bool,
-    /// The record of the picture the screen of a load that ends outside comes to (its second, if
+    /// The record of the picture a save's or a travel outside's screen comes to (its second, if
     /// it has one), for the run that takes over while a save loads; `None`: no picture to go on with.
     pub screen_shown: Option<u32>,
     /// The record the run before this one showed as it handed over: the next screen begins with

@@ -290,8 +290,8 @@ cancellation and a cold New Game gift at 16:9 and 4:3 after this review revision
   arrival square in its worldspace) and screens for anywhere are both allowed; when the
   destination has its own, one of them is taken every other time. Both rules are
   hypotheses (spec note §3).
-- Into an interior there is no record: the emblem alone on black. On a load that ends outside
-  a second record, with another picture, takes over once after 0.3 s (`CHANGE_SECS`; drawn
+- For a travel into an interior there is no record: the emblem alone on black. On any other
+  (a travel outside; a save or a start, inside too: `loading::Up`) a second record, with another picture, takes over once after 0.3 s (`CHANGE_SECS`; drawn
   hidden from the start, so that the change waits for nothing), and as the screen goes its
   black stays over the world and clears in 0.25 s (`give_way`, `black_fade`), the game going on
   under it. All as in the original but where the spec note says [design] (spec note §4b). A
@@ -342,7 +342,7 @@ cancellation and a cold New Game gift at 16:9 and 4:3 after this review revision
 - `fnv-world`: `loadscreen::tests` (locations, choice), `tests/load_screen_type.rs` (LSCT
   on a plugin written for the test).
 - `nvf-play`: `loading::tests` (cover, destination, a tip only with text, a picture a script
-  set, the emblem alone into an interior, the one change outside, the world's fade, and the
+  set, the emblem alone for a travel into an interior, the one change, the world's fade, and the
   sequence:
   screen up and clock paused before the travel goes out, held while the renderer is busy,
   down and playing again after; held while actors are read; the start's screen and its

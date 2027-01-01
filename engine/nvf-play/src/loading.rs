@@ -35,8 +35,9 @@
 //!   (`crate::loading_look`). The original's picture stage, objective, stats and level bar
 //!   are not built. A picture a script gave the record comes before the record's own
 //!   (`picture_path`).
-//! - As the original does it [observed: loading-screens.md §4b]: a load into an interior shows
-//!   the emblem alone on black; one that ends outside changes picture and tip once, early
+//! - As the original does it [observed: loading-screens.md §4b]: a travel into an interior
+//!   shows the emblem alone on black, and the world is there at once after it. Every other
+//!   load, a save made inside included, changes picture and tip once, early
 //!   ([`CHANGE_SECS`]), and the world fades up out of black after it ([`uncover`]).
 //! - A [`CoverRequest`] brings the same screen up with no trip: it holds the game as
 //!   above and stays until an [`Uncover`]. nvforever puts it up while loading a save or
@@ -93,7 +94,7 @@ const _: () = assert!(SETTLE_FRAMES >= 2);
 /// the limit down to about nine frames a second; a screen must never hang on them].
 pub const CLOUDS_HOLD_SECS: f64 = 1.0;
 
-/// Real seconds after which the screen of a load that ends outside changes to its second
+/// Real seconds after which the screen of a loaded save or a travel outside changes to its second
 /// picture and tip, once [observed 2027-01-01: after 0.22-0.40 s on travels, 0.10 and 0.68 s on
 /// two saves, loading-screens.md §4b; the one number within that is ours].
 pub const CHANGE_SECS: f64 = 0.3;
@@ -193,8 +194,8 @@ enum Showing {
 struct ArrivalPicture {
     since: f64,
     frames: u32,
-    /// The load ended outside ([`give_way`]).
-    outside: bool,
+    /// The world fades up after it ([`give_way`]).
+    fades: bool,
 }
 
 /// The game's frames the picture stays over: the OnLoad blocks' and the one that draws what
@@ -214,23 +215,23 @@ fn picture_stays(frames: u32, waited: f64, busy: bool) -> bool {
 
 /// Take the screen's nodes down as the game goes on: at once without scripts, else once
 /// the place's OnLoad blocks have had their frames ([`ArrivalPicture`]).
-fn uncover(commands: &mut Commands, roots: &Query<Entity, With<LoadingRoot>>, scripts: Option<&crate::script::ScriptState>, now: f64, outside: bool) {
+fn uncover(commands: &mut Commands, roots: &Query<Entity, With<LoadingRoot>>, scripts: Option<&crate::script::ScriptState>, now: f64, fades: bool) {
     for e in roots {
         if scripts.is_some_and(|s| s.rt.is_some()) {
-            commands.entity(e).remove::<LoadingRoot>().insert(ArrivalPicture { since: now, frames: 0, outside });
+            commands.entity(e).remove::<LoadingRoot>().insert(ArrivalPicture { since: now, frames: 0, fades });
         } else {
-            give_way(commands, e, outside);
+            give_way(commands, e, fades);
         }
     }
 }
 
-/// A screen's root gives way to the world: in one frame inside; outside the black it stands on
-/// stays and clears over `FADE_IN` ([`black_fade`]), the HUD under it too [observed 2027-01-01:
+/// A screen's root gives way to the world: in one frame after a travel into an interior; else
+/// (`fades`) the black it stands on stays and clears over `FADE_IN` ([`black_fade`]), the HUD under it too [observed 2027-01-01:
 /// 0.20-0.28 s, loading-screens.md §4b]. The root itself is kept for it: a node made here, in
 /// `Last`, would have no size before the next frame, and the world would flash up for one. The
 /// pointer goes through, and a next screen comes over it.
-fn give_way(commands: &mut Commands, root: Entity, outside: bool) {
-    if outside {
+fn give_way(commands: &mut Commands, root: Entity, fades: bool) {
+    if fades {
         commands.entity(root).despawn_related::<Children>().remove::<(LoadingRoot, ArrivalPicture, ChangeDue)>().insert((
             BlackTravel { down: None },
             GlobalZIndex(199),
@@ -254,7 +255,7 @@ fn end_arrival(mut commands: Commands, real: Res<Time<Real>>, dressing: Option<R
         if p.frames > ARRIVAL_FRAMES {
             info!("loading screen: its picture stayed {waited:.2} s more while OnLoad scripts' limbs were laid{}", if busy { " (its cap: not all lie still)" } else { "" });
         }
-        give_way(&mut commands, e, p.outside);
+        give_way(&mut commands, e, p.fades);
     }
 }
 
@@ -421,7 +422,7 @@ fn begin_start(
     set_turn(&mut loading, false);
     info!("loading screen: the start is held until the world can be played");
     loading.handed_screen = std::env::var(HANDED_SCREEN_ENV).ok().and_then(|s| u32::from_str_radix(&s, 16).ok()).or(loading.handed_screen);
-    spawn_screen(&mut commands, &mut loading, &mut art, to.as_ref(), to.is_none());
+    spawn_screen(&mut commands, &mut loading, &mut art, to.as_ref(), Up::Save);
     clock.pause();
     next.set(PlayState::Loading);
     loading.start = Some(StartHold { started: real.elapsed_secs_f64(), ready: None });
@@ -474,7 +475,7 @@ fn begin(
         let real_to = destination(&travel, *location);
         let to = (!std::mem::take(&mut loading.generic_next)).then_some(real_to);
         loading.plain_once = loading.plain_going_out && location.interior.is_some() && travel.destination(*location).interior.is_none();
-        spawn_screen(&mut commands, &mut loading, &mut art, to.as_ref(), real_to.interior.is_none());
+        spawn_screen(&mut commands, &mut loading, &mut art, to.as_ref(), if real_to.interior.is_some() { Up::TravelInside } else { Up::TravelOutside });
     }
     clock.pause();
     next.set(PlayState::Loading);
@@ -558,7 +559,7 @@ fn hold(
         loading.cover = true;
         return;
     }
-    spawn_screen(&mut commands, &mut loading, &mut art, to.as_ref(), to.is_some_and(|t| t.interior.is_none()));
+    spawn_screen(&mut commands, &mut loading, &mut art, to.as_ref(), if to.is_some() { Up::Save } else { Up::Cover });
     clock.pause();
     loading.cover_from = Some((*state.get(), paused.is_some_and(|p| p.0)));
     next.set(PlayState::Loading);
@@ -571,24 +572,43 @@ fn picture_node() -> Node {
     Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }
 }
 
-/// Whether the screen for `to` is the emblem alone on black, as the original's for every load
-/// into an interior [observed 2027-01-01: 9 doors, loading-screens.md §4b]. With the player's
+/// What a screen comes up for.
+#[derive(Clone, Copy, PartialEq)]
+enum Up {
+    /// A travel into an interior.
+    TravelInside,
+    TravelOutside,
+    /// A save that loads, or a start in the world, in an interior or not.
+    Save,
+    /// The way back to the main menu and other waits for no place.
+    Cover,
+}
+
+impl Up {
+    /// The picture and tip change once ([`change_picture`]).
+    fn changes(self) -> bool {
+        matches!(self, Up::TravelOutside | Up::Save)
+    }
+}
+
+/// Whether the screen of a travel to `to` is the emblem alone on black, as the original's is
+/// through a door into an interior, one with a screen of its own included [observed
+/// 2027-01-01: 11 doors, loading-screens.md §4b]; not a save's made inside. With the player's
 /// Location-specific loading screens on, an interior that has screens of its own still shows
 /// them: that row asks for them by name [design].
 fn emblem_alone(screens: &[LoadScreen], to: &Destination, prefer_location: bool) -> bool {
     to.interior.is_some() && !(prefer_location && screens.iter().any(|s| s.belongs_to(to)))
 }
 
-/// The second screen of a load that ends outside: another record than `first`, with another
+/// The second screen of a load that changes its picture: another record than `first`, with another
 /// picture, by further rolls; `None` if none comes up (too few records) [design].
 fn second_screen<'a>(screens: &'a [LoadScreen], first: &LoadScreen, to: &Destination, rolls: impl Iterator<Item = u64>, prefer_location: bool) -> Option<&'a LoadScreen> {
     rolls.take(16).filter_map(|r| choose_with(screens, to, r, prefer_location)).find(|s| s.form_id != first.form_id && (s.texture.is_none() || s.texture != first.texture))
 }
 
 /// The screen's nodes: a picture for `to` (for anywhere without it), its tip and the emblem;
-/// the second picture and tip too, hidden, when the load ends outside (`outside`,
-/// [`change_picture`]).
-fn spawn_screen(commands: &mut Commands, loading: &mut Loading, art: &mut Art, to: Option<&Destination>, outside: bool) {
+/// the second picture and tip too, hidden, when they change ([`Up::changes`]).
+fn spawn_screen(commands: &mut Commands, loading: &mut Loading, art: &mut Art, to: Option<&Destination>, up: Up) {
     let anywhere = Destination { interior: None, exterior: None };
     let to = to.unwrap_or(&anywhere);
     loading.shown += 1;
@@ -596,7 +616,7 @@ fn spawn_screen(commands: &mut Commands, loading: &mut Loading, art: &mut Art, t
     let handed = loading.handed_screen.take();
     let prefer_location = loading.prefer_location || art.prefer_location.as_deref().is_some_and(|s| s.0);
     let screens = art.screens.as_deref().map_or(&[][..], |s| &s.0);
-    let bare = emblem_alone(screens, to, prefer_location);
+    let bare = up == Up::TravelInside && emblem_alone(screens, to, prefer_location);
     let shown = loading.shown;
     let (first, second) = if plain || bare {
         (None, None)
@@ -604,7 +624,7 @@ fn spawn_screen(commands: &mut Commands, loading: &mut Loading, art: &mut Art, t
         (Some(s), None)
     } else {
         let first = choose_with(screens, to, roll(shown), prefer_location);
-        let second = first.filter(|_| outside).and_then(|f| second_screen(screens, f, to, (1..).map(|n| roll(shown.wrapping_add(n << 16))), prefer_location));
+        let second = first.filter(|_| up.changes()).and_then(|f| second_screen(screens, f, to, (1..).map(|n| roll(shown.wrapping_add(n << 16))), prefer_location));
         (first, second)
     };
     // (Cloned, so that their textures can be read from `art`.)
@@ -613,7 +633,7 @@ fn spawn_screen(commands: &mut Commands, loading: &mut Loading, art: &mut Art, t
         info!("loading screen: out of an interior, no picture (tweak)");
     }
     // What the run that takes over while a save loads goes on with.
-    loading.screen_shown = second.as_ref().or(first.as_ref()).filter(|_| outside).map(|s| s.form_id);
+    loading.screen_shown = second.as_ref().or(first.as_ref()).filter(|_| up.changes()).map(|s| s.form_id);
     let picture = first.as_ref().map(|s| read_picture(s, art));
     info!(
         "loading screen up: {} ({}) for {}",
@@ -675,7 +695,7 @@ fn spawn_face(commands: &mut Commands, root: Entity, screen: &LoadScreen, image:
     }
 }
 
-/// [`CHANGE_SECS`] after the first picture of a load that ends outside came up, the second and
+/// [`CHANGE_SECS`] after the first picture of such a load ([`Up::changes`]) came up, the second and
 /// its tip take its place in one frame, as a hard cut [observed: loading-screens.md §4b]. Under
 /// the start's screen the count begins once the window shows it (`Loading::world_held`). A load
 /// over by then shows one picture: it is not held for the other.
@@ -983,7 +1003,8 @@ fn finish(
         }
         loading.waiting_click = false;
         info!("loading screen: taken down on a press (tweak)");
-        uncover(&mut commands, &roots, scripts.as_deref(), real.elapsed_secs_f64(), location.interior.is_none());
+        let fades = !loading.clicked_after_travel || location.interior.is_none();
+        uncover(&mut commands, &roots, scripts.as_deref(), real.elapsed_secs_f64(), fades);
         clock.unpause();
         next.set(PlayState::Playing);
         return;
@@ -1114,7 +1135,7 @@ fn finish(
         info!("loading screen: all is in, waiting for a press (tweak)");
         return;
     }
-    uncover(&mut commands, &roots, scripts.as_deref(), now, location.interior.is_none());
+    uncover(&mut commands, &roots, scripts.as_deref(), now, starting || location.interior.is_none());
     clock.unpause();
     next.set(PlayState::Playing);
 }
@@ -1541,10 +1562,11 @@ mod tests {
     const INSIDE: Travel = Travel { world: None, interior: Some(0x100), feet: [0.0; 3], heading_deg: 0.0, pitch_deg: None };
     const OUTSIDE: Travel = Travel { world: Some(0x1234), interior: None, feet: [0.0; 3], heading_deg: 0.0, pitch_deg: None };
 
-    /// A load into an interior shows no picture and no tip, by travel, by a save's cover and at
-    /// the start; with Location-specific loading screens on, its own screen.
+    /// A travel into an interior shows no picture and no tip, though the interior has a screen of
+    /// its own; with Location-specific loading screens on, that screen. A save made inside, by
+    /// its cover or at the start, shows one and has another to change to.
     #[test]
-    fn into_an_interior_the_emblem_stands_alone() {
+    fn only_a_travel_into_an_interior_shows_the_emblem_alone() {
         for by in ["travel", "cover", "start"] {
             let mut app = app();
             app.insert_resource(some_screens());
@@ -1558,8 +1580,10 @@ mod tests {
             app.update();
             assert!(app.world().resource::<Loading>().active(), "{by}");
             assert_eq!(app.world_mut().query::<&LoadingRoot>().iter(app.world()).count(), 1, "{by}: its black and emblem");
-            assert_eq!(tips(&mut app), [], "{by}");
-            assert_eq!(app.world().resource::<Loading>().screen_shown, None, "{by}: none for the new run");
+            let save = by != "travel";
+            let shown: Vec<bool> = tips(&mut app).into_iter().map(|t| t.1).collect();
+            assert_eq!((shown.len(), shown.iter().filter(|s| **s).count()), if save { (2, 1) } else { (0, 0) }, "{by}");
+            assert_eq!(app.world().resource::<Loading>().screen_shown.is_some(), save, "{by}: for the new run");
         }
         let mut app = app();
         app.insert_resource(some_screens()).insert_resource(LocationLoadScreens(true));
@@ -1629,17 +1653,25 @@ mod tests {
         assert_eq!(tips(&mut app).len(), 1);
     }
 
-    /// After a load that ends outside the screen's black clears over the world, its picture gone
-    /// at once; inside everything goes in one frame.
+    /// The screen's black clears over the world, its picture gone at once; after a travel into an
+    /// interior, and only there, everything goes in one frame.
     #[test]
-    fn the_world_fades_up_outside_only() {
-        for inside in [false, true] {
+    fn the_world_fades_up_but_after_a_travel_inside() {
+        for (start, interior) in [(false, false), (false, true), (true, false), (true, true)] {
+            let inside = interior && !start;
             let mut app = app();
             app.insert_resource(some_screens());
-            app.world_mut().write_message(TravelRequest(if inside { INSIDE } else { OUTSIDE }));
-            app.update();
             // (Physics moves the player; here the test does.)
-            app.insert_resource(Location { world: 0x1234, interior: inside.then_some(0x100) });
+            let there = Location { world: 0x1234, interior: interior.then_some(0x100) };
+            if start {
+                app.insert_resource(there).insert_resource(StartCover);
+                app.update();
+                app.world_mut().resource_mut::<Loading>().picture_hold = None;
+            } else {
+                app.world_mut().write_message(TravelRequest(if inside { INSIDE } else { OUTSIDE }));
+                app.update();
+                app.insert_resource(there);
+            }
             let t0 = std::time::Instant::now();
             while app.world().resource::<Loading>().active() {
                 assert!(t0.elapsed().as_secs_f64() < 10.0);

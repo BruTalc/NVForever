@@ -570,8 +570,8 @@ fn not_the_launchers_pipe(command: &mut std::process::Command, launcher_pipe: bo
 }
 
 /// The new run goes on with the picture this one's screen comes to, so that it changes once in
-/// the load (`nvf_play::loading::HANDED_SCREEN_ENV`, #11297); with none (an interior, the main
-/// menu) a name this run was given itself goes no further.
+/// the load (`nvf_play::loading::HANDED_SCREEN_ENV`, #11297); with none (the main menu,
+/// no records) a name this run was given itself goes no further.
 #[cfg(any(not(target_os = "android"), test))]
 fn hand_screen(command: &mut std::process::Command, screen: Option<u32>) {
     match screen {
