@@ -992,7 +992,7 @@ getcrosshairwater	nvse_gaps	implemented	Checks whether the current crosshair tar
 getcurobjid	script	implemented	Returns the active quest's first displayed incomplete objective index, retaining the last one after completion or ClearActiveQuest.
 getcurrentammo	nvse_amata	partial	Picks the first carried compatible ammo or the first listed type. Can miss a manually selected ammo type.
 getcurrentammorounds	nvse_gaps	implemented	Reads the player magazine rounds for the player reference only by delegating to the player ammo round commands and other actors and inventory references read 0.
-getcurrentclimate	nvse_gaps	implemented	Returns the active worldspace climate including overrides, or zero indoors.
+getcurrentclimate	nvse_gaps	implemented	Returns the climate the sky is on including overrides, indoors too.
 getcurrentdialogue	nvse_itr2	implemented	Returns the active response text for the speaking actor in the player conversation and empty text otherwise matching what probes saw in the original game.
 getcurrenteventname	script	implemented	Returns the innermost event handler name being run, including bitmask qualifiers (for example OnKeyDown:203).
 getcurrentfurnitureref	nvse_jg6	implemented	Returns the furniture reference in use or 0 when standing. Both states match w4c_b3_03 and are covered by the seated actor test.
@@ -1181,7 +1181,7 @@ gethigherpriorityeventhandlers	nvse_handler_lists	partial	Returns the priority M
 gethit3ddata	script	implemented	Returns the last hit's 3D data array by data type (0 position, 1 direction, 2 both). Invalid types and no hit give ar_Null.
 gethitattacker	script	implemented	Returns the attacker from the actor's hit information or a null form when unavailable.
 gethitbaseweapondamage	script	implemented	Returns the last hit's base weapon damage before multipliers (EXPL base damage for explosions), 0 without a hit.
-gethitextendedflag	script	partial	Reads hit flags. Dismemberment, limb explosion and broken weapon bits are never populated.
+gethitextendedflag	script	partial	Reads hit flags, a limb the hit cripples included. Dismemberment, limb explosion and broken weapon bits are never populated.
 gethitfatiguedamage	script	implemented	Returns the last hit's fatigue damage, 0 without a hit.
 gethithealthdamage	script	implemented	Reads health damage from the recorded hit context.
 gethitlimbdamage	script	review	Reads limb damage from the current or last hit. Live probe w2_01_gethitlimbdamage caught a 7th Rust mismatch: original gave 0.37 for a 22-damage hit on a target with Health set to 10000 (limb-condition points: 22 / (10000 * torso share) * 100, matching docs/handoff/observer-jip-audit-2026-10-25.md §3.6), whereas NVForever (crates/fnv-game/src/combat.rs) returns raw limb_damage (22) before that conversion; the combat.rs test only reads back the number it put in.
@@ -2639,7 +2639,7 @@ setactortiltangle	nvse_gaps	partial	Stores per-actor X/Y tilt angle in degrees a
 setactorunarmedeffect	nvse_jip11	review	Overrides the spell template for the session. Original probe w6d2_30 confirms invalid and null effects preserve the prior spell. Verify enchantments, persistence and combat delivery.
 setactorvaluealt	nvse_jg6	implemented	Sets the coded actor value's base via the watched vanilla SetAV handler and records the pre-first-set base for UnsetAV. Out-of-range codes are rejected without change.
 setactorvelocity	nvse_jip13	implemented	Sets a reference's velocity on one axis for a frame through the engine's SetVel path (a short push along the ground, or up/down).
-setactorvoicetype	nvse_jip2	partial	Changes GetActorVoiceType readback, but dialogue still resolves the original actor voice.
+setactorvoicetype	nvse_jip2	partial	Changes GetActorVoiceType readback, the voice files a line is looked up in and what GetIsVoiceType sees. That the files are looked for in that voice alone is a hypothesis.
 setaddictionchance	nvse_jip8	implemented	Sets the ALCH ENIT addiction chance as given, including out-of-range values, used by the ingestion addiction roll through ingestible_def.
 setaddictioneffect	nvse_jip8	implemented	Sets the ALCH withdrawal effect, ignoring explicit null and clearing on a non-SPEL form, used by ingestion through ingestible_def.
 setaimarc	script	partial	Alias of SetWeaponAimArc resolved through the catalogue. Stores DNAM aim_arc for this session so the getter reads it back. NPC firing angles keep using the authored aim arc.

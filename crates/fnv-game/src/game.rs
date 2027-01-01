@@ -11446,6 +11446,9 @@ impl<'a> Game<'a> {
             if was_interior && !console && placed.world_of(c).is_some() && !self.player.fast_travel.keep {
                 self.player.fast_travel.travel_disabled = false;
             }
+            if self.other.jip12.room.is_some_and(|r| r.cell != c) {
+                self.other.jip12.room = None;
+            }
             if let Some(w) = placed.world_of(c) {
                 self.other.jg6.last_exterior_world = Some(w);
             } else if self.other.jg6.last_exterior_world.is_none() {

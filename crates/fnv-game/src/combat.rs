@@ -1335,8 +1335,15 @@ impl Game<'_> {
         // SetOnHitEventHandler; observed: jip-hits, Health in the handler is the value
         // before the hit] (jip-hit-info.md).
         let fatal = brought_down(before - dealt, kept);
+        // The handlers are told of a limb this hit is about to cripple, as they are of a death
+        // [documented: GECK wiki GetHitExtendedFlag: 5 is "limb crippled", read in the hit handlers].
+        let cripples = info.limb.is_some_and(|l| {
+            let l = self.power_armored_limb_hit(target, l);
+            let (condition, loss) = self.limb_loss(target, l, max_health);
+            loss > 0.0 && condition - loss <= 0.0
+        });
         self.hits_running.push(target);
-        let rec = hit_record(&info, dealt, u16::from(fatal) << 2);
+        let rec = hit_record(&info, dealt, (u16::from(fatal) << 2) | (u16::from(cripples) << 5));
         self.jip.hits.insert(target, rec);
         self.run_ammo_impact_script(target, &info);
         self.jip_event("hit", Some(target), Vec::new());
@@ -1624,13 +1631,18 @@ impl Game<'_> {
         !unequipped && !fleeing && !child && (self.draws_weapon(actor) || drawn || held || self.active_weapon_use(actor).is_some())
     }
 
+    /// `l` as it lands on `target`: the player's tweak scales limb damage in power armour
+    /// [design: docs/design/tweaks.md].
+    fn power_armored_limb_hit(&mut self, target: FormId, l: LimbHit) -> LimbHit {
+        let scale = self.tweaks.power_armor_limb_damage;
+        if scale != 1.0 && self.wears_power_armor(target) { LimbHit { damage: l.damage * scale, ..l } } else { l }
+    }
+
     /// A hit's limb damage on one limb ([`Game::damage_limb`]) with what crippling it
     /// tells: the hit record's crippled flag, JIP's crippled-limb handlers and the
     /// player's Limbs Crippled statistic.
     fn hit_limb(&mut self, target: FormId, l: LimbHit, max_health: f64) -> (f64, bool) {
-        // The player's tweak scales limb damage in power armour [design: docs/design/tweaks.md].
-        let scale = self.tweaks.power_armor_limb_damage;
-        let l = if scale != 1.0 && self.wears_power_armor(target) { LimbHit { damage: l.damage * scale, ..l } } else { l };
+        let l = self.power_armored_limb_hit(target, l);
         let (condition, crippled) = self.damage_limb(target, l, max_health);
         if crippled {
             if let Some(h) = self.jip.hits.get_mut(&target) {
@@ -1685,6 +1697,17 @@ impl Game<'_> {
     /// Lower a limb's condition by a hit (see the module notes): its condition after, and
     /// whether this hit crippled it.
     pub fn damage_limb(&mut self, target: FormId, l: LimbHit, max_health: f64) -> (f64, bool) {
+        let (before, loss) = self.limb_loss(target, l, max_health);
+        if loss <= 0.0 {
+            return (before, false);
+        }
+        actor::add_damage(self, target, l.condition, loss);
+        let after = before - loss;
+        (after, after <= 0.0)
+    }
+
+    /// A limb's condition and how much of it this hit takes, at most what is left.
+    fn limb_loss(&mut self, target: FormId, l: LimbHit, max_health: f64) -> (f64, f64) {
         let before = actor::actor_value(self, target, l.condition).unwrap_or(100.0);
         let loss = if l.points {
             l.damage.max(0.0)
@@ -1697,13 +1720,7 @@ impl Game<'_> {
                 damage / pool * 100.0
             }
         };
-        if loss <= 0.0 || before <= 0.0 {
-            return (before, false);
-        }
-        let loss = loss.min(before);
-        actor::add_damage(self, target, l.condition, loss);
-        let after = before - loss;
-        (after, after <= 0.0)
+        (before, if before <= 0.0 { 0.0 } else { loss.max(0.0).min(before) })
     }
 
     /// The limb damage a hit does to `target`'s limb (docs/spec-notes/crippled-limbs.md
