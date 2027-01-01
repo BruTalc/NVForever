@@ -8,9 +8,9 @@ env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "2:call:playe
 args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice", "--no-messages", "--animation-smoothing"]
 run_seconds = 25
 order = [[
-  { re = 'player First rig: .*1hpreloadxstart\.kf meets the pose before it: Ease\s', label = "the opening clip eases from the held pose" },
-  { re = 'player First rig: .*1hpreloadx\.kf meets the pose before it: EaseArms\s', label = "at the first round the arms ease" },
-  { re = 'player First rig: .*1hpreloadx\.kf meets the pose before it: Cut\s', label = "the second round eases nothing" },
-  { re = 'player First rig: .*1hpreloadx\.kf meets the pose before it: Cut\s', label = "nor the third" },
+  { re = '(?i)player First rig: .*1hpreloadxstart\.kf meets the pose before it: Ease$', label = "the opening clip eases from the held pose" },
+  { re = '(?i)player First rig: .*1hpreloadx\.kf meets the pose before it: EaseArms$', label = "at the first round the arms ease" },
+  { re = '(?i)player First rig: .*1hpreloadx\.kf meets the pose before it: Cut$', label = "the second round eases nothing" },
+  { re = '(?i)player First rig: .*1hpreloadx\.kf meets the pose before it: Cut$', label = "nor the third" },
   { re = 'combat: reloaded 3, magazine', label = "the reload ends" },
 ]]
