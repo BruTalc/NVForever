@@ -949,6 +949,13 @@ impl Plugin for CoopPlugin {
                     .chain()
                     .after(nvf_play::PlaySet::Physics),
             )
+            .add_systems(
+                Update,
+                codemod_sync::publish_friendly_fire
+                    .after(take_events)
+                    .before(nvf_play::PlaySet::Scripts)
+                    .before(codemod_sync::pump),
+            )
             .add_systems(Update, hold_joining_world.before(nvf_play::PlaySet::Scripts).run_if(coop_runs))
             .add_systems(Update, sync_coop_game.after(lobby).before(send).before(nvf_play::PlaySet::Activation).run_if(coop_runs))
             .add_systems(Update, test_service::test_pickup.run_if(test_service::pickup_wanted))
@@ -989,7 +996,7 @@ impl Plugin for CoopPlugin {
             .add_systems(Update, vendors::tick.after(replication::replicate).run_if(coop_runs))
             .add_systems(Update, late_throws.after(follow_npcs).run_if(coop_runs))
             .add_systems(Update, traps::traps.after(replication::replicate).run_if(coop_runs))
-            .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate)).run_if(coop_runs))
+            .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate).before(replication::corpses_in)).run_if(coop_runs))
             .add_systems(Update, ((acts::reactions_out, (acts::kills_out, acts::disarms_out).chain()).before(replication::replicate).after(share_npcs), acts::disarms_in.after(replication::replicate), (acts::own_shoves, acts::kill_shoves.after(replication::corpses_in)).chain().after(replication::replicate), acts::reactions_in.after(replication::replicate), acts::remote_limps.after(take_events)).run_if(coop_runs))
             .add_systems(Update, (replication::blasts_out.before(replication::replicate), replication::blasts_in.after(replication::replicate)).run_if(coop_runs))
             .add_systems(Update, (replication::shots_out.before(replication::replicate), replication::shots_in.after(replication::replicate)).run_if(coop_runs))
@@ -1699,6 +1706,7 @@ impl Coop {
     /// [`loopback::Udp`] with its secret, any other code through [`connect::guest_link`],
     /// with the password typed.
     fn start_joining(&mut self, at: &str) {
+        self.codemod.guest_friendly_fire = None;
         if let Some((addr, secret)) = crate::split::parse_join(at) {
             // One token for every run of player 2's game in this lobby (`split::p2_token`).
             let token = crate::split::p2_token(secret);
@@ -1742,6 +1750,7 @@ impl Coop {
     /// host is not asked about this game again. `code` is the lobby's, joined by when the
     /// host does not answer there ([`GoBack`]).
     fn start_going_back(&mut self, code: &str, r: &nvf_coop::stack::Resume) {
+        self.codemod.guest_friendly_fire = None;
         self.carried = Some((code.to_string(), *r));
         match connect::guest_link_again(r, &self.name) {
             Ok((link, control)) => {
@@ -3485,6 +3494,9 @@ fn take_events(
         coop.repl.take_guest_perks(&mut events, &coop.peers, rt.as_deref_mut().map(|rt| &mut rt.game));
     }
     for e in events {
+        if !is_host {
+            coop.codemod.observe_guest_rule(&e);
+        }
         if let Some(id) = guest_started_over(&e, is_host) {
             forget_slots(id, tables.as_deref_mut(), &mut coop.actions_in);
         }
@@ -10914,12 +10926,13 @@ mod tests {
         assert!(!sneaks(state, true, false));
     }
 
-    fn far_fight_app() -> (App, FormId, FormId) {
+    /// A walker beside a guest away from the host; `disabled`: the plugins place it disabled.
+    fn far_fight_app(disabled: bool) -> (App, FormId, FormId) {
         use nvf_play::{script::ScriptState, sim::SimState};
 
         let (actor, target, cell) = (FormId(0x721), FormId(0xFF00_0042), FormId(0x720));
         let mut table = fnv_sim::RefTable::default();
-        let mut p = placed(actor.0, false);
+        let mut p = placed(actor.0, disabled);
         p.sig = *b"ACHR";
         p.cell = Some(cell);
         p.pos = [20.0; 3];
@@ -10950,7 +10963,7 @@ mod tests {
 
     /// [`far_fight_app`] sharing its NPCs, the walker's legs whole.
     fn far_limp_app() -> (App, FormId) {
-        let (mut app, actor, _) = far_fight_app();
+        let (mut app, actor, _) = far_fight_app(false);
         with_game(&mut app, |g| {
             let e = g.extra.entry(actor).or_default();
             e.actor_values.extend([(crate::limping::LEGS[0], 100.0), (crate::limping::LEGS[1], 100.0), (fnv_game::actor_values::IGNORE_CRIPPLED_LIMBS, 0.0)]);
@@ -11053,7 +11066,7 @@ mod tests {
             ("SetFunctionValue 0", false, 0),
             ("actor.SetUnconscious 1\nSetFunctionValue 1", true, 0),
         ] {
-            let (mut app, actor, target) = far_fight_app();
+            let (mut app, actor, target) = far_fight_app(false);
             {
                 let mut script = app.world_mut().resource_mut::<ScriptState>();
                 let game = &mut script.rt.as_mut().unwrap().game;
@@ -11079,11 +11092,42 @@ End)"#), default()).unwrap();
         }
     }
 
+    /// The step reads and changes the world that is played (`SimState::world`), not the stand-in
+    /// the game holds between script runs: an enemy placed disabled that a script enabled
+    /// attacks a guest away from the host, and what a pre-start handler changes stays.
+    #[test]
+    fn a_far_fight_is_judged_in_the_played_world() {
+        use nvf_play::{script::ScriptState, sim::SimState};
+
+        for disabled in [true, false] {
+            let (mut app, actor, target) = far_fight_app(disabled);
+            app.world_mut().resource_mut::<SimState>().world.set_enabled(actor, true).unwrap();
+            {
+                let mut script = app.world_mut().resource_mut::<ScriptState>();
+                let game = &mut script.rt.as_mut().unwrap().game;
+                game.coop_actors.insert(target, "Guest".into());
+                assert!(game.start_combat(actor, FormId::PLAYER_REF));
+                game.run_source(r#"SetEventHandler "ITR:OnPreStartCombat" (Begin Function {ref actor, ref target}
+actor.SetScale 2
+End)"#, default()).unwrap();
+            }
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(2));
+            app.update();
+            assert_eq!(app.world().resource::<CombatStats>().coop_hits.len(), 1, "it attacks the guest (placed disabled: {disabled})");
+            let scale = app.world().resource::<SimState>().world.peek(actor).unwrap().scale;
+            assert_eq!(scale, Some(2.0), "the handler's change is in the played world");
+            // The worlds are back in their places.
+            let game = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(game.world.is_enabled(actor).unwrap(), !disabled);
+            assert!(game.world.peek(actor).is_none_or(|s| s.scale.is_none()));
+        }
+    }
+
     #[test]
     fn a_far_fighter_with_a_target_cannot_hit_while_down() {
         use nvf_play::script::ScriptState;
 
-        let (mut app, actor, target) = far_fight_app();
+        let (mut app, actor, target) = far_fight_app(false);
         {
             let mut script = app.world_mut().resource_mut::<ScriptState>();
             assert!(script.rt.as_mut().unwrap().game.start_combat(actor, target));
