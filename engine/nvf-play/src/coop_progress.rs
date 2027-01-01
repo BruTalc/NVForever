@@ -153,6 +153,11 @@ pub struct CoopProgress {
     /// A guest: the host's proven key as hex (nvforever `coop` sets it), whose sync choice is
     /// remembered with the character; `None` when it joined by address.
     pub host_key: Option<String>,
+    /// Session peer key for private loot only. Never grants quest sync trust.
+    pub loot_peer: Option<String>,
+    /// A guest: the host's clock was heard this session (nvforever `coop` sets it), so this
+    /// world's clock is the host's.
+    pub host_clock: bool,
     /// A guest: the corner line saying whether quest sync is on was shown this join.
     pub joint_told: bool,
     /// A guest: this join's choice came from what was remembered for the host.
@@ -614,6 +619,12 @@ fn say(corner: &mut Option<ResMut<crate::corner_messages::CornerMessages>>, n: S
     }
 }
 
+/// Exercise the real progress mailboxes in combat tests without the save and UI systems.
+#[cfg(test)]
+pub(crate) fn add_credit_systems(app: &mut App) {
+    app.add_message::<LoadRequest>().add_systems(Update, (take_inbox, rewards).chain());
+}
+
 /// What the other players sent: rewards taken, saves to follow, the reload.
 fn take_inbox(
     mut p: ResMut<CoopProgress>,
@@ -968,7 +979,11 @@ fn take_inbox(
                     critical,
                     crippled,
                 };
-                rt.game.take_coop_hit_credit(&h);
+                // Challenge victim filters need the live base of a spawned actor.
+                match sim.as_deref_mut() {
+                    Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_hit_credit(&h)),
+                    None => rt.game.take_coop_hit_credit(&h),
+                }
             }
             other => debug!("co-op: dropped {other:?} from player {}", id + 1),
         }
