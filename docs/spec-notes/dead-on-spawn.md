@@ -302,9 +302,10 @@ resting pose it feeds. Surveyed with a private script over FalloutNV.esm (not co
   the game [observed in NVForever 2027-01-01]: one is alive and disabled at first, and the
   23 that start dead lie or stand on something, none in the air: the FEV subjects on the
   gurney and on the floor, ED-E on the workbench, a second eyebot on a wall, a robobrain with
-  its hand on a step, the broken Mister Gutsies and Handies on the floor or on a desk. Two sentry bots
-  lie oddly but are carried: one upside down on its head between barrels, one on its side over
-  a fallen computer and its own gun. Not checked against the original.
+  its hand on a step, the broken Mister Gutsies and Handies on the floor or on a desk. Two
+  sentry bots lie oddly but are carried: 0x0D0080A7 upside down on its head between barrels,
+  0x040090A9 on its side over a fallen computer and its own gun; neither is compared with
+  the original yet. Nor are the others.
 
 ### 5.1 Clutter skeletons (`REFR` with `XRGD`) [2026-10-16, playtest list 5 item 71]
 
