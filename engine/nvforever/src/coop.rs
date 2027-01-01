@@ -6266,9 +6266,13 @@ fn share_doors(
     doors: Option<Res<nvf_play::doors::Doors>>,
     sim: Option<ResMut<nvf_play::sim::SimState>>,
     mut used: MessageReader<nvf_play::world_sounds::Activated>,
+    mut script: Option<ResMut<nvf_play::script::ScriptState>>,
 ) {
     let now = time.elapsed_secs();
     let coop = &mut *coop;
+    // What this player's mods unlocked or used for them (`fnv_game::coop_script_acts`),
+    // taken whether or not there is a host to tell, so that nothing old is told later.
+    let acts = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| rt.game.take_coop_script_acts()).unwrap_or_default();
     let (Some(link), Some(mut sim)) = (coop.link.as_ref(), sim) else {
         used.clear();
         if coop.link.is_none() && !coop.doors_seen.is_empty() {
@@ -6285,6 +6289,34 @@ fn share_doors(
     let is_host = link.is_host();
     for u in used.read() {
         coop.door_used.insert(u.reference, now);
+    }
+    // Told here, not with the player's own unlocks (`take_events`), so that a door a script
+    // opened is known as this player's before its flag is looked at below.
+    // No more unlocks than the host's guard takes (`loot::UNLOCK_SEND`): the others wait.
+    let mut room = coop.repl.unlock_pace.room(loot::UNLOCK_SEND, now);
+    let mut waiting = Vec::new();
+    for act in acts {
+        match act {
+            fnv_game::coop_script_acts::ScriptAct::Unlocked { .. } if room < 1.0 => waiting.push(act),
+            fnv_game::coop_script_acts::ScriptAct::Unlocked { reference, terminal } => {
+                room -= 1.0;
+                coop.repl.unlock_pace.spend(1);
+                info!("co-op: a script of this player's unlocked {:#010X}: everyone's is unlocked", reference.0);
+                link.send_unlock(reference.0, terminal);
+            }
+            fnv_game::coop_script_acts::ScriptAct::Used { reference, key } => {
+                if let Some(key) = key {
+                    room -= 1.0;
+                    coop.repl.unlock_pace.spend(1);
+                    info!("co-op: a script of this player's opened the lock of {:#010X} with the key {:08X}: everyone's is unlocked", reference.0, key.0);
+                    link.send_key_unlock(reference.0, key.0);
+                }
+                coop.door_used.insert(reference.0, now);
+            }
+        }
+    }
+    if let (false, Some(rt)) = (waiting.is_empty(), script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
+        rt.game.keep_coop_script_acts(waiting);
     }
     coop.door_used.retain(|_, at| now - *at < DOOR_HELD);
     for (id, r, open) in coop.doors_in.drain(..) {

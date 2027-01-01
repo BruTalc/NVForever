@@ -3260,6 +3260,14 @@ pub struct Game<'a> {
     pub(crate) coop_scene_clones: BTreeMap<FormId, FormId>,
     pub(crate) coop_scene_refs: BTreeMap<FormId, crate::ext_state::nvse_data::GuestScene>,
     pub coop_scene_partition: bool,
+    /// What a guest's mods did that the host is to hear (`crate::coop_script_acts`). Not saved.
+    pub(crate) coop_script_acts: Vec<crate::coop_script_acts::ScriptAct>,
+    /// What a guest's scripts put into and took out of containers, as far as the host does not
+    /// know of it (`crate::coop_script_acts`). Not saved.
+    pub coop_script_stock: crate::coop_script_acts::ScriptStock,
+    /// A guest's: items taken from or given to someone this frame whose other half was not
+    /// seen (holder, item, count; `crate::coop_script_acts`). Not saved.
+    pub(crate) coop_script_halves: Vec<(FormId, FormId, i32)>,
     pub coop_no_friendly_fire: bool,
     /// A co-op guest's (required feature 5574): the host's world
     /// alone damages destructibles and burns them down ([`Game::damage_object`],
@@ -5506,6 +5514,9 @@ impl<'a> Game<'a> {
             coop_scene_clones: BTreeMap::new(),
             coop_scene_refs: BTreeMap::new(),
             coop_scene_partition: false,
+            coop_script_acts: Vec::new(),
+            coop_script_stock: Default::default(),
+            coop_script_halves: Vec::new(),
             coop_no_friendly_fire: false,
             coop_host_destruction: false,
             coop_hit_companions: Default::default(),
@@ -5779,6 +5790,14 @@ impl<'a> Game<'a> {
             };
             if let Some(event) = event {
                 self.queue_code_mod_event(event);
+            }
+        }
+        // What a co-op guest's scripts move between containers (`crate::coop_script_acts`).
+        if self.coop_guest {
+            match kind {
+                EventKind::ItemAdded { to, item, count, .. } if count > 0 => self.note_script_half(to, item, count),
+                EventKind::ItemRemoved { from, item, count, .. } if count > 0 => self.note_script_half(from, item, -count),
+                _ => {}
             }
         }
         // The items a party-mode talk gives or takes are one guest's, not the party's
