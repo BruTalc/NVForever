@@ -76,6 +76,11 @@ pub const LYING_TRUNK: f32 = 0.5;
 /// The steepest ground a body is laid along, rise over run: steeper from the chest to the
 /// shins is a ledge or a wall, and the animation is kept [design].
 pub const LYING_SLOPE: f32 = 1.0;
+/// How far the plane a body is laid on may pass from its root, and the ground under its
+/// middle from that plane, skeleton units. The body already stands on the ground at its root:
+/// farther off, what the rays met is a table over it or a crate at its head or side, not the
+/// ground it lies on [design].
+pub const LYING_OFF: f32 = 10.0;
 /// Where the ground under a lying body is looked for, skeleton units: past the chest, past
 /// the hips towards the feet, and to each side of its middle [design: about a body's own
 /// reach].
@@ -265,7 +270,8 @@ fn lying_probes(hips: Vec3, chest: Vec3) -> [Vec2; 5] {
 /// How a lying body goes onto the ground: the turn about the root and how far the root's
 /// height moves, for the ground found at [`lying_probes`]' points (height over the root,
 /// `None`: none there). Level where the ground ahead or behind is missing or steeper than
-/// [`LYING_SLOPE`]; the sides turn it only when both are there and no steeper.
+/// [`LYING_SLOPE`], or is not what the body lies on ([`LYING_OFF`]); the sides turn it only
+/// when both are there, no steeper, and in line with the middle.
 pub fn lie_on(at: [Vec2; 5], ground: [Option<f32>; 5]) -> (Quat, f32) {
     let [Some(ahead), Some(behind), ..] = ground else { return (Quat::IDENTITY, 0.0) };
     let (run, across) = (at[0] - at[1], at[2] - at[3]);
@@ -274,16 +280,23 @@ pub fn lie_on(at: [Vec2; 5], ground: [Option<f32>; 5]) -> (Quat, f32) {
         return (Quat::IDENTITY, 0.0);
     }
     let side = match (ground[2], ground[3]) {
-        (Some(l), Some(r)) => Some((l - r) / across.length().max(1.0)).filter(|s| s.abs() <= LYING_SLOPE).unwrap_or(0.0),
+        // Something at one side only stands off the middle: no slope to roll onto.
+        (Some(l), Some(r)) if ground[4].is_none_or(|m| ((l + r) * 0.5 - m).abs() <= LYING_OFF) => {
+            Some((l - r) / across.length().max(1.0)).filter(|s| s.abs() <= LYING_SLOPE).unwrap_or(0.0)
+        }
         _ => 0.0,
     };
     // The plane through the ground ahead and behind, leaning with the sides; on a crest it
     // rests on the middle.
     let grade = run.normalize_or_zero() * along + across.normalize_or_zero() * side;
     let plane = |p: Vec2| (ahead + behind) * 0.5 + grade.dot(p - (at[0] + at[1]) * 0.5);
-    let crest = ground[4].map_or(0.0, |g| (g - plane(at[4])).clamp(0.0, MAX_DROP * 0.5));
+    let middle = ground[4].map_or(0.0, |g| g - plane(at[4]));
+    if plane(Vec2::ZERO).abs() > LYING_OFF || middle.abs() > LYING_OFF {
+        return (Quat::IDENTITY, 0.0);
+    }
+    let crest = middle.max(0.0);
     let turn = Quat::from_rotation_arc(Vec3::Z, Vec3::new(-grade.x, -grade.y, 1.0).normalize());
-    (turn, (plane(Vec2::ZERO) + crest).clamp(-MAX_DROP, MAX_RAISE))
+    (turn, plane(Vec2::ZERO) + crest)
 }
 
 /// The local translation the animation gave a node that now has `now` (as
@@ -820,6 +833,33 @@ mod tests {
         let (_, mut ground) = on_plane(0.0, 0.0, 0.0);
         ground[4] = Some(6.0);
         assert!((lie_on(at, ground).1 - 6.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_body_under_a_table_stays_on_the_floor() {
+        // All the rays meet the top, or those of the half that is under it.
+        for over in [vec![0, 1, 2, 3, 4], vec![0, 2, 3, 4], vec![0], vec![1]] {
+            for top in [35.0, 50.0] {
+                let (at, mut ground) = on_plane(0.0, 0.0, 0.0);
+                for &i in &over {
+                    ground[i] = Some(top);
+                }
+                assert_eq!(lie_on(at, ground), (Quat::IDENTITY, 0.0), "{over:?} under {top}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_crate_at_the_head_or_the_side_does_not_tilt_a_lying_body() {
+        let (at, mut ground) = on_plane(0.0, 0.0, 0.0);
+        ground[0] = Some(30.0);
+        assert_eq!(lie_on(at, ground), (Quat::IDENTITY, 0.0));
+        for side in [2, 3] {
+            let (at, mut ground) = on_plane(0.0, 0.0, 0.0);
+            ground[side] = Some(30.0);
+            let (turn, height) = lie_on(at, ground);
+            assert!(turn.angle_between(Quat::IDENTITY) < 1e-3 && height.abs() < 1e-3, "at side {side}");
+        }
     }
 
     #[test]

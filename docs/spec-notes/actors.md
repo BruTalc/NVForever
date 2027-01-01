@@ -3732,8 +3732,9 @@ tests are in the same file).
   The ground is looked for past the chest, past the hips, at both sides and in the middle;
   the whole body turns onto the plane through them about the root, resting on the middle
   over a crest, and the legs keep the animation. It stays level where the ground ahead or
-  behind is missing or rises more than 1 in 1 between them (a ledge, a wall), and on the
-  player in first person.
+  behind is missing or rises more than 1 in 1 between them (a ledge, a wall), where the plane
+  passes more than 10 units from the root or from the ground under the middle (a table over
+  the body, a crate at its head), and on the player in first person.
 - **Easing**: the drop, the raises, the body's turn and the foot turns follow their targets
   at a rate of
   12 a second (exponential), in and out.
