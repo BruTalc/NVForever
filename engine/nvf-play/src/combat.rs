@@ -2173,6 +2173,7 @@ impl Combat {
             info!("combat: fGrenadeRestitution {restitution} is no share of a speed: read as {grenade_restitution}");
         }
         let grenade_friction = forms.setting(live_settings::GRENADE_FRICTION).unwrap_or(CombatTuning::default().grenade_friction);
+        let dt_floor = CombatTuning::floor_of(&forms);
         let fists = forms.by_edid("Fists");
         Combat {
             forms,
@@ -2180,6 +2181,7 @@ impl Combat {
             settings_at: None,
             settings_revision: 0,
             tuning: CombatTuning {
+                dt_floor,
                 grenade_restitution,
                 grenade_friction,
                 ..CombatTuning::default()

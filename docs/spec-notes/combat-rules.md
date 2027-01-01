@@ -14,11 +14,11 @@ them.
   combat-data.md §3]. `Rules::defaulted` lists which came from defaults.
   `fCombatDistance` has no documented default; 107 units is fitted to the original's
   NPC swings (§10, Reach) [observed fit; hypothesis that the setting is that value].
-- `CombatTuning`: every [design] number below, in one place:
+- `CombatTuning`: every [design] number below, in one place (`dt_floor` is a game setting's):
 
 | Value | Default | Shapes |
 |---|---|---|
-| `dt_floor` | 0.2 | Armour never removes more than 80 % of a hit [observed: damage-armour.md §2] |
+| `dt_floor` | `fMinDamMultiplier`, 0.2 | Armour never removes more than 80 % of a hit [observed: damage-armour.md §2] |
 | `headshot_unaware_crit` | true | a headshot on an unaware target is a critical |
 | `bloom_per_shot`, `bloom_per_min_spread`, `bloom_auto_mult` | 0.08 + 0.04 × Min Spread, × 0.5 for automatics | spread added per shot (spread units) |
 | `bloom_max`, `bloom_recovery` | 1.0 (about 6° of deviation, 3° of cone), 2.0 /s | bloom cap; how fast it shrinks once settling |
