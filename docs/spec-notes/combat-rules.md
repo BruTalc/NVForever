@@ -1109,7 +1109,8 @@ Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 
     standing, `AttackForwardPower`, `AttackBackPower`, `AttackLeftPower`,
     `AttackRightPower` (an axis past 0.3; forward and back win a tie) [observed: those
     clips for `h2h`, `1hm`, `2hm` in both rigs; owner's account of the original,
-    2026-10-11; thresholds design]. Sneaking, only the standing one has a sneak form.
+    2026-10-11; thresholds design]; the forward one plays the weapon's own clip where it
+    has one (weapon-data-fields.md §7). Sneaking, only the standing one has a sneak form.
     Damage: base × `fDamagePowerAttackStandBonus` (3.0), `…ForwardBonus`,
     `…BackBonus` or `…SideBonus` (2.0 each) [observed: FalloutNV.esm values;
     hypothesis: that they multiply the damage, from their names]. `fDamagePowerAttackBonus`

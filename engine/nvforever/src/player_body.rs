@@ -8133,6 +8133,9 @@ fn drive_body(
     }
     // The third-person body's melee attack clip carries the player by its root's travel
     // (actors.md §8.13), turned by the heading and scaled with the body.
+    if attack_now {
+        lunge.begin();
+    }
     if let Some(d) = body.third.carry.filter(|_| dt > 0.0) {
         let (s, c) = player.heading.sin_cos();
         let k = body.scale * script_scale;

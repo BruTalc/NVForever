@@ -2553,7 +2553,34 @@ as their clips.
   attack layer adds its root's travel each frame to the travel owed, which the next
   physics steps move the player by on top of the walk, spread over them (travel, not a
   velocity: a long frame after a short one moves the clip's own travel); it plays at the
-  swing's rate (the layer's), so a faster swing lunges faster.
+  swing's rate (the layer's), so a faster swing lunges faster. The movement keys wait
+  while the clip carries the player, as an NPC's walk does (they were added on top before
+  #11367) [design].
+- **Somebody in the player's way** [observed: the original, #11367, 2027-01-01, one
+  restrained settler on flat ground straight ahead, 62 to 250 units away, each case three
+  times; the camera was not noted, but the steps below are the first-person clips']:
+  - A forward power attack carried the player 290 units in the open (308 at the farthest)
+    with a switchblade, 284 (302) with a knife, 215 (219) with a super sledge, 271 with
+    the fists. With the settler in the way it ended 39 to 41 units from them, centre to
+    centre, at most 13 units to one side and never past them, and every blow hit.
+  - The lunge did not push the settler; only the blow moved them. The clip's way back
+    still counted after the stop: from 22 units back to 2, as from 308 to 290 in the open.
+  - A standing power attack carried the player 24 units and back to 0 with the switchblade
+    and the knife, 9 and back with the super sledge, 0 with the fists. That is the peak of
+    `_1stperson`'s plain `1hmattackpower`, `2hmattackpower` and `h2hattackpower` (24.6,
+    9.0 and no travel [observed: `fnvtool actor locomotion --attacks`]), so the weapon's
+    power attack override is not played standing (weapon-data-fields.md §7).
+  - Walking into the settler without attacking pushed them about 36 units and went round,
+    as in NVForever.
+- **Rule for the player** (`blocking::clip_lunge`, `Lunge::after_stop`): a lunge goes
+  straight on to where the player's body touches the first one in its way, pushes nobody
+  and does not slide round. From then on that attack has no way forward left, also when the
+  blow sends the person away; its way back from the clip's farthest point still counts.
+  Our bodies touch at about 44 units (two radii of 22, physics.md §6.8), not at 40.
+  [design] The same for somebody a little off the line, for creatures (at their blocking
+  width) and for another player's body in a co-op game; none of these was tried in the
+  original. Walls stop a lunge as they stop a walk. Not built: the standing attack's small
+  step; its clip steps in place.
   Legion Assault's lunge (perk-entry-points.md §11.4) is this rule now: its fixed 332
   units over 1.6 s (`combat::LUNGE`) went, as the clip gives the same.
 - Before: the clips' travel less its average stayed in the pose and the actor did not
@@ -2563,7 +2590,9 @@ as their clips.
   `specialidle_cageexit`, getting up, furniture) keep §8.2's rule.
 - **Smoke**: `deathclaw-lunge-carries` (a deathclaw set on the player south of
   Goodsprings: the lunge clip carries it 523 units, and each carried blow ends forward);
-  `perk-legion-lunge` (the player's Legion Assault).
+  `perk-legion-lunge` (the player's Legion Assault); `power-attack-standing-person` and
+  `power-attack-forward-person` (the player's power attacks at somebody 62 and 150 units
+  away).
 
 ### 8.14 Hit reactions that travel (#10463)
 

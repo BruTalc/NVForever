@@ -150,11 +150,23 @@ over the ten masters [observed: WEAP `DNAM`, `NNAM`].
 - **Power Attack Animation Override** (`DNAM`, AttackCustom1Power … AttackCustom5Power on
   87 weapons: Custom3 34, Custom2 29, Custom4 12, Custom1 9, Custom5 3) [documented:
   xEdit; no GECK wiki text]. The clips `1hmattackcustom1power.kf`–`…3`, `2hm…1`–`5` and
-  `h2h…1, 2, 4, 5` are in the base meshes [observed]. Built [hypothesis: which power
-  attacks it replaces]: the standing power attack plays the override's clip
-  (`fnv_combat::melee::MeleeInput::power_override`, nvforever `attack_anims.rs` for NPCs);
-  the directional ones keep their clips; a folder without the clip falls back on
-  `attackpower`. Damage and the attack group (`AttackPower`) are unchanged.
+  `h2h…1, 2, 4, 5` are in the base meshes [observed]. Built: the player's forward power
+  attack plays the override's clip (`fnv_combat::melee::MeleeInput::power_override`); the
+  others keep their own; a folder without the clip falls back on `attackpower`. Damage and
+  the attack group are unchanged.
+  - Not the standing one [observed: the original, #11367, 2027-01-01]: the switchblade and
+    the knife (Custom3, 281 units forward) and the super sledge (Custom2, 238) carried the
+    standing player 24, 24 and 9 units and back, which is what the plain `attackpower`
+    clips do (actors.md §8.13). Before #11367 NVForever played the override there, and ran
+    the player past whoever was close.
+  - The forward one [hypothesis, from the same measurements]: the switchblade's and the
+    knife's lunge came back 18 units at its end. In the first-person folder
+    `1hmattackcustom3power` does that (300, then 281), and `1hmattackforwardpower` does not
+    (it ends at its farthest, 281). The super sledge's two clips travel alike. Not measured:
+    Custom1, 4 and 5, and the one-handed Custom2 (lead pipe, tire iron, police baton: 570
+    units in 2.3 s).
+  - NPCs (nvforever `attack_anims.rs`) still play it for their standing power attack
+    [hypothesis; not measured].
 - **Embedded Weapon Node** (`NNAM`, 103 weapons: `ProjectileNode` 30,
   `ProjectileNode_RGatling` 16, `ProjectileNode_HeadLaser` 13 …): "Node that the weapon is
   attached to" [documented: GECK wiki Weapons, Embedded Weapon]. Built: a creature's
