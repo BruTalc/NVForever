@@ -1449,9 +1449,9 @@ impl Ui {
     }
 
     /// What a text's `zoom` makes of its size: a percentage with UIO installed, whichever
-    /// file wrote it, and nothing without UIO; 0 and less leave the size as it is
-    /// [observed: tools/capture/menu_text_probe.py, menu-xml.md "Text and zoom"]. A zoom
-    /// above 0 that a script or the engine writes counts the same [hypothesis: none was
+    /// file wrote it or a script over the file's, and nothing without UIO; 0 and less leave
+    /// the size as it is [observed: tools/capture/menu_text_probe.py, menu-xml.md "Text and
+    /// zoom"]. A zoom above 0 that the engine writes counts the same [hypothesis: none was
     /// measured].
     pub fn text_zoom_scale(&self, tile: TileId) -> f64 {
         let zoom = self.tile(tile).get("zoom").map_or(0.0, Value::num);

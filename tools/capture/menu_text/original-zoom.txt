@@ -65,3 +65,16 @@ RUN uio 6.48 57.3
   NVFP_Wrap50: zoom 50 x 900 width 104 height 34
   HardcoreMode/Dehydration: zoom -1 x 0 width 45 height 42
   HardcoreMode/Hunger: zoom -1 x 55 width 44 height 42
+
+== the same, 2026-12-31, two more starts: a script wrote 50 into the zoom of NVFP_Set50, which has none of its own,
+and of NVFP_Over50, whose file says 100. Those two and two of the texts above, for comparison.
+RUN stock 6.48 57.3
+  NVFP_Own100: zoom 100 width 79 height 32
+  NVFP_Own50: zoom 50 width 70 height 32
+  NVFP_Set50: zoom none width 67 height 32
+  NVFP_Over50: zoom 50 width 83 height 32
+RUN uio 6.48 57.3
+  NVFP_Own100: zoom 100 width 79 height 32
+  NVFP_Own50: zoom 50 width 35 height 16
+  NVFP_Set50: zoom none width 67 height 32
+  NVFP_Over50: zoom 50 width 42 height 16
