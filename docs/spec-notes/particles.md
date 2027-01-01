@@ -254,6 +254,13 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   dust on one spot faster than it settles lie deeper than that. Only impacts say how long
   they stay; muzzle flashes and explosions are blended as emitters that go on.
 
+- **A held blade's effect** (#10479). The Ripper held against a person hits on every frame,
+  but its blood and dust come in short bursts: new drops about once a second, and the dust
+  darkens the sky by 20 % at most, 0.1 s after the first hit, and falls to nothing by 1.3 s
+  while the hits go on until 0.9 s; in a contact of 3.5 s the sky is clear of it from about
+  2.9 s [observed: p164c]. An effect left on for the whole contact does not fit: tried here,
+  its dust darkened the sky by up to 60 % and hid the blood. So a held blade shows its impact
+  once a blow, one a second, as before.
 - **An impact's duration does not decide how much dust it raises** [observed:
   p84a_sword_impact_dust_10052]. The sword's and the 10mm pistol's dirt impacts name one model,
   and the sword's lasts about a quarter as long. The pistol fired with either, three shots each
