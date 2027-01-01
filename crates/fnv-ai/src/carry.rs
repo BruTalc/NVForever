@@ -1435,10 +1435,8 @@ impl Ai {
         for (m, user) in self.markers.iter().filter(|(_, u)| **u != actor) {
             held.add(*m, *user);
         }
-        for (user, e) in game.extra.iter().filter(|(u, _)| **u != actor) {
-            if let Some(u) = e.furniture {
-                held.add(u.reference, *user);
-            }
+        for (user, u) in game.furniture_users().into_iter().filter(|(user, _)| *user != actor) {
+            held.add(u.reference, user);
         }
         held
     }
@@ -2505,6 +2503,9 @@ impl Ai {
     /// is not quiet ([`Ai::update_moved`] gives them their own, now and then), and those
     /// not updated there at all out of every update.
     fn step(&mut self, game: &mut Game, nav: &NavGraph, dt: f32, open: &mut dyn Mover, quiet: bool) {
+        // What was written of the references since the game's tick is filed once, not looked
+        // through again for each actor that asks who sits where (`Game::furniture_users`).
+        game.extra.refresh_index();
         // A StartConversation speaker the AI does not walk (not handed to it yet: its
         // cell has not loaded, or it could not be) talks once it is near the player, a
         // script having moved it or the player having come up; until then its greeting
@@ -6577,6 +6578,134 @@ mod tests {
         }
         assert!(owned > 20 && open > 10, "at most {owned} let through and {open} open");
         assert!(admitted > 5 && promised == PROMISED.len(), "at most {admitted} by their scripts and {promised} by a trigger's");
+    }
+
+    /// Who holds what is the same as from a walk of every reference with a changed state
+    /// ([`Ai::held`]), whoever sits down, gets up, falls or has a seat or marker kept.
+    #[test]
+    fn what_others_hold_is_what_a_walk_of_every_reference_finds() {
+        fn plain(ai: &Ai, game: &Game, actor: FormId) -> crate::furniture::Held {
+            let mut held = crate::furniture::Held::default();
+            for (user, f) in ai.taken.iter().filter(|(u, _)| **u != actor) {
+                held.add(*f, *user);
+            }
+            for (m, user) in ai.markers.iter().filter(|(_, u)| **u != actor) {
+                held.add(*m, *user);
+            }
+            for (user, e) in game.extra.iter().filter(|(u, _)| **u != actor) {
+                if let Some(u) = e.furniture {
+                    held.add(u.reference, *user);
+                }
+            }
+            held
+        }
+        let who: Vec<FormId> = (0xA00..0xA20).map(FormId).chain([FormId::PLAYER_REF, WALKER]).collect();
+        let things: Vec<FormId> = (0xB00..0xB08).map(FormId).collect();
+        let mut most = 0;
+        for seed in 0..40u32 {
+            let mut state = seed;
+            let mut draw = |n: usize| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 16) as usize % n
+            };
+            with_doors(Vec::new(), &[], |game| {
+                let mut ai = Ai::new(AiConfig::default());
+                for _ in 0..300 {
+                    let (one, thing) = (who[draw(who.len())], things[draw(things.len())]);
+                    let using = fnv_game::game::FurnitureUse { reference: thing, marker_id: 1, state: 3 };
+                    match draw(16) {
+                        0..=4 => game.set_furniture_use(one, Some(using)),
+                        5 | 6 => game.set_furniture_use(one, None),
+                        7 => game.extra.entry(one).or_default().furniture = Some(using),
+                        8 => _ = game.extra.remove(&one),
+                        9 => game.extra.entry(one).or_default().dead = true,
+                        10 => _ = ai.taken.insert(one, thing),
+                        11 => _ = ai.taken.remove(&one),
+                        12 => _ = ai.markers.insert(thing, one),
+                        13 => _ = ai.markers.remove(&thing),
+                        // As an update of the AI begins.
+                        _ => game.extra.refresh_index(),
+                    }
+                    let asks = who[draw(who.len())];
+                    let held = ai.held(game, asks);
+                    assert_eq!(held, plain(&ai, game, asks), "seed {seed}");
+                    most = most.max(things.iter().map(|t| held.users(*t)).sum::<usize>());
+                }
+            });
+        }
+        assert!(most > 10, "at most {most} held");
+    }
+
+    /// The references of an area (`errand::cells_around`) are the placed ones of its cells,
+    /// then those made at run time there, as a walk of all of these finds them: outdoors
+    /// over several cells and in an interior, as they move, go and come back.
+    #[test]
+    fn an_areas_created_references_are_those_a_walk_of_them_all_finds() {
+        use fnv_esm::{LoadOrder, Schema};
+        use fnv_game::{game::GameConfig, GameData};
+        use fnv_script::FunctionTable;
+        const WORLD: FormId = FormId(0x700);
+        const MISC: FormId = FormId(0x702);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let functions = root.join("schemas/script/functions.json");
+        let schema = Schema::load_dir(root.join("schemas/fnv")).unwrap();
+        let order = LoadOrder::new(&[]).unwrap();
+        let mut refs = fnv_sim::RefTable::default();
+        // A square of 5 by 5 cells with one placed reference each, and an interior with one.
+        let mut cells = vec![OF_CELL];
+        for (i, (x, y)) in (-2..=2).flat_map(|x| (-2..=2).map(move |y| (x, y))).enumerate() {
+            let cell = FormId(0x710 + i as u32);
+            refs.world_grid.entry(WORLD).or_default().insert((x, y), cell);
+            refs.cell_world.insert(cell, WORLD);
+            cells.push(cell);
+        }
+        let mut stand: Vec<FormId> = Vec::new();
+        for (i, &cell) in cells.iter().enumerate() {
+            let id = FormId(0x900 + i as u32);
+            let mut r = placed(id, MISC);
+            r.cell = Some(cell);
+            refs.refs.insert(id, r);
+            refs.by_cell.insert(cell, vec![id]);
+            stand.push(id);
+        }
+        let data = GameData::build(&order, &schema, FunctionTable::load(&functions).unwrap(), &serde_json::from_slice(&std::fs::read(&functions).unwrap()).unwrap(), &refs);
+        let mut forms = fnv_sim::FormStore::default();
+        forms.sigs.insert(MISC, *b"MISC");
+        let mut game = fnv_extender::new_game(&data, fnv_sim::World::new(&forms, &refs, Default::default()), GameConfig::default());
+        let mut state = 7u32;
+        let mut draw = |n: usize| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) as usize % n
+        };
+        let mut most = 0;
+        for _ in 0..2000 {
+            let cell = [None, Some(cells[draw(cells.len())])][draw(8).min(1)];
+            let one = stand[draw(stand.len())];
+            match draw(6) {
+                0 => stand.push(game.world.place(MISC, cell, [0.0; 3], [0.0; 3], 1).unwrap()),
+                1 => game.world.set_deleted(one, draw(3) != 0).unwrap(),
+                2 | 3 => game.world.get(one).unwrap().cell = cell,
+                _ => {}
+            }
+            let (centre, radius): (Place, f32) = match draw(3) {
+                0 => (Place { space: Space::Interior(OF_CELL.0), pos: [0.0; 3] }, 500.0),
+                _ => (Place { space: Space::World(WORLD.0), pos: [draw(3) as f32 * 4096.0 - 2048.0, 100.0, 0.0] }, [500.0, 6000.0][draw(2)]),
+            };
+            let around: Vec<FormId> = match centre.space {
+                Space::Interior(c) => vec![FormId(c)],
+                Space::World(w) => {
+                    let (x, y) = fnv_world::cell_of(centre.pos[0], centre.pos[1]);
+                    let k = (radius / 4096.0).ceil() as i32;
+                    let square = (-k..=k).flat_map(|dx| (-k..=k).map(move |dy| (x + dx, y + dy)));
+                    square.filter_map(|at| refs.world_grid[&FormId(w)].get(&at).copied()).collect()
+                }
+            };
+            let mut plain: Vec<FormId> = around.iter().flat_map(|c| refs.by_cell[c].iter().copied()).collect();
+            plain.extend(game.world.created().filter(|(_, s)| s.cell.is_some_and(|c| around.contains(&c)) && !s.deleted()).map(|(id, _)| id));
+            assert_eq!(crate::errand::cells_around(&game, centre, radius), plain);
+            most = most.max(plain.len() - around.len());
+        }
+        assert!(most > 20, "at most {most} created references in an area");
     }
 
     /// What a look for a weapon leaves out by its position alone, the rest of what it asks

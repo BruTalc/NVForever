@@ -1202,6 +1202,15 @@ pub(crate) fn cells_around(game: &Game, centre: Place, radius: f32) -> Vec<FormI
         }
     }
     let mut out: Vec<FormId> = cells.iter().flat_map(|c| refs.by_cell.get(c).into_iter().flatten().copied()).collect();
-    out.extend(game.world.created().filter(|(_, s)| s.cell.is_some_and(|c| cells.contains(&c)) && !s.deleted()).map(|(id, _)| id));
+    // Those created at run time, in FormID order, from the world's index by cell, without
+    // looking through all that were ever made [design].
+    let mut here = Vec::new();
+    for &c in &cells {
+        game.world.changed_in_cell(c, &mut here);
+    }
+    here.retain(|id| id.is_dynamic() && game.world.peek(*id).is_some_and(|s| !s.deleted()));
+    here.sort_unstable();
+    here.dedup();
+    out.extend(here);
     out
 }
