@@ -39,7 +39,7 @@ use bevy::camera::visibility::VisibilitySystems;
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::light::SimulationLightSystems;
 use bevy::pbr::ContactShadows;
-use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
 use bevy::pbr::HoldLightShadowMaps;
 use bevy::prelude::*;
@@ -81,23 +81,38 @@ pub struct Lamp {
     pub size: f32,
     /// The middle of its fixture shape (Bevy world space), if it has one.
     pub fixture: Option<Vec3>,
+    /// The middle of the nearest fixture shape hanging over it ([`hangs_over`]), where the
+    /// glow in the air sits: not always `fixture`, a shape to the side may be nearer.
+    pub over: Option<Vec3>,
 }
 
 /// The lamp of a light at `at`. `fixtures`: the fixture shapes' middles and world half
-/// extents; the nearest within [`FIXTURE_REACH`] is the lamp's.
+/// extents; the nearest within [`FIXTURE_REACH`] is the lamp's, the nearest of those over
+/// the light its glow's.
 pub fn find_lamp(at: Vec3, fixtures: impl Iterator<Item = (Vec3, Vec3)>) -> Lamp {
-    let nearest = fixtures
-        .map(|(middle, half)| (middle.distance(at), middle, half))
-        .filter(|(d, ..)| *d <= FIXTURE_REACH)
-        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let mut nearest: Option<(f32, Vec3, Vec3)> = None;
+    let mut over: Option<(f32, Vec3)> = None;
+    for (middle, half) in fixtures {
+        let d = middle.distance(at);
+        if d > FIXTURE_REACH || d.is_nan() {
+            continue;
+        }
+        if nearest.is_none_or(|n| d < n.0) {
+            nearest = Some((d, middle, half));
+        }
+        if hangs_over(at, middle) && over.is_none_or(|o| d < o.0) {
+            over = Some((d, middle));
+        }
+    }
+    let over = over.map(|o| o.1);
     match nearest {
         Some((_, middle, half)) => {
             let h = half.abs();
             // The two larger half extents: a strip light is long, a cord thin.
             let emitter = (h.x + h.y + h.z - h.min_element()) * 0.5;
-            Lamp { size: (emitter * FIXTURE_SHARE).clamp(SOFT_MIN, SOFT_MAX), fixture: Some(middle) }
+            Lamp { size: (emitter * FIXTURE_SHARE).clamp(SOFT_MIN, SOFT_MAX), fixture: Some(middle), over }
         }
-        None => Lamp { size: SOFT_RADIUS, fixture: None },
+        None => Lamp { size: SOFT_RADIUS, fixture: None, over: None },
     }
 }
 
@@ -106,16 +121,18 @@ pub fn find_lamp(at: Vec3, fixtures: impl Iterator<Item = (Vec3, Vec3)>) -> Lamp
 /// fixture further to the side may be another lamp].
 pub const GLOW_SIDE: f32 = 32.0;
 
-/// Where the glow in the air of a light at `at` is centred (`medium_air_local.rs`): on its
-/// fixture when that hangs over the light ([`GLOW_SIDE`]), no further off than
-/// [`FIXTURE_REACH`], else at the light [design].
-pub fn glow_centre(at: Vec3, fixture: Option<Vec3>) -> Vec3 {
-    fixture
-        .filter(|f| {
-            let to = *f - at;
-            to.y >= 0.0 && Vec2::new(to.x, to.z).length() <= GLOW_SIDE && to.length() <= FIXTURE_REACH
-        })
-        .unwrap_or(at)
+/// Whether a fixture with its middle at `fixture` hangs over a light at `at`: not below it,
+/// no further to the side than [`GLOW_SIDE`] and no further off than [`FIXTURE_REACH`].
+fn hangs_over(at: Vec3, fixture: Vec3) -> bool {
+    let to = fixture - at;
+    to.y >= 0.0 && Vec2::new(to.x, to.z).length() <= GLOW_SIDE && to.length() <= FIXTURE_REACH
+}
+
+/// Where the glow in the air of a light at `at` is centred (`medium_air_local.rs`): on the
+/// fixture over it ([`Lamp::over`]) while it hangs there ([`hangs_over`]: the light may have
+/// moved since), else at the light [design].
+pub fn glow_centre(at: Vec3, over: Option<Vec3>) -> Vec3 {
+    over.filter(|f| hangs_over(at, *f)).unwrap_or(at)
 }
 
 /// The lamps searched for so far, by light: each light's fixture is found once and kept,
@@ -123,6 +140,8 @@ pub fn glow_centre(at: Vec3, fixture: Option<Vec3>) -> Vec3 {
 #[derive(Resource, Default)]
 pub(crate) struct KnownLamps {
     lamps: EntityHashMap<Lamp>,
+    /// Those with a fixture but none over them, to be searched for again: fixtures came.
+    again: EntityHashSet,
     /// The lights gone are forgotten once there are more lamps than this.
     room: usize,
 }
@@ -131,15 +150,32 @@ pub(crate) struct KnownLamps {
 const KNOWN_ROOM: usize = 512;
 
 impl KnownLamps {
-    /// Forget the lamps without a fixture, to be searched for again (fixtures came).
+    /// Fixtures came: forget the lamps without one, and look again for one over those whose
+    /// fixture is to the side: its own lamp's shape may have its bounds later.
     fn search_again(&mut self) {
         self.lamps.retain(|_, l| l.fixture.is_some());
+        self.again = self.lamps.iter().filter(|(_, l)| l.over.is_none()).map(|(e, _)| *e).collect();
+    }
+
+    /// The lamp of `light`: as known, else what `find` finds now. A search made again only
+    /// adds the fixture over it; the size of its soft shadows stays what it was.
+    fn lamp(&mut self, light: Entity, find: impl FnOnce() -> Lamp) -> Lamp {
+        if let Some(known) = self.lamps.get_mut(&light) {
+            if self.again.remove(&light) {
+                known.over = find().over;
+            }
+            return *known;
+        }
+        let found = find();
+        self.lamps.insert(light, found);
+        found
     }
 
     /// Forget the lights gone once there are many; asked again when the rest has doubled.
     fn forget_gone(&mut self, there: impl Fn(Entity) -> bool) {
         if self.lamps.len() > self.room.max(KNOWN_ROOM) {
             self.lamps.retain(|e, _| there(*e));
+            self.again.retain(|e| there(*e));
             self.room = self.lamps.len() * 2;
         }
     }
@@ -156,7 +192,7 @@ impl LampSearch<'_, '_> {
     /// The lamp of `light`, which is at `at`: as known, else searched for now.
     pub(crate) fn lamp(&mut self, light: Entity, at: Vec3) -> Lamp {
         let fixtures = &self.fixtures;
-        *self.known.lamps.entry(light).or_insert_with(|| {
+        self.known.lamp(light, || {
             let mut visits = 0u64;
             let found = find_lamp(
                 at,
@@ -468,6 +504,29 @@ mod tests {
         assert_eq!(glow_centre(light, None), light, "no fixture");
     }
 
+    /// Another lamp's shape to the side of a light, nearer than its own or loaded first: the
+    /// glow still sits at the one overhead, and the soft shadows keep the size they had.
+    #[test]
+    fn a_nearer_shape_to_the_side_does_not_keep_the_glow_from_the_lamp_overhead() {
+        let (aside, own) = ((Vec3::new(60.0, 10.0, 0.0), Vec3::splat(20.0)), (Vec3::new(4.0, 110.0, 0.0), Vec3::splat(15.0)));
+        let (at, light) = (Vec3::ZERO, Entity::from_raw_u32(7).unwrap());
+        for both in [[aside, own], [own, aside]] {
+            let lamp = find_lamp(at, both.into_iter());
+            assert_eq!((lamp.size, lamp.fixture, lamp.over), (4.0, Some(aside.0), Some(own.0)));
+        }
+        let mut known = KnownLamps::default();
+        let first = known.lamp(light, || find_lamp(at, [aside].into_iter()));
+        assert_eq!((first.size, first.over), (4.0, None));
+        assert_eq!(known.lamp(light, || unreachable!("known")), first);
+        // Its own lamp's shape comes: looked for again, once.
+        known.search_again();
+        let then = known.lamp(light, || find_lamp(at, [own].into_iter()));
+        assert_eq!(then, Lamp { over: Some(own.0), ..first }, "the size and its fixture stay");
+        known.search_again();
+        assert_eq!(known.lamp(light, || unreachable!("one over it is known")), then);
+        assert_eq!(glow_centre(at, then.over), own.0);
+    }
+
     #[test]
     fn a_lamp_is_searched_for_once_and_again_only_when_fixtures_come() {
         use crate::light_shadows::LightFixture;
@@ -483,11 +542,12 @@ mod tests {
         let shape = |y: f32| (LightFixture, GlobalTransform::from_translation(Vec3::new(0.0, y, 0.0)), Aabb { center: Vec3A::new(0.0, 2.0, 0.0), half_extents: Vec3A::splat(15.0) });
         let light = app.world_mut().spawn((PointLight::default(), GlobalTransform::IDENTITY)).id();
         app.update();
-        assert_eq!(app.world().resource::<Seen>().0, [Lamp { size: SOFT_RADIUS, fixture: None }]);
+        assert_eq!(app.world().resource::<Seen>().0, [Lamp { size: SOFT_RADIUS, fixture: None, over: None }]);
         // Its fixture comes: found, the middle of its box.
         let fixture = app.world_mut().spawn(shape(60.0)).id();
         app.update();
-        let found = Lamp { size: 3.0, fixture: Some(Vec3::new(0.0, 62.0, 0.0)) };
+        let middle = Some(Vec3::new(0.0, 62.0, 0.0));
+        let found = Lamp { size: 3.0, fixture: middle, over: middle };
         assert_eq!(app.world().resource::<Seen>().0, [found]);
         // Known from then on: a nearer one changes nothing, nor does the fixture's leaving.
         app.world_mut().spawn(shape(20.0));
@@ -500,7 +560,7 @@ mod tests {
         let mut known = app.world_mut().resource_mut::<KnownLamps>();
         known.forget_gone(|_| false);
         assert_eq!(known.lamps.len(), 1, "few: kept");
-        let lamp = Lamp { size: 1.0, fixture: None };
+        let lamp = Lamp { size: 1.0, fixture: None, over: None };
         known.lamps.extend((1..=KNOWN_ROOM as u32).map(|i| (Entity::from_raw_u32(i + 1000).unwrap(), lamp)));
         known.forget_gone(|e| e != light);
         assert_eq!(known.lamps.len(), KNOWN_ROOM);

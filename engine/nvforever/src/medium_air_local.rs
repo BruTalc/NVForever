@@ -444,7 +444,7 @@ pub(crate) fn collect_air_local_lights(
     for c in &mut candidates {
         if let Some(light) = c.lamp {
             let at = c.packed.pos_inv_r2.truncate();
-            c.packed.pos_inv_r2 = glow_centre(at, search.lamp(light, at).fixture).extend(c.packed.pos_inv_r2.w);
+            c.packed.pos_inv_r2 = glow_centre(at, search.lamp(light, at).over).extend(c.packed.pos_inv_r2.w);
         }
     }
 
