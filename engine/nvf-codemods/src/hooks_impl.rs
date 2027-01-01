@@ -430,6 +430,10 @@ impl WorldHooks for WorldHooksImpl {
         self.p2c.as_ref()?.revive_item_claim()
     }
 
+    fn has_interaction_provider(&self) -> bool {
+        self.p3b.is_some()
+    }
+
     fn find_targeted_portal(
         &self,
         cur_interior: Option<u32>,
@@ -869,7 +873,7 @@ impl LaunchHooks for LaunchHooksImpl {
     ) -> Option<Box<dyn CodemodSession>> {
         let guard = self.launch.read().unwrap();
         if let Some(b2c) = guard.as_ref().and_then(|l| l.phase2c_bridge()) {
-            b2c.reset_for_new_session(game.world.instance_id());
+            b2c.reset_for_new_session(game.world.instance_id(), game.world.legacy_spawn_ids());
         }
         Session::start(guard.as_ref(), saved, game).map(|s| s as Box<dyn CodemodSession>)
     }
@@ -1133,6 +1137,17 @@ pub fn install_launch(app: &mut App, launch: Launch) {
 #[cfg(any(test, feature = "test-support"))]
 pub fn combat_hooks_from_p4b(p4b: Phase4bBridge) -> CodemodCombatHooks {
     CodemodCombatHooks(Arc::new(CombatHooksImpl { p2b1: None, p4b: Some(p4b) }))
+}
+
+#[cfg(test)]
+pub(crate) fn world_hooks_from_p3b(p3b: Phase3bBridge) -> CodemodWorldHooks {
+    CodemodWorldHooks(Arc::new(WorldHooksImpl {
+        p2a: None,
+        p2c: None,
+        p2c1: None,
+        p3b: Some(p3b),
+        p4c_world: None,
+    }))
 }
 
 #[cfg(test)]

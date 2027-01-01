@@ -30,6 +30,7 @@ pub(super) use wit_v04::nvforever::api0_4_0::{
     world_destruct,
 };
 pub(super) use wit_v04::nvforever::api0_4_0::{actor_control_v04, coop_revive_v04, lang_v04, screen_v04, second_action_v04, split_premades_v04, world_read_v04};
+use wit_v04::nvforever::api0_4_0::{water, coop_players};
 pub(super) use wit_v04::{CodeModHostV04, CodeModHostV04Pre};
 
 /// `on-event-v04`: `(event) -> ()`.
@@ -462,19 +463,43 @@ impl motion_kernels::Host for Data {
     }
 }
 
+fn rig_error(reason: phase4a::RigRefusal) -> types::Error {
+    use phase4a::{RigRefusal, SuspendReason};
+    match reason {
+        RigRefusal::Guest => denied("only the co-op host can drive this actor"),
+        RigRefusal::NotOwned => denied("this mod does not hold a rig on this actor"),
+        RigRefusal::Suspended(why) => denied(match why {
+            SuspendReason::Dialogue => "the actor is in dialogue",
+            SuspendReason::Dead => "the actor is dead",
+            SuspendReason::OutCold => "the actor is unconscious",
+            SuspendReason::Scripted => "the actor is in a scripted animation",
+            SuspendReason::Other => "the engine controls the actor",
+        }),
+        RigRefusal::MissingRig => gameplay::error(ErrorCode::NotFound, "no rig built for this actor"),
+        RigRefusal::MissingBody(body) => {
+            gameplay::error(ErrorCode::NotFound, format!("rig body {body} is missing"))
+        }
+    }
+}
+
 impl Data {
     /// Rig commands: the motion instance, inside a motion stage.
     fn rig_command(&mut self, command: phase4a::RigCommand) -> Result<(), types::Error> {
         self.v04_api("physical-rig")?;
         self.check_permission("physics.rig")?;
+        let host = self.phase4a_host();
         let Some(buffer) = self.keys.as_mut() else {
             return Err(wrong_stage(
                 "physical-rig commands run only inside on-motion-prepare or on-pose-finalize",
             ));
         };
         buffer
-            .push_rig(command)
-            .map_err(|e| invalid_arg(e.to_string()))
+            .check_rig(&command)
+            .map_err(|e| invalid_arg(e.to_string()))?;
+        host?.check_rig_command(&self.scope.owner, &command)
+            .map_err(rig_error)?;
+        buffer.rig.push(command);
+        Ok(())
     }
 
     /// Rig reads: the motion instance.
@@ -2586,6 +2611,40 @@ impl split_premades_v04::Host for Data {
     }
 }
 
+impl coop_players::Host for Data {
+    async fn friendly_fire_on(&mut self) -> wasmtime::Result<Result<bool, types::Error>> {
+        if let Err(e) = self.v04_read_stage("coop-players", "net.sync") {
+            return Ok(Err(e));
+        }
+        use crate::phase3a::FriendlyFirePolicy;
+        let bridge = self.scope.state().phase3a();
+        Ok(self
+            .game("net.sync", move |g| {
+                let policy = bridge.map(|host| host.friendly_fire_policy()).unwrap_or_default();
+                match policy {
+                    FriendlyFirePolicy::FromGame => Ok(!g.coop_no_friendly_fire),
+                    FriendlyFirePolicy::WaitingForHost => Err(gameplay::error(
+                        ErrorCode::NotLoaded,
+                        "waiting for the host's rules",
+                    )),
+                    FriendlyFirePolicy::Known(on) => Ok(on),
+                }
+            })
+            .await)
+    }
+}
+
+impl water::Host for Data {
+    fn surface_at(&mut self, point: types::Vec3) -> Result<Option<f32>, types::Error> {
+        self.v04_read_stage("water", "game.read")?;
+        let point = [point.x, point.y, point.z];
+        crate::phase2a::validate_vec3(point, "point").map_err(invalid_arg)?;
+        let host = self.phase2b_host()
+            .ok_or_else(|| gameplay::error(ErrorCode::NotLoaded, "no spatial host"))?;
+        host.water_surface_at(point).map_err(|msg| gameplay::error(ErrorCode::NotLoaded, msg))
+    }
+}
+
 impl screen_v04::Host for Data {
     /// The window's size as the HUD draws in it; none without the permission or a window.
     fn size(&mut self) -> Option<screen_v04::ScreenSize> {
@@ -2847,6 +2906,23 @@ impl dialogue_v04::Host for Data {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn physical_rig_reports_missing_and_denied_separately() {
+        use phase4a::{RigRefusal, SuspendReason};
+        assert_eq!(rig_error(RigRefusal::MissingRig).code, ErrorCode::NotFound);
+        assert_eq!(rig_error(RigRefusal::MissingBody(5)).code, ErrorCode::NotFound);
+        for (reason, text) in [
+            (SuspendReason::Dialogue, "dialogue"),
+            (SuspendReason::OutCold, "unconscious"),
+            (SuspendReason::Dead, "dead"),
+            (SuspendReason::Scripted, "scripted"),
+        ] {
+            let error = rig_error(RigRefusal::Suspended(reason));
+            assert_eq!(error.code, ErrorCode::Denied);
+            assert!(error.message.contains(text));
+        }
+    }
 
     #[test]
     fn flags_convert_bit_for_bit() {

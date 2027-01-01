@@ -283,7 +283,11 @@ itself turns exactly as the mouse says.
   still world places: none while the pose holds, and with a pose that breathes about 0.005
   units (root mean square; 0.013 at most) at the end of a made-up chain of 14 bones, about
   0.3 px at 1080 lines [design: a stand-alone f32 copy of the chain against f64, no game
-  run]. Only drawing the arms relative to the camera would take that away.
+  run]. Since #5055 the vertex shaders of the arms, the weapon and the Pip-Boy take each place
+  from the eye before anything is multiplied or weighted (engine/vendor/README.md "Eye-relative
+  vertices"); through world coordinates the raised Pip-Boy jumped by 0.3 to 0.9 px across at 1080
+  lines, west of Goodsprings (x = -82233), while the eye settled by 0.03 units after a walk
+  [observed: NVForever, 24 screenshots over 2.4 s]. The bones' own rounding is left.
 - Bob: a dip at each footfall and one sideways swing a stride, at the phase of the
   movement clips (the footstep keys), growing with the ground speed to a run's
   (300 units/s): 0.9 units down, 0.6 across, 1.2° of tilt. Sneaking 60 %, down the sights
@@ -1116,6 +1120,17 @@ and "Body in first person" on the settings page (key `first-person-body`).
   (3–6), even where a named `Arms…` shape already draws that arm, and of an outfit with no
   `Arms…` shape every arm partition (`first_person::hidden_arm_partitions`, #5863); and
   its weapon while it is in the hand. With
+  a one-handed gun (the `1hp` animations) the body's **left** arm is the exception (owner
+  2027-01-01, #8581): at the hip the arms rig shows the right hand alone [observed in
+  NVForever, 2026-12-30: 9mm Pistol], so with both hidden the left arm was missing looking
+  down. It stays drawn and is hidden as soon as the arms rig's left hand is in use or in the
+  picture, so that no second pair shows (#5863): while aiming or going to or from the sights,
+  reloading, with the Pip-Boy up, and whenever a bone of that hand or the middle of its forearm
+  is within 3 units of the picture's edge (`in_picture`), whatever clip brought it there. It comes back 0.25 s after
+  (`LEFT_ARM_BACK`). Every other weapon hides both arms as before. For it the body's arm
+  shapes of both sides are split by their triangles' weights on the left and right bones
+  (`split_left_arms`), only with the switch on. Log: `player body: first person, a weapon up:
+  the body's left arm is drawn` / `hidden`. With
   the weapon away the body's arms hang at its sides and its weapon is in its holster.
 - On furniture the seated body is drawn without its head and the view is its eye, as
   before, and (owner decision 2026-10-10: "limited to a real person's head movement")

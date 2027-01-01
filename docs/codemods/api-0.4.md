@@ -76,6 +76,8 @@ checks.
 | `content.define` *(0.2+)* | `split-premades-v04` | Premade characters for split screen's player 2 |
 | `game.write` *(0.1+)* | `actor-control-v04` | Knock an actor down and hold it down, the player included |
 | `ui.overlay` *(0.2+)* | `screen-v04` | The screen's size in logical pixels |
+| `game.read` *(0.1+)* | `water` | Read the swimming surface height at a point |
+| `net.sync` *(0.3+)* | `coop-players` | Read the host's friendly fire policy |
 | `events` *(0.1+)* | `events-v04` | Subscribe to `0.4` events (`on-event-v04`) |
 
 ### Character motion tier capabilities (`api = "0.4"`, Wasm-only)
@@ -93,6 +95,30 @@ motion tier design and budgets.
 
 All API `0.1`–`0.3.1` tokens (including `net.sync` and consent-gated
 `render.shader`) remain available under `api = "0.4"`.
+
+#### Physical rig command results
+
+[design] Create the rig on the gameplay instance. In either motion callback,
+`set-modes`, `set-targets`, `impulse-at`, `set-hit-reactions` and `set-death-hold`
+return the following results for an actor in the call.
+
+| Result | What the mod can do |
+| --- | --- |
+| Success | The command is queued. Losing control or replacing the rig before the step can cancel it. Motors need a powered body and a usable joint. |
+| `not-found` | Check `body-states` for the requested indices. A new rig may need a physics step before its bodies are available. A missing index rejects the entire list. |
+| `denied` | Stop driving the actor. The message identifies dialogue, unconsciousness, death, scripted animation, missing ownership or co-op host control. Resume after suspension ends or release the handle in gameplay. A held death stays under mod control until handoff. |
+| `invalid-arg` | Check the arguments, the current actor batch and the call limits. The 256-command budget includes requests refused by the engine. |
+
+[design] The host drives shared NPCs. A guest can still pose them locally
+and drive its own player. For a powered or limp root, motion distance follows
+the last physics position. Each mod can keep its four nearest controlled roots
+beyond 4,096 units updating every fourth frame. Extra updates require both
+the pose claim and the rig handle that set the root mode. Releasing just
+the pose claim leaves distance measured at the physics root. If another
+handle keeps the rig alive after the driver leaves, the root returns to
+kinematic unless a new driver takes over in that step. Returning the root
+to kinematic restores ordinary distance checks. Suspended distant roots
+use no slot. Only loaded actors qualify. No extra cells are loaded.
 
 ### Luau package
 
@@ -157,6 +183,8 @@ permissions = ["events", "audio.radio"]
 | `split-premades-v04` | `nvf.split_premades_v04` | `v04::split_premades_v04` |
 | `actor-control-v04` | `nvf.actor_control_v04` | `v04::actor_control_v04` |
 | `screen-v04` | `nvf.screen_v04` | `v04::screen_v04` |
+| `water` | `spatial.water_height` | `v04::water` |
+| `coop-players` | `coop_net.friendly_fire` | `v04::coop_players` |
 | `events-v04` | `nvf.events_v04` | `v04::events_v04` |
 
 API `0.4` adds the `on_event_v04(event)` Luau callback (`CodeModV04::on_event_v04`
@@ -241,6 +269,11 @@ are Wasm-only.
   response, `<= 32` headers, `<= 8` in-flight HTTP, `<= 4` open WebSockets at
   `<= 256 KiB`/msg), and deliver responses via `events-v04`
   (`net-http-response`, `net-ws-message`, `net-ws-closed`).
+- The host silently drops mod-supplied `Host`, `Connection`, and
+  `Content-Length` headers. It sends the actual body length, including zero
+  for empty `POST`, `PUT`, and `PATCH` requests. It refuses `Transfer-Encoding`,
+  `TE`, `Upgrade`, `Proxy-Connection`, `Keep-Alive`, and `Trailer`.
+- UDP telemetry always maps `localhost` to `127.0.0.1` without DNS.
 - **What is blocked:** `net.localhost` allows loopback only (`127.0.0.0/8`,
   `::1`, IPv4-mapped `::ffff:127.0.0.0/104`, plus loopback UDP
   `telemetry-broadcast` at `<= 120` msgs/s, `<= 8192` B). `net.http` allows
@@ -294,6 +327,22 @@ are Wasm-only.
   `close-dialogue-scene`.
 - Subscribe to `events-v04::dialogue-choice` and `dialogue-closed`. Modal input
   leases always release cleanly on close, `Esc`, interrupt, or mod unload.
+
+#### Lip files for voiced lines (`dialogue-audio`, `dialogue.write`)
+
+[design] With `dialogue.write`, a decoded package `.ogg` or `.wav` used by
+`say_line` or a dialogue reply can have a matching `.lip` beside it. For example,
+package `assets/guide.lip` alongside the sound used here.
+
+```luau
+dialogue_audio.say_line(actor, "Meet me outside.", "assets/guide.ogg", 1.5)
+```
+
+While the line is active, the face samples the 16 phoneme weights at the
+voice's playback speed, even in menus that stop the dialogue timer. The mouth
+rests outside the file's frames or once the clip ends. Missing, unreadable,
+empty or malformed files leave the usual jaw motion in place. The file limit
+is 2 MiB and the declared unpacked size limit is 4 MiB.
 
 ### 11. Apparel stats (`forms-v04`, `game.read`)
 - `apparel(form)` answers for an ARMO form: `damage-threshold`,
@@ -403,6 +452,9 @@ with no mod at all. A mod can do two things around it.
   has no script.
 - Luau: `nvf.world_read_v04.refs_near(ref, 150, { "LIGH", "MSTT" }, 16)`,
   `nvf.world_read_v04.script_forms(base)`.
+- To search by base ID around a point, use `world.find_refs` (0.2+, `game.read`).
+  It skips runtime-created references. `refs_near` searches around a reference
+  and includes created references. Its centre can be a live spawn's `ref_id`.
 
 ### 17. Your mod's words in the player's language (`lang-v04`, no permission)
 - Put one file per language in the package: `assets/lang/<id>.toml`, with the ids of
@@ -461,3 +513,16 @@ with no mod at all. A mod can do two things around it.
   of the screen but their widths and radii in logical pixels; with the size you can
   convert between the two, for example to place a dot at a given distance inside a circle.
 - Luau: `local s = nvf.screen_v04.size()` then `s.width`, `s.height`.
+
+### Swimming water and friendly fire
+
+With `game.read`, `local z, err = spatial.water_height(point)` reads the swimming
+surface at a finite point. Nil without an error means no water. Zero is a valid
+height. Compare with ground height because a dry bank may share a water cell.
+A callback without access to physics returns `not-loaded`. Retry on a gameplay tick.
+
+With `net.sync`, `local allowed, err = coop_net.friendly_fire()` reads the host's
+policy. It returns true outside co-op. While a guest waits for the host's rules
+on a new or restarted stream, it returns `nil, err` with code `not-loaded`.
+Audio callbacks get `wrong-stage`. Apply a scripted hit to a teammate only
+when `allowed == true`.

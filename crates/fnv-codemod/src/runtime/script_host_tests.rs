@@ -72,6 +72,38 @@ fn add(game: &mut Game<'_>, name: &str) {
 }
 
 #[test]
+fn api_01_functions_keep_precedence_over_companion_queries() {
+    let fixture = WorldFixture::new();
+    let ctx = fnv_game::functions::Ctx {
+        unit: "test".into(),
+        opcode: 0,
+        on: Some(fnv_sim::FormId::PLAYER_REF),
+        self_ref: None,
+        action_ref: None,
+        quest: None,
+        inst: None,
+        in_condition: false,
+    };
+    for (prefix, name) in [("Get", "GetCoopLeader"), ("Is", "IsToldToWait")] {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = package(
+            dir.path(),
+            &HELLO.replace("HelloScript_", prefix),
+            &LUA.replace("HelloScript_Add", name),
+        );
+        let mut game = fixture.game();
+        let mut h = host();
+        // With no registration the host answers for the actor.
+        assert_eq!(h.call_function(&mut game, name, &ctx, vec![]).unwrap(), XVal::Num(0.0));
+        h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+            .unwrap();
+        Host::attach_to_game(Arc::new(Mutex::new(h)), &mut game);
+        // Only the registered function accepts two numbers and returns their sum.
+        add(&mut game, &name.to_ascii_lowercase());
+    }
+}
+
+#[test]
 fn hello_script_loads_via_discovery_logs_calls_and_restores_storage() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().join("codemods/hello-script");
@@ -1017,6 +1049,77 @@ end
 }
 
 #[test]
+fn luau_get_debug_mode_state_reads_only_local_god_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = r#"id = "god-read"
+name = "God mode read"
+version = "0.1.0"
+api = "0.4"
+runtime = "luau"
+scripts = ["main.lua"]
+authors = ["Test"]
+license = "MIT"
+description = "GetDebugModeState through script.call"
+permissions = ["script.functions", "game.write", "save"]
+function-prefix = "GodRead_"
+"#;
+    let pkg = package(
+        dir.path(),
+        manifest,
+        r#"
+function on_init()
+    local ok, err = pcall(script.call, "GetDebugModeState", 0x14, {0})
+    assert(not ok and string.find(tostring(err), "no game attached", 1, true))
+end
+
+function on_config_changed(key)
+    local expected = tonumber(key)
+    assert(script.call("GetDebugModeState", 0x14, {0}) == expected)
+    assert(script.call("getdebugmodestate", nil, {0}) == expected)
+    for _, args in ipairs({{}, {1}, {4}, {99}, {-1}, {0.5}, {"0"}, {{form=0}}, {0, 0}}) do
+        assert(not pcall(script.call, "GetDebugModeState", nil, args))
+    end
+    assert(not pcall(script.call, "GetDebugModeState", 0xA01, {0}))
+    assert(not pcall(script.call, "ToggleGodMode"))
+    for _, name in ipairs({"TapControl", "HoldControl", "ReleaseControl", "DisableControl", "EnableControl", "SetControl"}) do
+        assert(not pcall(script.call, name, nil, {9}))
+    end
+    storage.set(key, "ok")
+end
+"#,
+    );
+    let world = WorldFixture::new();
+    for guest in [false, true] {
+        let mut h = host();
+        h.load_package(&pkg, dir.path()).unwrap();
+        let mut game = world.game();
+        game.coop_guest = guest;
+        for enabled in [false, true] {
+            let key = if enabled { "1" } else { "0" };
+            game.toggles.god_mode = enabled;
+            h.config_changed_in_game("god-read", key, &mut game)
+                .unwrap();
+            // Luau callback errors are logged. Require the final line to have run.
+            assert_eq!(h.snapshot()["god-read"].storage[key], b"ok");
+            assert_eq!(game.toggles.god_mode, enabled);
+            assert!(game.toggles.asked.is_empty());
+        }
+    }
+
+    let denied = package(
+        dir.path(),
+        &manifest.replace("\"game.write\", ", ""),
+        r#"function on_init()
+    local ok, err = pcall(script.call, "GetDebugModeState", 0x14, {0})
+    assert(not ok and string.find(tostring(err), "game.write", 1, true))
+end"#,
+    );
+    host()
+        .load_package_in_game(&denied, dir.path(), None, &mut world.game())
+        .unwrap();
+}
+
+#[test]
 fn luau_v04_inherits_v02_content_api() {
     // #8471: `api = "0.4"` is newer than 0.2, so the 0.2 `content` API (installed
     // on "0.2 or newer") must be present and usable. Before the fix the gate was
@@ -1075,6 +1178,30 @@ fn luau_v041_keeps_the_v04_bindings() {
 function on_init()
     local v04 = type(nvf) == "table" and type(nvf.forms_v04) == "table"
     assert(v04 == {bound}, "nvf.forms_v04 on {api}")
+end
+"#
+        );
+        let pkg = package(dir.path(), &manifest, &script);
+        let world = WorldFixture::new();
+        host()
+            .load_package_in_game(&pkg, dir.path(), None, &mut world.game())
+            .unwrap();
+    }
+}
+
+#[test]
+fn luau_world_reads_alongside_v031_controls() {
+    for api in ["0.3.1", "0.4"] {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = HELLO.replace("api = \"0.1\"", &format!("api = \"{api}\""));
+        let has_v04 = api != "0.3.1";
+        let script = format!(
+            r#"
+function on_init()
+    assert(type(input.control_state) == "function")
+    assert(type(input.set_control_blocked) == "function")
+    assert((type(spatial.water_height) == "function") == {has_v04})
+    assert((type(coop_net.friendly_fire) == "function") == {has_v04})
 end
 "#
         );
@@ -1264,6 +1391,8 @@ function-prefix = "RK_"
         r#"
 function on_init()
     assert(input.set_control_blocked("Menu Mode", true))
+    assert(input.consume_control("prompt"))
+    assert(input.consume_control("pause"))
     local nb, nberr = input.set_control_blocked("Not A Control", true)
     assert(nb == nil and nberr ~= nil, "an unknown control is an error")
     assert(ai.set_approach(0x00FF0001, 140))
@@ -1287,11 +1416,18 @@ end
     let mut h = host();
     let p2b = crate::phase2b::RecordingPhase2bHost::default();
     p2b.set_control("Menu Mode", crate::phase2b::ControlState::default());
-    h.set_phase2b_host(Arc::new(p2b)).unwrap();
+    h.set_phase2b_host(Arc::new(p2b.clone())).unwrap();
     let p2b1 = crate::phase2b1::RecordingPhase2b1Host::default();
     h.set_phase2b1_host(Arc::new(p2b1.clone())).unwrap();
     h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
     assert!(h.gameplay_active("round-kit"));
+    let requests = p2b.commands();
+    for name in ["prompt", "pause"] {
+        assert!(requests.iter().any(|cmd| matches!(
+            cmd,
+            crate::phase2b::Phase2bCommand::ConsumeControl { control_name, .. } if control_name == name
+        )));
+    }
     assert_eq!(h.snapshot()["round-kit"].storage["ok"], b"1");
     use crate::phase2b1::Phase2b1Command as C;
     let cmds = p2b1.commands();
@@ -1552,4 +1688,120 @@ end
     let mut h = host();
     h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
     assert_eq!(h.snapshot()["forms-ui"].storage["done"], b"1");
+}
+
+// Exercise the guide itself so its error handling and read results stay in sync with Luau.
+fn spawn_equipment_examples() -> impl Iterator<Item = &'static str> {
+    let (_, section) = include_str!("../../../../docs/codemods/api-0.3.md")
+        .split_once("## Equipping a spawned actor")
+        .unwrap();
+    let (section, _) = section.split_once("\n## ").unwrap();
+    section
+        .split("```luau")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+}
+
+#[test]
+fn spawn_equipment_luau_event_errors_publish_prior_requests_and_explicit_release() {
+    use crate::phase2b::EventV02;
+    use crate::phase2c::{
+        Phase2cAction::{Command, Scope},
+        Phase2cCommand::{ChangeSpawnEquipment, SpawnWorldRef},
+        RecordingPhase2cHost,
+    };
+
+    let example = spawn_equipment_examples().next().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = forms_package(
+        dir.path(),
+        "0.3.1",
+        r#""events", "content.define", "game.write""#,
+        &format!(
+            r#"
+local npcBase, oldHat = 0x108, 0x120
+events.subscribe("tick")
+assert(events_v02.subscribe("jump"))
+function on_event()
+    local newHat = 0x110
+    {example}
+    error("after queuing both changes")
+end
+function on_event_v02()
+    local newHat = 0 -- the second call fails after the first was accepted
+    {example}
+end
+"#
+        ),
+    );
+    let (log, _guard) = capture_logs();
+    let world = WorldFixture::apparel();
+    let mut game = world.game();
+    let mut h = host();
+    let bridge = RecordingPhase2cHost::new();
+    h.set_phase2c_host(bridge.clone()).unwrap();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
+
+    h.gameplay_stage(&mut game, Some(0.016));
+    assert!(matches!(bridge.actions().as_slice(), [
+        Command(SpawnWorldRef { ref_id, .. }),
+        Command(ChangeSpawnEquipment { ref_id: first, change: a, .. }),
+        Command(ChangeSpawnEquipment { ref_id: second, change: b, .. }),
+    ] if ref_id == first && first == second && !a.equip && b.equip));
+
+    bridge.clear();
+    h.dispatch_event_v02(Some(&mut game), EventV02::Jump { actor: 0x106, feet: [0.0; 3] });
+    assert!(matches!(bridge.actions().as_slice(), [
+        Command(SpawnWorldRef { token, .. }),
+        Command(ChangeSpawnEquipment { .. }),
+        Scope(ScopeEvent::HandlesReleased { released, .. }),
+    ] if released.len() == 1 && released[0].0 == *token));
+    assert!(h.gameplay_active("forms-ui"));
+    let bytes = log.0.lock().unwrap();
+    let messages = String::from_utf8_lossy(&bytes);
+    assert!(messages.contains("after queuing both changes"), "{messages}");
+    assert!(messages.contains("invalid item or full spawn queue"), "{messages}");
+}
+
+#[test]
+fn spawn_equipment_luau_pending_reads_and_missing_item_refusal() {
+    use crate::phase2c::{
+        Phase2cAction::Command, Phase2cCommand::ChangeSpawnEquipment, RecordingPhase2cHost,
+    };
+    use fnv_sim::FormId;
+
+    let examples = spawn_equipment_examples().collect::<Vec<_>>().join("\n");
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = forms_package(
+        dir.path(),
+        "0.3.1",
+        r#""content.define", "game.write", "game.read""#,
+        &format!(
+            r#"
+local npcBase, oldHat, newHat = 0x108, 0x120, 0x110
+{examples}
+assert(worn and #worn == 0, "expected an empty equipment list before placement")
+assert(weapon == nil and err and err.code == "not-found", "expected a pending weapon query error")
+"#
+        ),
+    );
+    let world = WorldFixture::apparel();
+    let mut game = world.game();
+    let mut h = host();
+    let bridge = RecordingPhase2cHost::new();
+    h.set_phase2c_host(bridge.clone()).unwrap();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
+
+    // Only an Err reaches the equipment warning in sync_phase2c_world.
+    let actions = bridge.actions();
+    let Some(Command(ChangeSpawnEquipment { change, .. })) = actions.last() else {
+        panic!("expected the queued equip after the pending reads");
+    };
+    assert!(change.equip && change.item == 0x110);
+    let actor = game.create_at(FormId(0x108), None, [0.0; 3], [0.0; 3]).unwrap();
+    assert_eq!(game.world.item_count(actor, FormId(change.item)).unwrap(), 0);
+    change.apply_to_spawn(&mut game, actor.0).unwrap();
+    let inventory = game.world.inspect_inventory(actor).unwrap();
+    assert!(!inventory.is_equipped(FormId(change.item)));
+    assert!(change.apply_to_spawn(&mut game, 0).is_err());
 }

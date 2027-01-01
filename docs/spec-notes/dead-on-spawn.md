@@ -287,6 +287,25 @@ resting pose it feeds. Surveyed with a private script over FalloutNV.esm (not co
   awake in that pose and settles under physics, as one lifted out of the ground already
   did. The three Arefu brahmin then lie on their sides on the ground (trunk 22 to 24 units
   over the lowest bone) [observed: same day].
+- **Creature corpses whose pose fits** (#9511): `fnvtool world posed-corpses` puts the bodies
+  of every placed corpse with an `XRGD` where the reading says and measures whether they
+  still meet at the skeleton's joints and turn within the joints' limits. Over TTW's load
+  order 205 of the 349 creature corpses are on a skeleton whose root body is `Bip01 NonAccum`.
+  On 24 of these the joints meet within 2 units and no joint is more than 0.3 radians past
+  a limit: both failed FEV subjects, robots, a giant ant, a radroach, a mirelurk king, a
+  creeper [observed]. The deathclaws that floated (#5765) do not fit: their arms hang 4 and
+  8 units off. Most brahmin's joints meet as well, though read so they hang upside down: the
+  fit says nothing about how the whole body lies, and on a skeleton with another root body
+  entry 0 is not understood [hypothesis]. **In NVForever** [design]: a creature's stored pose
+  is held at rest, like a human's, when its root body is `Bip01 NonAccum` and the pose fits
+  (`authored_pose::fits_joints`); any other settles as before. The 24 were looked at in
+  the game [observed in NVForever 2027-01-01]: one is alive and disabled at first, and the
+  23 that start dead lie or stand on something, none in the air: the FEV subjects on the
+  gurney and on the floor, ED-E on the workbench, a second eyebot on a wall, a robobrain with
+  its hand on a step, the broken Mister Gutsies and Handies on the floor or on a desk. Two
+  sentry bots lie oddly but are carried: 0x0D0080A7 upside down on its head between barrels,
+  0x040090A9 on its side over a fallen computer and its own gun; neither is compared with
+  the original yet. Nor are the others.
 
 ### 5.1 Clutter skeletons (`REFR` with `XRGD`) [2026-10-16, playtest list 5 item 71]
 
