@@ -546,6 +546,8 @@ fn an_npcs_invalid_hair_gives_way_to_the_races_default() {
     let r = Resolver { actors: &f.actors, forms: &f.forms };
     let chosen = r.resolve_as(FormId(MAN_UNLISTED_HAIR), FormId(0x905), None, Some(&look)).unwrap();
     assert!(chosen.parts.iter().any(|p| p.role == "hair" && p.form == FormId(HAIR_UNLISTED)), "a chosen look keeps its hair");
+    f.actors.races.get_mut(&FormId(RACE)).unwrap().hairs.clear();
+    assert_eq!(hair(&f, WOMAN_WOMENS_HAIR), Some(FormId(HAIR_DEFAULT)), "an empty list holds no hair");
     f.actors.races.get_mut(&FormId(RACE)).unwrap().default_hair = [None, None];
     assert_eq!(hair(&f, MAN_WOMENS_HAIR), None, "bald when the race has no default (ghouls)");
 }

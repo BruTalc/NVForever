@@ -1041,8 +1041,8 @@ VNovacDoctorMerc2 (`hairraiderspike.nif`, no old version), DeadSlaveFemale
 
 **An NPC's hair that is not valid for it gives way to the race's default hair for its sex
 (RACE DNAM).** Not valid: the HAIR is flagged for the other sex (Not Male, Not Female), or
-the race's HNAM list does not hold it. A race without a default (Ghoul) leaves the head
-bald. [observed, 2027-01-01, #11283: the original game with FalloutNV.esm, 60 NPCs
+the race's HNAM list does not hold it; an empty list holds none. A race without a default
+(Ghoul, Lobotomites) leaves the head bald. [observed, 2027-01-01, #11283: the original game with FalloutNV.esm, 60 NPCs
 photographed from the front; the four whose hair is not valid, none of the others, wear
 another hair than their record's]
 
@@ -1053,9 +1053,12 @@ another hair than their record's]
 | `VNovacDoctorMerc2` (man, CaucasianOldAged) | HairRaiderSpike | not listed | HairBaldingOld, the race's default |
 | `VFSRotface` (man, Ghoul) | HairBaseF | Not Male, not listed | none; the race has no default |
 
-So Roy wears HairBaldingOld [hypothesis: by the same rule as `VNovacDoctorMerc2`, whose
-race he shares; Roy himself was not photographed]. Every unlisted case seen is a man; that
-women follow the same rule is [hypothesis]. The player's chosen look keeps its hair
+[observed, 2027-01-01, the original game, one person at a time] The Lobotomites race (Old
+World Blues) has an empty HNAM list and no default: `NVDLC03Lobotomite01Avg` (man) and
+`NVDLC03Lobotomite01AvgF` (woman) both set HairBun, GetHair returns it for both, and both are
+bald. Roy is bald on top with thin white hair at the sides and back, which fits his race's
+default, HairBaldingOld. `PrimmTrooper04` (woman, HairBase) has short dark hair, which fits
+her race's default, HairAfricanAmericanF, by eye. The player's chosen look keeps its hair
 [design: the creator offers only what the race lists]. Built in
 `crates/fnv-actor/src/resolve.rs::valid_hair`.
 
@@ -1124,8 +1127,9 @@ reference is known; all 50 + 30 `.egm` modes are added); a side by side with the
 **The first eye in the race's ENAM list.** [observed, 2027-01-01, the same pictures of the
 original as §4.4] Four ghouls without ENAM (`Harland`, `VFSRotface`, `Keely`,
 `REPCONGhoulPrisoner`) have the milky eye of `JacobstownCalamity`, whose record names
-EyeGhoul, the first the Ghoul race lists; EyeDefault comes second. Nine people of other
-races without ENAM fit the same rule. Their irises' blue-to-red ratio, divided by that of
+EyeGhoul, the first the Ghoul race lists; EyeDefault comes second. Ten people of other
+races without ENAM fit the same rule (`JeannieMayCrawford` by eye only: tinted glasses).
+The others' irises' blue-to-red ratio, divided by that of
 the white of the same eye (one place and hour, medians):
 
 | Eyes | People | Ratio |

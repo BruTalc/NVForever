@@ -403,13 +403,13 @@ pub struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    /// `hair` when the race lists it (or lists none) and it is for that sex, else the
+    /// `hair` when the race lists it (an empty list holds none) and it is for that sex, else the
     /// race's default hair for the sex, which may be none [observed: docs/spec-notes/actors.md
     /// §4.4].
     fn valid_hair(&self, hair: Option<FormId>, race: Option<FormId>, female: bool) -> Option<FormId> {
         let Some(race) = race.and_then(|r| self.actors.races.get(&r)) else { return hair };
         let Some(h) = hair else { return race.default_hair[usize::from(female)] };
-        let listed = race.hairs.is_empty() || race.hairs.contains(&h);
+        let listed = race.hairs.contains(&h);
         let sex_ok = self.actors.hairs.get(&h).is_none_or(|d| if female { !d.choosable.not_female } else { !d.choosable.not_male });
         if listed && sex_ok {
             Some(h)
