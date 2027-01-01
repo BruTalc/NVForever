@@ -1,6 +1,6 @@
 [[scenario]]
 name = "far-nuclear-clouds"
-source = "#11287 (player report: no nuclear explosions after Lonesome Road); docs/spec-notes/world.md section 2: LonesomeRoad.esm's region vMapCanSupportPCHere lists the two clouds, which do not carry the Imposter flag, and the original draws them 68,000 and 151,000 units from the Canyon Wreckage [observed 2027-01-01]"
+source = "#11287 (player report: no nuclear explosions after Lonesome Road); docs/spec-notes/world.md section 2: LonesomeRoad.esm's region vMapCanSupportPCHere lists the two clouds, which are persistent and do not carry the Imposter flag, and the original draws them 68,000 and 151,000 units from the Canyon Wreckage [observed 2027-01-01]"
 note = "The player stands where the add-on's last script leaves them (NVDLC04CompletionTriggerREF); each cloud is told to play by the console, as the script does, without its image space effect. For the eye: cloud_long15_before.png shows a bare horizon, then a fireball and a mushroom cloud over the hills at 3 and 8 s, nothing at 20 s; the same for cloud_legion_*. In the original the near hills cover their feet and the fog does not fade them"
 areas = ["renderer", "object-anims", "dlc"]
 paths = ["engine/nvforever/src/imposters.rs", "crates/fnv-world/src/imposter.rs", "engine/nvforever/src/object_anims.rs"]

@@ -134,24 +134,30 @@ Issue #2345. Code: `fnv_world::WorldIndex::take_parent_data`, `WorldIndex::lod_w
   glows. Drawn there, they hid the ruins behind flat blocks: owner's screenshot,
   2026-10-11]. The renderer takes the camera's position for the player's
   (`engine/nvforever/src/imposters.rs`).
-- **A listed reference without the Imposter flag is displayed in its region too**
-  [observed: the original, 2027-01-01, one load, the player at (−73042, −48064) in
-  WastelandNV: LonesomeRoad.esm's two nuclear clouds, 0x0100CEDF and 0x0100CEE0, each told
-  `PlayGroup Forward 1`, were drawn 68,000 and 151,000 units away, over the distant land,
-  covered by near hills and not faded out by the fog; before the call nothing showed]. They
-  store no `XSRF`, and they are all that the region `vMapCanSupportPCHere` (0x0015F432), in
-  which the player stood, lists [observed: the records]. This differs from the editor, which
-  draws a listed reference only with the flag [documented: GECK wiki "Reference"].
-  Five listed references of the base game and the add-ons lack the flag: the two clouds, two
-  sheets of the Divide's sandstorm (0x0100CF44, 0x0100CF45, `DLC04SandStorm2x1.NIF`, in the
-  list of the region `NVDLC04DivideRadioTowers`) and 0x0010E8F6 (`StripImposterJacobstown`) [observed: every `RDID` against the `XSRF` of what
-  it names]; Tale of Two Wastelands' own plugins add none.
-  Ours: such a reference is an ordinary one of its cell as well, so the list draws it only
-  while its cell is not loaded and no option draws it there. One that is visible when distant
-  (0x0010E8F6) is left to the distant land's blocks [design].
-  Whether the original draws other persistent references beyond the loaded cells is not
-  known: the two other far references seen in the same test, 0x0015D283 and 0x00172671, are
-  flagged and listed imposters.
+- **A listed reference without the Imposter flag is displayed in its region too when it is
+  persistent** (#11287) [observed: the original, 2027-01-01]. LonesomeRoad.esm's two nuclear
+  clouds, 0x0100CEDF and 0x0100CEE0, each told `PlayGroup Forward 1`, were drawn 68,000 and
+  151,000 units from the player at (−73042, −48064) in WastelandNV, over the distant land,
+  covered by near hills and not faded out by the fog; before the call nothing showed. They
+  store no `XSRF`, are persistent (0x400), and are all that the region
+  `vMapCanSupportPCHere` (0x0015F432), in which the player stood, lists [observed: the
+  records]. The editor draws a listed reference only with the flag [documented: GECK wiki
+  "Reference"].
+  - **Not persistent: not displayed** [observed: the same day]: two sheets of the Divide's
+    sandstorm, 0x0100CF44 and 0x0100CF45 (`DLC04SandStorm2x1.NIF`), listed by
+    `NVDLC04DivideRadioTowers`, were not seen from 34,000 to 42,000 units inside or outside
+    the region, where `IsFormValid` gave 0 for them; from 10,700 units both were drawn.
+  - Census of the base game and the add-ons [observed: every `RDID` against the flags and
+    `XSRF` of what it names]: 317 listed references are flagged and persistent, 5 flagged and
+    not persistent (0x00171400, 0x001730C2, 0x0100CF42, 0x0100CF43, 0x0100CF46), 2 persistent
+    without the flag (the clouds), 3 neither (the sheets and 0x0010E8F6). Whether the original
+    shows the 5 from afar is not known; ours does, by their flag [hypothesis].
+  - Ours: a persistent one without the flag is an ordinary reference of its cell as well, so
+    the list draws it only while its cell is not loaded and no option draws it there, and
+    leaves one that is visible when distant to the distant land's blocks [design].
+  - Whether the original draws persistent references that no region lists beyond the loaded
+    cells is not known: the other far ones seen that day, 0x0015D283 and 0x00172671, are
+    flagged and listed imposters.
 - **Engine-defined base objects** [observed]: 102 WastelandNV references name a base
   FormID below 0x800 that no master defines (e.g. 0x17 on references carrying portal /
   occlusion box data in XPRM/XOCP). These are built into the engine [hypothesis] and are

@@ -3,9 +3,11 @@
 //! never draw them (`world::load_cell`). The rule and its sources: `fnv_world::imposter`,
 //! docs/spec-notes/world.md §2.
 //!
-//! A listed reference without the flag is drawn from the list too (#11287: the two nuclear
-//! clouds after Lonesome Road, 68,000 and 151,000 units from the Canyon Wreckage [observed in
-//! the original, 2027-01-01]). It is an ordinary reference of its cell as well, so the list
+//! A listed reference without the flag is drawn from the list too when it is persistent
+//! (#11287: the two nuclear clouds after Lonesome Road, 68,000 and 151,000 units from the
+//! Canyon Wreckage [observed in the original, 2027-01-01]); one that is not persistent is not
+//! (two sheets of the Divide's sandstorm [observed there too]: from afar the game does not
+//! have the reference). It is an ordinary reference of its cell as well, so the list
 //! draws it only while nothing else does ([`from_list`]): not while its cell is loaded or
 //! drawn by the full-detail ring or the distant objects, and not when it is visible when
 //! distant, which the distant land's own blocks hold [design].
@@ -29,7 +31,7 @@ use crate::emittance::EmittanceState;
 use crate::world::{bevy_to_game, ref_affine, spawn_model, Streamer, WorldData, WorldRoot};
 use bevy::prelude::*;
 use fnv_sim::FormId;
-use fnv_world::placed::{base_object, placement_visible_when_distant};
+use fnv_world::placed::{base_object, placement_visible_when_distant, ref_flags};
 use nvf_assets::model::ModelCtx;
 use nvf_play::script::ScriptState;
 use std::collections::{BTreeSet, HashMap};
@@ -53,9 +55,10 @@ pub struct Imposters {
 enum Listed {
     /// An imposter by its own flag: drawn from the list alone.
     Flagged,
-    /// Without the flag, drawn with its cell too; the grid square it stands in.
+    /// Persistent and without the flag, drawn with its cell too; the grid square it stands in.
     Plain((i32, i32)),
-    /// Never drawn from the list: off at the start, or held by the distant land's blocks.
+    /// Never drawn from the list: off at the start, neither flagged nor persistent, or held
+    /// by the distant land's blocks.
     Never,
 }
 
@@ -65,7 +68,7 @@ fn listed_kind(p: &fnv_world::Placement, enabled: bool, distant: bool) -> Listed
         Listed::Never
     } else if p.imposter {
         Listed::Flagged
-    } else if distant || !p.draws_base_model() {
+    } else if p.flags & ref_flags::PERSISTENT == 0 || distant || !p.draws_base_model() {
         Listed::Never
     } else {
         Listed::Plain(fnv_world::cell_of(p.position[0], p.position[1]))
@@ -187,22 +190,26 @@ mod tests {
     use super::*;
     use crate::world::tests::flagged_placement;
 
-    /// #11287: a listed reference is drawn from the list with or without its own Imposter
-    /// flag; without it only while its cell's own drawing does not show it.
+    /// #11287: a listed persistent reference is drawn from the list with or without its own
+    /// Imposter flag; without it only while its cell's own drawing does not show it. One that
+    /// is neither flagged nor persistent stays away.
     #[test]
-    fn a_listed_reference_needs_no_flag() {
+    fn a_listed_persistent_reference_needs_no_flag() {
         let flagged = flagged_placement(true, false);
         let mut plain = flagged_placement(false, false);
         plain.position = [-93_165.0, -113_259.0, 13_170.0];
+        assert_eq!(listed_kind(&plain, true, false), Listed::Never, "not persistent: only with its cell");
+        plain.flags = ref_flags::PERSISTENT;
         let kind = listed_kind(&plain, true, false);
         assert_eq!(kind, Listed::Plain((-23, -28)));
         assert!(from_list(kind, |_| false), "its cell is not drawn: the list shows it");
         assert!(!from_list(kind, |c| c == (-23, -28)), "drawn with its cell: not twice");
         assert_eq!(listed_kind(&plain, true, true), Listed::Never, "the distant land's blocks hold it");
         assert_eq!(listed_kind(&plain, false, false), Listed::Never, "off at the start");
-        assert_eq!(listed_kind(&flagged_placement(false, true), true, false), Listed::Never, "an editor volume");
+        let volume = fnv_world::Placement { flags: ref_flags::PERSISTENT, ..flagged_placement(false, true) };
+        assert_eq!(listed_kind(&volume, true, false), Listed::Never, "an editor volume");
         let kind = listed_kind(&flagged, true, true);
-        assert_eq!(kind, Listed::Flagged, "as before, also when visible when distant");
+        assert_eq!(kind, Listed::Flagged, "as before, persistent or not, also when visible when distant");
         assert!(from_list(kind, |_| panic!("not asked: cells never draw it")));
     }
 }

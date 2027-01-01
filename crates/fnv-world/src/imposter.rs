@@ -11,8 +11,9 @@
 //! south-east of the Poseidon gas station, and the region there (StripImposterClose)
 //! lists only the near versions of the Strip's light glows; drawing them hid the ruins
 //! behind flat blocks, owner's screenshot 2026-10-11]. A listed reference without the flag
-//! is displayed there too [observed: the two nuclear clouds after Lonesome Road, #11287,
-//! docs/spec-notes/world.md §2], so the flag decides only whether its cell draws it as well.
+//! is displayed there too when it is persistent [observed: the two nuclear clouds after
+//! Lonesome Road, and two sheets of sandstorm, not persistent, that are not; #11287,
+//! docs/spec-notes/world.md §2].
 
 use crate::fields::{formid_of, global, num, Fields};
 use crate::placed::ref_flags;
