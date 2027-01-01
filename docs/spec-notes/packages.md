@@ -1107,9 +1107,13 @@ ambush location, then will drop out of combat and perform the normal package beh
   within 800 units (`AMBUSH_NEAR`, `Game::ambush_near`) [hypothesis: the middle between 597
   and 1,000]; not for a player who sneaks and is not detected, one it would not attack by
   itself, or an NPC [design: not measured].
-- **A comrade's call does not end the wait while the foe is far off** [observed: #6960, from
-  2,480 units: loud misses drew neither of two ambushers 150 units apart; one that was wounded
-  fought, the other waited on for 60 s]. Far off is beyond the same 800 units [design].
+- **Nothing else the player does far off ends the wait, but a hit on the ambusher itself**
+  [observed: #6960, one loud rifle shot from 2,480 units, 8 runs of 60 s: the boss kept his
+  package when the shot missed (3), when it wounded 0x00168A3A 145 units beside him, who fought
+  (3), and when it killed him (2); GetDetected read 1 on the boss for 4 to 10 s in most runs].
+  So neither noise, nor detecting the player outside the trigger, nor a comrade's fight or
+  death. Here a comrade's call is passed over while the foe is beyond the same 800 units
+  [design: nothing between 600 and 2,480 is measured].
 - **Hide While Ambushing** does not make it sneak [observed: §4, IsSneaking 0 in every
   sample of GoodspringsSettler04Ref waiting under GSSettlerAmbushPackage, which sets
   it]; what it does is not known, and here it is only reported.

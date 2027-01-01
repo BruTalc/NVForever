@@ -1723,8 +1723,9 @@ impl Game<'_> {
 
     /// Whether `actor` lies in ambush and `foe` at `at` is too far off for it ([`AMBUSH_NEAR`]):
     /// a comrade's call about it does not end the wait [observed: #6960, one of two ambushers
-    /// 150 units apart was wounded by the player from 2,480 units and fought; the other kept its
-    /// package for the 60 s watched].
+    /// 150 units apart was wounded or killed by the player from 2,480 units; the other kept its
+    /// package for the 60 s watched, in 5 of 5 runs, though it detected the player for some
+    /// seconds in most].
     pub(crate) fn ambush_ignores_call(&self, actor: FormId, at: [f32; 3]) -> bool {
         self.waiting_to_ambush(actor)
             && self.world.peek(actor).is_some_and(|s| (0..3).map(|k| (s.pos[k] - at[k]).powi(2)).sum::<f32>().sqrt() > AMBUSH_NEAR)
