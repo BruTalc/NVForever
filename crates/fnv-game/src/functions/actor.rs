@@ -264,7 +264,7 @@ pub fn sync_carry(g: &mut Game, actor: FormId, code: u16) {
     }
     let Ok(formula) = g.world.formula_capacity(actor) else { return };
     let Ok(capacity) = actor_value(g, actor, CARRY_WEIGHT) else { return };
-    let capacity = if actor == FormId::PLAYER_REF { g.entry_point(actor, crate::perks::GET_MAX_CARRY_WEIGHT, capacity).0 } else { capacity };
+    let capacity = if actor == FormId::PLAYER_REF { g.player_weight_entry(crate::perks::GET_MAX_CARRY_WEIGHT, capacity) } else { capacity };
     g.world.set_carry_bonus(actor, capacity - formula as f64);
 }
 
