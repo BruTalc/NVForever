@@ -14,7 +14,7 @@ fn a_restrained_actor_is_where_it_got_up() {
     s.run(1.0);
     let (was, begun) = (s.feet(R_TRAVEL), s.events(R_TRAVEL).len());
     let up = [was[0] + 60.0, was[1] + 40.0, was[2]];
-    assert!(s.ai.stand_at(&mut s.game, actor, up, 1.5));
+    assert_eq!(s.ai.stand_at(&mut s.game, actor, up, 1.5), Ok(true));
     let stands = |s: &Sim| {
         let r = s.game.world.peek(actor).unwrap();
         (r.pos, r.rot[2], s.feet(R_TRAVEL))
@@ -45,5 +45,5 @@ fn a_restrained_actor_is_where_it_got_up() {
 fn an_actor_the_ai_does_not_know_is_left_alone() {
     let f = fixture();
     let mut s = sim(&f, &[R_TRAVEL]);
-    assert!(!s.ai.stand_at(&mut s.game, FormId(R_PATROL), [1.0; 3], 0.0));
+    assert_eq!(s.ai.stand_at(&mut s.game, FormId(R_PATROL), [1.0; 3], 0.0), Ok(false));
 }

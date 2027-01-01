@@ -345,7 +345,8 @@ on screen).
   clip [observed: this engine at ddbd3c1662, 2026-12-24]. From 48 units on it lies on another level and takes up its package afresh
   (#7421), a restrained one excepted, whose package goes on as it is [design]. Where it gets
   up is where scripts and saves have it from then on, also when its AI takes no step, as
-  for a restrained actor (#11282) [design]. With no ground found it keeps the height it stood at. A co-op guest's
+  for a restrained actor (#11282) [design]; the place is written in the played world
+  (`Residents::gets_up`), and a refused write is logged. With no ground found it keeps the height it stood at. A co-op guest's
   copy gets up from where it lies there and is at the host's place when the clip ends
   ([coop-anim-sync](../design/coop-anim-sync.md), "Where it lies").
 

@@ -16,7 +16,7 @@ const CELL: u32 = 0x810;
 /// height, here 33 units over the ground as in the report of #9224.
 const LEFT: [f32; 3] = [-160.0, 0.0, 33.0];
 
-pub(super) type Box3 = ([f32; 3], [f32; 3]);
+pub(crate) type Box3 = ([f32; 3], [f32; 3]);
 /// Ground whose top is at z 0.
 pub(super) const GROUND: Box3 = ([0.0, 0.0, -10.0], [600.0, 600.0, 10.0]);
 
@@ -32,7 +32,7 @@ fn nav() -> NavGraph {
 }
 
 /// The cell's collision with the player standing at the origin.
-pub(super) fn phys(boxes: &[Box3]) -> PhysState {
+pub(crate) fn phys(boxes: &[Box3]) -> PhysState {
     let mut phys = PhysState::default();
     phys.space = PhysSpace::Interior(CELL);
     phys.cells.insert(PhysCell::Interior(CELL), Default::default());
@@ -52,6 +52,22 @@ pub(super) struct Scene {
 
 fn residents() -> Residents {
     Residents::build(&empty_world_data(), &[], Clock { hour: Some(12.0), days_passed: Some(0.0), rate: 0.0 }, 100.0, true).unwrap()
+}
+
+/// Residents with the follower standing at `at`, and the game that has it there.
+pub(crate) fn with_follower(at: [f32; 3]) -> (Residents, Game<'static>, FormId) {
+    let Scene { game, core, follower, .. } = scene(at);
+    (Residents { own: None, core, ..residents() }, game, follower)
+}
+
+/// Where its walker stands and what it does.
+pub(crate) fn walker_of(residents: &Residents, actor: FormId) -> ([f32; 3], Activity) {
+    let a = &residents.core.ai.agents[&actor];
+    (a.walker.feet, a.activity)
+}
+
+pub(crate) fn sets_activity(residents: &mut Residents, actor: FormId, activity: Activity) {
+    residents.core.ai.agents.get_mut(&actor).unwrap().activity = activity;
 }
 
 /// The follower just brought along to `at`.
@@ -88,7 +104,7 @@ fn a_restrained_actor_gets_up_where_scripts_have_it() {
             continue;
         }
         assert!(residents.gets_up_at(Some(&mut game), follower, below, 1.0));
-        assert_eq!(residents.got_up_elsewhere(&mut game, follower, below, 1.0), !restrained);
+        assert_eq!(residents.got_up_elsewhere(&mut game, follower, below), !restrained);
         assert_eq!(at(&game, &residents), (below, below));
         assert_eq!(residents.core.ai.agents[&follower].activity, if restrained { Activity::There } else { Activity::None });
         assert!(!residents.gets_up_at(Some(&mut game), FormId(0x999), up, 1.0));

@@ -2129,6 +2129,14 @@ pub struct Residents {
     pub(crate) ai_seconds: f64,
 }
 
+/// What [`Residents::gets_up`] did with an actor.
+pub(crate) struct GotUp {
+    /// The AI looks after it, so it is drawn where its walker is.
+    pub resident: bool,
+    /// It takes up its package afresh.
+    pub afresh: bool,
+}
+
 /// Standalone packages own their simulation; in play mode `SimState` owns it
 /// [design: `drive`]. Shared by drawing and prefetch so neither selects a stale world.
 impl Residents {
@@ -2372,13 +2380,36 @@ impl Residents {
         true
     }
 
+    /// A knocked-out actor laid over its ragdoll gets up at `feet`, `elsewhere` on another
+    /// level than it fell on ([`Residents::gets_up_at`], [`Residents::got_up_elsewhere`]),
+    /// in the world that is played: this module's own game, else `played`'s, whose game
+    /// holds only a stand-in world outside `with_world` (#11282).
+    pub(crate) fn gets_up(&mut self, played: Option<(&mut nvf_play::script::Runtime, &mut nvf_play::sim::SimState)>, actor: FormId, feet: [f32; 3], heading: f32, elsewhere: bool) -> GotUp {
+        let up = |res: &mut Residents, game: &mut Game| GotUp {
+            resident: res.gets_up_at(Some(game), actor, feet, heading),
+            afresh: elsewhere && res.got_up_elsewhere(game, actor, feet),
+        };
+        if let Some(mut own) = self.own.take() {
+            let got = up(self, &mut own);
+            self.own = Some(own);
+            return got;
+        }
+        match played {
+            Some((rt, sim)) => nvf_play::script::with_world(rt, sim, |rt| up(self, &mut rt.game)),
+            None => GotUp { resident: self.gets_up_at(None, actor, feet, heading), afresh: false },
+        }
+    }
+
     /// A knocked-out actor laid over its ragdoll to get up (`knockouts.rs`): it is drawn
     /// there from now on, and scripts and saves have it there ([`fnv_ai::Ai::stand_at`],
     /// #11282). On a co-op guest the game's place stays the host's. False for an actor that
     /// is not a resident.
     pub fn gets_up_at(&mut self, game: Option<&mut fnv_game::Game>, actor: FormId, feet: [f32; 3], heading: f32) -> bool {
         match game {
-            Some(game) if !game.coop_guest => self.core.ai.stand_at(game, actor, feet, heading),
+            Some(game) if !game.coop_guest => self.core.ai.stand_at(game, actor, feet, heading).unwrap_or_else(|e| {
+                warn!("knockout: {:08X} gets up, but the game keeps its old place: {e}", actor.0);
+                true
+            }),
             _ => self.put_walker(actor, feet, heading),
         }
     }
@@ -2392,17 +2423,15 @@ impl Residents {
     }
 
     /// `actor` got up on another level than the one it was knocked down on (it fell while
-    /// it lay, `knockouts`): the game has it where it stands, its walker starts there, and
-    /// it takes up its package afresh as after a script's move ([`Ai::relocate`]), so the
+    /// it lay, `knockouts`) and the game has it at `feet` ([`Residents::gets_up_at`]): it
+    /// takes up its package afresh as after a script's move ([`Ai::relocate`]), so the
     /// walk it was on is not kept and it is not moved back along it (#7421). A restrained
-    /// one is on no walk: its package goes on as it is (#11282). False for it and for an
-    /// actor the AI does not look after.
-    pub fn got_up_elsewhere(&mut self, game: &mut fnv_game::Game, actor: FormId, feet: [f32; 3], heading: f32) -> bool {
-        if let Ok(st) = game.world.get(actor) {
-            st.pos = feet;
-            st.rot[2] = heading;
-        }
-        if !self.core.ai.agents.contains_key(&actor) || game.extra.get(&actor).is_some_and(|e| e.restrained) {
+    /// one is on no walk: its package goes on as it is (#11282). False for it, for an actor
+    /// the AI does not look after, and where the game does not have it at `feet`: on a
+    /// co-op guest, whose actors the host moves, or when it refused the place.
+    pub fn got_up_elsewhere(&mut self, game: &mut fnv_game::Game, actor: FormId, feet: [f32; 3]) -> bool {
+        let there = !game.coop_guest && game.world.peek(actor).is_some_and(|s| s.pos == feet);
+        if !there || !self.core.ai.agents.contains_key(&actor) || game.extra.get(&actor).is_some_and(|e| e.restrained) {
             return false;
         }
         self.core.ai.relocate(game, actor);
@@ -4471,7 +4500,10 @@ impl Core {
         for id in std::mem::take(&mut self.stood_up) {
             let Some((feet, heading)) = self.ai.agents.get(&id).map(|a| (a.walker.feet, a.walker.heading)) else { continue };
             let fell = game.world.peek(id).map(|s| s.pos[2]);
-            self.ai.stand_at(game, id, feet, heading);
+            if let Err(e) = self.ai.stand_at(game, id, feet, heading) {
+                warn!("actor {:08X} stood up, but the game keeps its old place: {e}", id.0);
+                continue;
+            }
             let restrained = game.extra.get(&id).is_some_and(|e| e.restrained);
             if !restrained && fell.is_some_and(|z| crate::knockouts::got_up_elsewhere(feet[2], z)) {
                 info!("actor {:08X} stood up on another level than it fell on: takes up its package afresh", id.0);
@@ -8395,7 +8427,7 @@ pub(crate) mod tests {
 
 #[cfg(test)]
 #[path = "residents/brought_tests.rs"]
-mod brought_tests;
+pub(crate) mod brought_tests;
 #[cfg(test)]
 #[path = "residents/character_tests.rs"]
 mod character_tests;
