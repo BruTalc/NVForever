@@ -13,7 +13,8 @@ blasts. The run was repeated after that change, and both take DR first: see "Aga
 | `layer/` | script files that set the guest's Health, armor and DR. The prefix `gl_` runs only when a save is loaded, so only in player 2's game |
 | `check.py` | reads player 2's log and prints each hit beside both orders |
 | `counts/split-screen.txt` | what it printed for the first run, when it still asked for DT first in blasts |
-| `counts/split-screen-blasts.txt` | what it printed for the second run |
+| `counts/split-screen-blasts.txt` | what it printed for the second run, when it did not know head shots yet |
+| `counts/split-screen-blasts-2.txt` | what it printed for the third run |
 
 ## The run
 
@@ -73,3 +74,14 @@ are too small to tell. The Grenade Rifle's blasts at DR 30:
 | 74.1 | 45.9 | 45.87 | 47.67 |
 | 55.8 | 33.1 | 33.06 | 34.86 |
 | 99.3 | 63.5 | 63.51 | 65.31 |
+
+## Again, with main's own change to these hits
+
+January 1, 2027, 1:04 to 1:08 PM, the same steps and PC, NVForever at c6cd201ff1. Main was merged in, where #10386 had changed
+how a guest takes a shot from a non-player character. At DR 30, 41 shots and all 9 blasts fit only DR first; the other
+13 shots are too small to tell.
+
+One of the shots at DR 0 hit the head: sent 32.1, lost 20.1. In the two runs before, such a shot lost 26.1. A head shot
+is sent doubled, and since #10386 armor is taken off the single damage and the rest is doubled, as damage-armour.md §1 says:
+(16.05 - 6) x 2. `check.py` reads head shots that way now, so it prints NEITHER for the one in the older logs.
+At DR 0 both orders give the same, so no run shows a head shot with DR.

@@ -50,6 +50,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
 | `nvforever-7655952bbd-blasts` | our branch with blasts' DR before DT at 7655952bbd | not applicable | `blasts` | 9.2 min | December 31, see "Blasts" |
+| `nvforever-c6cd201ff1-blasts` | the same branch with main merged in, at c6cd201ff1 | not applicable | `blasts` | 9.5 min | January 1, 2027, see "Blasts" |
 | `nvforever-a5c59519ec-full`, `-guns` | our branch with DR before DT (#10893) at a5c59519ec | not applicable | `full`, `guns` | 7.0, 0.9 min | December 30, 12:14 to 12:22 AM, nobody at the PC |
 
 - **First version**: the scripts of the first two runs were an earlier state of
@@ -98,6 +99,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | nvforever.exe 0.10.2 | `459f243d5af326a4337c7968d775ed5d894b0ee23a928c45e1630648b88cdf90` |
 | nvforever.exe, our build of 5fff421f6 | `0082b71973e4a54ffc7e99b07db0ceac43c86d8c490cadfabd8f9d4ced0b02bd` |
 | nvforever.exe, our build of 7655952bbd | `4ac1f26d0ba3f04a2bbf94806cffe5258ec071d5170657b8700e67d90898abb5` |
+| nvforever.exe, our build of c6cd201ff1 | `2c3ec6970d4eddce355daa2b282738264863a3906d850008e46b54d25bf5cba2` |
 | nvforever.exe, our build of a5c59519ec | `858bd3251e068a15adde14a484f9d343d08e6ae9609be65dc78f1c1a76bbb03e` |
 
 ## Repeating it in the original
@@ -161,6 +163,8 @@ In NVForever: `make_targets.py OUT blasts moveto`, then as in the next section, 
 blasts took less than the original's, the mine most of all: that build still had the falloff from before #11176 (damage-armour.md §2). Its log was in
 `<home>\overwrite\GameRoot`, no longer in `<home>\mods\GameRoot`.
 Two starts before it were stopped from outside, by a script that watched the PC, and are not used.
+`counts/nvforever-c6cd201ff1-blasts.txt` is the same run on January 1, 2027, 2:00 to 2:09 PM, with main's new falloff
+(#11176) merged in: all 72 blasts took what the original's did.
 
 Those runs of the original had no plugin but JIP LN: not the one that logs the frame rate. The same session also ran cases with
 other ammunition and a nightkin. They are about shots, not blasts, and are not here.
