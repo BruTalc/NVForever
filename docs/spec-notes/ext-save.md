@@ -105,6 +105,29 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
 - The lifetimes in §4 are parity rules: handlers kept for the session, Alt handlers and
   queued calls dropped on load, and GetGameLoaded / GetGameRestarted firing exactly as
   §1 says.
+- **Edits of the plugins' forms over a load** (#11202). A load during play, and the way back
+  to the main menu, start a new process. What scripts changed in the plugins' forms goes with
+  it, so it lasts until the game is closed, as in the original [documented: §1, "through any
+  number of loads"]: the fields of weapons, ammo, armor, projectiles and the other forms
+  (`Game::field_overrides`), ammo effect lists, and the actor, power armor and playable
+  flags. It is not in the save, and a game started afresh does not have it. Left out, as at
+  a load within one process: forms made while the game runs, arrays, and combat styles
+  (combat-style-session.md). With other plugins than before nothing is taken over [design].
+  `fnv_game::form_edits`, `nvf_play::session_edits`.
+- **GetGameRestarted is true again in that new process.** The original loads a save in the
+  game that is running, so the changed fields stay and GetGameRestarted does not come true
+  again [documented: §1]. Here a load starts a new process, and that is the only reason a
+  mod's block under GetGameRestarted runs a second time. It has to, because the mods' event
+  handlers are not handed over. But a block that changes a field relative to its value
+  (damage times 1.5) would make it grow with every load. Keeping the handed-over value
+  through that run gives the original's result: the block ran once, at the launch
+  [hypothesis: follows from the two documented rules, not measured with such a mod].
+- So for a field that was handed over, a script run in which GetGameRestarted came true
+  leaves the value from before that run; so do the Script Runner's restart files and the
+  start menu's frames. Other fields take what the mod sets [design].
+- **Still lost at a load during play** (#11228): game settings changed by script, leveled lists, form lists, base
+  containers, effect lists, perks, packages, dialogue records, keywords. Many of these are
+  additions, which a mod would make a second time under GetGameRestarted.
 
 ## 6. Open (to observe), collected
 
