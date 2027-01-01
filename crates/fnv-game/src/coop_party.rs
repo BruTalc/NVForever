@@ -1032,7 +1032,8 @@ impl Game<'_> {
     /// run is over and is then the host's to close [design: alone, the player closes the box
     /// and the talk goes on]. Held by it, the talk ended there: a box shown as a line begins
     /// lost the line's end script (such lines are INFO 0x0015D3AB and 0x0013A293), and one
-    /// shown as it ends lost what follows the line (0x00163394) [observed: FalloutNV.esm].
+    /// shown as it ends lost what follows the line (0x00163394) [observed: FalloutNV.esm,
+    /// `fnvtool dialogue lines` and `fnvtool script decompile`].
     fn party_run(&mut self, lines: &mut Vec<(FormId, FormId)>, before: u32) {
         let mut done = before;
         let mut boxed = None;
