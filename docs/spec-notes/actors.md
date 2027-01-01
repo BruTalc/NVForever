@@ -1039,17 +1039,25 @@ the race's HNAM list: 0x000987DA, 0x000987D8, 0x00044529, 0x00044528,
 VNovacDoctorMerc2 (`hairraiderspike.nif`, no old version), DeadSlaveFemale
 (`hairbun.nif`) and Boomer05F (`hairfemaleb.nif`, under a hat).
 
-[design: `crates/fnv-actor/src/resolve.rs`, hair selection;
-`engine/nvforever/src/facegen.rs::FaceGenCache::morph`] NVForever keeps the
-NPC's selected HAIR model (race default only when no hair is selected), then
-uses that model's own applicable EGM, including per-shape files such as
-`hairbasenohat.egm`. It does not substitute an old-head model because the hair
-is outside HNAM. [hypothesis, #2714] A model fitted to `headhuman.nif` could
-leave a gap at the back of `headold.nif`; the original might keep that gap,
-substitute an old-head hair, or use the race default. Keep the current model
-provisionally; no hair resolution or morphing change is justified yet.
-Observer check [210](../handoff/observer-checks.md) compares Roy from behind
-and VNovacDoctorMerc2 to distinguish those alternatives [design, #2714].
+**An NPC's hair that is not valid for it gives way to the race's default hair for its sex
+(RACE DNAM).** Not valid: the HAIR is flagged for the other sex (Not Male, Not Female), or
+the race's HNAM list does not hold it. A race without a default (Ghoul) leaves the head
+bald. [observed, 2027-01-01, #11283: the original game with FalloutNV.esm, 60 NPCs
+photographed from the front; the four whose hair is not valid, none of the others, wear
+another hair than their record's]
+
+| NPC | HNAM | Not valid because | Drawn in the original |
+|---|---|---|---|
+| `NVMedicalStudentAM` (man, Asian) | HairBun | Not Male | HairDefault, the race's default |
+| `HVKnightEDE` (man, Asian) | HairDrLi | Not Male | HairDefault, the race's default |
+| `VNovacDoctorMerc2` (man, CaucasianOldAged) | HairRaiderSpike | not listed | HairBaldingOld, the race's default |
+| `VFSRotface` (man, Ghoul) | HairBaseF | Not Male, not listed | none; the race has no default |
+
+So Roy wears HairBaldingOld [hypothesis: by the same rule as `VNovacDoctorMerc2`, whose
+race he shares; Roy himself was not photographed]. Every unlisted case seen is a man; that
+women follow the same rule is [hypothesis]. The player's chosen look keeps its hair
+[design: the creator offers only what the race lists]. Built in
+`crates/fnv-actor/src/resolve.rs::valid_hair`.
 
 [hypothesis, #2714: from a one-off look at the model files in `Fallout - Meshes.bsa` on
 2026-12-12 (main 3ccc21dfd) whose tool was not kept, so it is not a repeatable
@@ -1061,10 +1069,8 @@ while `hairbase.nif` worn on `headold.nif` sinks into the scalp in places and st
 proud of it in others. So `hairbase.nif` looks fitted to `headhuman.nif` and
 `hairbaseold.nif` to `headold.nif`.
 
-[observed: smoke `roy-hair-seated`, frames `roy_hair_front.png` / `roy_hair_talk.png`,
-with Arcade Gannon, seated in the same fort, as the control] In NVForever this looks
-like a raised cap with scalp showing at its back edge. The engine draws what the records
-name. Whether the original does the same is still observer check 210.
+[observed: smoke `roy-hair-seated`, until #11283] Drawn with his record's hair, Roy had
+what looked like a raised cap with scalp showing at its back edge.
 
 ### 4.5 The game's own colour maps: only the first 30 texture modes (#10718)
 
@@ -1112,6 +1118,31 @@ compared in the running game]
 original draws NPCs with these maps, and stops at 30 modes too where it has none, for the
 player's face among others.] Open: whether the shape has a like limit (no shape
 reference is known; all 50 + 30 `.egm` modes are added); a side by side with the original.
+
+### 4.6 Eyes of an NPC without ENAM (#11283)
+
+**The first eye in the race's ENAM list.** [observed, 2027-01-01, the same pictures of the
+original as §4.4] Four ghouls without ENAM (`Harland`, `VFSRotface`, `Keely`,
+`REPCONGhoulPrisoner`) have the milky eye of `JacobstownCalamity`, whose record names
+EyeGhoul, the first the Ghoul race lists; EyeDefault comes second. Nine people of other
+races without ENAM fit the same rule. Their irises' blue-to-red ratio, divided by that of
+the white of the same eye (one place and hour, medians):
+
+| Eyes | People | Ratio |
+|---|---|---|
+| no ENAM, race lists EyeBlue first | 7 | 0.96 (0.76 to 1.01) |
+| EyeBlue | 7 | 1.03 (0.81 to 1.07) |
+| EyeDefault | 6 | 0.69 (0.65 to 0.83) |
+| EyeDarkBrown | 7 | 0.70 (0.54 to 0.90) |
+| no ENAM, race lists EyeDarkBrown first | 2 | 0.65 and 0.76 |
+
+[hypothesis] The raider and child races, of whom nobody without ENAM was photographed,
+follow the same rule (raiders list EyeRaider first). Without an ENAM list the eye model
+keeps its own texture [design].
+
+[observed: `fnvtool actor appearance --all`, FalloutNV.esm] The rule gives 1,628 of 3,386
+placed NPCs (532 bases) their eyes, 43 of them ghouls; §4.4's gives 67 placed NPCs (51
+bases) another hair.
 
 ## 5. CLI contract
 
