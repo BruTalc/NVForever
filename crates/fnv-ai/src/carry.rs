@@ -2076,6 +2076,21 @@ impl Ai {
         out
     }
 
+    /// Something other than its walk put `actor` at `feet`, facing `heading`: a ragdoll it
+    /// got up over. Its walker stands there, and so does the game's reference, which the
+    /// walk alone would write: never for an actor that does not walk, as a restrained one
+    /// (#11282). What it is doing stays as it was ([`Ai::relocate`] starts that afresh).
+    /// `game` must hold the played world. `Ok(false)` for an actor the AI does not look
+    /// after; the error when the walker stands there and the game refused the place.
+    pub fn stand_at(&mut self, game: &mut Game, actor: FormId, feet: [f32; 3], heading: f32) -> Result<bool, String> {
+        let Some(a) = self.agents.get_mut(&actor) else { return Ok(false) };
+        let w = &mut a.walker;
+        (w.feet, w.heading, w.tri) = (feet, heading, fnv_nav::graph::NONE);
+        let place = Place { space: w.space, pos: feet };
+        let cell = goal::cell_of_place(game.world.placed, &place).or_else(|| game.cell_of(actor));
+        game.set_actor_place(actor, cell, feet, heading).map(|()| true)
+    }
+
     /// `actor` was put somewhere by a script: its walker starts again where the game has
     /// it now, facing the way the game has it, and it takes up its package afresh (the
     /// way it was on is gone; furniture, a sandbox, a search or a random conversation
