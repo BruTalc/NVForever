@@ -663,6 +663,10 @@ pub struct RefExtra {
     /// after a load a finished script package goes at the next choice.
     #[serde(skip)]
     pub package_goal_met_at: Option<f64>,
+    /// [`Game::time`] when the "at location" door flags of a package last applied
+    /// (`Game::package_location_doors`); not saved, as the time above.
+    #[serde(skip)]
+    pub location_doors_at: Option<f64>,
     /// The AI finished an invalidated errand. If reevaluation selects the same package,
     /// take it up afresh.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
@@ -9966,6 +9970,16 @@ impl<'a> Game<'a> {
     /// Identity of the open entry for callers that close it after running a script frame.
     pub fn front_box_identity(&self) -> Option<BoxIdentity> {
         self.boxes.first().map(|&id| (id, self.front_box().map(|q| q.serial)))
+    }
+
+    /// A message's text: the one a script gave it for the session (SetFormDescription, which
+    /// GetFormDescription reads back), else the record's DESC [hypothesis: the boxes show
+    /// what the getter reads].
+    pub fn message_text(&self, message: FormId) -> Option<std::borrow::Cow<'_, str>> {
+        match self.field_overrides.get(&(message, "DESC/".into())) {
+            Some(fnv_script::vm::XVal::Str(s)) => Some(s.as_str().into()),
+            _ => self.data.messages.get(&message)?.text.as_deref().map(Into::into),
+        }
     }
 
     /// `ShowTutorialMenu message`: the tutorial menu shows the message, a page of the
