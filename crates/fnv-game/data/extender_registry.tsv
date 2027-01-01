@@ -8,7 +8,7 @@
 activateanim	nvse_anim	partial	Starts an inactive animation path with playback settings. A nonempty synchronization sequence is rejected.
 actorhasbaseflag	nvse_plugins	implemented	Tests a base flag by bit index, following the actor's base data template.
 actorhaseffect	nvse_lutana	implemented	Returns 1 when the calling actor has an active effect of the given base effect after its effects are synced, else 0.
-actorvaluetostring	nvse_misc	implemented	Resolves a numeric actor-value code (or script name) to the AVIF record's FULL display name, with Guns/Survival mapped to SmallGuns/Throwing editor IDs, else empty text. Tested via the identical ActorValueToStringC handler.
+actorvaluetostring	nvse_misc	implemented	Resolves a numeric actor-value code (or script name) to the FULL display name of its AVIF record, by the masters' FormID for the code, then by editor ID (Guns/Survival mapped to SmallGuns/Throwing), else empty text. Tested via the identical ActorValueToStringC handler.
 actorvaluetostringc	nvse_misc	implemented	Resolves an actor value code to its localized display name or empty text.
 addammoeffect	nvse_jip7	implemented	Adds an RCIL entry once. Script getters, ApplyAmmoEffects and combat shot chains read the list.
 addanimation	nvse_lists	partial	Appends the animation name to the base actor session KFFZ list unless already present ignoring case, storing it for GetNthAnimation. Animation playback still uses the record KFFZ lists.
