@@ -351,6 +351,20 @@ fn perks_effects_and_packages_go_along_and_grow_only_once() {
     assert_eq!(records(&fresh), plain);
 }
 
+/// [`what_a_run_does_to_lists_under_getgameloaded_stays`], for a perk: the block under
+/// GetGameLoaded doubles the value that was handed over, not the one GetGameRestarted left.
+#[test]
+fn what_a_run_does_to_a_perk_under_getgameloaded_stays() {
+    let f = fixture();
+    let mut g = game(&f);
+    run(&mut g, RECORDS);
+    let (_, hidden, value, effects, flags, target) = records(&g);
+    let save = g.checked_snapshot().unwrap();
+    let mut new = load(&f, &g, &save);
+    run(&mut new, &format!("if GetGameRestarted\n{RECORDS}\nendif\nif GetGameLoaded\nSetPerkLevel Quick 12\nSetNthPerkEntryValue1 Quick 0 (2 * GetNthPerkEntryValue1 Quick 0)\nendif"));
+    assert_eq!(records(&new), (12, hidden, 2.0 * value, effects, flags, target));
+}
+
 /// A perk with an entry a script added is left out: a value's place among the entries
 /// would not be the record's.
 #[test]
