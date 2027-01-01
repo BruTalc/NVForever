@@ -186,6 +186,8 @@ pub struct Waiting {
     pub grudge: Option<Grudge>,
     /// A script ordered it (`StartCombat`).
     pub ordered: bool,
+    /// Where the player was in the last round: its space and its feet.
+    pub at: Option<(Option<FormId>, [f32; 3])>,
 }
 
 /// The game settings of friendly fire and yielding [documented: GECK wiki Friendly Fire
@@ -312,6 +314,11 @@ pub struct Provocations {
     /// (actor, downed player) → why it fought: the fight waits while the player is down and
     /// is on again once it is up (`Game::settle_awareness`) [design]. Not saved.
     pub downed: BTreeMap<(FormId, FormId), Waiting>,
+    /// (actor, player) → an order that is on again since the player got up, with where the
+    /// player was in the last round and the `Game::time` until which it is looked after: a
+    /// player put somewhere else in that time respawned there, and the order ends
+    /// (`Game::settle_awareness`, #11299) [design]. Not saved.
+    pub resumed: BTreeMap<(FormId, FormId), (Option<(Option<FormId>, [f32; 3])>, f64)>,
 }
 
 impl Provocations {
