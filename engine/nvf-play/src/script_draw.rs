@@ -254,9 +254,27 @@ pub struct EditedModels {
     paths: Arc<HashMap<u32, String>>,
 }
 
+/// The field of a base form's model path.
+pub(crate) const MODEL_FIELD: &str = "MODL/";
+
+/// The path a script set; an empty one counts as none.
+fn set_path(value: &fnv_script::vm::XVal) -> Option<String> {
+    match value {
+        fnv_script::vm::XVal::Str(path) if !path.trim().is_empty() => Some(path.clone()),
+        _ => None,
+    }
+}
+
 impl EditedModels {
     pub fn new(paths: HashMap<u32, String>) -> EditedModels {
         EditedModels { rev: 0, paths: Arc::new(paths) }
+    }
+
+    /// The models a run before the load set (`crate::session_edits`), until the first
+    /// [`EditedModels::sync`] with this run's game.
+    pub(crate) fn carried<'a>(edits: impl Iterator<Item = (FormId, &'a fnv_script::vm::XVal)>) -> EditedModels {
+        let paths = edits.filter_map(|(form, value)| Some((form.0, set_path(value)?))).collect();
+        EditedModels { rev: u64::MAX, paths: Arc::new(paths) }
     }
 
     /// Whether `game`'s edits may differ from these.
@@ -273,10 +291,8 @@ impl EditedModels {
         let paths: HashMap<u32, String> = game
             .field_overrides
             .weapon_model_keys()
-            .filter_map(|((form, key), value)| match value {
-                fnv_script::vm::XVal::Str(path) if key == "MODL/" && !path.trim().is_empty() => Some((form.0, path.clone())),
-                _ => None,
-            })
+            .filter(|((_, key), _)| key == MODEL_FIELD)
+            .filter_map(|((form, _), value)| Some((form.0, set_path(value)?)))
             .collect();
         if paths == *self.paths {
             return None;

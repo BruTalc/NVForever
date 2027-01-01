@@ -24,7 +24,10 @@ No renderer requests are saved. GPU and original-game parity remain untested.
 [hypothesis] A base model edit (SetModelPath) counts for what is drawn or given
 collision later: cells, the full-detail ring, distant objects and references a script
 enables (`nvf_play::script_draw::EditedModels`). What is drawn already keeps its model
-until it is asked for again.
+until it is asked for again. A load during play hands the edits to a new process (ext-save.md
+§5), whose first place can be drawn before its scripts are ready: the streamer and the
+collision get the paths from the handed-over edits at the start
+(`destroyed::carry_base_models`).
 
 [design] Collision built already stays as it was: Update3D and Update3DAlt draw the new
 model only. A door's collision stays its record's model's, as its bodies follow that

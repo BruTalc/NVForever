@@ -8,7 +8,8 @@
 //!   does a loaded save. ClearDestruction brings the intact model back the same way.
 //! - **Models scripts gave base forms** (SetModelPath): the streamers keep them
 //!   ([`sync_base_models`], `Streamer::base_models`), so what is drawn from then on shows
-//!   them; a reference drawn already is drawn again when a script asks for it (Update3D,
+//!   them, the place a load during play starts in included ([`carry_base_models`]); a
+//!   reference drawn already is drawn again when a script asks for it (Update3D,
 //!   Update3DAlt: `nvf_play::script_draw::ModelRefresh`, docs/spec-notes/update3d.md).
 //! - **Shapes below a damage-stage node** (`BSDamageStage`, `nvf_assets::model::
 //!   damage_stages_of`) are drawn only while the reference's model damage stage is in the
@@ -26,6 +27,7 @@ use bevy::prelude::*;
 use fnv_world::placed::base_object;
 use nvf_assets::model::ModelCtx;
 use nvf_play::script::ScriptState;
+use nvf_play::script_draw::EditedModels;
 use nvf_play::RefVisual;
 use std::collections::{BTreeSet, HashMap};
 
@@ -91,6 +93,22 @@ fn sync_base_models(script: Option<Res<ScriptState>>, world: Res<WorldData>, mut
     if let Some(mut staged) = staged {
         staged.0.ahead.remodel(&instead);
         staged.0.base_models = now;
+    }
+}
+
+/// Give the streamer and the collision the model paths scripts set before the load
+/// (`nvf_play::session_edits`) at the start: the place the save is in can be drawn before the
+/// scripts' data is in, and nothing draws it again once [`sync_base_models`] has the same
+/// paths.
+pub fn carry_base_models(world: &mut World, models: EditedModels) {
+    if models.is_empty() {
+        return;
+    }
+    if let Some(mut phys) = world.get_resource_mut::<nvf_play::phys::PhysState>() {
+        phys.base_models = models.clone();
+    }
+    if let Some(mut streamer) = world.get_resource_mut::<Streamer>() {
+        streamer.base_models = models;
     }
 }
 
@@ -369,6 +387,28 @@ pub(crate) mod tests {
             })
             .unwrap();
         cell
+    }
+
+    /// The models scripts gave before a load are drawn from the first place on, before this
+    /// run's scripts are ready, and stay once those have them too.
+    #[test]
+    fn a_place_drawn_before_the_scripts_are_ready_has_the_carried_models() {
+        use nvf_play::phys::PhysState;
+        let (mut app, _files) = lamp_app();
+        app.init_resource::<PhysState>();
+        let rt = app.world_mut().resource_mut::<ScriptState>().rt.take();
+        carry_base_models(app.world_mut(), EditedModels::new(HashMap::from([(LAMP, "pack.nif".to_string())])));
+        let cell = draw_cell(&mut app, LAMP_REF);
+        app.update();
+        assert_eq!(models_drawn(&mut app, cell, LAMP_REF), ["pack"]);
+        assert_eq!(app.world().resource::<PhysState>().base_models.get(LAMP), Some("pack.nif"), "the collision too");
+
+        let first = app.world().resource::<Streamer>().base_models.clone();
+        app.world_mut().resource_mut::<ScriptState>().rt = rt;
+        run(&mut app, LAMP_REF, r#"SetModelPath "pack.nif" TestLamp"#);
+        app.update();
+        assert!(app.world().resource::<Streamer>().base_models.same(&first), "nothing changed");
+        assert_eq!(models_drawn(&mut app, cell, LAMP_REF), ["pack"]);
     }
 
     /// A script gives a static another model: what is drawn keeps its model until the script
