@@ -3003,7 +3003,7 @@ setmatrpropval	script	partial	Alias of SetMaterialPropertyValue (canonical parti
 setmaxrange	script	partial	Alias of SetWeaponMaxRange. Stores the DNAM maximum range read by the getter, but live weapon range uses the authored maximum range in weapon traits.
 setmcmfloat	ui_functions	implemented	Writes a number to an existing MCM start menu trait.
 setmcmfloatmass	ui_functions	partial	Sets a numeric setting on MCM child rows first to last (counted from 1 in file order, upward) only where the trait already exists. One observed case (depth on rows 36 to 37) is not followed.
-setmcmmodlist	ui_functions	partial	Writes the form name and _enable, _modIndex and _modIndex2 on MCM_ModList rows 1 to 23. Rows past 23 are left unchanged, where the original wrote SubMenu rows for a 27-mod list.
+setmcmmodlist	ui_functions	partial	Writes the form name and _enable, _modIndex and _modIndex2 on MCM_ModList rows 1 to 23, and the name on the page title of that row. Rows past 23 are left unchanged, where the original wrote SubMenu rows for a 27-mod list.
 setmcmstring	ui_functions	implemented	Writes formatted text to an existing MCM start menu trait.
 setmcmstringmass	ui_functions	partial	Sets a string setting on MCM child rows first to last (counted from 1 in file order, upward) only where the trait already exists. One observed case (depth on rows 36 to 37) is not followed.
 setmedialocationcontrolleroverride	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
