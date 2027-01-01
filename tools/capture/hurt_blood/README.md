@@ -12,6 +12,7 @@ printed output behind it is in [counts/](counts/).
 | `red.py` | the red the splats keep, and whether any of them glows |
 | `rule.py` | sets rules for the number of splats beside the counts of all runs |
 | `darkening.py` | checks the model against the older pictures of screen-splatter.md §5 |
+| `framegen.py` | compares NVForever's generated frames with the real ones: the blood's red and the HUD |
 | `counts/` | what they printed for each run |
 
 The scripts use script functions only. They read and patch no game program, nor its memory. The
@@ -36,6 +37,7 @@ otherwise. Difficulty Normal, level 1, nothing worn.
 | `low` | 48 | `original-low-1.txt`, `original-low-2.txt`, `rule-low.txt` | January 1, 2027, 12:28 and 1:13 AM, two starts: losses of 0.6 to 4.5 Health. The rule so far failed; a loss under 5 counting as 5 came from the first start and passed on the second |
 | `flare` | 24 | `original-red.txt` (`red.py`, with `amount` and `fresh2`) | 7:37 PM; TriggerScreenSplatter with size and opacity factors up to 2 |
 | `view`, `flare` in NVForever | 5, 24 | `nvforever.txt` | December 31, build 9033b2220, 1000x750 (`make_scripts.py` with `moveto`); the look up and the hidden HUD came from its own test aids |
+| generated frames in NVForever | 16 pairs, three runs | `nvforever-framegen.txt` (`framegen.py`) | January 1, 2027, builds e5dbeaff8 and b4f258593, Goodsprings at 12:00, 1280x720, FSR Quality with `--frame-generation`, two hits of 60 (`NVF_PLAY_TEST_HIT`) and TriggerScreenSplatter 20 20 2 2, saved with `NVF_FRAME_GEN_CAPTURE_DIR`; the view is still in pairs 000 to 013 and moves in the last two |
 | `clock` | 4 | `original-clock-fade.txt` (`measure.py ... fade`) | |
 
 `rule.txt` is `rule.py`'s output for the jobs before `fresh2`, `rule-all.txt` the one for all jobs, and `model-darkening.txt` is `darkening.py`'s; they need no run of
