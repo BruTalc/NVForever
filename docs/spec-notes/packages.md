@@ -267,6 +267,15 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
   dropped it at once [observed: jobs `p152a_fixed_condition_beside_10408`,
   `p152b_fixed_condition_away_10408`]. `Game::package_held` does the same until the location
   is reached.
+- **At the end of a Travel package with Must Reach Location** an actor does not wait for its
+  turn [observed, #11069, jobs `p380` to `p384`, two guards of the Honest Hearts intro]:
+  standing at the end of PACK 0x0101000E or 0x0101000D they had their next package within
+  0.05 s of the script's change of state, after waits of 14 to 27 s, and again when put back.
+  At the end of 0x01010015, a Travel without the flag, the same guards changed 17.7 to 19.8 s
+  after taking it. Still walking 0x0101000E, one did not change at once (after 1.9 s and
+  25.2 s). That the flag is what decides is [hypothesis]: only these packages were tried, and
+  they differ in other flags too. NVForever: `FINISHED_REACH_INTERVAL`, five looks a second
+  in the loaded area, for list packages only [design].
 - **How often, built** (`fnv_game::ai`):
   - `PACKAGE_INTERVAL` (20 s) for the loaded area, the game's and `fnvtool`'s: each
     actor's next choice counts from its last one, its choice at loading and
