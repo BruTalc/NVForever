@@ -320,6 +320,16 @@ pub fn reaches_unled(nav: &NavGraph, space: Space, feet: [f32; 3], at: [f32; 3],
     way_reaches(p, at, stop) && find_way(nav, Place { space, pos: feet }, Place { space, pos: p }, params).is_ok()
 }
 
+/// What a chase in a fight may use: no load door, as its goal is always in the fighter's own
+/// space. A way out by one door and in by another cannot be walked to its end: through the
+/// first door the fighter is out of the loaded area, which ends its chase
+/// (`Ai::leave_loaded_area`), and its package leads it out again, to begin anew (#11227: a
+/// guard of the prison at NCRCF went in and out of the visitors' centre every 3 s) [design].
+/// Following the player through a door is `fnv_game::door_pursuit`'s.
+fn chase(params: fnv_nav::PathParams) -> fnv_nav::PathParams {
+    within(fnv_nav::PathParams { doors: false, ..params }, FIGHT_SEARCH_LIMIT)
+}
+
 /// That a chase from `from` finds a way to `to`: the walkable areas first
 /// ([`NavGraph::can_reach`], cheap), then the way itself, which alone knows of ground closed
 /// to a large body, a closed door that opens in place, deep water or a steep slope. By the
@@ -910,7 +920,7 @@ impl Ai {
         if a.no_way_to.is_some_and(|(t, until, _)| t == target && now < until) {
             return false;
         }
-        let params = within(self.path_params(game, actor), FIGHT_SEARCH_LIMIT);
+        let params = self.chase_params(game, actor);
         let speed = self.alert_speeds(actor).walk;
         let a = self.agents.get_mut(&actor).expect("listed");
         a.wait_until = None;
@@ -1069,7 +1079,7 @@ impl Ai {
         } else {
             self.path_params(game, actor)
         };
-        let params = if in_combat { within(params, FIGHT_SEARCH_LIMIT) } else { params };
+        let params = if in_combat { chase(params) } else { params };
         let aiming = game.awareness.aiming.contains(&actor);
         let own = self.alert_speeds(actor);
         let speed = if aiming { own.walk } else { own.run * game.awareness.pace_of(actor) };
@@ -1183,7 +1193,7 @@ impl Ai {
     /// walking it.
     fn reaches_again(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, target: FormId, at: [f32; 3]) -> bool {
         let Some((stop, _)) = game.awareness.engage.get(&actor).copied() else { return false };
-        let params = within(self.path_params(game, actor), FIGHT_SEARCH_LIMIT);
+        let params = self.chase_params(game, actor);
         let (space, feet) = (self.agents[&actor].walker.space, self.agents[&actor].walker.feet);
         let Some((_, p)) = nav.nearest(space, chase_goal(feet, at, stop), 512.0) else { return false };
         // An actor the AI walks is out of reach only for want of any way ([`Ai::close_in`]):
@@ -1259,6 +1269,11 @@ impl Ai {
     fn post_speed(&self, game: &Game, actor: FormId, post: Post) -> f32 {
         let own = self.alert_speeds(actor);
         if post.run && !game.awareness.aiming.contains(&actor) { own.run * game.awareness.pace_of(actor) } else { own.walk }
+    }
+
+    /// What `actor`'s way to an enemy may use in a fight ([`chase`]).
+    fn chase_params(&self, game: &mut Game, actor: FormId) -> fnv_nav::PathParams {
+        chase(self.path_params(game, actor))
     }
 
     /// What `actor`'s way to a combat post may use. Combat tactical posts (flank, cover,
