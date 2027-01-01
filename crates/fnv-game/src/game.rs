@@ -1817,6 +1817,11 @@ pub struct PlayerState {
     /// Casino winnings level (0–4) per casino (CSNO), set by the casino games (Layer 6).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub casino_levels: BTreeMap<FormId, i32>,
+    /// The winnings level a casino's winnings quest was last started for (`crate::casino`):
+    /// 0 for none yet, written with every level in `casino_levels`. A level without an
+    /// entry here is from a save older than this field (`casino::read_older_save`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub casino_comp_levels: BTreeMap<FormId, i32>,
     /// The net chips won at each casino over every game (`crate::casino`; a ban at the
     /// casino's max winnings).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
@@ -8865,8 +8870,6 @@ impl<'a> Game<'a> {
         // The arm-wrestling table: made and unmade with the Extra co-op games, its opponent
         // comes to a player sitting there alone.
         crate::armwrestle_table::tick(self);
-        // The casinos' winnings quests, which their comp lines stop.
-        crate::casino::tick(self);
         (crate::ext_calls::EXTENDER.expire_aux_timers)(self);
         self.input.next_frame();
         self.turned.clear();
@@ -13434,6 +13437,7 @@ impl<'a> Game<'a> {
         }
         g.stand_everyone_up();
         g.player = s.player.clone();
+        crate::casino::read_older_save(&mut g);
         g.story_locked = g.player.reconcile_restored_controls();
         // The world does not save the level it rolls at.
         g.sync_player_level();

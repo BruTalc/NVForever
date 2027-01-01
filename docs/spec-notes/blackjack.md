@@ -203,43 +203,49 @@ numeric encoding.
   `bFloorManagerIncoming` to 1, or starts the Atomic Wrangler's and Vikki & Vance's at all
   (neither is Start Game Enabled) [observed: every decompiled unit searched for
   StartQuest/StopQuest of the five, #7219].
-- So the game itself starts the casino's winnings quest: NVForever starts it whenever the
-  player's winnings level there is 1 or more and it is not running, after a round or a
-  script's SetCasinoWinnings, SetCasinoWinningsLevel or SetCasinoBan
-  (`fnv_game::casino::start_winnings_quest`) [hypothesis, #7219: the data needs it for the
-  second and later comps and for the two quests nothing starts; when the original starts it
-  is observer check 7219-comp-quest-restart]. Starting it while the level stays is
-  harmless: the script's flags give each comp once.
-- It is started again also with no round played since the line that stopped it (once a
-  frame, `fnv_game::casino::tick`) [hypothesis, #10997]. YUP's script for Vikki & Vance
-  marks one level each time it runs, the lowest reached and not marked yet, and the tables
-  there do nothing while the level the player has is not marked [observed: YUP - Base Game +
-  All DLC.esm, SCPT 0x00161E90, 0x0016206D]. The script runs every 5 s. After one win from
-  level 0 to 2 with the floor manager farther off, both levels were marked by the time he
-  spoke, and the tables opened. With him close by, he spoke before the second run: his line
-  stopped the quest with level 2 not marked, and nobody could play the round that would have
-  started it again. NVForever now starts it, he comes a second time, and as his line goes by
-  the level the player has, the level 2 reward comes twice.
-  - In the base game one win from level 0 gives one reward: the five scripts there ask for
-    exactly one level and that level's own flag [observed: SCPT 0x00161E90, 0x001614D4,
-    0x001607FE, 0x00145F89, 0x00161510; the same win without YUP in NVForever, manager
-    close by: one visit, one reward].
-  - A gap without YUP, at Vikki & Vance only, whose comp lines (INFO 0x00163183 to
-    0x00163185) are not Say Once and go by the level the player has when he speaks. Level 1
-    is marked and he sets off, the player wins up to level 2, and he speaks before the
-    script's next run. The player gets the level 2 reward and the quest stops with level 2
-    unmarked; started again, it sends him with the same reward once more [from the data and
-    the code, not run]. Before, it took one more round played. No rule of the engine's closes
-    it: "this level's line was just spoken and the level is not marked" is also the state in
-    which YUP's tables stay shut unless the quest runs again.
-  - At The Tops, Gomorrah and the Ultra-Luxe the lines are Say Once. After the same quick win
-    with YUP he is sent a second time but has no line left, so nothing takes back "on his
-    way" and the tables there probably still stay shut [hypothesis: from the data, not run].
-  - YUP's five ask for "this level or higher" with that flag, so the second visit is what
-    its script does whenever the quest runs again with a level unmarked, also after a round.
-    That the original has the quest running again in this state is [hypothesis]. The second
-    reward cannot be kept back without reaching into the mod's script, and without the
-    second visit the tables stay shut.
+- So the game itself starts the casino's winnings quest: **with the first round won at each
+  winnings level from 1 up** [observed, #7219, #10997: Fallout: New Vegas 1.4.0.525, xNVSE,
+  JIP LN and JohnnyGuitar, jobs p395, p398 and p402, December 31, 2026; the slot machines'
+  menu at Vikki & Vance and the Atomic Wrangler, whose quests nothing else starts]:
+
+  | What was done | The quest |
+  |---|---|
+  | the winnings set to level 1 or 2 (`SetCasinoWinnings`), 8 to 10 s without a round | not started, both casinos |
+  | a round lost at level 1 or 2 | not started, both |
+  | the first round won at level 1, at which the level already was | started, both |
+  | the quest stopped (`StopQuest`), 25 s without a round | not started, both |
+  | then another round won, still at level 1 | not started, twice at each |
+  | the winnings set to level 2, then rounds lost, then one won | started by the win, both |
+
+  NVForever does the same (`fnv_game::casino::add_earnings`), and saves the level it last
+  started the quest for (`PlayerState::casino_comp_levels`). A round that gives back what was
+  bet counts as not won, JohnnyGuitar's SetCasinoWinningsLevel and ITR's SetCasinoBan as no
+  round, and a level won while the quest runs as started for [hypothesis: not measured].
+- A save from before that field counts the quest as started for the level the player has
+  there, if the quest runs or its script has ever run; where it never ran, the next win
+  starts it [design]. Those builds started it after any round from level 1 up, and one start
+  more could give a reward twice: at Vikki & Vance the script marks level 1, the floor
+  manager sets off, the player wins up to level 2, and he gives the level 2 reward and stops
+  the quest before the script has marked level 2 [observed: FalloutNV.esm, SCPT 0x00161E90,
+  INFO 0x00163183 to 0x00163185]. The cost: a level reached in such a save by other means than
+  a round gives no reward. The winnings, the levels and this field are the game's, not the
+  character's: a co-op guest's own save keeps its own (coop-save.md §1).
+- With YUP (#10997) the tables of a casino can stay shut, in the original too. Its script for
+  Vikki & Vance marks one level each time it runs, the lowest reached and not marked yet, and
+  the tables there do nothing while the level the player has is not marked [observed: YUP -
+  Base Game + All DLC.esm, SCPT 0x00161E90, 0x0016206D]. The script runs every 5 s. When one
+  win takes the player past two levels with the floor manager close by, he speaks before the
+  second run: his line stops the quest with a level not marked, and no later win at that
+  level starts it again.
+  - [observed: Fallout: New Vegas 1.4.0.525 with YUP 13.5 and the official add-ons, job p403,
+    January 1, 2027; a table activated by script, the rounds won at the slot machines' menu]:
+    after a win from level 1 to 3 the manager came once, the quest stopped, and the table
+    opened no menu 2.5, 3.5 and 6 minutes later, the last after another round won at level 3.
+    After the first win at level 1 it had opened. In the same job without YUP (p399) it opened
+    each time.
+  - NVForever follows the original here and has no rescue of its own. Without YUP one win from
+    level 0 gives one reward: the five scripts ask for exactly one level and that level's own
+    flag [observed: SCPT 0x00161E90, 0x001614D4, 0x001607FE, 0x00145F89, 0x00161510].
 
 ## 5. The menu (`menus\black_jack_menu.xml`)
 
