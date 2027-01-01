@@ -816,6 +816,11 @@ Types the original's console toggles before and after a load, the main menu and 
 keeps what its console prints (docs/spec-notes/console-toggles.md):
 [console_toggles/README.md](console_toggles/README.md).
 
+## The plugin that types the console lines (`luck_driver/`)
+
+The source of the small xNVSE plugin that runs a file of console lines in the original, how to
+build it, and what it touches in the game: [luck_driver/README.md](luck_driver/README.md).
+
 ## Menu text: alignment, dimming and zoom (`menu_text_probe.py`)
 
 What the original does with a message box's `justify`, with a `brightness` or `alpha` whose

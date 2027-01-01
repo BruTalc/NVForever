@@ -4,8 +4,8 @@ main menu? Runs Fallout: New Vegas once per job and keeps what its console print
 How it reads a toggle: a toggle prints its new state when typed. Typed again after a load, it
 prints the opposite state if the load kept it, and the same state if the load put it back.
 
-Needs a separate test copy of the game with xNVSE, one test save, and a driver plugin that
-types the lines of LuckDriver.in.txt into the console, one per frame. Its own lines:
+Needs a separate test copy of the game with xNVSE, one test save, and the driver plugin in
+../luck_driver, which runs the lines of LuckDriver.in.txt in the console, in order. Its own lines:
     !wait N   wait N frames        !quit   leave the game
 Commands print only while the console is open, and `scof "file"` copies what they print. The
 console key (scan code 41) opens it, and keys only reach a window that is in front: leave the
