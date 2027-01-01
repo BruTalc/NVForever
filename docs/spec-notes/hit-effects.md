@@ -127,10 +127,13 @@ The hit's own damage keeps the weapon's resistance as before (combat-rules.md).
 - The effects of one hit go on before its damage: a killing hit leaves only those that
   outlast a death.
 - **Their scripts read this hit**, not the one before it: `GetHitAttacker`, `GetHitWeapon`,
-  `GetHitLocation` and the like inside ScriptEffectStart (`Game::hit_to_come`) [observed:
-  TaleOfTwoWastelands.esm, whose knockdown effect (SCPT 0x0001DEA6: the Ranger Takedown's and a
-  weapon's) has the hit's attacker push the target as it starts;
-  hypothesis: the damage they read is the hit's own, before what the target takes off].
+  `GetHitLocation` and the like inside ScriptEffectStart (`Game::hit_to_come`) [hypothesis: it
+  follows from what a script does; nobody has measured it in the original, and `jip-hit-info.md`
+  does not list this place]. The reason: TaleOfTwoWastelands.esm's knockdown effect (SCPT
+  0x0001DEA6: the Ranger Takedown's and a weapon's) has the hit's attacker push the target as it
+  starts [observed: `fnvtool script decompile`]. The damage they read has the target's armour
+  taken off already, but not the difficulty, the damage hooks and the limit of the Health that is
+  left, which `Game::hit` works out [hypothesis].
 - A dead or unharmable (child, Invulnerable) target takes no hit effect; the player in
   god mode takes none.
 

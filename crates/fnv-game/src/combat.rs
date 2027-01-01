@@ -1218,9 +1218,12 @@ impl Game<'_> {
 
     /// Run `effects`, the hit's effects on `target`, which start before [`Game::hit`] takes its
     /// damage: their scripts read this hit (`GetHitAttacker`, `GetHitLocation` and the like),
-    /// not the one before it [observed: TaleOfTwoWastelands.esm, the knockdown effect SCPT
-    /// 0x0001DEA6 has the hit's attacker push the target as it starts; hypothesis: the damage
-    /// they read, here the hit's own before what the target takes off]. The hit before is put
+    /// not the one before it [hypothesis: it follows from what a script does, nobody has
+    /// measured it. observed: TaleOfTwoWastelands.esm, `fnvtool script decompile`, the knockdown
+    /// effect SCPT 0x0001DEA6 has the hit's attacker push the target as it starts]. The damage
+    /// they read has the target's armour taken off already, but not the difficulty, the damage
+    /// hooks and the limit of the Health that is left, which [`Game::hit`] works out
+    /// [hypothesis]. The hit before is put
     /// back after them, as `hit` records this one if it lands.
     pub fn hit_to_come<R>(&mut self, target: FormId, damage: f64, info: &HitInfo, effects: impl FnOnce(&mut Self) -> R) -> R {
         let rec = hit_record(info, if damage.is_finite() { damage.max(0.0) } else { 0.0 }, 0);
