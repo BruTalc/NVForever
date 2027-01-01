@@ -1543,7 +1543,7 @@ poison; a moving player; third person; co-op.
     and nothing from R on [observed: the original, December 31, 2026, 3:56 to 4:02 PM US
     Eastern, unmodified `FalloutNV.exe` 1.4.0.525, xNVSE 6.4.8, JIP LN 57.30 with its game
     patches off, no other plugin, Normal, Searchlight Airport runway;
-    `tools/capture/blast_falloff`, its README.md for the steps, `counts/original-1.txt` for
+    `tools/capture/blast_falloff`, its README.md for the steps, `counts/` for
     every blast]:
     - 160 blasts, each placed on an invisible marker with `PlaceAtMe`: 80 around the player,
       40 around an NCR trooper, 40 around a giant radscorpion. 145 are the frag grenade's
@@ -1552,6 +1552,13 @@ poison; a moving player; third person; co-op.
     - The player's 65 hits and the trooper's 32 are within 0.00001 of the rule. The
       radscorpion's are within 0.0004, but for one blast that went off while it was still
       moving. No blast at or past the radius did any harm, and none inside it missed.
+    - A second run, 8:09 to 8:10 PM, took the grenade's and the mine's own explosions from the
+      center to past the edge: 39 blasts, 13 for each target, 33 of them hits. The player's and
+      the trooper's are within 0.00001 again. One of the radscorpion's 11 is 0.00142 off, over
+      the 0.001 set beforehand as agreement; it was shifting a few units between blasts, which
+      may be why [hypothesis]. None was on the wrong side of the radius.
+    - NVForever with this rule, same scripts, 8:32 PM: all 39 within 0.00001 of it and on the
+      right side of the radius [observed: NVForever at 516e5a728b].
     - **To the feet, not the body.** Straight above the target the damage is whole at the feet
       and falls from there up: 0.99 at 40 units, 0.96 at 80, 0.75 at 200, of a radius of 400.
     - **Round.** East, north, west and northeast follow the one rule, and so does the
@@ -1567,9 +1574,10 @@ poison; a moving player; third person; co-op.
       about half as far away. That probe logged the distance to its marker, not where the
       explosion was; why the two differ is not known.
     - Until then every actor took our own straight line, to its nearest body part's middle. A
-      mine under the player's feet counted as 64 units away and did 74.8 where the original
-      does 100, and the edge did a quarter where the original does nothing [observed:
-      NVForever at 7655952bb, December 31, 2026].
+      mine 0.05 of its radius from the player's feet did 0.79 of its damage where the original
+      does 0.997, and just past the edge a quarter where the original does nothing; of the same
+      39 blasts the furthest was 0.48 off, a radscorpion past the edge [observed: NVForever at
+      7655952bbd, December 31, 2026, 8:14 PM].
     - The Explosion Radius Buff tweak, when on, keeps its own line, now from the feet too
       [design];
   - rolls knockdown: always with "Knock Down - Always", by the documented formula with

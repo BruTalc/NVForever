@@ -72,6 +72,13 @@ class Reading(unittest.TestCase):
         self.assertEqual({int(m) for m in re.findall(r"^ +(\d+) +\d\.\d{3} \|", text, re.M)}, {analyze.OWN, analyze.OWN + 1})
         first_own = next(i for i, w in enumerate(make_scripts.CASES["falloff"][0][2]) if not w[3])
         self.assertEqual(analyze.OWN, first_own)
+        # The job own has nothing but those explosions, so no length at all.
+        own = [p for p in (FOLDER / "counts").glob("*.txt") if p.name != "original-1.txt"]
+        self.assertEqual(len(own), 3)
+        for path in own:
+            text = path.read_text("ascii")
+            self.assertNotRegex(text, r"CHECK|SIZE|OWN|sweep radius damage", path.name)
+            self.assertEqual(len(re.findall(r"^ +[01] +\d\.\d{3} \|", text, re.M)), 39, path.name)
 
 
 if __name__ == "__main__":
