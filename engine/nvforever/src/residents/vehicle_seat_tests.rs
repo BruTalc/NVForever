@@ -6,7 +6,7 @@ use fnv_game::vehicle_riders::SeatPose;
 const CELL: FormId = FormId(0x200);
 const ACTOR: FormId = FormId(0x401);
 const STOOD: [f32; 3] = [1000.0, 20000.0, 50.0];
-const SEAT: SeatPose = SeatPose { pos: [1300.0, 20100.0, 90.0], heading: 0.75 };
+const SEAT: SeatPose = SeatPose { pos: [1300.0, 20100.0, 90.0], heading: 0.75, place: None };
 
 /// Taken from furniture, moved to the seat as one put there (no step of its own), and not
 /// pushed about in it; let go, it is an ordinary resident again.
@@ -34,7 +34,7 @@ fn a_resident_called_into_a_vehicle_leaves_its_furniture_and_keeps_its_seat() {
     let drawn = core.list[0].drawn_heading(&core.ai.agents[&ACTOR], SEAT.pos, turn, 0.1);
     assert_eq!(drawn, SEAT.heading);
 
-    game.seat_riders(&Default::default(), &[(ACTOR, SeatPose { pos: STOOD, heading: 0.0 })]);
+    game.seat_riders(&Default::default(), &[(ACTOR, SeatPose { pos: STOOD, heading: 0.0, place: None })]);
     core.take_moved(&mut game, false, &NavGraph::default(), None);
     core.ai.carry_riders(&mut game);
     assert_eq!(core.ai.agents[&ACTOR].walker.feet, STOOD);

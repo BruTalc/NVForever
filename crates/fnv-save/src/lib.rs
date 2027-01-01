@@ -969,6 +969,17 @@ pub struct SavedCodemodVehicle {
     /// The NPCs in its seats (left out by saves from before #11266).
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "de_vehicle_seats")]
     pub seats: Vec<SavedVehicleSeat>,
+    /// Where it stands (left out by saves from before #11266: where the player is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<SavedVehiclePlace>,
+}
+
+/// The place a vehicle stands in, by FormIDs: an interior, or the worldspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedVehiclePlace {
+    pub world: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interior: Option<u32>,
 }
 
 /// Versioned `codemod_vehicles_v1` section in `.nvfsave` for Phase 2D vehicle
@@ -2592,13 +2603,16 @@ mod tests {
         assert_eq!(parsed.vehicles.len(), 1);
         assert_eq!(parsed.vehicles[0].trunk_items[0].count, 42);
         // A save from before the seats were kept has none; too many, or nobody, is refused.
-        assert!(parsed.vehicles[0].seats.is_empty());
+        assert!(parsed.vehicles[0].seats.is_empty() && parsed.vehicles[0].place.is_none());
         let seats = |seats: Vec<(usize, u32)>| {
             let seats: Vec<_> = seats.iter().map(|(seat, actor)| serde_json::json!({ "seat": seat, "actor": actor })).collect();
             serde_json::from_value::<SavedCodemodVehicle>(serde_json::json!({
                 "mod_id": "m", "vehicle_key": "v", "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0, 1.0], "seats": seats
             }))
         };
+        let inside = SavedCodemodVehicle { place: Some(SavedVehiclePlace { world: 0xDA726, interior: Some(0x900) }), ..parsed.vehicles[0].clone() };
+        let back: SavedCodemodVehicle = serde_json::from_value(serde_json::to_value(&inside).unwrap()).unwrap();
+        assert_eq!(back, inside);
         assert_eq!(seats(vec![(1, 0x801)]).unwrap().seats, [SavedVehicleSeat { seat: 1, actor: 0x801 }]);
         assert!(seats(vec![(0, 0)]).is_err());
         assert!(seats((0..=MAX_CODEMOD_SAVED_SEATS).map(|i| (i, 0x801)).collect()).is_err());
@@ -2697,6 +2711,7 @@ mod tests {
                 rot: [0.0, 0.0, 0.0, 1.0],
                 trunk_items: vec![SavedVehicleTrunkItem { item: 15, count: 3 }],
                 seats: vec![],
+                place: None,
             }],
         };
         let mut valid_codemods = BTreeMap::new();

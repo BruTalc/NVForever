@@ -2824,11 +2824,12 @@ fn cut_off(nav: &NavGraph, player: fnv_nav::Place, at: [f32; 3]) -> bool {
 /// A teammate following the player that is [`cut_off`] is put beside the player again, once
 /// the player is on the navmesh [design, #10013: the followers outside Vault 11 stood more
 /// than 512 units from the navmesh and tried for a way in vain wherever the player went].
-/// Looked for from what the game holds, so those a save has there are freed too.
+/// Looked for from what the game holds, so those a save has there are freed too. Not one in
+/// a vehicle's seat, which goes where the vehicle goes (#11266).
 fn bring_back_cut_off(game: &mut Game, nav: &NavGraph) {
     let Some(player) = fnv_ai::goal::place_of_ref(game, FormId::PLAYER_REF) else { return };
     for id in game.teammates() {
-        if !game.present(id) || game.coop_led(id) {
+        if !game.present(id) || game.coop_led(id) || game.vehicle_rider(id).is_some() {
             continue;
         }
         let Some(at) = fnv_ai::goal::place_of_ref(game, id).filter(|p| p.space == player.space).map(|p| p.pos) else { continue };

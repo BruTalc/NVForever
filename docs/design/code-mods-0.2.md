@@ -529,6 +529,12 @@ and Luau (`vehicles`) strictly when `api = "0.2"`:
     exit place and its package goes on from there. It stands upright in the seat: there is
     no sitting pose, and it does not tilt with the vehicle. A dead, knocked out or disabled
     NPC is not held. It stays in the vehicle when the player goes through a door.
+  - **A vehicle waits while its ground is not loaded** (#11266): when the player is in
+    another place (interior or worldspace), or too far off for the collision under it, it
+    stays where it is with whoever sits in it, out of the simulation: no gravity, no drive
+    (a route of `ai-drive` and an aircraft in the air too), and its speed reads 0. It goes
+    on from there, at the speed it had, once the ground is back. Vehicles joined to one
+    that waits wait with it. The save keeps the place a vehicle stands in.
   - Named child nodes inside sandboxed `.glb`/`.gltf` vehicle models are tracked per vehicle
     so `set-part-transform` animates spinning wheels, steering wheels, rotors, and turrets in
     real time atop upright `view_rotation` chassis poses.

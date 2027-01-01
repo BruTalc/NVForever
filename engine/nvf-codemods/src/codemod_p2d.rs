@@ -22,15 +22,19 @@ use fnv_phys::{
     VehicleSpawnSpec, VehicleTuning as PhysVehicleTuning, WheelSpec as PhysWheelSpec,
     VEHICLE_PHYS_ID_BASE,
 };
-use fnv_game::vehicle_riders::SeatPose;
-use fnv_save::{CodemodVehiclesSection, SavedCodemodVehicle, SavedVehicleSeat, SavedVehicleTrunkItem};
+use fnv_game::vehicle_riders::{SeatPlace, SeatPose};
+use fnv_save::{CodemodVehiclesSection, SavedCodemodVehicle, SavedVehiclePlace, SavedVehicleSeat, SavedVehicleTrunkItem};
 use fnv_sim::forms::{BaseData, BaseForm};
 use fnv_sim::FormId;
-use std::collections::BTreeMap;
+use nvf_play::Location;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const PLAYER_REF: u32 = 0x14;
 const MAX_PHYS_SLOTS: u32 = 0x0FFF;
+/// Game units around a vehicle whose collision has to be loaded too, for its wheels
+/// [design].
+const HOLD_MARGIN: f32 = 64.0;
 const MAX_PENDING_MOUNTS: usize = 64;
 const MAX_PENDING_DISMOUNTS: usize = 64;
 const MAX_PENDING_TRUNK_OPENS: usize = 4;
@@ -90,6 +94,20 @@ struct LiveVehicle {
     seats: Vec<Option<u32>>,
     part_transforms: BTreeMap<String, PartTransform>,
     last_state: VehicleState,
+    /// Where it stands: the player's place when it was spawned, or the save's.
+    place: Option<Location>,
+}
+
+/// Whether `a` and `b` are one place: an interior is the same from whichever worldspace.
+fn same_place(a: Location, b: Location) -> bool {
+    a.interior == b.interior && (a.interior.is_some() || a.world == b.world)
+}
+
+fn seat_place(at: Location) -> SeatPlace {
+    match at.interior {
+        Some(cell) => SeatPlace::Interior(FormId(cell)),
+        None => SeatPlace::World(FormId(at.world)),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +125,7 @@ struct PendingDismount {
     veh_pos: [f32; 3],
     veh_rot: [f32; 4],
     exit_offset: [f32; 3],
+    place: Option<Location>,
 }
 
 #[derive(Default)]
@@ -216,6 +235,7 @@ impl Phase2dState {
                     veh_pos: v.last_state.pos,
                     veh_rot: v.last_state.rot,
                     exit_offset: exit,
+                    place: v.place,
                 });
             }
         }
@@ -252,6 +272,7 @@ impl Phase2dState {
                 let mut spawn_rot = rot;
                 let mut restored_trunk_items = Vec::new();
                 let mut seats = vec![None; spec.seats.len()];
+                let mut place = None;
                 if let Some(idx) = self
                     .saved_vehicles
                     .iter()
@@ -260,6 +281,7 @@ impl Phase2dState {
                     let saved = self.saved_vehicles.remove(idx);
                     spawn_pos = saved.pos;
                     spawn_rot = saved.rot;
+                    place = saved.place.map(|p| Location { world: p.world, interior: p.interior });
                     restored_trunk_items = saved.trunk_items;
                     // Its NPCs are back in their seats; the player's seat is not saved.
                     for s in saved.seats {
@@ -301,6 +323,7 @@ impl Phase2dState {
                             wheels: vec![WheelState::default(); wheel_count],
                             ..VehicleState::default()
                         },
+                        place,
                     },
                 );
             }
@@ -598,6 +621,7 @@ impl Phase2dBridge {
                 rot: v.last_state.rot,
                 trunk_items,
                 seats,
+                place: v.place.map(|p| SavedVehiclePlace { world: p.world, interior: p.interior }),
             });
         }
         // Preserve inert tombstones for uninstalled mods within remaining budget.
@@ -863,11 +887,20 @@ pub(crate) fn pre_physics_vehicles(
         phys.world.remove_vehicle(pid);
     }
 
-    // 2. Spawn new vehicles into PhysWorld and push controls/AI/forces/torques.
+    // 2. Spawn new vehicles into PhysWorld and push controls/AI/forces/torques. One whose
+    // place the player is not in has no body before the player is there; one whose body
+    // went with the physics world of a place left by a seamless door gets a new one.
+    let here = phys.location();
     let tokens: Vec<HandleToken> = st.vehicles.keys().copied().collect();
     for tok in tokens {
         let Some(v) = st.vehicles.get_mut(&tok) else { continue };
         let mut just_spawned = false;
+        if !same_place(*v.place.get_or_insert(here), here) {
+            continue;
+        }
+        if phys.world.vehicle_state(v.phys_id).is_none() {
+            v.spawned_in_phys = false;
+        }
         if !v.spawned_in_phys {
             let spawn_spec = to_phys_spawn_spec(&v.spec, v.last_state.pos, v.last_state.rot);
             match phys.world.add_vehicle(v.phys_id, spawn_spec) {
@@ -1053,15 +1086,17 @@ pub(crate) fn pre_physics_vehicles(
                             .get(idx)
                             .map(|s| s.exit_offset)
                             .unwrap_or([-90.0, 0.0, 24.0]),
+                        v.place,
                     ));
                 }
             }
-            if let Some((vp, vr, exit)) = found_exit {
+            if let Some((vp, vr, exit, place)) = found_exit {
                 st.pending_dismount_actors.push(PendingDismount {
                     actor,
                     veh_pos: vp,
                     veh_rot: vr,
                     exit_offset: exit,
+                    place,
                 });
             }
         }
@@ -1070,7 +1105,13 @@ pub(crate) fn pre_physics_vehicles(
     // 5. Execute all queued dismounts (player AND companion/NPCs, including on despawn/unload/reload!).
     let dismounts = std::mem::take(&mut st.pending_dismount_actors);
     for d in dismounts {
-        let spot = find_safe_dismount_spot(&mut phys, d.veh_pos, d.veh_rot, d.exit_offset);
+        // In a place whose collision is not in, the clear spots cannot be told.
+        let elsewhere = d.actor != PLAYER_REF && d.place.is_some_and(|p| !same_place(p, here));
+        let spot = if elsewhere {
+            transform_point(d.veh_pos, d.veh_rot, d.exit_offset)
+        } else {
+            find_safe_dismount_spot(&mut phys, d.veh_pos, d.veh_rot, d.exit_offset)
+        };
         if d.actor == PLAYER_REF {
             seat.hold = None;
             seat.seated = false;
@@ -1091,7 +1132,7 @@ pub(crate) fn pre_physics_vehicles(
                 npc_ch.ch.grounded = true;
                 npc_ch.ch.ground_gap = Some(0.0);
             }
-            st.pending_npc_dismount_poses.push((d.actor, SeatPose { pos: spot, heading: vehicle_heading(d.veh_rot) }));
+            st.pending_npc_dismount_poses.push((d.actor, SeatPose { pos: spot, heading: vehicle_heading(d.veh_rot), place: d.place.map(seat_place) }));
         }
     }
 
@@ -1119,6 +1160,45 @@ pub(crate) fn pre_physics_vehicles(
         seat.hold = None;
         seat.seated = false;
         st.holding_player_seat = false;
+    }
+}
+
+/// A vehicle stays as it is while the collision where it stands is not loaded: the player
+/// is in another place, or too far off. It goes on from there once it is (#11266) [design].
+/// Vehicles joined to one that is held are held with it. Run between the physics'
+/// streaming and its steps, so a door's travel lets nothing fall for a frame.
+pub(crate) fn hold_vehicles(bridge: Option<Res<Phase2dBridge>>, phys: Option<ResMut<nvf_play::phys::PhysState>>) {
+    let (Some(bridge), Some(mut phys)) = (bridge, phys) else { return };
+    let st = bridge.lock();
+    if st.vehicles.is_empty() {
+        return;
+    }
+    let here = phys.location();
+    let mut held: BTreeSet<HandleToken> = st.vehicles.values().filter(|v| {
+        let ground = if v.seats.contains(&Some(PLAYER_REF)) {
+            // The cell under the player is always loaded first.
+            phys.ready_at(v.last_state.pos)
+        } else {
+            let [x, y, _] = v.spec.half_extents;
+            phys.ready_near(v.last_state.pos, x.hypot(y) + HOLD_MARGIN)
+        };
+        v.place.is_some_and(|p| !same_place(p, here)) || !ground
+    }).map(|v| v.token).collect();
+    let joined: Vec<_> = st.joints.values().filter_map(|j| match j.spec.target {
+        VehicleJointTarget::Vehicle(b) => Some((j.spec.vehicle_a, b)),
+        VehicleJointTarget::WorldRef(_) => None,
+    }).collect();
+    while joined.iter().any(|(a, b)| held.contains(a) != held.contains(b) && held.insert(*a) | held.insert(*b)) {}
+    for v in st.vehicles.values() {
+        let hold = held.contains(&v.token);
+        if hold == phys.world.vehicle_held(v.phys_id) {
+            continue;
+        }
+        if hold {
+            phys.world.hold_vehicle(v.phys_id);
+        } else {
+            phys.world.release_vehicle(v.phys_id, v.last_state.pos, v.last_state.rot);
+        }
     }
 }
 
@@ -1162,11 +1242,15 @@ pub(crate) fn post_physics_vehicles(
         }
         if let Some(phys) = phys.as_deref_mut() {
             // 1. Read committed telemetry from PhysWorld.
+            let here = phys.location();
             for v in st.vehicles.values_mut() {
-                if !v.spawned_in_phys {
+                let away = v.place.is_some_and(|p| !same_place(p, here));
+                if !v.spawned_in_phys && !away {
                     continue;
                 }
-                if let Some(tel) = phys.world.vehicle_state(v.phys_id) {
+                if away {
+                    (v.last_state.linear_vel, v.last_state.angular_vel, v.last_state.speed_kmh) = ([0.0; 3], [0.0; 3], 0.0);
+                } else if let Some(tel) = phys.world.vehicle_state(v.phys_id) {
                     v.last_state = VehicleState {
                         pos: tel.pos,
                         rot: tel.rot,
@@ -1210,7 +1294,7 @@ pub(crate) fn post_physics_vehicles(
                         let grounded = v.last_state.wheels.iter().any(|w| w.grounded);
                         seated_player_tick = Some((world_pos, v.last_state.linear_vel, grounded));
                     } else {
-                        npc_seat_updates.push((*actor, SeatPose { pos: world_pos, heading: vehicle_heading(v.last_state.rot) }));
+                        npc_seat_updates.push((*actor, SeatPose { pos: world_pos, heading: vehicle_heading(v.last_state.rot), place: v.place.map(seat_place) }));
                     }
                 }
             }
@@ -1439,6 +1523,10 @@ impl Plugin for CodemodPhase2dPlugin {
             (
                 pre_physics_vehicles
                     .in_set(nvf_play::PlaySet::Input),
+                hold_vehicles
+                    .in_set(nvf_play::PlaySet::Physics)
+                    .after(nvf_play::phys::PhysSystems)
+                    .before(nvf_play::player::StepSet),
                 post_physics_vehicles
                     .in_set(nvf_play::ScriptStep::CodeModVehicles)
                     .after(nvf_play::PlaySet::Physics),
@@ -1556,7 +1644,7 @@ mod tests {
         bridge.restore_from_save(Some(CodemodVehiclesSection {
             version: 1, vehicles: vec![SavedCodemodVehicle {
                 mod_id: "vehicle-a".into(), vehicle_key: "buggy".into(), pos: [0.0; 3],
-                rot: [0.0, 0.0, 0.0, 1.0], trunk_items: vec![SavedVehicleTrunkItem { item: 0x1234, count: 9 }], seats: vec![],
+                rot: [0.0, 0.0, 0.0, 1.0], trunk_items: vec![SavedVehicleTrunkItem { item: 0x1234, count: 9 }], seats: vec![], place: None,
             }],
         }));
         world.resource_scope(|world, mut sim: Mut<nvf_play::sim::SimState>| {
@@ -1604,7 +1692,7 @@ mod tests {
             vehicles: vec![SavedCodemodVehicle {
                 mod_id: "vehicle-a".into(), vehicle_key: "buggy".into(),
                 pos: [1.0, 2.0, 3.0], rot: [0.0, 0.0, 0.0, 1.0],
-                trunk_items: vec![SavedVehicleTrunkItem { item: item_id.0, count: 7 }], seats: vec![],
+                trunk_items: vec![SavedVehicleTrunkItem { item: item_id.0, count: 7 }], seats: vec![], place: None,
             }],
         }));
         for (scope, tok) in [(own.clone(), token), (other.clone(), other_token)] {
@@ -1816,6 +1904,119 @@ mod tests {
         assert_eq!(bridge.lock().vehicles[&token].seats, [None, None]);
     }
 
+    /// The player leaves a driving vehicle with an NPC in it, through a door and by walking
+    /// off, for some seconds: both are where they were, and go on once the ground is back.
+    /// A save made indoors has the vehicle outside when it is loaded there.
+    #[test]
+    fn a_vehicle_waits_with_its_npc_while_its_ground_is_not_loaded() {
+        use nvf_play::phys::cells::{PhysCell, Space};
+        use nvf_play::phys::{LoadedCell, PhysState};
+        use nvf_play::script::ScriptState;
+        use nvf_play::sim::{test_world, SimState};
+        const NPC: u32 = 0x801;
+        const HOUSE: u32 = 0x900;
+
+        let floor = |phys: &mut PhysState| {
+            let solid = fnv_phys::primitive::Primitive { bounds: [4000.0, 4000.0, 20.0], kind: fnv_phys::primitive::PrimitiveKind::Box, layer: Some(u32::from(fnv_phys::layers::GROUND)) };
+            let solid = fnv_phys::primitive::primitive_object(&solid, fnv_phys::primitive::BoundsMeaning::HalfExtents).unwrap();
+            let pose = fnv_phys::RefPose { form_id: 1, position: [2000.0, 2000.0, -20.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 };
+            phys.world.add_ref(&pose, &[solid]);
+            phys.cells.insert(PhysCell::Exterior(0, 0), LoadedCell { refs: vec![1], ..Default::default() });
+        };
+        let new_world = || {
+            let mut base = test_world::item_base(0x800);
+            (base.sig, base.data) = (*b"NPC_", BaseData::Actor(fnv_sim::forms::ActorBase { entries: Vec::new(), attributes: None }));
+            let mut npc = test_world::placed(NPC, 0x800);
+            npc.sig = *b"ACHR";
+            let mut world = World::new();
+            world.init_resource::<Time>();
+            world.init_resource::<PhysState>();
+            world.init_resource::<nvf_play::furniture::PlayerSeat>();
+            world.init_resource::<Messages<nvf_play::OpenContainer>>();
+            world.init_resource::<NextState<nvf_play::PlayState>>();
+            world.insert_resource(State::new(nvf_play::PlayState::Playing));
+            world.insert_resource(nvf_play::player::Player {
+                heading: 0.0, pitch: 0.0, eye_height: 0.0, feet: [7.0; 3],
+                body_eye: None, body_view: None, placed: None,
+            });
+            world.insert_resource(ScriptState::over_no_plugins());
+            world.insert_resource(test_world::sim(vec![base], vec![npc]));
+            world
+        };
+        let (own, token) = (owner("driver"), HandleToken::new(1).unwrap());
+        let wheel = |x: f32, y: f32| fnv_codemod::phase2d::WheelSpec {
+            mount: [x, y, -14.0], radius: 22.0, travel: 24.0, stiffness: 24_000.0, damping: 3_200.0,
+            steerable: y > 0.0, driven: y < 0.0, max_steer_rad: 0.5, grip: 1.6,
+        };
+        let spec = VehicleSpec { wheels: vec![wheel(-40.0, 70.0), wheel(40.0, 70.0), wheel(-40.0, -70.0), wheel(40.0, -70.0)], ..sample_spec(false) };
+        let spawn = |bridge: &Phase2dBridge| {
+            let commands = [
+                Phase2dCommand::DefineVehicle { spec: spec.clone() },
+                Phase2dCommand::SpawnVehicle { token, vehicle_key: "buggy".into(), pos: [2000.0, 1000.0, 40.0], rot: [0.0, 0.0, 0.0, 1.0] },
+            ];
+            bridge.apply_actions(&commands.map(|command| Phase2dAction::Command { owner: own.clone(), command }));
+        };
+        let frames = |world: &mut World, n: usize| {
+            for _ in 0..n {
+                world.run_system_once(pre_physics_vehicles).unwrap();
+                world.run_system_once(hold_vehicles).unwrap();
+                world.resource_mut::<PhysState>().world.step();
+                world.run_system_once(post_physics_vehicles).unwrap();
+            }
+        };
+        let car = |bridge: &Phase2dBridge| bridge.lock().vehicles[&token].last_state.clone();
+        let npc = |world: &World| world.resource::<SimState>().world.peek(FormId(NPC)).unwrap().pos;
+
+        let bridge = Phase2dBridge::new();
+        let mut world = new_world();
+        world.insert_resource(bridge.clone());
+        floor(&mut world.resource_mut::<PhysState>());
+        spawn(&bridge);
+        let command = |command| Phase2dAction::Command { owner: own.clone(), command };
+        bridge.apply_actions(&[
+            command(Phase2dCommand::MountActor { token, seat_index: 0, actor: NPC }),
+            command(Phase2dCommand::SetControls { token, controls: VehicleControls { throttle: 1.0, ..Default::default() } }),
+        ]);
+        frames(&mut world, 120);
+        let rolling = |s: &VehicleState| s.pos[1] > 1010.0 && s.speed_kmh > 1.0 && s.pos[2] > 0.0;
+        assert!(rolling(&car(&bridge)), "{:?}", car(&bridge));
+
+        let indoors = Space::Interior(HOUSE);
+        for (space, why) in [(indoors, "through a door"), (Space::Exterior, "walked off")] {
+            let (at, seat) = (car(&bridge), npc(&world));
+            world.resource_mut::<PhysState>().reset(space);
+            frames(&mut world, 300);
+            let now = car(&bridge);
+            assert_eq!((now.pos, now.rot, now.speed_kmh, npc(&world)), (at.pos, at.rot, 0.0, seat), "{why}");
+            world.resource_mut::<PhysState>().reset(Space::Exterior);
+            floor(&mut world.resource_mut::<PhysState>());
+            frames(&mut world, 60);
+            let now = car(&bridge);
+            assert!(rolling(&now) && now.pos[1] > at.pos[1] && npc(&world) != seat, "{why}: it goes on: {now:?}");
+        }
+
+        // Saved indoors and loaded there: the vehicle is not in the house, and waits.
+        world.resource_mut::<PhysState>().reset(indoors);
+        frames(&mut world, 10);
+        let (at, seat) = (car(&bridge), npc(&world));
+        let section = bridge.build_save_section(world.resource::<SimState>()).unwrap();
+        assert_eq!(section.vehicles[0].place, Some(SavedVehiclePlace { world: 0, interior: None }));
+        let loaded = Phase2dBridge::new();
+        loaded.restore_from_save(Some(section));
+        let mut after = new_world();
+        after.insert_resource(loaded.clone());
+        after.resource_mut::<PhysState>().space = indoors;
+        spawn(&loaded);
+        frames(&mut after, 300);
+        assert_eq!((car(&loaded).pos, npc(&after)), (at.pos, seat));
+        let phys_id = loaded.render_snapshot()[0].phys_id;
+        assert!(after.resource::<PhysState>().world.vehicle_state(phys_id).is_none(), "nothing of it in the house");
+        after.resource_mut::<PhysState>().reset(Space::Exterior);
+        floor(&mut after.resource_mut::<PhysState>());
+        frames(&mut after, 60);
+        assert!((car(&loaded).pos[2] - at.pos[2]).abs() < 15.0 && car(&loaded).wheels.iter().any(|w| w.grounded), "{:?}", car(&loaded));
+    }
+
     #[test]
     fn mount_validation_rejects_occupied_seat_oob_and_missing_trunk() {
         let bridge = Phase2dBridge::new();
@@ -1862,7 +2063,7 @@ mod tests {
                 vehicle_key: "buggy".into(),
                 pos: [10.0, 20.0, 30.0],
                 rot: [0.0, 0.0, 0.0, 1.0],
-                trunk_items: vec![SavedVehicleTrunkItem { item: 0x00015169, count: 7 }], seats: vec![],
+                trunk_items: vec![SavedVehicleTrunkItem { item: 0x00015169, count: 7 }], seats: vec![], place: None,
             }],
         }));
         bridge.apply_actions(&[
@@ -1946,7 +2147,7 @@ mod tests {
                 trunk_items: (1..=300u32)
                     .map(|item| SavedVehicleTrunkItem { item, count: 1 })
                     .collect(),
-                seats: vec![],
+                seats: vec![], place: None,
             });
         }
         bridge.restore_from_save(Some(CodemodVehiclesSection {

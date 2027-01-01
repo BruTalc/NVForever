@@ -37,13 +37,13 @@ fn a_rider_goes_with_the_seat_and_walks_on_from_the_exit() {
     s.run(1.0);
     assert_eq!(s.ai.agents[&ACTOR].activity, Activity::Travelling, "on its way before");
     for i in 0..20 {
-        let at = SeatPose { pos: [100.0 + 7.0 * i as f32, 120.0, 40.0], heading: 0.1 * i as f32 };
+        let at = SeatPose { pos: [100.0 + 7.0 * i as f32, 120.0, 40.0], heading: 0.1 * i as f32, place: None };
         s.ride(Some(at), None);
         s.is_at(CELL_A, at);
         let a = &s.ai.agents[&ACTOR];
         assert!(a.rides() && a.activity != Activity::Travelling && !s.ai.stands(&s.game, ACTOR));
     }
-    let out = SeatPose { pos: START, heading: 0.5 };
+    let out = SeatPose { pos: START, heading: 0.5, place: None };
     s.game.seat_riders(&Default::default(), &[(ACTOR, out)]);
     s.ai.moved_by_scripts(&mut s.game);
     s.is_at(CELL_A, out);
@@ -60,7 +60,7 @@ fn nothing_else_turns_or_moves_a_rider() {
     let f = fixture();
     let mut s = sim(&f, &[R_TRAVEL, R_TO_CHAIR]);
     player_in(&mut s, CELL_A);
-    let at = SeatPose { pos: [100.0, 120.0, 40.0], heading: 2.5 };
+    let at = SeatPose { pos: [100.0, 120.0, 40.0], heading: 2.5, place: None };
     s.ride(Some(at), None);
     s.game.start_combat(ACTOR, FormId(R_TO_CHAIR));
     for _ in 0..6 {
@@ -80,7 +80,7 @@ fn a_rider_is_in_the_vehicles_room() {
     let f = fixture();
     let mut s = sim(&f, &[R_TRAVEL]);
     player_in(&mut s, CELL_B);
-    let at = SeatPose { pos: SCRIPT_DEST, heading: 1.5 };
+    let at = SeatPose { pos: SCRIPT_DEST, heading: 1.5, place: None };
     s.ride(Some(at), None);
     s.is_at(CELL_B, at);
     player_in(&mut s, CELL_A);
@@ -95,10 +95,10 @@ fn the_dead_and_the_player_are_not_held() {
     let f = fixture();
     let mut s = sim(&f, &[R_TRAVEL]);
     player_in(&mut s, CELL_A);
-    let at = SeatPose { pos: [100.0, 120.0, 40.0], heading: 2.5 };
+    let at = SeatPose { pos: [100.0, 120.0, 40.0], heading: 2.5, place: None };
     s.ride(Some(at), None);
     s.game.kill(ACTOR, None);
-    let on = SeatPose { pos: [300.0, 120.0, 40.0], heading: 0.0 };
+    let on = SeatPose { pos: [300.0, 120.0, 40.0], heading: 0.0, place: None };
     s.ride(Some(on), None);
     assert!(s.game.vehicle_rider(ACTOR).is_none());
     s.ride(None, Some(on));

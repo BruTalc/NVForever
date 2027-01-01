@@ -289,6 +289,8 @@ pub(crate) struct VehicleBody {
     /// Reference colliders that belong to this vehicle (its VATS box): its own wheel and
     /// height rays pass through them ([`PhysWorld::set_vehicle_own_refs`]).
     own_refs: BTreeSet<u32>,
+    /// Out of the simulation for now ([`PhysWorld::hold_vehicle`]).
+    held: bool,
 }
 
 fn finite3(v: [f32; 3]) -> bool {
@@ -446,6 +448,7 @@ impl PhysWorld {
                 pending_forces: Vec::new(),
                 pending_torques: Vec::new(),
                 own_refs: BTreeSet::new(),
+                held: false,
             },
         );
         Ok(())
@@ -462,6 +465,39 @@ impl PhysWorld {
         self.w.remove_body(v.body);
         self.mark_dirty(crate::world::DirtyBy::Other);
         true
+    }
+
+    /// Keep a vehicle where it is, for a place whose collision is not loaded: no gravity,
+    /// no drive, and nothing touches it, until [`PhysWorld::release_vehicle`]. Its speed
+    /// waits with it; its joints rest (#11266) [design].
+    pub fn hold_vehicle(&mut self, vehicle_id: u32) {
+        self.set_vehicle_held(vehicle_id, true);
+    }
+
+    /// Let a held vehicle go on, from `pos` (game units) and `rot`.
+    pub fn release_vehicle(&mut self, vehicle_id: u32, pos: [f32; 3], rot: [f32; 4]) {
+        if !self.vehicle_held(vehicle_id) {
+            return;
+        }
+        let k = self.k;
+        if let (Some(b), Some(rot)) = (self.w.bodies.get_mut(self.vehicles[&vehicle_id].body), sanitize_quat(rot)) {
+            b.set_position(Pose::from_parts(Vector::new(pos[0] * k, pos[1] * k, pos[2] * k), rot), true);
+        }
+        self.set_vehicle_held(vehicle_id, false);
+    }
+
+    pub fn vehicle_held(&self, vehicle_id: u32) -> bool {
+        self.vehicles.get(&vehicle_id).is_some_and(|v| v.held)
+    }
+
+    fn set_vehicle_held(&mut self, vehicle_id: u32, held: bool) {
+        let Some(v) = self.vehicles.get_mut(&vehicle_id).filter(|v| v.held != held) else { return };
+        v.held = held;
+        if let Some(b) = self.w.bodies.get_mut(v.body) {
+            b.set_enabled(!held);
+        }
+        self.before.forget(v.body);
+        self.mark_dirty(crate::world::DirtyBy::Other);
     }
 
     pub(crate) fn is_vehicle_body(&self, h: RigidBodyHandle) -> bool {
@@ -787,9 +823,10 @@ impl PhysWorld {
         let pos = [pose.translation.x / k, pose.translation.y / k, pose.translation.z / k];
         let q = pose.rotation;
         let rot = [q.x, q.y, q.z, q.w];
-        let lv = body.linvel();
+        let still = |x: Vector| if v.held { Vector::ZERO } else { x };
+        let lv = still(body.linvel());
         let linear_vel = [lv.x / k, lv.y / k, lv.z / k];
-        let av = body.angvel();
+        let av = still(body.angvel());
         let angular_vel = [av.x, av.y, av.z];
         let speed_mps = lv.length();
         let speed_kmh = speed_mps * 3.6;
@@ -827,6 +864,11 @@ impl PhysWorld {
         let vehicle_ids: Vec<u32> = self.vehicles.keys().copied().collect();
 
         for vid in vehicle_ids {
+            if let Some(v) = self.vehicles.get_mut(&vid).filter(|v| v.held) {
+                v.pending_forces.clear();
+                v.pending_torques.clear();
+                continue;
+            }
             let Some((body_h, drive_kind, mass, half_extents, wheels, tuning, mut controls, mut ai_drive, occupants, prev_comp, prev_spins, pending_forces, pending_torques)) =
                 self.vehicles.get_mut(&vid).map(|v| {
                     let spins: Vec<f32> = v.wheel_state.iter().map(|w| w.spin_rad).collect();
@@ -1417,6 +1459,11 @@ impl PhysWorld {
                 continue;
             }
 
+            let held_b = matches!(spec.target, VehicleJointTarget::Vehicle(vb) if self.vehicle_held(vb));
+            if held_b || self.vehicle_held(spec.vehicle_a) {
+                continue;
+            }
+
             let (pose_a, com_a, lv_a, av_a, mass_a) = {
                 let b = &self.w.bodies[body_a];
                 (*b.position(), b.center_of_mass(), b.linvel(), b.angvel(), b.mass().max(1.0))
@@ -1624,18 +1671,20 @@ mod tests {
         .expect("static box")
     }
 
+    fn flat_ground() -> (RefPose, [fnv_collide::CollisionObject; 1]) {
+        let pose = RefPose {
+            form_id: 1,
+            position: [0.0, 0.0, -20.0],
+            rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+        };
+        (pose, [static_box([5000.0, 5000.0, 20.0], layers::GROUND)])
+    }
+
     fn flat_ground_world() -> PhysWorld {
         let mut w = PhysWorld::new(PhysParams::default());
-        let floor = static_box([5000.0, 5000.0, 20.0], layers::GROUND);
-        w.add_ref(
-            &RefPose {
-                form_id: 1,
-                position: [0.0, 0.0, -20.0],
-                rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-                scale: 1.0,
-            },
-            &[floor],
-        );
+        let ground = flat_ground();
+        w.add_ref(&ground.0, &ground.1);
         w.update_queries();
         w
     }
@@ -1658,6 +1707,61 @@ mod tests {
             mk(-46.0, -68.0, false, true),
             mk(46.0, -68.0, false, true),
         ]
+    }
+
+    /// A moving car whose ground goes away: held it stays, touches nothing and tells of no
+    /// speed; let go once the ground is back it drives on with the speed it had. Hitched
+    /// to it, a second one held with it is still hitched.
+    #[test]
+    fn a_held_vehicle_stays_without_ground_and_goes_on_from_there() {
+        let mut w = flat_ground_world();
+        let (car, trailer) = (VEHICLE_PHYS_ID_BASE + 1, VEHICLE_PHYS_ID_BASE + 2);
+        for (id, y) in [(car, 0.0), (trailer, -260.0)] {
+            w.add_vehicle(id, VehicleSpawnSpec {
+                drive_kind: DriveKind::Wheeled, mass: 900.0, half_extents: [52.0, 96.0, 28.0], com_offset: [0.0, 0.0, -8.0],
+                wheels: buggy_wheels(), tuning: VehicleTuning::default(), position: [0.0, y, 60.0], rotation: [0.0, 0.0, 0.0, 1.0],
+            }).unwrap();
+        }
+        w.add_vehicle_joint(1, VehicleJointSpec {
+            kind: VehicleJointKind::Hitch, vehicle_a: car, target: VehicleJointTarget::Vehicle(trailer),
+            anchor_a: [0.0, -130.0, 0.0], anchor_b: [0.0, 130.0, 0.0], rest_length: 0.0, break_force: 200_000.0, winch_speed: 0.0,
+        }).unwrap();
+        w.set_vehicle_controls(car, VehicleControls { throttle: 1.0, ..Default::default() });
+        for _ in 0..120 {
+            w.step();
+        }
+        let before = [car, trailer].map(|id| w.vehicle_state(id).unwrap());
+        assert!(before[0].speed_kmh > 5.0, "{}", before[0].speed_kmh);
+
+        w.hold_vehicle(car);
+        w.hold_vehicle(trailer);
+        w.remove_ref(1);
+        w.apply_vehicle_force(car, [0.0, 0.0, 1e6], [0.0; 3]).unwrap();
+        for _ in 0..300 {
+            w.step();
+        }
+        for (id, was) in [(car, &before[0]), (trailer, &before[1])] {
+            let now = w.vehicle_state(id).unwrap();
+            assert_eq!((now.pos, now.rot, now.speed_kmh), (was.pos, was.rot, 0.0));
+        }
+        let down = w.queries().ray([before[0].pos[0], before[0].pos[1], 300.0], [0.0, 0.0, -1.0], 600.0, &Default::default());
+        assert!(down.is_none(), "nothing meets it");
+        assert!(w.drain_vehicle_joints_broken().is_empty());
+
+        let ground = flat_ground();
+        w.add_ref(&ground.0, &ground.1);
+        for (id, was) in [(car, &before[0]), (trailer, &before[1])] {
+            w.release_vehicle(id, was.pos, was.rot);
+        }
+        w.step();
+        assert!(w.vehicle_state(car).unwrap().speed_kmh > before[0].speed_kmh * 0.8);
+        for _ in 0..60 {
+            w.step();
+        }
+        let after = [car, trailer].map(|id| w.vehicle_state(id).unwrap());
+        assert!(after[0].pos[1] > before[0].pos[1] + 20.0 && (after[0].pos[2] - before[0].pos[2]).abs() < 15.0, "{:?}", after[0].pos);
+        assert!((after[0].pos[1] - after[1].pos[1] - 260.0).abs() < 15.0, "still hitched: {:?} {:?}", after[0].pos, after[1].pos);
+        assert!(w.drain_vehicle_joints_broken().is_empty());
     }
 
     #[test]

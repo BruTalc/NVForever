@@ -9,8 +9,9 @@
 //! - Getting in and getting out count as being put somewhere (`Game::note_relocated`):
 //!   the furniture, the walk and the package's progress before are given up, and the
 //!   package goes on from the new place afterwards.
-//! - A rider stays in the place (interior or worldspace) the player was in when it got in,
-//!   which is where the vehicle is, also once the player has gone through a door.
+//! - A rider is in the vehicle's place (interior or worldspace, [`SeatPose::place`]),
+//!   wherever the player is; with no place named, in the one the player was in when it got
+//!   in.
 //! - One dead, knocked out, disabled or deleted is not held: its body is the ragdoll's. It
 //!   is held again once it is up, while its seat is still its own.
 
@@ -18,12 +19,20 @@ use crate::game::Game;
 use fnv_sim::FormId;
 use std::collections::BTreeMap;
 
+/// The place a vehicle is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeatPlace {
+    Interior(FormId),
+    World(FormId),
+}
+
 /// A seat's pose, or the spot and heading an NPC gets out at.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SeatPose {
     pub pos: [f32; 3],
     /// Compass heading, radians.
     pub heading: f32,
+    pub place: Option<SeatPlace>,
 }
 
 /// An NPC held in a vehicle's seat.
@@ -53,7 +62,7 @@ impl Game<'_> {
             if !self.can_ride(actor) {
                 continue;
             }
-            let cell = self.rider_cell(actor, old.get(&actor), at.pos);
+            let cell = self.rider_cell(actor, old.get(&actor), at);
             self.put_rider(actor, cell, at, true);
         }
         for (&actor, &pose) in seats {
@@ -61,7 +70,7 @@ impl Game<'_> {
                 continue;
             }
             let before = old.get(&actor);
-            let cell = self.rider_cell(actor, before, pose.pos);
+            let cell = self.rider_cell(actor, before, pose);
             self.put_rider(actor, cell, pose, before.is_none());
             self.vehicle_riders.insert(actor, Rider { pose, cell });
         }
@@ -85,9 +94,18 @@ impl Game<'_> {
     }
 
     /// The cell under `pos` in the vehicle's place.
-    fn rider_cell(&self, actor: FormId, before: Option<&Rider>, pos: [f32; 3]) -> Option<FormId> {
+    fn rider_cell(&self, actor: FormId, before: Option<&Rider>, at: SeatPose) -> Option<FormId> {
+        let placed = &self.world.placed;
+        let named = match at.place {
+            Some(SeatPlace::Interior(cell)) => Some(cell),
+            Some(SeatPlace::World(world)) => placed.world_cell_at(world, at.pos),
+            None => None,
+        };
+        if named.is_some() {
+            return named;
+        }
         let from = before.and_then(|r| r.cell).or_else(|| self.cell_of(FormId::PLAYER_REF)).or_else(|| self.cell_of(actor))?;
-        Some(self.world.placed.exterior_cell_at(from, pos).unwrap_or(from))
+        Some(placed.exterior_cell_at(from, at.pos).unwrap_or(from))
     }
 
     fn put_rider(&mut self, actor: FormId, cell: Option<FormId>, at: SeatPose, afresh: bool) {
