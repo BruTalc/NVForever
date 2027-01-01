@@ -404,6 +404,14 @@ class Blasts(unittest.TestCase):
             path.write_text("\n".join([*lines, "END|9|4"]))
             return analyze_targets.read(path)[0][4]
 
+    def test_more_blasts_in_the_original_take_dr_first(self):
+        text = (FOLDER / "counts/original-more-blasts.txt").read_text()
+        self.assertNotIn("NOT VALID", text)
+        self.assertEqual(len(re.findall(r"^  DR 50 DT 20: .*\[42\.5, 42\.5, 42\.5, 42\.5\].*fits: DR first$", text, re.M)), 2)
+        self.assertEqual(len(re.findall(r"^      .*fits: DR first$", text, re.M)), 8, "a thrown grenade and a missile, DR 50 and DT 20")
+        self.assertEqual(len(re.findall(r"^      .*fits: DR first, DT first$", text, re.M)), 8, "the same at DT 200: DR does not cut the minimum")
+        self.assertRegex(text, r"DR 85 DT 0: 4 shots, lost \[25\.0, 25\.0, 25\.0, 25\.0\].*fits: DR first, DT first")
+
     def test_a_fired_blast_is_judged_by_its_own_damage(self):
         case = self.fired({(50, 20): [(100, 30, 30), (80, 20, 20), (90, 60, 25)], (0, 0): [(95, 95, 95)], (50, 200): [(70, 14, 14)]})
         self.assertIsNone(analyze_targets.not_valid(case))

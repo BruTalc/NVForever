@@ -15,7 +15,7 @@ in [counts/](counts/).
 | `analyze_targets.py` | reads their logs and prints the hits beside the orders of DR and DT |
 | `analyze_wear.py` | reads a log of the `worn` and `wear` jobs and prints the armor's loss per hit beside two rules |
 | `jip-all-off.ini` | JIP LN's game patches, all switched off |
-| `counts/` | the output for each run: of `analyze_wear.py` for `original-worn-wear-rule`, `-wear2` and `-wear3`, of `analyze_targets.py` for `original-aim`, `-targets`, `-ammo`, `-ammo-jip-defaults`, `-creature` and the two `-blasts`, of `analyze.py` for the others |
+| `counts/` | the output for each run: of `analyze_wear.py` for `original-worn-wear-rule`, `-wear2` and `-wear3`, of `analyze_targets.py` for `original-aim`, `-targets`, `-ammo`, `-ammo-jip-defaults`, `-creature`, `-more-blasts` and the two `-blasts`, of `analyze.py` for the others |
 
 The scripts use script functions only. They read and patch no game program, nor its memory. The
 raw logs hold paths of the PC they were made on and are not here.
@@ -51,6 +51,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `original-targets` | original | off | `targets`, two starts | 1.6 min | the same scripts, 3:12 PM |
 | `original-ammo` | original | off | `ammo`, four starts | 2.8 min | the same scripts, 3:13 to 3:15 PM |
 | `original-ammo-jip-defaults` | original | defaults | `ammo`, four starts | 2.8 min | the same scripts, 3:16 to 3:18 PM |
+| `original-more-blasts` | original | off | `more-blasts`, five starts | 9 min | January 1, 2027, 1:20 to 1:30 AM, see "More blasts" |
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
 | `nvforever-b8d262be91-ammo`, `-targets`, `-creature` | our branch with the ammunition's multiplier last at b8d262be91 | not applicable | the same three | 4.2 min | December 31, see "Shots at a trooper and a nightkin" |
@@ -170,7 +171,7 @@ Two starts before it were stopped from outside, by a script that watched the PC,
 
 Those runs of the original had no plugin but JIP LN: not the one that logs the frame rate. They used
 `make_targets.py` as it was at 7655952bbd: since then it sets DR and DT with a check of what they read.
-Not covered: a grenade that is thrown or fired, other explosions, a creature or robot as the target, and several targets at once.
+Not covered here: a thrown grenade, a launcher, a creature and a robot, which are in "More blasts". Not covered at all: several targets at once.
 
 ## Shots at a trooper and a nightkin
 
@@ -199,6 +200,11 @@ hit for Hollow Point, Armor Piercing and the nightkin. The hits left out on othe
 `python tools/capture/creature_dt/run_original.py C:\CreatureDT more-blasts`, five starts, about 8 minutes: a placed frag grenade's blast on a
 nightkin and a protectron and at DR 85 on the trooper, and a thrown frag grenade and a missile, each fired at the ground before the
 trooper. A fired blast lies elsewhere every time, so each hit is judged by its own damage before armor, which JIP's `GetHitBaseWeaponDamage` gives.
+
+Played January 1, 2027, 1:20 to 1:30 AM Eastern, all five valid at the first start. **What counts as agreement**: 42.5 on the
+nightkin and the protectron at DR 50 and DT 20, 25 at DT 200, 25 on the trooper at DR 85, and "fits: DR first" for every fired blast. The
+expected values were written down before the run. Only the pairs with DT 20 rule out DT first; DT 200 and DR 85 rule out a minimum that DR cuts.
+Not covered: explosions that burn, and several targets at once. This job was not played in NVForever.
 
 ## Repeating it in NVForever
 

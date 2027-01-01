@@ -658,8 +658,9 @@ pub struct BlastHit {
 /// these entries in this order]. Its armour is a hit's ([`dr_then_dt`]): DR first, then DT,
 /// and DR does not cut the floor [observed 2026-12-31, the game without JIP LN's patches: a
 /// frag grenade's and a frag mine's blast at DR 50 with DT 20 and 200, the grenade's on an
-/// NPC and on the player, the mine's on the player, docs/spec-notes/damage-armour.md §2;
-/// hypothesis: every other explosion, target and DR].
+/// NPC and on the player, the mine's on the player; 2027-01-01: the grenade's on a nightkin and a
+/// protectron and at DR 85, a thrown grenade's and a missile's on an NPC,
+/// docs/spec-notes/damage-armour.md §2; hypothesis: every other explosion, target and DR].
 pub fn blast_hit(r: &Rules, t: &CombatTuning, damage: f32, dt: f32, dr: f32, attacker: &dyn PerkHooks, target: &dyn PerkHooks) -> BlastHit {
     blast_hit_with_steps(r, t, damage, (dt, dr), attacker, target, &mut NoSteps)
 }

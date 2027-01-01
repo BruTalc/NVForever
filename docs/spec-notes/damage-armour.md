@@ -48,6 +48,13 @@ Piercing, Hunting Shotgun with 12 Gauge. Nightkin: Hunting Rifle with .308. JIP 
 `bProjImpactDmgFix` read back 1). Output: `original-targets.txt`, `original-creature.txt`,
 `original-ammo.txt` and `original-ammo-jip-defaults.txt`.
 
+**The fifth capture** [observed 2027-01-01, issue #10893]: more blasts in the same setup, JIP
+LN's patches all 0. Frag grenade explosions placed by script on a nightkin, a protectron and the
+trooper (DR 85), and a frag grenade and a missile the player fires (`FireWeapon`) at the ground
+before the trooper. Those two lie elsewhere every time, so each hit is compared with its own damage
+before armour, JIP LN's `GetHitBaseWeaponDamage`, which was the loss in every hit at DR 0 and DT 0.
+Output: `original-more-blasts.txt`.
+
 Names used below, for one projectile:
 
 - `damage`: the weapon's damage after skill and condition, a shotgun's divided by its
@@ -156,7 +163,7 @@ fits a multiplier applied to the Health damage at the end.
   Rifle, DT 10: 27.02 and 10.92 (13.32); 10mm Pistol, DT 5: 12.65 and 3.85 (5.35).
   [hypothesis] Other creatures, robots and weapons.
 - An NPC as the target, and blasts: the same rule [observed 2026-12-31, the third capture;
-  hypothesis: any other explosion, target and DR]. All four blasts of a pair took the same:
+  more explosions and targets in the fifth, below; hypothesis: the rest]. All four blasts of a pair took the same:
 
   | DR, DT | Frag grenade's blast, on the trooper and on the player | Frag mine's blast, on the player | DT first would be |
   |---|---|---|---|
@@ -175,6 +182,17 @@ fits a multiplier applied to the Health damage at the end.
   trooper, 118.3 and 74.8 (the mine) on the player. [hypothesis] Its falloff, which is our own
   (combat-rules.md §11), takes something off already where the player stands on the
   explosion: its log has the mine's blast 64 units from the player. Open.
+- More blasts, the same rule [observed 2027-01-01, the fifth capture; hypothesis: other
+  explosions, creatures and robots]. All four blasts of a pair fit it:
+
+  | Blast | DR 50, DT 20 | DT first would be | DR 50, DT 200 | if DR cut the floor |
+  |---|---|---|---|---|
+  | placed frag grenade, 125 with neither, on a nightkin and on a protectron | **42.5** | 52.5 | **25** | 12.5 |
+  | thrown frag grenade, 70.0 to 71.8 before armour, on the trooper | **15.70 to 15.91** | 25.70 to 25.91 | **14.01 to 14.30** | 7.00 to 7.15 |
+  | Missile Launcher's missile, 112.9 to 115.0 before armour, on the trooper | **36.60 to 37.35** | 46.60 to 47.35 | **22.57 to 22.95** | 11.29 to 11.47 |
+
+  The placed grenade on the trooper at DR 85 with no DT: 25 each time, a fifth, not the 18.75
+  that DR alone would leave. So the floor holds there too.
 
 - **DT first** in the first capture [observed 2026-11-21, JIP LN's patches not stated]:
   Hunting Rifle on DT 19, DR 30: (39 − 19) × 0.7 = 14. Anti-Materiel Rifle (82.5) on DT 17,
@@ -186,8 +204,8 @@ fits a multiplier applied to the Health damage at the end.
 - [hypothesis] The patch that turns the order round is `bIgnoreDTDRFix`: JIP LN's defaults
   switch on several together, and its settings file describes this one
   (localized-dt-dr.md §3).
-- [hypothesis] Not reached by the matrix: a target with no DT and DR above 80 %. The rule
-  as written lets 20 % through there.
+- [hypothesis] Not reached by the matrix: a shot or blow at a target with no DT and DR above 80 %. The
+  rule as written lets 20 % through there, as a blast did at DR 85 (above).
 
 ## 3. The critical bonus
 
@@ -220,9 +238,9 @@ weapon-data-fields.md §3; NVForever applies both.
   perks on either side were not in the matrix; `hit` keeps its earlier rules for them.
 - `blast_hit` follows the third capture since 2026-12-31: DR first, then DT, and the floor
   whole. Before, it took DT first and DR cut its floor too. A blast another player's game
-  relays in co-op does the same [design: the original has no co-op]. Open: explosions that
-  burn or have a weapon behind them, creatures and robots as a blast's target, and DR above
-  80 % on a blast, where the floor lets 20 % through as in `hit` [hypothesis].
+  relays in co-op does the same [design: the original has no co-op]. Since the
+  fifth capture a creature, a robot, a thrown grenade, a missile and DR 85 are measured too. Open:
+  explosions that burn, and several targets in one blast.
 - Since 2026-12-31 `hit` multiplies by the ammunition last, as the fourth capture has it. Before,
   the multiplier came before DR and DT. A shot another player's game relays in co-op does the same
   [design]: it takes the multiplier from this game's own records. NVForever at b8d262be91 with

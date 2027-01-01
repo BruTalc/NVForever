@@ -126,8 +126,8 @@ For one projectile (or one swing) that hits [documented unless marked]:
    - DR, DT, the floor and the part in this order are the original's without JIP LN's
      patches [observed 2026-12-29: damage-armour.md §2, the player with DR 20 to 70 as the target;
      the floor and the part also 2026-11-21, §1 and §2]. Explosions take DR, DT and the floor in
-     this order too [observed 2026-12-31: a frag grenade's and a frag mine's blast at DR 50, the same §2;
-     hypothesis: other explosions].
+     this order too [observed 2026-12-31 and 2027-01-01: frag grenades, a frag mine and a missile at DR 50, on
+     the player, an NCR trooper, a nightkin and a protectron, the same §2; hypothesis: other explosions and targets].
    - A teammate's DT and DR are × (1 + Companion Nerve) before the ammo effects and
      perks [hypothesis: as step 3; that it raises both, and the order] (`Target::nerve`). Its energy and fire resistances are not changed.
 8. **Child flag.** A target whose race has the Child flag takes nothing.
