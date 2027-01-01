@@ -1061,7 +1061,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `native-mcm`: Native MCM
 
-- On the page: On: replace MCM's XML menus with NVForever's native Mods page for MCM, JSON and code mod settings. Off: run MCM's XML and scripts. Takes effect at the next start.
+- On the page: On: NVForever's own Mods page for MCM, JSON and code mod settings. Off: MCM's menu and scripts. Takes effect at the next start.
 - In full: Default Off (`0`, vanilla unchanged). Persisted in `NVForever.ini` under `[UI] NativeMCM`
   (not `[Settings]`) so existing `.ini` files keep working seamlessly; `true`/`yes`/`on` and
   `false`/`no`/`off` are accepted too. The environment variable `NVF_PLAY_NATIVE_MCM` overrides
