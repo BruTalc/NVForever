@@ -9991,6 +9991,11 @@ fn a_chase_in_a_fight_goes_through_no_load_door() {
     let f = fixture();
     let mut s = sim(&f, &[R_SB_NOTHING]);
     s.nav = islands_joined_by_doors();
+    // A body of its own size has a second, looser set of limits for where its own find no way
+    // (`PathParams::fallback`, #5547): no door by those either, for the chase as for a post.
+    s.ai.set_nav_body(FormId(R_SB_NOTHING), Some(fnv_ai::NavBody { radius: 30.0, max_slope_deg: Some(56.0) }));
+    let post = s.ai.post_params(&mut s.game, FormId(R_SB_NOTHING));
+    assert!(!post.doors && !post.fallback.as_deref().expect("a body's fallback").doors);
     s.run(1.0);
     s.game.awareness.engage.insert(FormId(R_SB_NOTHING), (300.0, 400.0));
     for _ in 0..16 {

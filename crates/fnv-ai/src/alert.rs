@@ -84,7 +84,7 @@ use crate::goal;
 use crate::Ai;
 use fnv_game::awareness::{Alarm, Cause, State, PASSED_OVER_PROBE_SECONDS};
 use fnv_game::detection::Band;
-use crate::lost_way::{within, FIGHT_SEARCH_LIMIT, POST_SEARCH_LIMIT};
+use crate::lost_way::{no_load_doors, within, FIGHT_SEARCH_LIMIT, POST_SEARCH_LIMIT};
 use fnv_game::combat_group::{FleeBy, Flight, OutOfReach, Post, PostKind, POST_ARRIVAL, REACH_PROBE_SECONDS};
 use fnv_game::game::Game;
 use fnv_nav::{NavGraph, Place, Space};
@@ -327,7 +327,7 @@ pub fn reaches_unled(nav: &NavGraph, space: Space, feet: [f32; 3], at: [f32; 3],
 /// guard of the prison at NCRCF went in and out of the visitors' centre every 3 s) [design].
 /// Following the player through a door is `fnv_game::door_pursuit`'s.
 fn chase(params: fnv_nav::PathParams) -> fnv_nav::PathParams {
-    within(fnv_nav::PathParams { doors: false, ..params }, FIGHT_SEARCH_LIMIT)
+    within(no_load_doors(params), FIGHT_SEARCH_LIMIT)
 }
 
 /// That a chase from `from` finds a way to `to`: the walkable areas first
@@ -1282,7 +1282,7 @@ impl Ai {
     /// [design, #3224]. Public so that the combat AI can ask for a post it can reach
     /// (a run from a grenade, docs/design/combat-ai.md §17.7).
     pub fn post_params(&self, game: &mut Game, actor: FormId) -> fnv_nav::PathParams {
-        within(fnv_nav::PathParams { doors: false, ..self.path_params(game, actor) }, POST_SEARCH_LIMIT)
+        within(no_load_doors(self.path_params(game, actor)), POST_SEARCH_LIMIT)
     }
 
     /// Go to the combat AI's `post`, or stand there facing `target` (at `at`). Returns

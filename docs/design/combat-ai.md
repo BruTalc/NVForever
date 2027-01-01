@@ -2998,7 +2998,10 @@ fighter or a creature had no answer at all.
   yard is cut off from the troopers outside planned 5,400 units through the visitors' centre
   to one 2,000 units away. Past the door he was out of the loaded area, which ended the
   chase, his package led him out again, and so on two or three times (#11227). Following the
-  player through a door is a rule of its own (docs/spec-notes/combat-door-pursuit.md).
+  player through a door is a rule of its own (docs/spec-notes/combat-door-pursuit.md). The
+  looser limits a body of its own size falls back to (`PathParams::fallback`, #5547) have no
+  load door either: until they did, both rules let one back in where the strict limits found
+  no way.
 - **While out of reach** the AI closes in no more: it goes to the post the combat AI gives
   it, or stands facing its target. Every `REACH_PROBE_SECONDS` (2) it looks for a way that
   reaches (the chase's own aim, `chase_goal`, searched with `NavGraph::can_reach`, not
