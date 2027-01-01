@@ -7494,7 +7494,9 @@ fn hit_actor_inner(
     }
     // The hit's effects go on before its damage (`hit_effects`).
     let span = info_span!("combat::hit_effects").entered();
-    with_world(rt, sim, |rt| hit_effects::apply(&mut rt.game, &mut stats.hit_effects, target, effects, info.attacker));
+    if !effects.is_empty() {
+        with_world(rt, sim, |rt| rt.game.hit_to_come(target, f64::from(dealt), &info, |g| hit_effects::apply(g, &mut stats.hit_effects, target, effects, info.attacker)));
+    }
     drop(span);
     let span = info_span!("combat::game_hit").entered();
     let mut r = with_world(rt, sim, |rt| rt.game.hit(target, dealt as f64, info));
@@ -7673,7 +7675,9 @@ fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, i
         let health = with_world(rt, sim, |rt| fnv_game::functions::actor_value(&mut rt.game, FormId::PLAYER_REF, fnv_game::actor_values::HEALTH).unwrap_or(0.0));
         return Some(HitResult { health, immune: true, ..HitResult::default() });
     }
-    with_world(rt, sim, |rt| hit_effects::apply(&mut rt.game, &mut stats.hit_effects, FormId::PLAYER_REF, effects, info.attacker));
+    if !effects.is_empty() {
+        with_world(rt, sim, |rt| rt.game.hit_to_come(FormId::PLAYER_REF, f64::from(dealt), &info, |g| hit_effects::apply(g, &mut stats.hit_effects, FormId::PLAYER_REF, effects, info.attacker)));
+    }
     let limb_before = info.limb.and_then(|l| with_world(rt, sim, |rt| fnv_game::functions::actor_value(&mut rt.game, FormId::PLAYER_REF, l.condition).ok()));
     let mut r = with_world(rt, sim, |rt| rt.game.hit(FormId::PLAYER_REF, dealt as f64, info));
     if r.corpse {
