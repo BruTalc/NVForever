@@ -284,6 +284,27 @@ fn dr_and_dt_together_reach_the_floor() {
     assert!(close(d.dealt, 4.0) && !d.armour_penetrated, "{d:?}");
 }
 
+/// `fMinDamMultiplier` is the share of a hit, and of a blast, that armour always lets
+/// through: at 0 armour can stop all of it.
+#[test]
+fn the_least_damage_through_armour_is_the_settings_share() {
+    let w = gun(20);
+    let h = HitInput { weapon: &w, projectiles: 1, condition: 1.0, ammo_effects: &[], part: HitPart::default(), power: 1.0 };
+    for (set, least) in [(None, 4.0), (Some(0.5), 10.0), (Some(0.0), 0.0), (Some(-1.0), 0.0)] {
+        let mut c = fnv_combat::CombatForms::default();
+        if let Some(share) = set {
+            c.settings.insert("fmindammultiplier".into(), fnv_sim::settings::Setting::Float(share));
+        }
+        let t = CombatTuning { dt_floor: CombatTuning::floor_of(&c), ..CombatTuning::default() };
+        let on = |dt: f32, dr: f32| damage::hit(&Rules::defaults(), &t, &h, &skilled(), &Target { dt, dr, ..Target::default() }, &NoPerks, &NoPerks, 0.99);
+        let stopped = on(50.0, 30.0);
+        assert!(close(stopped.dealt, least) && !stopped.armour_penetrated, "{set:?}: {stopped:?}");
+        assert!(close(damage::blast_hit(&Rules::defaults(), &t, 20.0, 50.0, 0.0, &NoPerks, &NoPerks).dealt, least), "{set:?}: a blast");
+        // What gets through on its own is not touched.
+        assert!(close(on(4.0, 0.0).dealt, 16.0), "{set:?}");
+    }
+}
+
 #[test]
 fn shotgun_damage_is_shared() {
     let d = hit(&gun(100), 14, &skilled(), &Target::default(), &[], HitPart::default(), 0.99);
