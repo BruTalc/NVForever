@@ -1,0 +1,3 @@
+; Runs in the new process, once the save is in place.
+PrintC "nvf lists load settings=%g,%g form=%g", (GetNumericGameSetting "fItemRepairCostMult"), (GetNumericGameSetting "fRepairMin"), ((ListGetFormIndex DanceMarkerObjects Ammo10mm) >= 0)
+PrintC "nvf lists load actors=%g", (GetNumLevItems VarGoodspringsPowderGanger)

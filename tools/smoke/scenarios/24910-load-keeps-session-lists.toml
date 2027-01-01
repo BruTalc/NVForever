@@ -1,15 +1,17 @@
 [[scenario]]
 name = "load-keeps-session-lists"
 source = "[documented: GECK wiki Category: Savebaked Functions; docs/spec-notes/ext-save.md §1 and §5] #11228: a game setting, a form list and a leveled list that a script or the console changes stay changed through a load during play"
-note = "as load-keeps-form-edits, with edits that are no field of a form: two game settings, the form list DanceMarkerObjects and the actor list VarGoodspringsPowderGanger; the new run's line with all four of them is the sign; the values read back, and a GetGameRestarted block over two loads, are tests in run_edits.rs"
+note = "as load-keeps-form-edits, with edits that are no field of a form: two game settings, the form list DanceMarkerObjects and the actor list VarGoodspringsPowderGanger; the new run takes at least these four over, and the home's Script Runner file, which runs there after the load, reads each of them back; a GetGameRestarted block over two loads, in one script and in two, is a test in run_edits.rs"
 areas = ["save", "scripts"]
-paths = ["engine/nvf-play/src/session_edits.rs", "crates/fnv-game/src/run_edits.rs", "crates/fnv-sim/src/session_edits.rs", "engine/nvf-platform/src/handoff.rs"]
-env = { NVFOREVER_HOME = "handoff-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "18:SetNumericGameSetting \"fItemRepairCostMult\" 10;18.3:SetNumericGameSetting \"fRepairMin\" 9;18.6:ListAddForm DanceMarkerObjects Ammo10mm;19:LeveledListAddForm VarGoodspringsPowderGanger GoodspringsPowderGangerHM 1 1;20:save session-lists-test;22:load session-lists-test", NVF_PLAY_TEST_HANDOFF_EXIT = "1" }
+paths = ["engine/nvf-play/src/session_edits.rs", "crates/fnv-game/src/run_edits.rs", "crates/fnv-sim/src/session_edits.rs", "engine/nvf-platform/src/handoff.rs", "tools/smoke/fixtures/session-lists-home/"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/session-lists-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "17.6:PrintC \"nvf lists before actors=%g\", (GetNumLevItems VarGoodspringsPowderGanger);18:SetNumericGameSetting \"fItemRepairCostMult\" 10;18.3:SetNumericGameSetting \"fRepairMin\" 9;18.6:ListAddForm DanceMarkerObjects Ammo10mm;19:LeveledListAddForm VarGoodspringsPowderGanger GoodspringsPowderGangerHM 1 1;20:save session-lists-test;22:load session-lists-test", NVF_PLAY_TEST_HANDOFF_EXIT = "1" }
 args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
 run_seconds = 90
 ends = "test aid NVF_PLAY_TEST_HANDOFF_EXIT: the new run took over and its world is in"
 expect = [
   { re = 'load: restored .*session-lists-test\.nvfsave', label = "the new run restores the save" },
   { re = 'scripts: ([4-9]|[1-9]\d+) edits of forms taken over from the run before the load', count = 1, label = "the new run has the edits" },
+  { text = 'script: print "nvf lists load settings=10,9 form=1"', count = 1, label = "the new run reads both settings and the form list's entry back" },
+  { re = 'script: print "nvf lists load actors=(\d+)"', above = 'script: print "nvf lists before actors=(\d+)"', label = "the actor list has an entry more than before the edit" },
   { text = "are not taken over", count = 0, label = "none are refused" },
 ]

@@ -28,6 +28,19 @@ struct Fixture {
     refs: RefTable,
 }
 
+/// Two mods that each add under GetGameRestarted to the same lists and multiply a setting of
+/// their own.
+const MOD_A: &str = "if GetGameRestarted\nListAddForm Forms ItemB\nLeveledListAddForm Loot ItemB 1 1\nSetNumericGameSetting iMadeUp (2 * (GetNumericGameSetting iMadeUp))\nendif";
+const MOD_B: &str = "if GetGameRestarted\nListAddForm Forms ItemC\nLeveledListAddForm Loot ItemC 1 1\nSetNumericGameSetting fMadeUp (2 * (GetNumericGameSetting fMadeUp))\nendif";
+
+/// A script of its own, known by its source alone.
+fn mod_script(id: u32, name: &str, body: &str) -> Vec<u8> {
+    let mut fields = vec![sub(b"EDID", z(name))];
+    fields.extend(unit(0, &script(&[(0, None, Vec::new())]), &[], &[]));
+    fields.push(sub(b"SCTX", format!("scn {name}\nstring_var compiledFromSource\nBegin Function {{ }}\n{body}\nEnd\n").into_bytes()));
+    record(b"SCPT", 0, id, &fields)
+}
+
 fn fixture() -> Fixture {
     let misc = |id: FormId, name: &str| record(b"MISC", 0, id.0, &[sub(b"EDID", z(name))]);
     let list = |sig: &[u8; 4], id: FormId, name: &str, entry: FormId| {
@@ -45,6 +58,7 @@ fn fixture() -> Fixture {
         top(b"LVLI", &list(b"LVLI", LOOT, "Loot", ITEM_A)),
         top(b"FLST", &record(b"FLST", 0, FORMS.0, &[sub(b"EDID", z("Forms")), sub(b"LNAM", ITEM_A.0.to_le_bytes().to_vec())])),
         top(b"CONT", &record(b"CONT", 0, CHEST.0, &chest)),
+        top(b"SCPT", &[mod_script(0x840, "ModA", MOD_A), mod_script(0x841, "ModB", MOD_B)].concat()),
         top(b"NPC_", &record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))])),
     ]
     .concat();
@@ -150,7 +164,7 @@ fn a_restart_block_adds_to_a_list_once_over_two_loads() {
 fn what_a_run_does_to_lists_under_getgameloaded_stays() {
     let f = fixture();
     let mut g = game(&f);
-    run(&mut g, "ListAddForm Forms ItemB\nLeveledListAddForm Loot ItemB 1 1\nLeveledListAddForm Pack Wolf 1 1\nBaseAddItem ItemB 2 Chest\nSetNumericGameSetting fMadeUp 6");
+    run(&mut g, "if GetGameRestarted\nListAddForm Forms ItemB\nLeveledListAddForm Loot ItemB 1 1\nLeveledListAddForm Pack Wolf 1 1\nBaseAddItem ItemB 2 Chest\nSetNumericGameSetting fMadeUp 6\nendif");
     let save = g.checked_snapshot().unwrap();
     let all = |g: &Game| (list_members(g, FORMS), loot(g), pack(g), chest(g), g.world.setting_f32("fMadeUp"));
 
@@ -168,13 +182,43 @@ fn what_a_run_does_to_lists_under_getgameloaded_stays() {
     }
 }
 
+/// A script that has its first turn after a load runs its block for the first time, as in the
+/// original: what it adds to a list another mod changed before the load stays, and from then
+/// on it is there once as the other's is.
+#[test]
+fn a_mod_whose_first_turn_comes_after_a_load_keeps_what_it_adds() {
+    let f = fixture();
+    let mut g = game(&f);
+    run(&mut g, "Call ModA\nSetNumericGameSetting fMadeUp 3");
+    let both = |g: &Game, when: &str| {
+        assert_eq!(list_members(g, FORMS), [ITEM_A, ITEM_B, ITEM_C], "{when}");
+        assert_eq!(loot(g), [ITEM_A, ITEM_B, ITEM_C], "{when}");
+        assert_eq!(g.world.setting_f32("fMadeUp"), Some(6.0), "{when}");
+        assert_eq!(g.world.setting_value("iMadeUp"), Some(&fnv_sim::settings::Setting::Int(10)), "{when}");
+    };
+    let save = g.checked_snapshot().unwrap();
+    // No turn for either in between: who had one is still known after the second load.
+    g = load(&f, &load(&f, &g, &save), &save);
+    run(&mut g, "Call ModA");
+    assert_eq!(list_members(&g, FORMS), [ITEM_A, ITEM_B], "A's once");
+    run(&mut g, "Call ModB");
+    both(&g, "B's first turn");
+    for n in 1..=2 {
+        g = load(&f, &g, &save);
+        both(&g, "handed over");
+        run(&mut g, "Call ModB");
+        run(&mut g, "Call ModA");
+        both(&g, &format!("load {n} later"));
+    }
+}
+
 /// What the block changes that was not handed over stays changed: the first load after the
 /// old process never ran it, or ran it before the mod's list had that entry.
 #[test]
 fn a_restart_block_still_sets_what_was_not_handed_over() {
     let f = fixture();
     let mut g = game(&f);
-    run(&mut g, "ListAddForm Forms ItemB");
+    run(&mut g, "if GetGameRestarted\nListAddForm Forms ItemB\nendif");
     let save = g.checked_snapshot().unwrap();
     let mut new = load(&f, &g, &save);
     run(&mut new, "if GetGameRestarted\nListAddForm Forms ItemB\nSetNumericGameSetting iMadeUp 7\nLeveledListAddForm Loot ItemB 1 1\nendif");
@@ -220,7 +264,7 @@ fn an_edited_list_takes_the_additions_of_the_save_it_is_loaded_with() {
 #[test]
 fn an_addition_of_the_save_a_script_took_out_is_back_after_the_load() {
     const SAVED: &str = "AddFormToFormList Forms ItemC\nAddItemToLeveledList Loot ItemC 1 1\nAddCreatureToLeveledList Pack Wolf 1";
-    const SESSION: &str = "ListAddForm Forms ItemB\nLeveledListAddForm Loot ItemB 1 1";
+    const SESSION: &str = "if GetGameRestarted\nListAddForm Forms ItemB\nLeveledListAddForm Loot ItemB 1 1\nendif";
     const TAKEN: &str = "ListRemoveForm Forms ItemC\nLeveledListRemoveForm Loot ItemC\nLeveledListRemoveForm Pack Wolf";
     let f = fixture();
     let mut g = game(&f);
