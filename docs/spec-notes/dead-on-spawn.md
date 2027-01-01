@@ -287,6 +287,22 @@ resting pose it feeds. Surveyed with a private script over FalloutNV.esm (not co
   awake in that pose and settles under physics, as one lifted out of the ground already
   did. The three Arefu brahmin then lie on their sides on the ground (trunk 22 to 24 units
   over the lowest bone) [observed: same day].
+- **Creature corpses whose pose fits** (#9511): `fnvtool world posed-corpses` puts the bodies
+  of every placed corpse with an `XRGD` where the reading says and measures whether they
+  still meet at the skeleton's joints and turn within the joints' limits. Over TTW's load
+  order 205 of the 349 creature corpses are on a skeleton whose root body is `Bip01 NonAccum`.
+  On 24 of these the joints meet within 2 units and no joint is more than 0.3 radians past
+  a limit: both failed FEV subjects, robots, a giant ant, a radroach, a mirelurk king, a
+  creeper [observed]. The deathclaws that floated (#5765) do not fit: their arms hang 4 and
+  8 units off. Most brahmin's joints meet as well, though read so they hang upside down: the
+  fit says nothing about how the whole body lies, and on a skeleton with another root body
+  entry 0 is not understood [hypothesis]. **In NVForever** [design]: a creature's stored pose
+  is held at rest, like a human's, when its root body is `Bip01 NonAccum` and the pose fits
+  (`authored_pose::fits_joints`); any other settles as before. Twelve of the 24 were looked
+  at in the game: of the eleven that start dead (the twelfth is a live one, disabled at
+  first) the radroach and the second FEV subject were not in the picture, and the other nine
+  lie or stand on what they were placed on, the gurney's FEV subject on its gurney, ED-E on the workbench, a robobrain with its
+  hand on a step [observed in NVForever 2027-01-01]. Not checked against the original.
 
 ### 5.1 Clutter skeletons (`REFR` with `XRGD`) [2026-10-16, playtest list 5 item 71]
 
