@@ -4840,7 +4840,7 @@ mod restore_tests {
             rt.game.world.get(MARKER).unwrap().pos = SAVED_AT;
             rt.game.snapshot()
         });
-        s.fade_moves.insert(ACTOR, fnv_game::functions::misc::FadeMove { marker: MARKER, offset: [1.0, 0.0, 0.0], at: s.time + 1.0 });
+        s.fade_moves.insert(ACTOR, fnv_game::functions::misc::FadeMove { marker: MARKER, offset: [1.0, 0.0, 0.0], at: s.time + 1.0, ended: None });
         sim.world = plugins();
         (rt, sim, s)
     }
