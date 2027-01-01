@@ -10839,6 +10839,16 @@ fn throw_casing(casings: &mut MessageWriter<CasingFx>, anim: &WeaponAnim, fx: Op
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_casing_events(id: FormId, fx: &fnv_combat::fx::WeaponFx) -> Vec<CasingFx> {
+    let mut world = bevy::prelude::World::new();
+    world.init_resource::<Messages<CasingFx>>();
+    let mut state = bevy::ecs::system::SystemState::<MessageWriter<CasingFx>>::new(&mut world);
+    let anim = WeaponAnim { casing: Some(([0.0; 3], [0.0, 0.0, 1.0])), ..Default::default() };
+    throw_casing(&mut state.get_mut(&mut world).unwrap(), &anim, Some(fx), id, &Rules::defaults());
+    world.resource_mut::<Messages<CasingFx>>().drain().collect()
+}
+
 pub fn clip_timing(attack: Option<(f32, Option<f32>, Option<f32>)>, reload: Option<(f32, Option<f32>)>, reload_open: Option<f32>, next_attack: Option<(f32, &str)>, attach: Option<f32>) -> ClipTiming {
     ClipTiming {
         attach_time: attach,
