@@ -759,6 +759,8 @@ pub fn keep_step_speed(target_pace: f32, away: f32, keep: f32, walk: f32, run: f
 /// for again, and not more often than every [`REPLAN_SECONDS`] [our choice].
 const REPLAN_DISTANCE: f32 = 64.0;
 const REPLAN_SECONDS: f64 = 0.5;
+/// How far off one in another cell counts as in [`Ai::travel_after`], units [design].
+const FAR_OFF: f32 = 4096.0;
 /// How long a greeter stands with its line to the player blocked before it closes in
 /// ([`Ai::close_in_unseen`]), seconds [design: four of the engine's measurements of the
 /// line, which come every 0.25 s; the first may be from before a wait or a load, #10491].
@@ -2894,6 +2896,9 @@ impl Ai {
         if !alerted && !chatting && !ordered && !backing && matches!(self.agents[&actor].goal, Some(Goal::Follow(_))) {
             self.follow_step(game, nav, actor);
         }
+        if !alerted && !chatting && !ordered && !backing && self.agents[&actor].activity == Activity::Travelling {
+            self.travel_after(game, nav, actor);
+        }
         if !quiet && !alerted && !chatting && !ordered && self.agents[&actor].errand.is_some() {
             self.errand_step(game, nav, actor, dt);
         }
@@ -3199,6 +3204,47 @@ impl Ai {
             }
             _ => {}
         }
+    }
+
+    /// One update of a walk to a Travel package's place that is a person or a creature: it
+    /// goes where that one is now, not where it stood when the walk began, and is there
+    /// once within the package's radius of it. Harkness goes up to Zimmer so, who walks
+    /// about Rivet City meanwhile (#9336) [hypothesis: the original's way to a place that
+    /// moves is not measured, observer check 9336-travel-to-someone-who-walks; design: the
+    /// way is planned again when that one has moved [`REPLAN_DISTANCE`] or a tenth of the
+    /// distance between them, if that is more, at most every [`REPLAN_SECONDS`]].
+    fn travel_after(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
+        let Some((package, now, radius)) = self.travel_target(game, actor) else { return };
+        let a = &self.agents[&actor];
+        let feet = Place { space: a.walker.space, pos: a.walker.feet };
+        if self.within(feet, now, radius) {
+            return self.arrived(game, nav, actor);
+        }
+        let Some(Goal::Near { place, .. }) = &a.goal else { return };
+        let far = if feet.space == now.space { goal::dist(feet.pos, now.pos) } else { FAR_OFF };
+        let moved = place.space != now.space || goal::dist(place.pos, now.pos) > (far / 10.0).max(REPLAN_DISTANCE);
+        if moved && game.time >= a.trip_started + REPLAN_SECONDS {
+            self.travel_on(game, nav, actor, package, now);
+        }
+    }
+
+    /// Plan the walk of [`Ai::travel_after`] to where that one is `now`.
+    fn travel_on(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, package: FormId, now: Place) {
+        if let Some(Goal::Near { place, .. }) = &mut self.agents.get_mut(&actor).expect("listed").goal {
+            *place = now;
+        }
+        self.plan(game, nav, actor, package, now, None);
+    }
+
+    /// The package of an actor on its own way to a Travel package's place that is an actor,
+    /// where that one is now, and the radius.
+    fn travel_target(&self, game: &Game, actor: FormId) -> Option<(FormId, Place, f32)> {
+        let a = &self.agents[&actor];
+        let (Some(package), Some(Goal::Near { radius, reference: Some(r), .. })) = (a.package, &a.goal) else { return None };
+        let own = a.errand.is_none() && a.talk.is_none() && a.chat.is_none() && a.search.is_none() && a.weapon_order.is_none() && a.sandbox.is_none();
+        let travels = own && *r != actor && crate::arrive::is_actor(game, *r) && game.package_def(&package).is_some_and(|d| d.ty == PackageType::Travel);
+        let now = goal::place_of_ref(game, *r).filter(|_| travels && game.present(*r))?;
+        Some((package, now, *radius))
     }
 
     /// One update of a Follow or Accompany package ([`Goal::Follow`]): an actor that
@@ -5521,6 +5567,15 @@ impl Ai {
             a.following = None;
             return;
         }
+        // At the end of the way to someone who has walked on: after them.
+        if let Some((package, now, radius)) = self.travel_target(game, actor) {
+            let a = &self.agents[&actor];
+            let gone = matches!(&a.goal, Some(Goal::Near { place, .. }) if *place != now);
+            if gone && a.short_of.is_none() && !self.within(Place { space: a.walker.space, pos: a.walker.feet }, now, radius) {
+                return self.travel_on(game, nav, actor, package, now);
+            }
+        }
+        let a = self.agents.get_mut(&actor).expect("listed");
         let Some(package) = a.package else {
             // Back where it was placed (`back_home`): it stands there, facing as placed.
             a.activity = Activity::There;

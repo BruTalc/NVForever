@@ -2962,6 +2962,34 @@ fn an_accompanying_actor_follows_its_target_through_a_door() {
     assert_eq!(s.events(R_DOG).iter().filter(|e| matches!(e, AiEvent::Follow { .. })).count(), follows);
 }
 
+/// A Travel package's place that is a person is where they are now, not where they stood
+/// when the walk began: through the door after them too, and there once within reach
+/// (#9336: Harkness went to the cabin Zimmer had long left).
+#[test]
+fn a_walk_to_someone_goes_where_they_have_gone() {
+    let f = fixture();
+    let player = |s: &mut Sim, cell: u32, pos: [f32; 3]| {
+        let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+        (p.cell, p.pos) = (Some(FormId(cell)), pos);
+    };
+    for (cell, to, space) in [(CELL_A, [350.0, 50.0, 0.0], A), (CELL_B, [5250.0, 5250.0, 50.0], B)] {
+        let mut s = sim(&f, &[R_HUNTER]);
+        player(&mut s, CELL_A, [50.0, 350.0, 0.0]);
+        s.run(0.5);
+        assert_eq!(s.ai.agents[&FormId(R_HUNTER)].activity, Activity::Travelling);
+        player(&mut s, cell, to);
+        s.run(60.0);
+        let a = &s.ai.agents[&FormId(R_HUNTER)];
+        assert_eq!((a.walker.space, a.activity), (space, Activity::There), "{:?}", s.events(R_HUNTER));
+        assert!(dist(s.feet(R_HUNTER), to) < 40.0, "{:?}", s.feet(R_HUNTER));
+        // It was sent to them once: they walk on, and it has arrived.
+        let trips = s.events(R_HUNTER).len();
+        player(&mut s, cell, [to[0] - 100.0, to[1], to[2]]);
+        s.run(5.0);
+        assert_eq!(s.events(R_HUNTER).len(), trips, "{:?}", s.events(R_HUNTER));
+    }
+}
+
 /// A follower after a target that runs, stops and then walks on catches up and stands
 /// while the target stands, and sets off again when it goes on (smoke sunny-wells:
 /// Cheyenne after Sunny; she never counted as caught up on main 8ec4062d).

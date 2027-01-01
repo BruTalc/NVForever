@@ -427,6 +427,17 @@ location, in cell (radius ignored), near reference; the radius is editable.
 - **Travel**: go to the destination, using navmesh preferred triangles "but not in
   interiors"; stop at the edge of the destination radius; the destination must be on the
   navmesh. Package idles play at the destination.
+  - **To a person or creature** (#9336) [hypothesis: the original is not measured, observer
+    check `9336-travel-to-someone-who-walks`]: a location that is an actor ("near
+    reference") is where that actor is now, through doors too, not where it stood when the
+    package began. The way is planned again when it has moved 64 units or a tenth of the
+    distance left, if that is more, at most every 0.5 s [design]. Within the package's
+    radius the walker has arrived, and does not set off again when that one walks on. What
+    speaks for it: `MS08HarknessConfrontZimmerTravel` (TTW 0A063BEA) names `ZimmerRef`
+    himself and holds while `GetDistance ZimmerRef` is over its own radius
+    [observed: `fnvtool esm ai --package`]; Zimmer walks between his cabin and the lab by
+    his schedule, so a walk to where he had stood ended in an empty cabin and the scene
+    never played.
   - **At an xMarkerHeading** (built 2026-11-08) [documented: GECK wiki, NPC population,
     level-design.md: the heading version "shows which way an actor standing there will
     face"]: an actor whose package location resolves to a placed xMarkerHeading (the
