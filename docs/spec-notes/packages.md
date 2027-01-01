@@ -1098,7 +1098,18 @@ ambush location, then will drop out of combat and perform the normal package beh
 - In the original an ambusher on QJDeathclawAmbushPackage did not spring on the player
   hidden inside its ambush location, nor on the player detected outside it; it sprang
   when the player was both detected and inside [observed: npc-behaviour-compare.md
-  §16.2].
+  §16.2, the player 5,800 units away when outside].
+- **A hostile player near it sets it off wherever the trigger is, undetected** [observed:
+  #6960, the boss 0x00168A39 at the Ivanpah pit stop, his trigger 2,760 units from the player:
+  he attacked at 597 units, normally within 2 s, with GetDetected and GetLineOfSight 0 and a
+  wall between; never at 1,000 units and more]. The same with three packages,
+  0x00168A5E, 0x0011754B and 0x000A8733, so flags, hiding and target do not decide. Here
+  within 800 units (`AMBUSH_NEAR`, `Game::ambush_near`) [hypothesis: the middle between 597
+  and 1,000]; not for a player who sneaks and is not detected, one it would not attack by
+  itself, or an NPC [design: not measured].
+- **A comrade's call does not end the wait while the foe is far off** [observed: #6960, from
+  2,480 units: loud misses drew neither of two ambushers 150 units apart; one that was wounded
+  fought, the other waited on for 60 s]. Far off is beyond the same 800 units [design].
 - **Hide While Ambushing** does not make it sneak [observed: §4, IsSneaking 0 in every
   sample of GoodspringsSettler04Ref waiting under GSSettlerAmbushPackage, which sets
   it]; what it does is not known, and here it is only reported.

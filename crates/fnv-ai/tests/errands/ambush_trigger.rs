@@ -252,3 +252,70 @@ fn ambush_springs_when_stationary_target_grazes_trigger_box_outer_shell() {
     assert!(s.goal_met(R_AMBUSHER));
     assert!(s.events(R_AMBUSHER).iter().any(|e| matches!(e, AiEvent::AmbushSprung { enemy, .. } if *enemy == guest)));
 }
+
+fn hostile_player<'a>(f: &'a Fixture) -> Sim<'a> {
+    let mut s = sim(f, &[R_AMBUSHER]);
+    s.game.detection.measures_player = true;
+    s.put(FormId::PLAYER_REF.0, [100.0, 100.0, 0.0]);
+    s.run(10.0);
+    assert!(s.game.attacked_by(FormId(R_AMBUSHER), FormId::PLAYER_REF));
+    assert!(matches!(s.ai.agents[&FormId(R_AMBUSHER)].errand, Some(Errand::Ambush { lying: true, sprung: false })));
+    s
+}
+
+/// #6960: a hostile player who comes near sets a waiting ambusher off, outside the trigger and
+/// undetected [observed]; farther off, sneaking, or no enemy, they do not.
+#[test]
+fn a_hostile_player_who_comes_near_sets_off_an_ambusher_outside_its_trigger() {
+    use fnv_game::functions::senses::Motion;
+    let (actor, player) = (FormId(R_AMBUSHER), FormId::PLAYER_REF);
+    let (near, far) = ([1000.0, 1300.0, 0.0], [700.0, 1100.0, 0.0]);
+    let f = fixture();
+    for (at, sneaking, springs) in [(near, false, true), (far, false, false), (near, true, false)] {
+        let mut s = hostile_player(&f);
+        s.game.set_motion(player, Motion { sneaking, ..Motion::default() });
+        s.put(player.0, at);
+        measure_target(&mut s, player, Band::Hidden);
+        s.run(0.5);
+        assert_eq!(s.game.combat_target_of(actor) == Some(player), springs, "{at:?}, sneaking {sneaking}: {:?}", s.events(R_AMBUSHER));
+        assert_eq!(s.goal_met(R_AMBUSHER), springs);
+    }
+    // One it would not attack by itself, though its package names them.
+    let mut f = fixture();
+    f.data.package_defs.get_mut(&FormId(P_AMBUSH)).unwrap().target.as_mut().unwrap().kind = TargetKind::Reference(Some(player));
+    let mut s = sim(&f, &[R_AMBUSHER]);
+    s.game.detection.measures_player = true;
+    s.run(10.0);
+    s.put(player.0, near);
+    s.run(1.0);
+    assert!(!s.goal_met(R_AMBUSHER));
+}
+
+/// #6960: a comrade who begins to fight the player does not call a waiting ambusher out while
+/// the player is far off [observed]; one that does not lie in ambush is called.
+#[test]
+fn a_comrades_call_about_a_far_enemy_does_not_end_an_ambush() {
+    const BAND: u32 = 0xFA0;
+    let (actor, mate, player) = (FormId(R_AMBUSHER), FormId(R_GUEST), FormId::PLAYER_REF);
+    let f = fixture();
+    for waiting in [true, false] {
+        let mut s = hostile_player(&f);
+        for a in [actor, mate] {
+            s.game.extra.entry(a).or_default().factions.insert(FormId(BAND), 0);
+        }
+        s.game.extra.get_mut(&actor).unwrap().package_goal_met = !waiting;
+        let (own, his, foe) = (s.feet(R_AMBUSHER), [1500.0, 1550.0, 0.0], [100.0, 100.0, 0.0]);
+        s.put(R_GUEST, his);
+        assert!(s.game.attacked_by(mate, player));
+        s.game.awareness.changes.clear();
+        assert!(s.game.hurt_by(mate, player, foe));
+        let det = Detection { band: Band::Detected, value: 40.0, ..Detection::default() };
+        s.game.detection.record(mate, player, det, s.game.time);
+        s.game.observe_threat(mate, player, &det, foe);
+        s.game.settle_awareness();
+        assert_eq!(s.game.awareness.state(mate), State::Combat);
+        s.game.raise_alarms(&[(actor, own), (mate, his), (player, foe)].into_iter().collect());
+        let called = s.game.awareness.get(actor).is_some_and(|a| a.alarms.iter().any(|x| x.owner == player && x.cause == fnv_game::awareness::Cause::Ally));
+        assert_eq!(called, !waiting);
+    }
+}
