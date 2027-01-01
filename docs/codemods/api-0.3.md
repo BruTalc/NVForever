@@ -172,8 +172,45 @@ and the [Render FX design](../design/code-mods-0.3.md) for the budgets and
   `set-widget-value`, and `destroy-panel`.
 - Widget kinds: `label`, `tabs`, `button`, `slider`, `toggle`, `text-input`,
   `scroll-list`, `inventory-grid` (drag-and-drop & gamepad move), and
-  `preview-3d` (isolated `.glb`/`.gltf` turntable viewport, `<= 2`/panel,
-  `<= 4` global).
+  `preview-3d` (`<= 2`/panel, `<= 4` global). By default the preview shows
+  an isolated `.glb` or `.gltf` model on a turntable.
+- Start the title with `layout:carousel|` or `layout:split_work|` and then
+  the caption. Both use a column and hide the main HUD and reticle while
+  visible and modal. Up/Down moves focus, including out of a text field.
+  In a carousel, Left/Right (or A/D outside text entry) selects a list
+  item or uses the corresponding `nav_prev`/`nav_next` button if present.
+  Sliders and grids keep their arrows. Split work puts previews on the
+  right. Up/Down browses a focused list and leaves it at either end.
+- Append up to 512 bytes after `?` in the asset path, for example
+  `assets/car.glb?focus_node=hood&distance=1.5&fov_deg=40`.
+  `distance` (0.05–50 m) overrides orbit zoom. `fov_deg` sets the vertical
+  angle (10–120°, default 38°). Use `first_person=1&eye_node=seat` for
+  a fixed eye. Node names accept 1–64 ASCII letters, digits, dots, dashes
+  or underscores. A missing focus falls back to the bounds centre and a
+  missing eye to orbit. `focus_offset` and `eye_offset` add local `x,y,z`
+  metres to the respective named point (each component within ±100).
+- On a modal panel, add `vehicle=` and the decimal token of your own
+  spawned vehicle (`mod_scope.token(handle)` in Luau). Upsert requires
+  `input.bind` and `vehicles.control` in addition to `ui.menus`.
+  While playing, the first visible shot with a vehicle root and transform
+  uses the game camera, hides the player body and holds movement. Releasing
+  that vehicle lets the next available shot take over. While the player is
+  dead or knocked down the shot is dropped. The base path must
+  still be valid. A non-modal panel loads that path as an isolated model
+  without looking up the vehicle. Hosts predating framing reject queries.
+  Retry with a plain path there.
+- [design] A live shot is centred in the space the menu leaves for it: right
+  of the list in split work, else the preview's own box. Without `distance`
+  and `focus_node` the camera stands just far enough for the whole vehicle
+  to fit that space in width and height, with a tenth to spare, on any
+  window shape. `zoom` divides that distance, so a zoom above 1 may cut the
+  vehicle off. With `distance`, fitting is up to the mod. The horizon stays
+  level, so a view from over about 60° above or below can leave a narrow
+  column at the side of the screen.
+- [design] For isolated `preview-3d` models, use 1 model unit per metre
+  without `vehicle=` and 70 model units per metre with `vehicle=`. Supply
+  `distance`, `focus_offset` and `eye_offset` in metres in both cases.
+  The host converts these values before scaling the model to fit the preview.
 - Modal panels automatically unlock the cursor and isolate gameplay movement,
   look, and controls until closed; interactions emit `events-v03::ui-menu`.
 
@@ -266,6 +303,50 @@ decided this frame (a pose's inputs, say), as bytes the mod encodes itself.
   tick, so the visual tick reads this frame's bytes.
 - `init` runs on both instances: call gameplay APIs there only when they succeed
   (the visual instance's calls return `wrong-stage`).
+
+## Equipping a spawned actor
+
+[design] With `content.define` and `game.write`, you can dress an actor in the
+callback that spawns it. A host transaction rollback discards the queued requests.
+The Luau host logs errors in `on_event` and `on_event_v02` and returns normally,
+so earlier requests can still commit. To cancel the spawn if an equipment call
+raises an error, release its handle before propagating the error. Here `npcBase`
+carries both items.
+
+```luau
+local actor = assert(content.spawn_world_ref({
+    base = npcBase, position = { x = 0, y = 0, z = 0 },
+    rotation = { x = 0, y = 0, z = 0 }, scale = 1,
+}))
+local ok, reason = pcall(function()
+    actors.unequip(actor.ref_id, oldHat, true)
+    actors.equip(actor.ref_id, newHat, true)
+end)
+if not ok then
+    assert(mod_scope.release_handle(actor.handle))
+    error(tostring(reason))
+end
+```
+
+[design] You can queue up to 64 changes per pending spawn. The next call
+raises a Luau error, as does a call when the callback's 4,096-action queue
+is full. Releasing the spawn before placement drops its queue. If placement
+fails, the engine discards the queue silently. After placement it runs the
+equipment commands in order and warns only on errors they return. For example,
+trying to equip an item the actor lacks can do nothing without a warning.
+
+[design] Before placement, `actors.equipped` returns an empty list. In API 0.3.1
+and later, `actors.get_equipped_weapon` reports `NotFound`. With `game.read`, you
+can check both in the same callback as the example above.
+
+```luau
+local worn = actors.equipped(actor.ref_id) -- empty list
+local weapon, err = actors.get_equipped_weapon(actor.ref_id) -- nil, err.code == "not-found"
+```
+
+[design] After placement the same ID addresses the live actor, as it does for
+`refs.position` and `inventory.count`. Only the spawning mod can use its alias
+for equipment. Ordinary actor IDs still take effect immediately.
 
 ## Dialogue actions and exits
 

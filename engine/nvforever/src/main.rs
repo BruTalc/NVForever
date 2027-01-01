@@ -69,6 +69,7 @@ mod codemod_destruct;
 mod codemod_procedural;
 mod codemod_rig;
 mod codemod_ui_menus;
+mod codemod_ui_live_camera;
 mod codemod_devtools;
 mod codemod_world_sim;
 mod codemod_gltf;
@@ -2961,7 +2962,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // their driver calls happen before `exit_now`'s `_exit`, which skips only the driver's own
     // exit code [observed: code]. It stays so (#8480, item 5): that drop is the teardown that
     // closes the frame capture (`Drop for Telemetry`) and the other resources' `Drop`s, and
-    // whether it can still crash is [hypothesis]; `exit-race-aid` shows it (its `known_failing`).
+    // whether it can still crash is [hypothesis]; `exit-race-aid` now fails if it does.
     // A pipeline-cache save still running makes driver calls (`get_data`): it is waited for,
     // with a limit, before the poll thread and Streamline stop (pipeline_disk_cache.rs).
     pipeline_disk_cache::wait_for_save();
@@ -3251,6 +3252,7 @@ fn install_code_mods(
         launch.set_phase3f_bridge(bridge3f.clone());
         app.insert_resource(bridge3f);
         app.add_plugins(codemod_ui_menus::CodemodUiMenusPlugin);
+        codemod_ui_live_camera::install(app);
         let bridge3g = app
             .world()
             .get_resource::<nvf_codemods::codemod_p3g::Phase3gBridge>()
