@@ -1830,15 +1830,6 @@ pub struct PlayerState {
     /// casino's max winnings).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub casino_earnings: BTreeMap<FormId, i64>,
-    /// The roulette help message has been shown (it comes the first time only).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub roulette_help_shown: bool,
-    /// The blackjack help message has been shown (it comes the first time only).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub blackjack_help_shown: bool,
-    /// The slot machine help message has been shown (it comes the first time only).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub slots_help_shown: bool,
     /// The Caravan cards owned, the last deck built and the record against each opponent
     /// (`crate::caravan`).
     #[serde(skip_serializing_if = "crate::caravan::CaravanState::is_empty", default)]
