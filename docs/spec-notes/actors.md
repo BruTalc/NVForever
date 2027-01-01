@@ -1059,8 +1059,8 @@ World Blues) has an empty HNAM list and no default: `NVDLC03Lobotomite01Avg` (ma
 bald. Roy is bald on top with thin white hair at the sides and back, which fits his race's
 default, HairBaldingOld. `PrimmTrooper04` (woman, HairBase) has short dark hair, which fits
 her race's default, HairAfricanAmericanF, by eye. `DeadSlaveFemale` (HairBun, not listed by
-CaucasianOldAged) has full hair combed to one side, as `PrimmRubyNash`, whose own hair is her
-race's default, has it. `VFSRatChasingChild03` (girl, HairChildMShort02) has a chin-length bob
+CaucasianOldAged) has full hair combed to one side, the look of `PrimmRubyNash`, who wears
+the same model (`hairfemalebold.nif`) the rule gives her. `VFSRatChasingChild03` (girl, HairChildMShort02) has a chin-length bob
 with a fringe, the boy `NellisBoomerKid06` the same record's short hair; that the bob is her
 race's default, HairChildF06, is [hypothesis: by eye, mesh not compared]. The player's chosen look keeps its hair
 [design: the creator offers only what the race lists]. Built in
