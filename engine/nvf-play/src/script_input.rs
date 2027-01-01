@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use bevy::input::mouse::MouseWheel;
 use bevy::window::PrimaryWindow;
 use fnv_sim::FormId;
-use fnv_game::script_input::MOUSE_BASE;
+use fnv_game::script_input::{KeyCodeWords, MOUSE_BASE};
 
 pub struct ScriptInputPlugin;
 
@@ -290,6 +290,13 @@ type MenuNow<'w, 's> = (
     Option<ResMut<'w, MenuPadButtons>>, Local<'s, Vec<Entity>>,
 );
 
+/// The words of the key codes in the texts scripts are handed (`&sUActnVats;`), those the
+/// screen shows by the same bindings (`crate::lockpick::help::expand_keys`, #11134).
+pub(crate) fn key_words(bindings: &Bindings) -> KeyCodeWords {
+    let bindings = bindings.clone();
+    KeyCodeWords::new(move |text| crate::lockpick::help::expand_keys(text, &bindings))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn script_input(
     mut script: Option<ResMut<crate::script::ScriptState>>,
@@ -364,6 +371,7 @@ fn script_input(
             let bind = b.get(*c);
             (bind.key.and_then(key_code), bind.mouse.and_then(mouse_code))
         }).collect();
+        input.key_words = Some(key_words(b));
     }
     // Before taps/holds below alter engine keys: use the published input snapshot,
     // selected device and the same controller binding reader as ControlInput.
@@ -1684,6 +1692,39 @@ mod pad_trigger_event_tests {
         app.world_mut().resource_mut::<Bindings>().device = InputDevice::KeyboardMouse;
         app.update();
         assert!(!aim(&mut app));
+    }
+
+    /// #11134: a corner-message handler is given the key bound now, as the corner shows it:
+    /// after a change of the player's, after a script's SetControl, and with a controller.
+    #[test]
+    fn a_corner_message_handler_is_given_the_keys_bound_now() {
+        fn heard(app: &mut App) -> Vec<String> {
+            app.update();
+            let mut state = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut state.rt.as_mut().unwrap().game;
+            game.console_out.clear();
+            game.notify_corner_message("Press &sUActnVats; now", "", 2.0);
+            game.console_out.clone()
+        }
+        fn run(app: &mut App, source: &str) {
+            let mut state = app.world_mut().resource_mut::<ScriptState>();
+            state.rt.as_mut().unwrap().game.run_source(source, RunCtx::default()).unwrap();
+        }
+        let mut app = setup_app(false);
+        run(
+            &mut app,
+            r#"SetShowOffOnCornerMessageEventHandler 1 (Begin Function {string_var text, int kind, string_var icon, string_var sound, float seconds}
+PrintC "%z" text
+End)"#,
+        );
+        assert_eq!(heard(&mut app), ["Press V now"]);
+        app.world_mut().resource_mut::<Bindings>().set(Control::Vats, Binding { key: Some(KeyCode::KeyU), mouse: None });
+        assert_eq!(heard(&mut app), ["Press U now"]);
+        // V.A.T.S. is control 16, K scancode 37.
+        run(&mut app, "SetControl 16 37");
+        assert_eq!(heard(&mut app), ["Press K now"]);
+        app.world_mut().resource_mut::<Bindings>().device = InputDevice::Controller;
+        assert_eq!(heard(&mut app), ["Press RB now"]);
     }
 
     #[test]
