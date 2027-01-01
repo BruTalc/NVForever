@@ -1243,6 +1243,10 @@ pub struct MenuModel {
     pub guest: bool,
     /// NPC barter only. The other side is supplied by the peer (#6396).
     counter: Option<vendor::Counter>,
+    /// A vendor shared in co-op: the prices scripts set in the host's game, as both sides
+    /// of the trade have them. An item that is not there has its record's price. `None`
+    /// prices by this game's own ([`World::effective_worth`]): the player's own barter.
+    vendor_prices: Option<BTreeMap<FormId, i32>>,
     /// Inventory: the folder open, if any ([`Folder`]).
     pub folder: Option<Folder>,
     /// Inventory: active Pip-Boy ySI category & subfolder definitions (empty in vanilla or
@@ -1846,6 +1850,7 @@ impl MenuModel {
             steal: None,
             guest: false,
             counter: None,
+            vendor_prices: None,
             folder: None,
             ysi_categories: fnv_game::yui_ini::YsiCategoryIndex::default(),
             ysi_folder_stack: Vec::new(),
@@ -2358,6 +2363,11 @@ impl MenuModel {
                     add_listing(world, c, &mut l)?;
                 }
                 add_owned_loose(world, t.merchant, &mut l);
+            }
+            if let Some(prices) = &self.vendor_prices {
+                for r in &mut l.rows {
+                    r.value = prices.get(&r.item).copied().or_else(|| world.resolve_item(r.item)?.worth());
+                }
             }
             weights[i] = l.weight;
             t.purse[i] = match counter {
