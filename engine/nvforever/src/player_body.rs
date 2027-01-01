@@ -1172,11 +1172,46 @@ fn pick_replacement<'a>(found: &'a [String], clip: &str, is_stock: impl Fn(&str)
 #[cfg(test)]
 mod override_prefetch_tests;
 
+/// Files of the player's sets with a condition being read at one time: all at once, over a
+/// thousand of a mod's stood before the files of the set in use and of the world around
+/// [design].
+const AHEAD_AT_ONCE: usize = 8;
+
+/// The files of the player's sets with a condition that are read ahead.
+#[derive(Default)]
+struct AheadReads {
+    /// Not asked for yet.
+    waiting: std::collections::VecDeque<String>,
+    /// Asked for and not in yet.
+    reading: Vec<String>,
+}
+
+impl AheadReads {
+    /// Take the game's new list, if there is one: an empty one ends the last one too.
+    fn renew(&mut self, list: Option<Vec<String>>) -> bool {
+        let Some(list) = list else { return false };
+        self.waiting = list.into();
+        true
+    }
+
+    /// The next files to ask for, so that at most [`AHEAD_AT_ONCE`] are being read. None
+    /// while a set that applies now waits for its own (`held`).
+    fn next(&mut self, held: bool, mut is_in: impl FnMut(&str) -> bool) -> Vec<String> {
+        self.reading.retain(|p| !is_in(p));
+        let room = if held { 0 } else { AHEAD_AT_ONCE.saturating_sub(self.reading.len()) };
+        let next: Vec<String> = self.waiting.drain(..room.min(self.waiting.len())).collect();
+        self.reading.extend_from_slice(&next);
+        next
+    }
+}
+
 #[derive(Default)]
 struct PlayerOverrides {
     paths: Vec<String>,
     active: Overrides,
     pending: Option<Overrides>,
+    /// When the pending files were asked for, for the log.
+    asked: Option<std::time::Instant>,
 }
 
 impl PlayerOverrides {
@@ -1185,6 +1220,9 @@ impl PlayerOverrides {
             if self.paths.iter().all(|path| ready(path)) {
                 self.active = pending.clone();
                 self.pending = None;
+                if let Some(asked) = self.asked.take() {
+                    info!("player rig: {} kNVSE replacement file(s) in use {} ms after they applied", self.paths.len(), asked.elapsed().as_millis());
+                }
             }
         }
     }
@@ -7205,9 +7243,21 @@ fn apply_anim_overrides(
     mut parts: Option<ResMut<ActorParts>>,
     data: Option<Res<nvf_assets::GameData>>,
     mut current: Local<[PlayerOverrides; 2]>,
+    mut ahead: Local<AheadReads>,
 ) {
     let (Some(rt), Some(mut sim)) = (script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) else { return };
     let forced = rt.game.take_player_anim_refresh() || std::mem::take(&mut state.force_anim_refresh);
+    // The files of the player's sets with a condition, read before it turns true: read only
+    // then, the old stance stayed until the last of them was in [design].
+    if ahead.renew(rt.game.anim_folders.ahead.take()) {
+        info!("player rigs: {} kNVSE file(s) with a condition to read ahead", ahead.waiting.len());
+    }
+    if let (Some(parts), Some(data)) = (parts.as_deref_mut(), data.as_deref()) {
+        let held = current.iter().any(|c| c.pending.is_some());
+        for p in ahead.next(held, |p| parts.prefetched_clip_ready(&format!("meshes\\{p}"))) {
+            parts.prefetch_clip(data, &format!("meshes\\{p}"));
+        }
+    }
     let empty = rt.game.anim_paths.actor.is_empty() && rt.game.anim_paths.weapon.is_empty() && rt.game.anim_folders.active.is_empty() && current.iter().all(|c| c.paths.is_empty());
     if empty && !forced {
         return;
@@ -7233,6 +7283,7 @@ fn apply_anim_overrides(
             info!("player {} rig: {} kNVSE replacement file(s){}", if i == 1 { "First" } else { "Third" }, paths.len(), if paths.is_empty() { String::new() } else { format!(": {}", paths.join(", ")) });
             current.paths = paths;
             current.pending = Some(Arc::new(map));
+            current.asked = Some(std::time::Instant::now());
         }
         current.activate_ready(|path| {
             parts.as_deref_mut().is_none_or(|parts| data.is_none() || parts.prefetched_clip_ready(&format!("meshes\\{path}")))
