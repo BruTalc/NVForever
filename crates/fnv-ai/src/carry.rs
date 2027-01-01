@@ -3327,7 +3327,11 @@ impl Ai {
             self.agents.get_mut(&actor).expect("listed").follow_no_way = None;
         }
         let away = if feet.space == target.space { hdist(feet.pos, target.pos) } else { f32::INFINITY };
-        let keep = f.distance.max(self.cfg.arrive);
+        // Led by the one it follows (an Escort package): it comes up as near as that one
+        // asks for before it goes on, or the two would stand and wait for each other.
+        let led = self.leads(f.target).filter(|l| l.0 == actor).map(|l| l.1);
+        let keep = led.map_or(f.distance, |near| f.distance.min(near)).max(self.cfg.arrive);
+        let slack = if led.is_some() { 0.0 } else { FOLLOW_SLACK };
         if travelling {
             let following = self.agents[&actor].following;
             let moved = following.is_none_or(|(to, _, _)| to.space != target.space || goal::dist(to.pos, target.pos) > REPLAN_DISTANCE);
@@ -3360,7 +3364,7 @@ impl Ai {
         // band: clear prior unreachable retry state so a later departure starts fresh
         // [design].
         if self.agents[&actor].activity == Activity::There
-            && away <= keep + FOLLOW_SLACK
+            && away <= keep + slack
             && (feet.pos[2] - target.pos[2]).abs() <= 256.0
         {
             self.agents.get_mut(&actor).expect("listed").follow_no_way = None;
@@ -3368,8 +3372,17 @@ impl Ai {
         }
         // No way after it a moment ago: it stands until the retry is due (#7047).
         let retry_later = self.no_way_pending(game, actor, package, f.target);
-        if self.agents[&actor].activity == Activity::There && away > keep + FOLLOW_SLACK && !retry_later {
+        if self.agents[&actor].activity == Activity::There && away > keep + slack && !retry_later {
             self.follow_plan(game, nav, actor, package, f, target, away, lead_away, None, true);
+        }
+    }
+
+    /// The one `leader` leads with an Escort package, and how near that one must come for
+    /// it to go on after a wait ([`crate::errand::ESCORT_SLACK`] inside the distance).
+    fn leads(&self, leader: FormId) -> Option<(FormId, f32)> {
+        match &self.agents.get(&leader)?.goal {
+            Some(Goal::Escort(e)) => Some((e.target, e.distance - crate::errand::ESCORT_SLACK)),
+            _ => None,
         }
     }
 
@@ -3382,19 +3395,25 @@ impl Ai {
     /// behind elsewhere) is passed over. Their order stays as it was; newcomers take
     /// their places at the end, the nearer the leader the further forward, those in
     /// another space last [our choice: a line that kept reordering by distance would
-    /// have followers overtake each other].
+    /// have followers overtake each other]. The one the leader escorts is always the first:
+    /// the leader waits for it, and behind another it never came near enough [design,
+    /// #9336: Zimmer, Harkness and the bodyguard stood in Rivet City's hall for good].
     fn ahead_in_column(&mut self, game: &Game, actor: FormId, leader: FormId, leader_at: Place) -> Option<(FormId, Place, usize)> {
         let member = |id: FormId, a: &Agent| matches!(&a.goal, Some(Goal::Follow(g)) if g.target == leader) && game.present(id) && !game.extra.get(&id).is_some_and(|e| e.dead);
         let members: Vec<FormId> = self.agents.iter().filter(|(id, a)| member(**id, a)).map(|(id, _)| *id).collect();
         if !members.contains(&actor) {
             return None;
         }
+        let led = self.leads(leader).map(|l| l.0);
         let column = self.columns.entry(leader).or_default();
         column.retain(|id| members.contains(id));
         let away = |w: &fnv_nav::Walker| if w.space == leader_at.space { hdist(w.feet, leader_at.pos) } else { f32::INFINITY };
         let mut new: Vec<(f32, FormId)> = members.iter().filter(|id| !column.contains(id)).map(|id| (away(&self.agents[id].walker), *id)).collect();
         new.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         column.extend(new.into_iter().map(|(_, id)| id));
+        if let Some(at) = column.iter().position(|id| Some(*id) == led) {
+            column[..=at].rotate_right(1);
+        }
         let i = column.iter().position(|id| *id == actor)?;
         let mine = self.agents[&actor].walker.space;
         let one = column[..i].iter().rev().copied().find(|id| [leader_at.space, mine].contains(&self.agents[id].walker.space))?;

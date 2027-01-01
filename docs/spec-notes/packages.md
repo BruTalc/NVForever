@@ -440,7 +440,11 @@ location, in cell (radius ignored), near reference; the radius is editable.
     the navmesh) it stands, keeps the package and looks again after 2 s, then 4, 8 and 16,
     for 3 minutes, as a Follow package does (#7047) [design]. Still open: a package that begins
     with its walker already there measures flat, up to 256 units up or down, so one a floor
-    above that person counts as arrived while `GetDistance` is still over the radius. What speaks for it: `MS08HarknessConfrontZimmerTravel` (TTW 0A063BEA) names `ZimmerRef`
+    above that person counts as arrived while `GetDistance` is still over the radius.
+  - **Led and following at once** (#9336) [design]: one that follows the actor whose Escort
+    package leads it (Harkness and Zimmer) comes up as near as the escort asks for, 64 units
+    inside the escort distance, and is the first of that actor's followers. Behind the
+    bodyguard it stood 160 units off for good, with the escort waiting for it from 150. What speaks for it: `MS08HarknessConfrontZimmerTravel` (TTW 0A063BEA) names `ZimmerRef`
     himself and holds while `GetDistance ZimmerRef` is over its own radius
     [observed: `fnvtool ai show --package`]; Zimmer walks between his cabin and the lab by
     his schedule, so a walk to where he had stood ended in an empty cabin and the scene
