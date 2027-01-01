@@ -6908,7 +6908,7 @@ type RemoteHitContext<'w> = (Option<ResMut<'w, Combat>>, Option<ResMut<'w, PhysS
 /// Hits from another game ([`RemoteHit`]: a co-op guest's on this host's actors), applied
 /// as this game's own are. Only co-op writes a [`RemoteHit`].
 fn remote_hits(
-    mut remote: MessageReader<RemoteHit>,
+    mut remote: ResMut<Messages<RemoteHit>>,
     mut sim: ResMut<SimState>,
     mut stats: ResMut<CombatStats>,
     mut script: Option<ResMut<ScriptState>>,
@@ -6916,12 +6916,18 @@ fn remote_hits(
     mut messages: MessageWriter<ActorHit>,
     (mut combat, mut phys, mut pushes, guard, mut parts, mut broken, held, hold): RemoteHitContext,
 ) {
+    if held.as_ref().is_none_or(|h| h.0.is_empty()) && remote.is_empty() {
+        return;
+    }
+    // Taken out of the queue: one that has landed must not be there for [`hold_remote_hits`]
+    // when a pause begins a frame later, or it lands again.
+    let taken: Vec<RemoteHit> = remote.drain().collect();
     // Those that waited first ([`hold_remote_hits`]); none once the lobby is gone.
     let mut waited = held.filter(|h| !h.0.is_empty()).map(|mut h| std::mem::take(&mut h.0)).unwrap_or_default();
     if !hold.is_some_and(|h| h.active) {
         waited.clear();
     }
-    for RemoteHit { by, mut hit, from_guest } in waited.into_iter().chain(remote.read().copied()) {
+    for RemoteHit { by, mut hit, from_guest } in waited.into_iter().chain(taken) {
         // A guest's hit on the weapon an NPC holds: this world's weapon takes it, as a shot of
         // this game's own does (#11002).
         if hit.location == WEAPON_LOCATION {

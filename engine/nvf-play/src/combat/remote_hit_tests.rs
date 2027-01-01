@@ -1342,3 +1342,35 @@ fn a_hit_that_comes_while_every_player_is_in_a_menu_lands_once_afterwards() {
         assert!(a.world().resource::<HeldHits>().0.is_empty());
     }
 }
+
+/// #11281: a hit that has landed is out of the queue, so a pause that begins right after it
+/// does not keep it; one that comes in the pause still waits. Each lands once.
+#[test]
+fn a_hit_that_landed_just_before_every_player_is_in_a_menu_does_not_land_again() {
+    use crate::coop_hold::CoopHold;
+    for from_guest in [false, true] {
+        let mut a = app();
+        a.insert_resource(State::new(PlayState::Playing)).insert_resource(CoopHold::of(&[true], false)).init_resource::<HeldHits>();
+        a.add_systems(First, hold_remote_hits.run_if(not(remote_hits_land)));
+        let health = |a: &mut App| {
+            let XVal::Num(h) = query(a, "ref target\nlet target := StringToRef \"00000B46\"\nSetFunctionValue (target.GetAV Health)") else { panic!("health") };
+            h
+        };
+        let before = health(&mut a);
+        let hit = RelayedHit { target: TARGET, dealt: 10.0, weapon: None, location: -1, critical: false, power: false, limb: None, more: HitMore::default() };
+        a.world_mut().write_message(RemoteHit { from_guest, by: SHOOTER, hit });
+        a.update();
+        assert!((before - health(&mut a) - 10.0).abs() < 1e-3, "it lands");
+        // The last player opens a menu in the next frame, and another hit comes.
+        a.insert_resource(State::new(PlayState::Menu)).insert_resource(CoopHold::of(&[true], true));
+        a.world_mut().run_schedule(First);
+        assert!(a.world().resource::<HeldHits>().0.is_empty(), "the one that landed is not kept");
+        a.world_mut().write_message(RemoteHit { from_guest, by: SHOOTER, hit });
+        a.world_mut().run_schedule(First);
+        assert_eq!(a.world().resource::<HeldHits>().0.len(), 1, "the new one waits");
+        a.insert_resource(State::new(PlayState::Playing)).insert_resource(CoopHold::of(&[true], false));
+        a.update();
+        a.update();
+        assert!((before - health(&mut a) - 20.0).abs() < 1e-3, "each once");
+    }
+}
