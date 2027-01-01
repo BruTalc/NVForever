@@ -180,4 +180,63 @@ mod tests {
         assert!(!on(&ui), "no key, no label");
         assert!(shown(&ui, ui.menu("M").unwrap()).is_empty());
     }
+
+    /// The trader's and the container's own systems with a menu open and its model at rest:
+    /// a change of the device alone writes the keys anew, connected controller or not.
+    #[test]
+    fn a_change_of_device_alone_reaches_the_trader_and_the_container() {
+        use crate::menu::model::{MenuModel, Mode};
+        use crate::pad::Labels;
+        use crate::script::{ScriptState, MENU_BARTER, MENU_CONTAINER};
+        use crate::tiles::{barter_menu, container_menu, draw, vanilla, write_container, HAS_CONTROLLER};
+        use fnv_sim::FormId;
+
+        for barter in [false, true] {
+            let _own = crate::pad::labels_at(Labels::Keys);
+            let other = FormId(0x100);
+            let (ui, code, mode) = if barter {
+                (barter_menu::tests::fixture(|x| with_keys(&x)), MENU_BARTER, Mode::Barter(other))
+            } else {
+                (container_menu::tests::menu_with_keys(), MENU_CONTAINER, Mode::Container(other))
+            };
+            let mut script = ScriptState::over_no_plugins();
+            let game = &mut script.rt.as_mut().unwrap().game;
+            game.ui_files = Some(Box::new(MemSource::default()));
+            game.ui_tree = ui;
+            game.menu = Some(code);
+            let mut app = App::new();
+            // The labels are this thread's.
+            app.edit_schedule(Update, |s| { s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new()); });
+            app.init_resource::<Assets<Image>>()
+                .init_resource::<draw::TileFonts>()
+                .init_resource::<container_menu::ContainerTiles>()
+                .init_resource::<barter_menu::BarterTiles>()
+                .insert_resource(vanilla::TileMenus { container: !barter, barter, ..Default::default() })
+                .insert_resource(crate::menu::ActiveMenu(Some(MenuModel::test_empty(mode))))
+                .insert_resource(crate::sim::test_world::sim(vec![], vec![]))
+                .insert_resource(script)
+                .add_systems(Update, (write_container, barter_menu::write_system));
+            app.update();
+            let turns = [
+                (Labels::Keys, 0.0, if barter { ["A)", "X)"] } else { ["R)", "E)"] }),
+                (Labels::Xbox, 1.0, ["X)", "B)"]),
+                (Labels::Keys, 1.0, if barter { ["A)", "X)"] } else { ["R)", "E)"] }),
+                (Labels::Xbox, 1.0, ["X)", "B)"]),
+            ];
+            for (turn, (device, connected, keys)) in turns.into_iter().enumerate() {
+                crate::pad::set_labels(device);
+                let mut state = app.world_mut().resource_mut::<ScriptState>();
+                let tree = &mut state.rt.as_mut().unwrap().game.ui_tree;
+                let globals = tree.globals();
+                tree.set_trait(globals, HAS_CONTROLLER, Value::Num(connected));
+                app.update();
+                let mut state = app.world_mut().resource_mut::<ScriptState>();
+                let tree = &mut state.rt.as_mut().unwrap().game.ui_tree;
+                tree.update();
+                let menu = tree.menus().next().unwrap();
+                let seen: Vec<String> = shown(tree, menu).iter().map(|k| k.rsplit(' ').next().unwrap().to_string()).collect();
+                assert_eq!(seen, keys, "trader: {barter}, turn {turn}");
+            }
+        }
+    }
 }
