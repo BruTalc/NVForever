@@ -831,7 +831,10 @@ Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 
   - Base Health, and a creature's Health, are what `SetObjectHealth` gave the form that
     supplies the stats, else its record's (`Game::base_health_of`) [hypothesis: that the
     original's setter works on actors' forms, and reaches actors already placed]. Health
-    lost stays lost. The change lasts for the session; it is not saved [design].
+    lost stays lost. The change lasts for the session; it is not saved [design]. Damage is
+    saved: someone raised from 50 to 500 who lost 200 has 50 and the 200 still lost after a
+    restart, below zero until a script sets the value again [by reading; what the original
+    does there is not known].
   - NPC: Base Health + (Endurance − 1) × `fAVDNPCHealthEnduranceMult` (5), plus
     (level − 1) × `fAVDNPCHealthLevelMult` (5) for an NPC with "Auto-calc stats"; a
     hand-set NPC's level adds nothing [observed: the AI observer's captures, fifteen
