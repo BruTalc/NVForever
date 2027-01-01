@@ -65,7 +65,8 @@
 //!
 //! **What a guest does.** It picks locks and hacks terminals, and so does the host: what
 //! either unlocks is unlocked for everyone (`nvf_play::lockpick::LockOpened`), once the
-//! host's checks find the lock there and the guest at it ([`checks::unlock`]).
+//! host's checks find the lock there and the guest at it ([`checks::unlock`]). What a guest
+//! chooses in a terminal runs in the host's world too (`fnv_game::coop_terminal`).
 //!
 //! Every game sends its player's place, feet and heading over `nvf_coop::net` (the host
 //! passes them between guests), and draws the other players as NPCs the network moves:
@@ -1507,6 +1508,8 @@ impl Coop {
             }
             Event::HostBack => {
                 self.host_lost = false;
+                // A new host can welcome us back without a frame lacking an id.
+                self.progress.host_stream(e);
                 if std::mem::take(&mut self.host_restarting) {
                     info!("co-op: the host's new run welcomed this guest back: beside the host again once it has settled");
                     self.trip_again = true;
@@ -3463,6 +3466,17 @@ fn forget_station(id: u8, host: bool, audio: &mut nvf_play::coop_audio::SharedAu
     inbox.retain(|(from, item)| !Action::decode(item).is_some_and(|a| a.game == AUDIO && (if host { *from } else { a.from }) == id));
 }
 
+// [design] Drop both directions before the social pump can address the replacement.
+fn forget_party(id: u8, tables: Option<&mut nvf_play::coop_tables::Tables>, inbox: &mut Vec<(u8, Vec<u8>)>) {
+    use nvf_play::coop_tables::game::PARTY;
+    if let Some(t) = tables {
+        t.party_resets.insert(id);
+        t.actions_in.retain(|a| a.0 != id || a.2 != PARTY);
+        t.actions_out.retain(|a| a.0 != u32::from(id) || a.1 != PARTY);
+    }
+    inbox.retain(|(from, item)| *from != id || !item.starts_with(&[nvf_coop::action::ACTION, PARTY]));
+}
+
 /// The host can see the same slot reused before the party system runs again.
 fn forget_quest_blast(id: u8, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
     use nvf_play::{coop_party::is_blast, coop_tables::game};
@@ -3497,6 +3511,7 @@ fn take_events(
     (solo, mut knock, creator, player): (Option<Res<nvf_play::save::SoloBase>>, Option<ResMut<crate::player_knockdown::PlayerKnockdown>>, Option<Res<nvf_play::creator::CreatorData>>, Option<Res<Player>>),
     loc: Option<Res<Location>>,
     mut listen: Option<ResMut<nvf_play::coop_listen::Listen>>,
+    mut progress: Option<ResMut<nvf_play::coop_progress::CoopProgress>>,
     (mut social, mut audio, mut tables): (Option<ResMut<nvf_play::coop_social::Social>>, Option<ResMut<nvf_play::coop_audio::SharedAudio>>, Option<ResMut<nvf_play::coop_tables::Tables>>),
 ) {
     let now = time.elapsed_secs();
@@ -3580,6 +3595,15 @@ fn take_events(
             if seat_replaced(&mut coop.vacant_seats, &e) {
                 coop.new_runs.push(id);
             }
+            forget_party(id, tables.as_deref_mut(), &mut coop.actions_in);
+            // On a new occupant, retire a stale join even if no progress tick
+            // saw the empty slot. Ordinary departures still use Returns::track.
+            if !matches!(&e, Event::Left(_)) {
+                if let Some(p) = progress.as_deref_mut() {
+                    p.forget_join(id);
+                }
+                coop.progress.heard.retain(|(from, bytes)| *from != id || bytes.first() != Some(&nvf_coop::progress::kind::JOINT_CHOICE));
+            }
         }
         match e {
             Event::Welcomed(id) => {
@@ -3640,6 +3664,7 @@ fn take_events(
             // The host crashed and hosts again: its new run is in no match either.
             Event::HostNewRun => {
                 info!("co-op: the host's game started again");
+                coop.progress.host_stream(&e);
                 coop.restart_peer(0, &mut fighters, now);
                 coop.new_runs.push(0);
             }
@@ -3754,7 +3779,8 @@ fn take_events(
                 coop.checks.forget(id);
                 coop.repl.loot.stream_restarted(id);
                 coop.repl.vendors.left(id);
-                coop.progress.checks.left(id);
+                // The link already retired the old progress guard. The new
+                // character may have passed it before we drain this event.
                 if id == 0 {
                     coop.host = None;
                 }
@@ -3859,7 +3885,7 @@ fn take_events(
                 if let Some(sim) = sim.as_deref() {
                     let w = checks::SimWorld { sim, combat: combat.as_deref(), phys: phys.as_deref() };
                     h = clamp_limb(h, checks::limb_cap(&w, hit.weapon, hit.dealt));
-                    // Where it struck counts only near the target as this world has it.
+                    // A blast's centre passed the radius check. Limit direct hits to the body.
                     h.more.hit_pos = checks::hit_point(&w, &hit_view(&h));
                 }
                 info!("co-op: player {} ({by}) hit {} for {:.1}", id + 1, h.target, h.dealt);
@@ -4168,6 +4194,11 @@ fn take_events(
                 coop.progress.early_heard.push(r);
             }
             Event::RewardEarly(_) => {}
+            Event::Unacked { id, items } => {
+                if let Some(p) = progress.as_deref_mut() {
+                    progress::keep_unacked(p, id, &items);
+                }
+            }
             // Code Mods 0.3 Pillar 1 (`coop-net`).
             Event::Reliable { id, item } if nvf_coop::codemod_net::is_codemod_item(&item) => coop.codemod.inbound_rel.push((id, item)),
             Event::CodemodUnreliable { id, payload } => coop.codemod.inbound_unrel.push((id, payload)),
@@ -4184,6 +4215,8 @@ fn take_events(
                     if is_host {
                         coop.told_again.push(*id);
                         coop.progress.places.started_again(*id);
+                    } else {
+                        coop.progress.host_stream(&e);
                     }
                 }
                 coop.repl.inbox.push(e)
@@ -7319,6 +7352,25 @@ mod tests {
     }
 
     #[test]
+    fn a_reused_slot_drops_only_its_old_party_messages() {
+        use nvf_coop::action::{Action, ANYONE};
+        use nvf_play::{coop_party::Msg, coop_tables::{game, Tables}};
+        let mut tables = Tables::default();
+        let change = Msg::Traits { karma: 5.0, perks: vec![], reps: vec![], source: None }.encode();
+        tables.actions_out.extend([(1, game::PARTY, change.clone()), (2, game::PARTY, change.clone()), (1, game::CHAT, vec![])]);
+        let old = Action { game: game::PARTY, from: ANYONE, table: 0, blob: Msg::Leave { seq: 1 }.encode() };
+        let mut inbox = vec![(1, old.encode().unwrap())];
+        tables.actions_in.push((1, 0, game::PARTY, old.blob));
+        for event in [Event::Left(1), Event::Joined { id: 1, name: String::new() }] {
+            let id = guest_started_over(&event, true).unwrap();
+            forget_party(id, Some(&mut tables), &mut inbox);
+        }
+        assert!(inbox.is_empty() && tables.actions_in.is_empty());
+        assert_eq!(tables.actions_out, [(2, game::PARTY, change), (1, game::CHAT, vec![])]);
+        assert!(tables.party_resets.contains(&1));
+    }
+
+    #[test]
     fn vendor_answers_survive_stream_resets_but_not_a_new_guest_run() {
         use nvf_coop::vendor::{Body, Vendor};
         let mut coop = Coop::new("Host".into());
@@ -8285,6 +8337,50 @@ mod tests {
         fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
             Ok("127.0.0.1:1".parse().unwrap())
         }
+    }
+
+    #[test]
+    fn guest_blast_reports_only_show_nearby_effects_and_never_notify_mods() {
+        use nvf_coop::repl::{pack_blast, Blast};
+        use nvf_play::codemod_hooks::{Phase2bEventQueue, Phase2bHook};
+        use nvf_play::combat::{Combat, ExplosionFx, RemoteImpact};
+
+        let session = Session::host_on(Box::new(NoTransport), Box::new(SharedSecret::new(7).unwrap()));
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(Link::new(session).unwrap());
+        let mut sim = nvf_play::sim::SimState::over_placed([]);
+        sim.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(1));
+        let mut combat = Combat::for_test_sighted_gun(FormId(10), 45.0);
+        let mut queue = Phase2bEventQueue::default();
+        queue.subscribe("listener", Phase2bHook::Explosion);
+        // Same coordinates, one guest in the host's room and one elsewhere.
+        for id in [1u8, 2] {
+            let room = u32::from(id);
+            let peer = coop.peers.entry(id).or_default();
+            peer.actor = Some(FormId(0xFF00_0000 + room));
+            peer.samples.push_back((0.0, PlayerState::at(Place::Interior(room), [0.0; 3], 0.0)));
+            let blast = Blast { explosion: 0x700 + room, pos: [0.0; 3], look: Blast::OWN, turn: None };
+            combat.forms.explosions.insert(FormId(blast.explosion), Default::default());
+            coop.repl.inbox.push(Event::Reliable { id, item: pack_blast(&blast) });
+        }
+
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .insert_resource(coop)
+            .insert_resource(sim)
+            .insert_resource(combat)
+            .insert_resource(queue)
+            .add_message::<nvf_play::RefRepose>()
+            .add_message::<nvf_play::RefChanged>()
+            .add_message::<ExplosionFx>()
+            .add_message::<RemoteImpact>()
+            .add_message::<nvf_play::sfx::PlaySound>()
+            .add_systems(Update, (replication::replicate, replication::blasts_in).chain());
+        app.update();
+        let shown: Vec<_> = app.world_mut().resource_mut::<Messages<ExplosionFx>>().drain().collect();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].remote && shown[0].explosion == FormId(0x701));
+        assert!(app.world().resource::<Phase2bEventQueue>().is_empty());
     }
 
     /// A host's progress rules go on its link at once, with no world loaded, and again for
