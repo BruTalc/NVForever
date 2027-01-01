@@ -614,6 +614,44 @@ fn load_door_lock_queries_picking_and_script_unlock_agree() {
     assert_eq!(g.world.lock_status(b).unwrap(), 0);
 }
 
+/// Lock shuts a door that stands open in place; a door that leads somewhere has no such
+/// state to change [observed, #11173].
+#[test]
+fn a_door_locked_while_it_stands_open_shuts() {
+    use fnv_sim::refs::Teleport;
+    let mut f = fixture();
+    let (swings, leads) = (FormId(REF_PLAIN), FormId(REF_LETS));
+    f.refs.refs.get_mut(&leads).unwrap().teleport = Some(Teleport { door: swings, pos: [1.0, 2.0, 3.0], rot: [0.0; 3], no_alarm: false });
+    let mut g = game(&f);
+    for d in [swings, leads] {
+        g.world.get(d).unwrap().open = true;
+    }
+    g.run_source("DoorPlainREF.Lock 50", Default::default()).unwrap();
+    g.run_source("DoorLetsREF.Lock 50", Default::default()).unwrap();
+    let state = |g: &Game, d: FormId| (g.world.peek(d).unwrap().open, g.world.own_lock(d).unwrap().locked);
+    assert_eq!(state(&g, swings), (false, true));
+    assert_eq!(state(&g, leads), (true, true));
+}
+
+/// A door open with its lock on (an older save's, #11173): the player closes it, and the lock
+/// is off after that, so it opens again from either side.
+#[test]
+fn a_door_standing_open_is_not_held_by_its_lock() {
+    use fnv_sim::world::Outcome;
+    let f = fixture();
+    let (door, me) = (FormId(REF_PLAIN), FormId::PLAYER_REF);
+    let mut g = game(&f);
+    g.run_source("DoorPlainREF.Lock 50", Default::default()).unwrap();
+    assert!(g.world.locked_against(me, door));
+    assert_eq!(g.world.activate(me, door).unwrap().outcome, Outcome::Locked { level: 50 }, "shut, it is");
+    g.world.get(door).unwrap().open = true;
+    assert!(g.world.stands_open(door) && !g.world.locked_against(me, door));
+    for open in [false, true] {
+        assert_eq!(g.world.activate(me, door).unwrap().outcome, Outcome::DoorToggled { open });
+    }
+    assert!(!g.world.own_lock(door).unwrap().locked);
+}
+
 /// [design, #2538] Script key changes keep the inherited lock's access and level.
 #[test]
 fn load_door_lock_set_open_key_preserves_inherited_state_and_updates_serial() {
