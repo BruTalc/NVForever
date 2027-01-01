@@ -1125,19 +1125,37 @@ fn a_pick_the_host_refuses_leaves_the_guests_choices_as_they_were() {
     assert!(guest.dialogue.is_some());
 }
 
+/// A repair line is offered to a Party mode guest, as without Party mode, and opens the menu on
+/// the guest's screen: its own game says it, the host is not asked, and refuses if it is.
 #[test]
-fn a_service_that_would_act_on_the_host_is_not_offered_to_a_guest() {
+fn a_repair_line_is_offered_to_a_guest_and_opens_on_its_own_screen() {
     let f = fixture();
-    let (mut host, guest) = host_with_guest(&f, 100.0);
-    assert!(host.party_host_only().contains(&FormId(I_REPAIR)), "its result opens the repair menu");
-    assert!(!host.party_host_only().contains(&FormId(I_CHAT)));
-    let r = open(&mut host, guest, &[]);
+    let (mut host, stand_in) = host_with_guest(&f, 100.0);
+    assert!(!host.party_host_only().contains(&FormId(I_REPAIR)) && !host.party_host_only().contains(&FormId(I_CHAT)));
+    let r = open(&mut host, stand_in, &[]);
     let offered = choices(&r);
-    assert!(offered.contains(&FormId(I_CHAT)) && !offered.contains(&FormId(I_REPAIR)), "{offered:?}");
-    // Asked for anyway, it is refused and nothing opens on the host's screen.
-    let r = host.party_pick(1, Some(guest), &items(&[]), offered.len(), FormId(I_REPAIR));
-    assert_eq!(r.then, Then::Refused(Refusal::NotAvailable));
+    assert!(offered.contains(&FormId(I_CHAT)), "{offered:?}");
+    let at = offered.iter().position(|i| *i == FormId(I_REPAIR)).unwrap_or_else(|| panic!("no repair in {offered:?}"));
+    // Asked of the host anyway, it is refused and nothing opens on the host's screen.
+    let refused = host.party_pick(1, Some(stand_in), &items(&[]), at, FormId(I_REPAIR));
+    assert_eq!(refused.then, Then::Refused(Refusal::NotAvailable));
     assert!(host.repair_requests.is_empty());
+    let mut guest = game(&f, true);
+    guest.party.remote = true;
+    guest.start_dialogue(clerk(), None).unwrap();
+    guest.party_reply(r);
+    for _ in 0..8 {
+        guest.skip_response();
+    }
+    later(&mut guest);
+    guest.party.out.clear();
+    let at = guest.dialogue_choices().iter().position(|c| c.info == FormId(I_REPAIR)).expect("shown to the guest");
+    guest.choose(at).unwrap();
+    for _ in 0..8 {
+        guest.skip_response();
+    }
+    assert_eq!(guest.repair_requests.len(), 1, "the guest's own repair menu");
+    assert!(guest.party.out.iter().all(|r| !matches!(r, Request::Pick { .. })), "{:?}", guest.party.out);
 }
 
 #[test]
