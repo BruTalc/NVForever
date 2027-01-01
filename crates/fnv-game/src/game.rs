@@ -2637,6 +2637,73 @@ pub(crate) struct PlacedScripted<'a> {
     refs: Vec<FormId>,
 }
 
+/// The data's quests that have an enabled script, in FormID order, with the script and the
+/// quest's definition, and the data they were read from ([`Game::read_quest_scripts`]). The
+/// data does not change while a game runs on it, so they hold while it is the same [design].
+#[derive(Default)]
+pub(crate) struct QuestScripts<'a> {
+    data: Option<&'a GameData>,
+    list: Vec<(FormId, FormId, &'a crate::quest::QuestDef)>,
+}
+
+/// The extender's event handlers in registration order, and how many there are of each
+/// event, so that asking whether anything hears one ([`Game::handled`], from firing points
+/// that run many times a frame) does not go through them all.
+#[derive(Debug, Default)]
+pub struct Handlers {
+    list: Vec<Handler>,
+    of_event: std::collections::HashMap<String, usize>,
+}
+
+impl Handlers {
+    fn push(&mut self, h: Handler) {
+        *self.of_event.entry(h.event.clone()).or_default() += 1;
+        self.list.push(h);
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&Handler) -> bool) {
+        self.retain_mut(|h| keep(h));
+    }
+
+    /// [`Self::retain`], where `keep` may write another function in, not another event.
+    fn retain_mut(&mut self, mut keep: impl FnMut(&mut Handler) -> bool) {
+        let of_event = &mut self.of_event;
+        self.list.retain_mut(|h| {
+            let kept = keep(h);
+            if !kept {
+                if let Some(n) = of_event.get_mut(&h.event) {
+                    *n -= 1;
+                    if *n == 0 {
+                        of_event.remove(&h.event);
+                    }
+                }
+            }
+            kept
+        });
+    }
+
+    /// Whether a handler is registered for `event`, spelled as [`Handler::event`] is.
+    fn hears(&self, event: &str) -> bool {
+        self.of_event.contains_key(event)
+    }
+}
+
+impl From<Vec<Handler>> for Handlers {
+    fn from(list: Vec<Handler>) -> Self {
+        let mut all = Handlers::default();
+        list.into_iter().for_each(|h| all.push(h));
+        all
+    }
+}
+
+impl std::ops::Deref for Handlers {
+    type Target = [Handler];
+
+    fn deref(&self) -> &[Handler] {
+        &self.list
+    }
+}
+
 /// [design] Stamp mutable access at the map boundary so commands returning a
 /// mutable member vector and direct writers invalidate the same combat cache.
 #[derive(Default)]
@@ -2749,7 +2816,7 @@ pub struct Game<'a> {
     lambda_ids: std::collections::HashMap<LambdaKey, u32>,
     /// The extender's event handlers (tasks E1–E3); not saved [documented: SetEventHandler
     /// lasts for the session; SetEventHandlerAlt is flushed on every load].
-    pub handlers: Vec<Handler>,
+    pub handlers: Handlers,
     handler_seq: u64,
     /// JIP LN's SetOn…EventHandler and main-loop registrations (task J6); not saved.
     pub jip: crate::jip_events::JipEvents,
@@ -3614,6 +3681,10 @@ pub struct Game<'a> {
     /// loaded cells or the data are not those they were read for ([`Game::active_refs`]).
     /// Not saved.
     pub(crate) placed_scripted: PlacedScripted<'a>,
+    /// The quests whose scripts [`Game::run_frame_blocks`] runs. Not saved.
+    pub(crate) quest_scripts: QuestScripts<'a>,
+    /// What the player's perks give by themselves (`crate::perks`). Not saved.
+    pub(crate) perk_memo: crate::perks::PerkMemo<'a>,
     /// The order each topic's lines are tried in, kept ([`Game::tried`]). Not saved.
     pub(crate) tried_order: crate::dialogue::TriedOrder<'a>,
     /// References other than the player that a script put somewhere (MoveTo or a door) since the
@@ -5315,7 +5386,7 @@ impl<'a> Game<'a> {
             sr: Default::default(),
             anim_script_lines: Default::default(),
             lambda_ids: Default::default(),
-            handlers: Vec::new(),
+            handlers: Handlers::default(),
             handler_seq: 0,
             jip: Default::default(),
             debug_plugins: BTreeSet::new(),
@@ -5615,6 +5686,8 @@ impl<'a> Game<'a> {
             placed_effect_actors: None,
             moved: BTreeSet::new(),
             placed_scripted: PlacedScripted::default(),
+            quest_scripts: QuestScripts::default(),
+            perk_memo: Default::default(),
             tried_order: Default::default(),
             teleported: BTreeSet::new(),
             rotations: BTreeMap::new(),
@@ -8248,7 +8321,7 @@ impl<'a> Game<'a> {
         for (key, value) in s.optional_patches {
             self.set_optional_patch(key, value);
         }
-        self.handlers = s.handlers;
+        self.handlers = s.handlers.into();
         self.put_handler_lambdas(s.handler_lambdas);
         self.put_jip_session(s.jip_handlers, s.main_loop, s.jip_registrars, s.jip_seq);
         self.ext.jip_temp = s.jip_temp;
@@ -8632,7 +8705,7 @@ impl<'a> Game<'a> {
     /// arguments.
     /// Whether an extender handler is set for `event` (lower case).
     pub fn handled(&self, event: &str) -> bool {
-        self.handlers.iter().any(|h| h.event == event) || self.event_taps.iter().any(|t| t.0 == event)
+        self.handlers.hears(event) || self.event_taps.iter().any(|t| t.0 == event)
     }
 
     pub fn handling_event(&self, event: &str) -> bool {
@@ -9132,12 +9205,23 @@ impl<'a> Game<'a> {
         self.ui.suppress_quest_messages = false;
     }
 
+    /// Reads [`Game::quest_scripts`] when it was not read from this data.
+    fn read_quest_scripts(&mut self) {
+        let data = self.data;
+        if self.quest_scripts.data.is_some_and(|d| std::ptr::eq(d, data)) {
+            return;
+        }
+        let list = data.quests.iter().filter_map(|(q, def)| Some((*q, def.script.filter(|s| data.enabled_script(*s).is_some())?, def))).collect();
+        self.quest_scripts = QuestScripts { data: Some(data), list };
+    }
+
     /// One frame's per-frame script blocks of the running quests, the references in loaded
     /// cells and the player's carried items: the GameMode blocks, or with `in_menu` the
     /// MenuMode ones (and the quest delays counted apart, [`Game::tick`]).
     fn run_frame_blocks(&mut self, in_menu: bool, dt: f64, world_logic: bool, guest_timers: bool) {
         let ev = if in_menu { event::MENU_MODE } else { event::GAME_MODE };
         let subject = self.open_menu_code().map(|m| Value::Num(m as f64));
+        self.read_quest_scripts();
         let data = self.data;
         // ToggleScripts: no per-frame block runs (`functions::toggles`).
         let scripts = !self.toggles.scripts_off;
@@ -9145,14 +9229,16 @@ impl<'a> Game<'a> {
         // except those its own scripts started (`Game::guest_own_quests`) and those that only
         // make an item its player holds work (`crate::coop_quest_tools`).
         let story: &[u8] = if self.world_logic_off { &self.story_plugins } else { &[] };
+        // Both lists are in FormID order, so one walk over each pairs them.
+        let mut scripted = self.quest_scripts.list.iter().peekable();
         let due: Vec<(FormId, FormId)> = self
             .quests
             .iter_mut()
             .filter(|(_, s)| scripts && s.running)
             .filter(|(q, _)| !story.contains(&((q.0 >> 24) as u8)) || self.guest_own_quests.contains(q) || data.quest_tools().item_quests.contains(q))
             .filter_map(|(q, s)| {
-                let def = data.quests.get(q)?;
-                let script = def.script.filter(|s| data.enabled_script(*s).is_some())?;
+                while scripted.next_if(|x| x.0 < *q).is_some() {}
+                let &(_, script, def) = scripted.peek().copied().filter(|x| x.0 == *q)?;
                 let counter = if in_menu { &mut s.since_menu_run } else { &mut s.since_run };
                 *counter += dt;
                 let delay = crate::quest::effective_delay(s.delay, Some(def));
@@ -15171,9 +15257,10 @@ impl Host for Exec<'_, '_> {
     }
 
     fn game_loaded(&mut self, restarted: bool) -> bool {
-        let key = self.unit.key();
+        let key: &str = self.unit.shared_key();
         let seen = if restarted { &mut self.game.restarted_seen } else { &mut self.game.loaded_seen };
-        let first = seen.insert(key);
+        // Scripts ask every frame and hear "no" each time but one: the key is copied then.
+        let first = !seen.contains(key) && seen.insert(key.to_string());
         self.game.init_run |= first;
         if first {
             self.game.note_game_loaded(restarted);

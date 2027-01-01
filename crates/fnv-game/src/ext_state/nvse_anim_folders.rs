@@ -106,6 +106,8 @@ pub struct FolderIndex {
     pub global: Vec<usize>,
     pub by_form: HashMap<FormId, Vec<usize>>,
     pub by_plugin: HashMap<u32, Vec<usize>>,
+    /// The entries with [`FolderEntry::poll_condition`], whoever they are for.
+    pub polled: Vec<usize>,
 }
 
 /// Context identifying an actor's current matching `AnimGroupOverride` state: equipped
@@ -179,6 +181,9 @@ impl FolderIndex {
         for (i, entry) in entries.iter().enumerate() {
             if entry.forms.is_empty() && entry.plugins.is_empty() {
                 index.global.push(i);
+            }
+            if entry.poll_condition {
+                index.polled.push(i);
             }
             for &form in &entry.forms {
                 index.by_form.entry(form).or_default().push(i);
