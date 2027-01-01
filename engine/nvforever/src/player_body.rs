@@ -6409,8 +6409,9 @@ fn script_node_rests(t: &Transform) -> bool {
 ///
 /// A node the script put that stands at its rest ([`script_node_rests`]) moves nothing and
 /// does not count, held or not: a mod that tilts or leans the body puts its node once, turns
-/// it now and then and leaves it level in between, so one above the spine switched the motion off for the whole session [observed 2027-01-01:
-/// InsertNode above `Bip01 Spine`, never turned: the head no longer followed the camera].
+/// it now and then and leaves it level in between, so one above the spine switched the
+/// motion off for the whole session [observed 2027-01-01: InsertNode above `Bip01 Spine`,
+/// never turned: the head no longer followed the camera].
 fn script_moves_body(a: &Animator, parents: &Query<&ChildOf>, (inserted, held): &ScriptNodes, transforms: &Query<&mut Transform>) -> bool {
     let rests = |e: Entity| inserted.contains(e) && transforms.get(e).is_ok_and(script_node_rests);
     let bone = |n: &str| a.nodes.get(*a.skel.by_name.get(n)?).copied();
