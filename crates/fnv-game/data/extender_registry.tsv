@@ -2034,7 +2034,7 @@ initminimap	nvse_unlisted2	stub	Shared fallback returns 0 without reading argume
 initrockitlauncher	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 injectuicomponent	ui_functions	implemented	Injects the given XML text into the tile named by the path and returns 1 on success or 0 when no such tile exists.
 injectuixml	ui_functions	implemented	Loads an XML fragment into the requested UI tile when the file and target exist.
-insertnode	nif_blocks	partial	Inserts a named node, but removal clears the runtime registration without detaching the live node.
+insertnode	nif_blocks	implemented	Inserts a named node under or above a target in the drawn models and those drawn later. Mode 2 removes it at once, mode 0 from the next 3D built.
 inttobin	script	implemented	Formats the value as binary zero-padded to the width argument (capped at 512), with a 0b prefix when the third argument is set. Negatives read as unsigned 32-bit.
 inttohex	script	implemented	Alias of NumToHex: formats the value as upper-case hex zero-padded to the width (default 8, at most 8), with a 0x prefix when the third argument is set.
 isactoralt	nvse_showoff2	implemented	1 when the argument or calling reference's base is an NPC_ or CREA base, else 0.
