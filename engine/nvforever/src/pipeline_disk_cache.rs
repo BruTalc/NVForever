@@ -220,7 +220,7 @@ fn prepare_dir(dir: &Path, build: &str, keep_list: bool) -> (Found, usize, usize
 /// keeps its sources and is checked against them, but the wipe is what the #5480 fix
 /// promises), and a leftover `warming` mark still empties everything, the list too.
 /// Without it each update made every pipeline cold again during play [observed: the first
-/// v0.10.0 session, about 660 pipelines asked, 466 not in the list, first-launch-pipelines.md].
+/// v0.10.0 session, about 660 pipelines asked, 466 not in the list].
 fn keeps_list_across_builds(macos: bool, setting: Option<&str>) -> bool {
     macos && setting.map(str::trim) != Some("0")
 }
@@ -268,6 +268,25 @@ fn prepare_dir_with(dir: &Path, build: &str, keep_list: bool, remove: impl Fn(&P
     }
     let _ = std::fs::write(dir.join(WARMING_FILE), std::process::id().to_string());
     (found, removed, left)
+}
+
+/// Remove this player's Metal GPU archives (`gpu-*.bin` in the vendored wgpu-hal's shader folder):
+/// after a run that ended while pipelines were being built ([`Found::Warming`]) the same ones
+/// would be opened again. Their names' hash finds a damaged file, not a whole one the driver
+/// cannot take. The libraries stay: GPU-independent code, no driver's output. Returns how many.
+#[cfg(any(target_os = "macos", test))]
+fn drop_gpu_archives(dir: &Path) -> usize {
+    let Ok(read) = std::fs::read_dir(dir) else { return 0 };
+    read.flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("gpu-") && n.ends_with(".bin")))
+        .filter(|e| match std::fs::remove_file(e.path()) {
+            Ok(()) => true,
+            Err(err) => {
+                warn!("pipeline cache: {} not removed: {err}", e.path().display());
+                false
+            }
+        })
+        .count()
 }
 
 /// Take the pipeline list and the composed shaders shipped beside the program's Metal libraries
@@ -438,7 +457,11 @@ impl Plugin for PipelineDiskCachePlugin {
                 std::env::set_var("NVF_METAL_SHADERS_SHIPPED", shipped);
             }
             // A crash while building from the cache is not answered with the same files again.
-            if prepared.0 != Found::Warming {
+            if prepared.0 == Found::Warming {
+                if let Some(own) = std::env::var_os("NVF_METAL_SHADERS").map(PathBuf::from) {
+                    warn!("pipeline cache: {} GPU archives of this player's removed too", drop_gpu_archives(&own));
+                }
+            } else {
                 if let Some(shipped) = std::env::var_os("NVF_METAL_SHADERS_SHIPPED").map(PathBuf::from) {
                     let taken = take_shipped(&dir, &shipped, &build, kept);
                     if !taken.is_empty() {
@@ -663,7 +686,7 @@ impl PlayerInput<'_, '_> {
 /// the input alone for [`IDLE_QUIET_SECS`], the render thread builds the pipeline list in what
 /// is left of the frame (vendored bevy_render `nvf_set_list_idle`, `nvf_build_list_inline`,
 /// `NVF_LIST_IDLE_MS` a frame), so an update's cold pipelines are made at the main menu or a
-/// pause before play asks for them, not mid-walk (first-launch-pipelines.md, option 2). Logs
+/// pause before play asks for them, not mid-walk. Logs
 /// each stay in such a menu that built any: `pipeline list: built N at idle in <menu> (M ms of
 /// the render thread, S s there), F failed, L left` (also as the run ends there: a Continue
 /// hands over to a new run).
@@ -1622,6 +1645,19 @@ mod tests {
         std::fs::write(dir.join(COMPOSED_FILE), format!("composed by {build}")).unwrap();
         std::fs::write(dir.join(LIST_FILE), format!("list by {build}")).unwrap();
         std::fs::write(dir.join("wgpu_pipeline_cache_vulkan_1_2.bin"), format!("driver by {build}")).unwrap();
+    }
+
+    #[test]
+    fn a_crashed_warm_ups_gpu_archives_go_and_the_libraries_stay() {
+        let dir = scratch("gpu-archives");
+        assert_eq!(drop_gpu_archives(&dir), 0, "no folder yet");
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["gpu-k-0001-0-0123.bin", "gpu-other-0001-0-0123.bin", "00ff-0123.metallib"] {
+            std::fs::write(dir.join(f), f).unwrap();
+        }
+        assert_eq!(drop_gpu_archives(&dir), 2);
+        assert!(dir.join("00ff-0123.metallib").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The run's warm-up ends (`end_warming`).

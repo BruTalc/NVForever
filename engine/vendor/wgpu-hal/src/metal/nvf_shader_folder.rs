@@ -24,6 +24,11 @@
 //! does not fail, it hangs the driver [observed 2026-12-30, macOS 27.3.1, M5 Pro: 5,000 bytes
 //! overwritten in one, and the next pipeline create did not return in 3 minutes].
 //!
+//! What the folder no longer needs goes as it is opened ([`unneeded`]): archives for another
+//! macOS version or GPU, the libraries used longest ago past [`MAX_LIBRARY_BYTES`], and what a
+//! run that ended midway left. After a run that ended while pipelines were being built
+//! nvforever removes the archives before this opens them (`pipeline_disk_cache.rs`).
+//!
 //! Nothing here can fail a pipeline: every miss or error falls back to the usual path.
 
 use alloc::{
@@ -38,7 +43,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{mpsc, Mutex, OnceLock},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use objc2::{
@@ -57,6 +62,15 @@ type Device = Retained<ProtocolObject<dyn MTLDevice>>;
 /// The most archive files opened; the smallest beyond it are removed (a first launch's holds
 /// hundreds of pipelines, one written later in play a few).
 const MAX_ARCHIVES: usize = 48;
+/// This player's own libraries are kept up to this size, the ones used last [design: a full
+/// set is about 20 MB (364 libraries, 2026-12-30), so some six updates that change every
+/// shader fit]. By size and not by age, so that a player who was away for months keeps theirs.
+const MAX_LIBRARY_BYTES: u64 = 128 << 20;
+/// A library's file is dated at its use, at most this often: the date is its last use.
+const DATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// An unfinished file not written for this long is left by a run that ended; a younger one
+/// may be another running game's.
+const UNFINISHED_AFTER: Duration = Duration::from_secs(10 * 60);
 /// The worker starts once no shader was asked for this long, so it does not compete with a
 /// loading screen's compiles for the processor and Apple's compiler service [observed
 /// 2026-12-30, a cold start: 42 s with it working at once, 30 s without].
@@ -199,6 +213,7 @@ fn open(device: &ProtocolObject<dyn MTLDevice>) -> Option<Folder> {
     let mut jobs = None;
     let mut opened = 0;
     if let Some(dir) = &own {
+        clean(dir, &format!("gpu-{archive_key}-"));
         let found = open_archives(device, dir, archive_key);
         opened = found.len();
         if !found.is_empty() {
@@ -240,6 +255,65 @@ trait RetainDevice {
 impl RetainDevice for ProtocolObject<dyn MTLDevice> {
     fn retain_device(&self) -> Device {
         objc2::Message::retain(self)
+    }
+}
+
+/// A file of the folder: its name, size and date.
+type Entry = (String, u64, SystemTime);
+
+/// Whether a name is one this module gives a library: `<32 hex>-<16 hex>.metallib`.
+fn is_library(name: &str) -> bool {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    name.strip_suffix(".metallib")
+        .and_then(|s| s.split_once('-'))
+        .is_some_and(|(key, file)| hex(key, 32) && hex(file, 16))
+}
+
+/// The files the folder no longer needs (module notes); `prefix` begins this GPU's and macOS
+/// version's archives. Files with names not from here are left alone.
+fn unneeded(files: Vec<Entry>, prefix: &str, now: SystemTime) -> Vec<String> {
+    let (mut libraries, others): (Vec<_>, Vec<_>) = files.into_iter().partition(|(f, ..)| is_library(f));
+    libraries.sort_by(|a, b| b.2.cmp(&a.2));
+    let mut kept = 0;
+    let over = libraries.into_iter().filter(|(_, size, _)| {
+        kept += size;
+        kept > MAX_LIBRARY_BYTES
+    });
+    let others = others.into_iter().filter(|(f, _, date)| {
+        let archive = f.starts_with("gpu-");
+        let unfinished = (archive && f.ends_with(".part"))
+            || f.ends_with(".tmp.metal")
+            || f.ends_with(".tmp.metallib-part");
+        (archive && f.ends_with(".bin") && !f.starts_with(prefix))
+            || (unfinished && now.duration_since(*date).is_ok_and(|age| age >= UNFINISHED_AFTER))
+    });
+    over.chain(others).map(|(f, ..)| f).collect()
+}
+
+fn clean(dir: &Path, prefix: &str) {
+    let Ok(read) = std::fs::read_dir(dir) else { return };
+    let files = read
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            Some((e.file_name().into_string().ok()?, m.len(), m.modified().ok()?))
+        })
+        .collect();
+    let removed = unneeded(files, prefix, SystemTime::now())
+        .into_iter()
+        .filter(|f| std::fs::remove_file(dir.join(f)).is_ok())
+        .count();
+    if removed > 0 {
+        log::info!(target: "nvf_metal_shaders", "metal shaders: {removed} files no longer needed removed");
+    }
+}
+
+/// Date a library's file now, unless it was within [`DATE_EVERY`]: [`unneeded`] goes by it.
+fn date(path: &Path) {
+    let Ok(file) = std::fs::File::open(path) else { return };
+    let dated = file.metadata().and_then(|m| m.modified());
+    if dated.is_ok_and(|d| d.elapsed().is_ok_and(|age| age >= DATE_EVERY)) {
+        let _ = file.set_modified(SystemTime::now());
     }
 }
 
@@ -319,6 +393,9 @@ pub(super) fn find(
         match device.newLibraryWithURL_error(&url) {
             Ok(library) => {
                 count.fetch_add(1, Relaxed);
+                if ours {
+                    date(path);
+                }
                 return Some(library);
             }
             Err(e) => {
@@ -441,7 +518,7 @@ pub(super) fn compute<P, E>(
 
 fn work(jobs: mpsc::Receiver<Job>, dir: &Path, prefix: &str, device: Shared<Device>) {
     let device = device.0;
-    let run = std::time::SystemTime::now()
+    let run = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let run = format!("{run:016}{:010}", std::process::id());
@@ -605,8 +682,10 @@ fn developer_folder(ask: &mut Command) -> bool {
 }
 
 fn compile(dir: &Path, key: &str, std: &str, min_os: &str, source: &str) -> Option<PathBuf> {
-    let text = dir.join(format!("{key}.tmp.metal"));
-    let made = dir.join(format!("{key}.tmp.metallib-part"));
+    // The process's own names: two games may run on one folder (split screen).
+    let pid = std::process::id();
+    let text = dir.join(format!("{key}.{pid}.tmp.metal"));
+    let made = dir.join(format!("{key}.{pid}.tmp.metallib-part"));
     let compiled = std::fs::write(&text, source).is_ok()
         && Command::new("nice")
             .args(["-n", "10", "xcrun", "-sdk", "macosx", "metal"])
@@ -669,6 +748,57 @@ mod tests {
         assert!(!sh("echo 'error: unable to get active developer directory' >&2; exit 2"));
         assert!(!sh("echo /nonexistent/Developer"));
         assert!(!sh("true"));
+    }
+
+    #[test]
+    fn what_the_folder_no_longer_needs_goes() {
+        let now = SystemTime::now();
+        let ago = |secs: u64| now - Duration::from_secs(secs);
+        let library = |n: u32| format!("{n:032x}-{n:016x}.metallib");
+        let day = 24 * 60 * 60;
+        let files = vec![
+            // Archives: this key's stays whatever its age, another's goes.
+            ("gpu-now-0001-0-0123.bin".into(), 9, ago(90 * day)),
+            ("gpu-old-0002-0-0123.bin".into(), 9, ago(60)),
+            // Unfinished files: another game may still write the young ones.
+            ("gpu-now-0003-0.part".into(), 9, ago(60)),
+            ("gpu-now-0002-0.part".into(), 9, ago(day)),
+            ("k.7.tmp.metal".into(), 9, ago(60)),
+            ("k.8.tmp.metal".into(), 9, ago(day)),
+            ("k.tmp.metallib-part".into(), 9, ago(day)),
+            // Libraries: a small set stays however old.
+            (library(1), 9, ago(400 * day)),
+            // Not this module's names.
+            ("notes.txt".into(), 9, ago(400 * day)),
+            ("mine.metallib".into(), u64::MAX / 2, ago(400 * day)),
+        ];
+        let mut gone = unneeded(files, "gpu-now-", now);
+        gone.sort();
+        assert_eq!(
+            gone,
+            ["gpu-now-0002-0.part", "gpu-old-0002-0-0123.bin", "k.8.tmp.metal", "k.tmp.metallib-part"]
+        );
+        // Past the size limit the ones used longest ago go.
+        let third = MAX_LIBRARY_BYTES / 3;
+        let files = (1..=5).map(|n| (library(n), third, ago(u64::from(n) * day))).collect();
+        assert_eq!(unneeded(files, "gpu-now-", now), [library(4), library(5)]);
+    }
+
+    #[test]
+    fn a_used_library_is_dated_once_a_day() {
+        let path = std::env::temp_dir().join(format!("nvf-shader-date-{}", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        let dated = || std::fs::metadata(&path).unwrap().modified().unwrap();
+        let set = |d| std::fs::File::open(&path).unwrap().set_modified(d).unwrap();
+        let hour_ago = SystemTime::now() - Duration::from_secs(60 * 60);
+        set(hour_ago);
+        let before = dated();
+        date(&path);
+        assert_eq!(dated(), before);
+        set(hour_ago - DATE_EVERY);
+        date(&path);
+        assert!(dated() > before);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
