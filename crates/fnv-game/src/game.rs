@@ -3167,6 +3167,8 @@ pub struct Game<'a> {
     /// A co-op host's: the weapon each other player's actor has in hand, as its player last
     /// told it (none: bare hands). Its inventory in this world does not hold it. Not saved.
     pub coop_weapons: BTreeMap<FormId, FormId>,
+    /// Only while testing a guest's knockdown perk conditions, the hit's weapon.
+    pub(crate) coop_perk_hit: Option<crate::perks::GuestPerkHit>,
     /// A co-op host's: the player a trigger's script run is on behalf of, while it runs
     /// (another player's actor that walked into a perk trigger or a trigger that only sets
     /// the world up, [`Game::coop_shared_trigger`]): the script's `player` is
@@ -4779,6 +4781,7 @@ struct LambdaCapture<'a> {
 /// What lasts for the session across a load ([`Game::take_session`]).
 #[derive(Default)]
 pub struct Session {
+    ammo_effects: std::collections::HashMap<FormId, Vec<FormId>>,
     climate_refresh_gen: u64,
     optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
@@ -5416,6 +5419,7 @@ impl<'a> Game<'a> {
             coop_actors: BTreeMap::new(),
             coop_player_perks: BTreeMap::new(),
             coop_weapons: BTreeMap::new(),
+            coop_perk_hit: None,
             coop_acting: None,
             coop_notices: Vec::new(),
             coop_player_vars: BTreeMap::new(),
@@ -7956,6 +7960,10 @@ impl<'a> Game<'a> {
     /// GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
         let mut session = Session {
+            ammo_effects: self.other.jip7.ammo_effects.iter()
+                .filter(|(id, _)| self.data.sig(**id) == Some(*b"AMMO"))
+                .map(|(&id, list)| (id, list.iter().copied().filter(|&e| self.data.sig(e) == Some(*b"AMEF")).collect()))
+                .collect(),
             climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
             optional_patches: std::mem::take(&mut self.gaps.optional_patches),
             ..Session::default()
@@ -8209,7 +8217,11 @@ impl<'a> Game<'a> {
                 }
             }
         }
+        for (id, list) in s.ammo_effects {
+            self.set_ammo_effects(id, list);
+        }
         for (form, playable) in s.playable_overrides {
+            self.note_ammo_change(form);
             self.playable_overrides.insert(form, playable);
             self.world.mutate_item_override(form, |ov| {
                 ov.non_playable = Some(!playable);
