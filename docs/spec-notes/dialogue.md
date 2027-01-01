@@ -849,7 +849,7 @@ Hearts, Old World Blues, Lonesome Road and Gun Runners' Arsenal:
 - Quest NVDLC03DialogueKlein: 140 lines (171 responses) are said through Klein for another: 49
   for Dr. O, 40 for Dala, 27 for Borous, 24 for Dr. 8. 221 are his own. Each of the five has
   one reference, enabled at the start, all in the cell NVDLC03ThinkTank.
-- 1,372 lines in all have the shape. In 142 of them the fixed speaker has a reference in the
+- 1,205 topic lines in all have the shape. In 142 of them the fixed speaker has a reference in the
   actor's cell, enabled at the start, and another name: the 140, and INFOs 0x001584C6 and
   0x001584C7 in the Ultra-Luxe, where a bartender says two lines of the food supplier's.
 - The rest have nobody beside the actor (end slides, intercoms, logs), a fixed speaker of the
@@ -871,6 +871,10 @@ looked at, hypothesis that it does the same there]. NVForever does the same by d
 - *What follows*: the name in the menu and the subtitle, the turn of the view, the close-up and
   its free camera, where the voice comes from and whose mouth moves, and the speaker's idle of
   the response. If that one is already saying something else, the sound stays with the actor.
+- *From one speaker to the next* the close-up's field of view goes over in the 0.4 s the view
+  turns in (`DialogueZoom::go_over`). Followed slowly, as one speaker's distance is, it showed
+  Klein, close by, through the narrow view of Dala across the room for about 2 s [observed in
+  NVForever, 2027-01-01].
 - *What does not*: the conversation itself. Conditions, result scripts, Say Once, the trace
   events and who may end the talk go by the actor, so the switch changes no quest and is safe
   to turn in the middle of a line. Nothing is saved.
@@ -1763,11 +1767,12 @@ lines are tried: `form`, `plugin`, `definitions`, `topic`, `position`, `quest`,
 and selects lines whose fixed speaker it is.
 
 **`dialogue said-for` → `fnv.dialogue.said-for/1`** (§4.1): `load_order`; `lines`, the topic
-lines an actor says for somebody else; `lines_shown_as_the_fixed_speakers`, those the tweak Show
-Who Is Speaking changes as the plugins place everybody; `groups`, by quest, fixed speaker and
+lines an actor says for somebody else, each once; `lines_shown_as_the_fixed_speakers`, those
+the tweak Show Who Is Speaking changes as the plugins place everybody; `groups`, by quest, fixed speaker and
 actor: `quest`, `fixed_speaker`, `said_by`, `lines`, `responses`, `fixed_speaker_beside` (its
 references in a cell the actor is placed in), `of_them_initially_enabled`, `same_name`,
-`shown_as_speaking`. A line that names several actors counts for each. No text.
+`shown_as_speaking`. A group's names are those a fresh game at level 1 shows. A line that names
+several actors is in the group of each. No text.
 
 **`dialogue talk --actions <file> [--text]`: `fnv.dialogue.actions/1` →
 `fnv.dialogue.trace/1`.** The input has the fields of `fnv.script.actions/1`

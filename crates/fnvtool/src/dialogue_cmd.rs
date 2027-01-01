@@ -723,11 +723,19 @@ fn said_for(l: &Loaded) -> Value {
         placed.entry(p.base).or_default().push(p);
     }
     let at = |base: FormId| placed.get(&base).map_or(&[][..], Vec::as_slice);
-    let name = |base: FormId| d.full_names.get(&d.base_template_source(base, |x| x.template_base)).cloned();
+    // The name a fresh game at level 1 shows: that of the record supplying the base data, a
+    // leveled list's pick for the placed reference included.
+    let name = |base: FormId| {
+        let r = at(base).first().map_or(base, |p| p.id);
+        let from = d.template_source_id_at_with(base, r, fnv_sim::zones::LevelAt::plain(1), |x| x.template_base, &|_| None).unwrap_or(base);
+        d.full_names.get(&from).cloned()
+    };
     // By (quest, fixed speaker, actor): lines and responses.
     let mut groups: BTreeMap<(Option<FormId>, FormId, FormId), (u64, u64)> = BTreeMap::new();
+    let mut all = 0;
     for def in d.infos.values().filter(|x| x.info_type == fnv_game::data::topic_type::TOPIC) {
         let actors: BTreeSet<FormId> = def.conditions.iter().filter_map(fnv_game::holotapes::is_id).collect();
+        all += u64::from(actors.iter().any(|&a| fnv_game::line_speaker::said_for(def, a).is_some()));
         for actor in actors {
             if let Some(fixed) = fnv_game::line_speaker::said_for(def, actor) {
                 let n = groups.entry((def.quest, fixed, actor)).or_default();
@@ -735,7 +743,7 @@ fn said_for(l: &Loaded) -> Value {
             }
         }
     }
-    let (mut all, mut shown) = (0, 0);
+    let mut shown = 0;
     let rows: Vec<Value> = groups
         .into_iter()
         .map(|((quest, fixed, actor), (lines, responses))| {
@@ -745,7 +753,6 @@ fn said_for(l: &Loaded) -> Value {
             let enabled = beside.iter().filter(|p| p.flags & 0x800 == 0).count();
             let same_name = name(fixed) == name(actor);
             let shows = enabled == 1 && !same_name;
-            all += lines;
             shown += if shows { lines } else { 0 };
             json!({
                 "quest": quest.map(|q| named(l, q)), "fixed_speaker": named(l, fixed), "said_by": named(l, actor),
