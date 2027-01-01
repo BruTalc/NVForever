@@ -443,6 +443,42 @@ fn a_value_multiplied_under_getgamerestarted_does_not_grow_over_two_loads() {
     }
 }
 
+/// A process a load started, with the edits of the one before it: the speed at 3.5.
+fn after_a_load(f: &Fixture) -> Game<'_> {
+    let mut old = game(f);
+    q(&mut old, "SetAmmoTraitNumeric OwnedAmmoA 0 3.5");
+    let mut new = game(f);
+    new.carry_form_edits(old.form_edits());
+    new
+}
+
+/// #11202: in the process a load starts, GetGameRestarted and GetGameLoaded come true in
+/// one run. What a mod sets for the loaded save under GetGameLoaded stays, as in the
+/// original, where only GetGameLoaded is true then; what it multiplies under
+/// GetGameRestarted does not.
+#[test]
+fn what_a_mod_sets_under_getgameloaded_stays_in_the_new_process() {
+    const TRIPLE: &str = "SetAmmoTraitNumeric OwnedAmmoA 0 (3 * (GetAmmoTraitNumeric OwnedAmmoA 0))";
+    const SET: &str = "SetAmmoTraitNumeric OwnedAmmoA 0 7";
+    let f = fixture();
+    let speed = |g: &Game| g.ammo_traits(FormId(AMMO_A)).unwrap().speed;
+    for (body, want) in [
+        (format!("if GetGameRestarted\n{TRIPLE}\nendif\nif GetGameLoaded\n{SET}\nendif"), 7.0),
+        (format!("if GetGameLoaded\n{SET}\nendif\nif GetGameRestarted\n{TRIPLE}\nendif"), 7.0),
+        (format!("if GetGameRestarted || GetGameLoaded\n{SET}\nendif"), 7.0),
+        (format!("if GetGameLoaded || GetGameRestarted\n{SET}\nendif"), 7.0),
+        // The load block adds to the value the run before left, not to a tripled one.
+        (format!("if GetGameRestarted\n{TRIPLE}\nendif\nif GetGameLoaded\nSetAmmoTraitNumeric OwnedAmmoA 0 (1 + (GetAmmoTraitNumeric OwnedAmmoA 0))\nendif"), 4.5),
+        // A load block that leaves the field alone.
+        (format!("if GetGameRestarted\n{TRIPLE}\nendif\nif GetGameLoaded\nSetAmmoTraitNumeric OwnedAmmoA 3 21\nendif"), 3.5),
+    ] {
+        let mut g = after_a_load(&f);
+        q(&mut g, &body);
+        q(&mut g, &body);
+        assert_eq!(speed(&g), want, "{body}");
+    }
+}
+
 #[test]
 fn ammo_field_name_survives_load() {
     let f = fixture();

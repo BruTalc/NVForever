@@ -759,6 +759,11 @@ pub struct Args {
     /// (`nvf_play::session_edits`; #11202), read and deleted at the start.
     #[arg(long, requires = "play", hide = true)]
     pub session_edits: Option<PathBuf>,
+    /// With --play: the console toggles in force in the run before, by their console words
+    /// (`tgm,tcl`), switched again once the save is restored or a new game begins (nvf-play's
+    /// console_carry.rs, handoff.rs).
+    #[arg(long, requires = "play", hide = true)]
+    pub console_toggles: Option<String>,
     /// With --play: close message boxes that ask nothing (an OK button only, such as the
     /// add-on packs' start-up boxes) as soon as a script shows them; boxes with a choice
     /// stay open. For testing; the box's text is still logged.

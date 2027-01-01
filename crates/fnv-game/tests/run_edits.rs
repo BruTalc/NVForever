@@ -142,6 +142,32 @@ fn a_restart_block_adds_to_a_list_once_over_two_loads() {
     assert_eq!((list_members(&fresh, FORMS), loot(&fresh), pack(&fresh)), (vec![ITEM_A], vec![ITEM_A], vec![HOUND]));
 }
 
+/// [`Game::note_game_loaded`]'s rule holds for settings and lists too: GetGameLoaded first puts
+/// back what the block under GetGameRestarted did, and what the run does from there on stays,
+/// also when one condition asks both: it stops at the first that is true, so a script that
+/// runs again has its block run twice, and only the run for GetGameLoaded counts.
+#[test]
+fn what_a_run_does_to_lists_under_getgameloaded_stays() {
+    let f = fixture();
+    let mut g = game(&f);
+    run(&mut g, "ListAddForm Forms ItemB\nLeveledListAddForm Loot ItemB 1 1\nLeveledListAddForm Pack Wolf 1 1\nBaseAddItem ItemB 2 Chest\nSetNumericGameSetting fMadeUp 6");
+    let save = g.checked_snapshot().unwrap();
+    let all = |g: &Game| (list_members(g, FORMS), loot(g), pack(g), chest(g), g.world.setting_f32("fMadeUp"));
+
+    let mut new = load(&f, &g, &save);
+    run(&mut new, "if GetGameRestarted\nListAddForm Forms ItemB\nListRemoveForm Forms ItemA\nLeveledListAddForm Loot ItemB 1 1\nLeveledListAddForm Pack Wolf 1 1\nBaseAddItem ItemB 2 Chest\nSetNumericGameSetting fMadeUp 18\nendif\n\
+        if GetGameLoaded\nListAddForm Forms ItemC\nLeveledListAddForm Loot ItemC 1 1\nLeveledListAddForm Pack Hound 1 1\nBaseAddItem ItemB 1 Chest\nSetNumericGameSetting fMadeUp (1 + (GetNumericGameSetting fMadeUp))\nendif");
+    assert_eq!(all(&new), (vec![ITEM_A, ITEM_B, ITEM_C], vec![ITEM_A, ITEM_B, ITEM_C], vec![HOUND, HOUND, WOLF], 3, Some(7.0)));
+
+    for both in ["GetGameLoaded || GetGameRestarted", "GetGameRestarted || GetGameLoaded"] {
+        let mut new = load(&f, &g, &save);
+        let body = format!("if {both}\nListAddForm Forms ItemC\nSetNumericGameSetting fMadeUp 9\nendif");
+        run(&mut new, &body);
+        run(&mut new, &body);
+        assert_eq!((list_members(&new, FORMS), new.world.setting_f32("fMadeUp")), (vec![ITEM_A, ITEM_B, ITEM_C], Some(9.0)), "{both}");
+    }
+}
+
 /// What the block changes that was not handed over stays changed: the first load after the
 /// old process never ran it, or ran it before the mod's list had that entry.
 #[test]

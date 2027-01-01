@@ -150,6 +150,27 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
   item list]; the actor lists go the same way [hypothesis]. Without a load it stays out.
 - A list that holds a form made while the game runs (TempCloneForm) is not handed over:
   that form is gone, and the mod's block makes both again [design].
+- **GetGameLoaded ends that** [design]. After a load it is true in the original too [documented:
+  §1], and in the new process it comes true in the same run as GetGameRestarted. From there on
+  the run sets fields and lists for good, as a mod does that sets a weapon's damage from a saved
+  variable. An entry a mod adds to a list under it is added at every load, as in the original, where
+  the block runs after every load too [hypothesis: follows from §1].
+  What the run set before it, under GetGameRestarted, is put back first. Both in one
+  statement (`if GetGameLoaded || GetGameRestarted`) count as GetGameLoaded, in either order.
+  A limit: a run that asks GetGameLoaded, then GetGameRestarted in a later statement, and only
+  after that sets a field for the load (both answers kept in variables first, or one block inside the
+  other) still loses it.
+- **Measured** in the original, one run and a restart (issue #11228, 2027-01-01) [observed]: list
+  entries, a game setting, a container's item and respawn flag and a keyword that scripts changed stayed
+  through every load, were gone once the game was closed and were in no save. GetGameRestarted was
+  true at the first call and false after the 39 loads that followed. Weapon and ammo fields and
+  a mod that multiplies a value were not in that run.
+- **Co-op** [design]: no edits cross between a guest's own game and the host's world. A guest that
+  joins through a load starts without those of its own game, and one that leaves, or loads
+  a save, takes none of the host's world with it. Its own do not come back either. A join from
+  inside a running game starts no process, so the guest's game keeps them while it is there.
+- **The settings page's restart** (`pause::restart_prompt`) is a load or the way to the main menu,
+  so the edits go with it too, though NVForever was started again on the player's word [design].
 - **Still lost at a load during play** (#11228): effect lists of magic items, perks,
   packages, dialogue records and destruction data. Each is a whole changed record or a
   table of its own; they are kept at a load within one process.
