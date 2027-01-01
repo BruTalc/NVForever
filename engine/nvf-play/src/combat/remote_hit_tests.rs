@@ -1036,14 +1036,14 @@ fn guest_with_club_perk() -> App {
 }
 
 #[test]
-fn a_local_knockdown_still_uses_the_script_world() {
+fn a_local_hit_knocks_down_an_actor_a_script_made() {
     let mut a = app();
     a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
         let mut sim = world.resource_mut::<SimState>();
         let spawned = sim.world.place(ACTOR, Some(CELL), [0.0, 80.0, 0.0], [0.0; 3], 1).unwrap();
         let mut local = |target| knock_down(Some(&mut *script), &mut sim, FormId::PLAYER_REF, target, [1.0, 0.0, 0.0], "local hit");
-        assert!(!local(spawned), "only the live world knows this actor");
-        assert!(local(TARGET), "a placed actor is known to both worlds");
+        assert!(local(spawned), "only the live world knows this actor");
+        assert!(local(TARGET), "a placed actor");
     });
 }
 
@@ -1281,4 +1281,22 @@ fn a_refused_blast_still_lands_on_this_worlds_actor_with_its_damage_alone() {
     assert_eq!(applied(&a), 0, "not the weapon's own object effect");
     assert!(thrown(&mut a).is_none());
     assert!(a.world_mut().resource_mut::<Messages<ActorPush>>().drain().next().is_none());
+}
+
+/// #11279: an actor a script made is in the live world alone; a blast lays it down by the
+/// rule of a placed one, and No Knockdowns still refuses.
+#[test]
+fn a_blast_knocks_down_an_actor_a_script_made() {
+    let no_knockdowns = 1u16 << (fnv_game::actor_values::acbs::NO_KNOCKDOWNS - 16);
+    for (flags, falls) in [(no_knockdowns, false), (0, true)] {
+        let mut a = blast_app(&["Knock Down - Always"]);
+        let target = a.world_mut().resource_mut::<SimState>().world.place(ACTOR, Some(CELL), [0.0, 80.0, 0.0], [0.0; 3], 1).unwrap();
+        a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.set_actor_base_flags(ACTOR, true, flags);
+        let more = HitMore { blast: Some(BLAST), ..HitMore::default() };
+        let hit = RelayedHit { target, dealt: 1.0, weapon: None, location: -1, critical: false, power: false, limb: None, more };
+        a.world_mut().write_message(RemoteHit { from_guest: false, by: SHOOTER, hit });
+        a.update();
+        assert_eq!(a.world().resource::<ScriptState>().rt.as_ref().unwrap().game.knockout(target).is_some_and(|k| k.lying()), falls);
+        assert_eq!(a.world().resource::<CombatStats>().knockdowns, u32::from(falls));
+    }
 }

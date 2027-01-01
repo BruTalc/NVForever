@@ -3543,12 +3543,8 @@ fn scribe_counter(script: Option<&mut ScriptState>, sim: &mut SimState) -> Optio
 fn knock_down(script: Option<&mut ScriptState>, sim: &mut SimState, by: FormId, target: FormId, dir: V3, why: &str) -> bool {
     let shove = [dir[0] * BLAST_KNOCKDOWN_SPEED, dir[1] * BLAST_KNOCKDOWN_SPEED, BLAST_KNOCKDOWN_SPEED * fnv_game::unconscious::PUSH_LIFT];
     let down = script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
-        if rt.game.is_coop_actor(by) {
-            // The host needs the live base and flags for a guest's hit on a spawned actor.
-            with_world(rt, sim, |rt| rt.game.knock_down(target, Some(by), shove))
-        } else {
-            rt.game.knock_down(target, Some(by), shove)
-        }
+        // Only the live world holds an actor a script made, with its base and its flags (#11279).
+        with_world(rt, sim, |rt| rt.game.knock_down(target, Some(by), shove))
     });
     if down {
         info!("combat: {why} knocks {target} down");
@@ -7392,7 +7388,7 @@ fn blast_knockdown(
     // The rules lay it down (unconscious.md §5); refused for actors flagged
     // No Knockdowns and for the player seated or talking.
     let shove = [push[0] * BLAST_KNOCKDOWN_SPEED, push[1] * BLAST_KNOCKDOWN_SPEED, push[2].max(0.0) * BLAST_KNOCKDOWN_SPEED + BLAST_KNOCKDOWN_SPEED * fnv_game::unconscious::PUSH_LIFT];
-    if !script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| rt.game.knock_down(target, by, shove)) {
+    if !script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, sim, |rt| rt.game.knock_down(target, by, shove))) {
         return BlastFall::Refused;
     }
     stats.knockdowns += 1;
