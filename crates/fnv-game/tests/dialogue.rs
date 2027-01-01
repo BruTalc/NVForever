@@ -30,6 +30,8 @@ mod response_pause;
 mod unsaid_say_to;
 #[path = "dialogue/topic_without_lines.rs"]
 mod topic_without_lines;
+#[path = "dialogue/line_speaker.rs"]
+mod line_speaker;
 
 const G_OUT: u32 = 0x800;
 const G_GATE: u32 = 0x801;
@@ -892,6 +894,8 @@ fn fixture_bytes(bytes: &[u8]) -> Fixture {
 }
 
 fn fixture_plugins(plugins: &[(&[u8], &str)]) -> Fixture {
+    // For the tests that use the script runner, which installs nothing (#11259).
+    fnv_extender::install();
     let plugins: Vec<Plugin> = plugins.iter().map(|(bytes, name)| Plugin::parse(bytes, (*name).into()).unwrap()).collect();
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
