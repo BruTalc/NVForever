@@ -432,8 +432,11 @@ location, in cell (radius ignored), near reference; the radius is editable.
     reference") is where that actor is now, through doors too, not where it stood when the
     package began. The way is planned again when it has moved 64 units or a tenth of the
     distance left, if that is more, at most every 0.5 s [design]. Within the package's
-    radius the walker has arrived, and does not set off again when that one walks on. What
-    speaks for it: `MS08HarknessConfrontZimmerTravel` (TTW 0A063BEA) names `ZimmerRef`
+    radius the walker has arrived (the distance `GetDistance` gives), and it chooses its next
+    package at once [documented: re-evaluated "when a package completes", §3; design: built
+    for this case only, so that what follows is not up to 20 s late]. While the package is
+    still the one chosen, it sets off again when that one is 64 units out of the radius
+    [design]. What speaks for it: `MS08HarknessConfrontZimmerTravel` (TTW 0A063BEA) names `ZimmerRef`
     himself and holds while `GetDistance ZimmerRef` is over its own radius
     [observed: `fnvtool esm ai --package`]; Zimmer walks between his cabin and the lab by
     his schedule, so a walk to where he had stood ended in an empty cabin and the scene

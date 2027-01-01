@@ -2982,11 +2982,16 @@ fn a_walk_to_someone_goes_where_they_have_gone() {
         let a = &s.ai.agents[&FormId(R_HUNTER)];
         assert_eq!((a.walker.space, a.activity), (space, Activity::There), "{:?}", s.events(R_HUNTER));
         assert!(dist(s.feet(R_HUNTER), to) < 40.0, "{:?}", s.feet(R_HUNTER));
-        // It was sent to them once: they walk on, and it has arrived.
+        // It has arrived and stays while they are about there.
         let trips = s.events(R_HUNTER).len();
-        player(&mut s, cell, [to[0] - 100.0, to[1], to[2]]);
+        player(&mut s, cell, [to[0] - 50.0, to[1], to[2]]);
         s.run(5.0);
         assert_eq!(s.events(R_HUNTER).len(), trips, "{:?}", s.events(R_HUNTER));
+        // They walk off while its package still sends it: after them again.
+        let off = [to[0] - 250.0, to[1], to[2]];
+        player(&mut s, cell, off);
+        s.run(20.0);
+        assert!(dist(s.feet(R_HUNTER), off) < 40.0, "{:?}", s.events(R_HUNTER));
     }
 }
 

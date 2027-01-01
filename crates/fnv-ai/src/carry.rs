@@ -2896,7 +2896,7 @@ impl Ai {
         if !alerted && !chatting && !ordered && !backing && matches!(self.agents[&actor].goal, Some(Goal::Follow(_))) {
             self.follow_step(game, nav, actor);
         }
-        if !alerted && !chatting && !ordered && !backing && self.agents[&actor].activity == Activity::Travelling {
+        if !alerted && !chatting && !ordered && !backing {
             self.travel_after(game, nav, actor);
         }
         if !quiet && !alerted && !chatting && !ordered && self.agents[&actor].errand.is_some() {
@@ -3208,22 +3208,29 @@ impl Ai {
 
     /// One update of a walk to a Travel package's place that is a person or a creature: it
     /// goes where that one is now, not where it stood when the walk began, and is there
-    /// once within the package's radius of it. Harkness goes up to Zimmer so, who walks
-    /// about Rivet City meanwhile (#9336) [hypothesis: the original's way to a place that
-    /// moves is not measured, observer check 9336-travel-to-someone-who-walks; design: the
-    /// way is planned again when that one has moved [`REPLAN_DISTANCE`] or a tenth of the
-    /// distance between them, if that is more, at most every [`REPLAN_SECONDS`]].
+    /// once within the package's radius, measured as `GetDistance` does (the packages that
+    /// take over at the place ask for the same distance). Harkness goes up to Zimmer so,
+    /// who walks about Rivet City meanwhile (#9336) [hypothesis: the original's way to a
+    /// place that moves is not measured, observer check 9336-travel-to-someone-who-walks;
+    /// design: the way is planned again when that one has moved [`REPLAN_DISTANCE`] or a
+    /// tenth of the distance between them, if that is more, at most every
+    /// [`REPLAN_SECONDS`]; one that has arrived sets off again, while the package is still
+    /// its own, when that one is [`REPLAN_DISTANCE`] out of the radius].
     fn travel_after(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
         let Some((package, now, radius)) = self.travel_target(game, actor) else { return };
+        let reach = radius.max(self.cfg.arrive);
         let a = &self.agents[&actor];
         let feet = Place { space: a.walker.space, pos: a.walker.feet };
-        if self.within(feet, now, radius) {
-            return self.arrived(game, nav, actor);
-        }
-        let Some(Goal::Near { place, .. }) = &a.goal else { return };
         let far = if feet.space == now.space { goal::dist(feet.pos, now.pos) } else { FAR_OFF };
+        let Some(Goal::Near { place, .. }) = &a.goal else { return };
         let moved = place.space != now.space || goal::dist(place.pos, now.pos) > (far / 10.0).max(REPLAN_DISTANCE);
-        if moved && game.time >= a.trip_started + REPLAN_SECONDS {
+        let again = match a.activity {
+            Activity::Travelling if feet.space == now.space && far <= reach => return self.arrived(game, nav, actor),
+            Activity::Travelling => moved,
+            Activity::There => moved && (feet.space != now.space || far > reach + REPLAN_DISTANCE),
+            _ => false,
+        };
+        if again && game.time >= a.trip_started + REPLAN_SECONDS {
             self.travel_on(game, nav, actor, package, now);
         }
     }
@@ -5530,6 +5537,8 @@ impl Ai {
             // docs/spec-notes/npc-behaviour-compare.md §8; a Goodsprings settler called
             // from 1,000 units the same, #4935).
             _ if own_walk || a.search.is_some() || a.chat.is_some() || a.walk_up.is_some() => false,
+            // Up to someone: [`Ai::travel_after`] measures it from where they are now.
+            _ if self.travel_target(game, actor).is_some() => false,
             (Some(Goal::Near { place, radius, .. }), _) => *radius > self.cfg.arrive && self.within(feet, *place, *radius),
             (Some(Goal::Inside { space, .. }), _) => feet.space == *space,
             _ => false,
@@ -5707,6 +5716,12 @@ impl Ai {
         }
         self.agents.get_mut(&actor).expect("listed").activity = Activity::There;
         reached(game, actor);
+        // Up to someone: what comes next is chosen now, not at its turn up to 20 s later,
+        // when they may have walked on [documented: GECK wiki, How Are Packages Evaluated,
+        // packages are evaluated again when one completes; design: only here so far, #9336].
+        if self.travel_target(game, actor).is_some() {
+            game.choose_package_next(actor);
+        }
         self.settle(game, Some(nav), actor);
     }
 
