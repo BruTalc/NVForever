@@ -925,17 +925,22 @@ impl PhysWorld {
                 c = c.restitution(o.restitution);
             }
             let h = self.w.insert_collider(c, Some(body));
-            if !leaf.materials.is_empty() {
-                self.materials.insert(h, leaf.materials);
-            } else if let Some(code) = o.code {
-                // A convex leaf: one material for the whole of it.
-                self.materials.insert(h, Arc::new([code]));
-            }
+            self.set_material(h, leaf.materials, o.code);
             if shell.is_finite() && shell > 0.0 {
                 self.shells.insert(h, shell);
             }
         }
         n
+    }
+
+    /// Collider `h`'s surface material: its triangles', or for a convex leaf the object's
+    /// `code` for the whole of it.
+    pub(crate) fn set_material(&mut self, h: ColliderHandle, triangles: Arc<[u32]>, code: Option<u32>) {
+        if !triangles.is_empty() {
+            self.materials.insert(h, triangles);
+        } else if let Some(code) = code {
+            self.materials.insert(h, Arc::new([code]));
+        }
     }
 
     /// A fixed body on a layer that stops actors only ([`crate::layers::actor_only`], the

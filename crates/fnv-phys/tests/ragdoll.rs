@@ -2496,6 +2496,29 @@ fn a_laid_object_rests_until_struck_and_moves_by_its_joined_parts() {
     assert!(w.push_ref(BONES + 1, [130.0, 100.0, 5.0], [0.0, 4800.0, 0.0], 300.0).is_none());
 }
 
+/// #9288: a shot at a placed object's jointed bodies finds the model's surface material,
+/// as one at its held bodies does; without one it would look and sound like dirt.
+#[test]
+fn an_objects_jointed_bodies_keep_their_surface_material() {
+    const BONES: u32 = 0x0015_3170;
+    let (rag, rest) = two_bones();
+    let mut rag = (*rag).clone();
+    rag.bodies[1].object.material = Some(6);
+    rag.bodies[2].object.shape = box_shell(5.0).into();
+    let rag = Arc::new(rag);
+    let mut w = ground();
+    w.lay_object_ragdoll(&start(BONES, &rag, &rest));
+    w.update_queries();
+    let mut under = |x: f32| {
+        let hit = w.queries().ray([x, 100.0, 50.0], [0.0, 0.0, -1.0], 100.0, &Filter::default()).expect("a bone");
+        assert!(matches!(hit.owner, Owner::Ref { form_id: BONES, .. }), "{:?}", hit.owner);
+        hit.material
+    };
+    assert_eq!(under(130.0), Some(6), "a convex shape: the object's");
+    assert_eq!(under(301.0), Some(0), "a mesh: its triangle's");
+    assert_eq!(under(110.0), None, "the model names none");
+}
+
 /// #9288: a laid skeleton does not stop a character, who shoves the bones in the way aside
 /// and leaves the others.
 #[test]

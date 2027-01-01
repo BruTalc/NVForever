@@ -342,10 +342,13 @@ owner's screenshot of the original shows one lying on the floor.
   shapes only, is laid down asleep as the model's bodies and constraints in place of the
   held ones (`PhysWorld::lay_object_ragdoll`), so that none moves until it is touched. Calm
   again, or after 20 s, it sleeps where it is, still loose. Its pose is kept over a cell
-  change while the game runs, and is not in saves. Many are placed partly in the floor, and
+  change while the game runs, and is not in saves; one still on its way down or up as the
+  cell is left is kept where it last lay. Many are placed partly in the floor, and
   one of those can be pushed out under it once stirred [observed in NVForever: the piles of
   a mirelurk nest]: one with a bone over nothing, or torn apart at a joint, is put back where
-  it last lay and held there. The grab key does not take it. Gory
+  it last lay and held. It is not held for good: a blast sets it loose again, and after a
+  cell change it is laid down loose; the same check then puts it back if it has to. A shot
+  at one finds the model's surface material. The grab key does not take it. Gory
   parts, whose skins are baked in the pose, containers and every other jointed model stay
   held.
 - Not checked: whether the original's bodies are solid in exactly this pose (no capture

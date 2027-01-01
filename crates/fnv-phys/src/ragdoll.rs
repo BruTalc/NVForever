@@ -714,7 +714,11 @@ impl PhysWorld {
                     .restitution(0.0)
                     .active_hooks(ActiveHooks::FILTER_CONTACT_PAIRS)
                     .user_data(owner);
-                self.w.insert_collider(c, Some(body));
+                let h = self.w.insert_collider(c, Some(body));
+                // What a shot at an object looks and sounds like (an actor's is its own).
+                if object {
+                    self.set_material(h, leaf.materials, o.material);
+                }
             }
             if !at_rest && !held {
                 self.set_mass(body, o.mass);

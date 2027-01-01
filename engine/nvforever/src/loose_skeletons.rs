@@ -15,7 +15,9 @@
 //! - **Put back**: many are placed partly in the floor. One of those stirred can be pushed
 //!   out under it, or jam there while the bones joined to it go on [observed: a mirelurk
 //!   nest's piles]. One with a bone over nothing at all, or torn apart at a joint, is put back
-//!   where it last lay, and held there [design].
+//!   where it last lay and held, until a blast sets it loose again or its cell is left (it is
+//!   laid loose on the way back); then the same check holds [design]. One off its height or
+//!   torn while its cell is left lies where it last lay too: nothing would wake it there.
 //! - One that a script moves is held as before [design: not met].
 //!
 //! Log: `loose skeletons: <ref> <model>: <n> bodies laid asleep[, where they were left]`,
@@ -113,24 +115,23 @@ fn script_moved(placed: &([f32; 3], [f32; 3]), pos: [f32; 3], rot: [f32; 3]) -> 
     (0..3).any(|i| (placed.0[i] - pos[i]).abs() > SCRIPT_MOVED || (placed.1[i] - rot[i]).abs() > SCRIPT_MOVED)
 }
 
-/// Whether nothing is under `p`: no collision, and no terrain either (one over it does not
-/// count). `false` while a cell near it is not loaded.
-fn over_nothing(phys: &mut PhysState, p: [f32; 3]) -> bool {
+/// Whether nothing is under `p`, a place on skeleton `id`: no collision but its own, and no
+/// terrain either (one over it does not count). `false` while a cell near it is not loaded.
+fn over_nothing(phys: &mut PhysState, id: u32, p: [f32; 3]) -> bool {
     if !phys.ready_near(p, 100.0) || phys.terrain_z(p[0], p[1]).is_some_and(|z| z < p[2] + DROPPED) {
         return false;
     }
-    let filter = fnv_phys::Filter { exclude_layers: fnv_phys::layers::object_ignores(), ..Default::default() };
+    let filter = fnv_phys::Filter { exclude_layers: fnv_phys::layers::object_ignores(), ..fnv_phys::Filter::excluding(fnv_phys::Key::Ref(id)) };
     phys.ray(p, [0.0, 0.0, -1.0], VOID, filter).is_none()
 }
 
 /// Why a moving skeleton has to be put back, if it has to.
-fn lost(phys: &mut PhysState, l: &Laid) -> Option<String> {
-    let gap = l.gap();
-    if gap > TORN * l.scale.max(1.0) {
+fn lost(phys: &mut PhysState, id: u32, l: &Laid) -> Option<String> {
+    if let Some(gap) = l.torn() {
         return Some(format!("joined bones {gap:.0} units apart"));
     }
     let under: Vec<usize> = l.lay.iter().zip(&l.now).enumerate().filter(|(_, (was, is))| was.translation[2] - is.translation[2] > DROPPED).map(|(i, _)| i).collect();
-    let i = under.into_iter().find(|&i| over_nothing(phys, l.now[i].translation))?;
+    let i = under.into_iter().find(|&i| over_nothing(phys, id, l.now[i].translation))?;
     Some(format!("body {i} is over nothing, {:.0} units down", l.lay[i].translation[2] - l.now[i].translation[2]))
 }
 
@@ -139,6 +140,17 @@ impl Laid {
     fn gap(&self) -> f32 {
         let nodes: Vec<Option<Iso>> = self.now.iter().copied().map(Some).collect();
         fnv_phys::ragdoll::widest_joint_gap(&self.data, self.scale, &[], &nodes).map_or(0.0, |g| g.1)
+    }
+
+    /// The gap of its worst joint, if that is torn apart.
+    fn torn(&self) -> Option<f32> {
+        Some(self.gap()).filter(|&g| g > TORN * self.scale.max(1.0))
+    }
+
+    /// Whether it is on its way down or up, or torn: no place to lay it asleep.
+    fn unsettled(&self) -> bool {
+        let off = |(was, is): (&Iso, &Iso)| (was.translation[2] - is.translation[2]).abs() > DROPPED;
+        self.moving.is_some() && (self.lay.iter().zip(&self.now).any(off) || self.torn().is_some())
     }
 }
 
@@ -158,8 +170,9 @@ impl LooseSkeletons {
     fn take_up(&mut self, phys: &mut PhysState, id: u32) {
         let Some(l) = self.laid.remove(&id) else { return };
         phys.world.remove_ragdoll(id);
-        if l.now.iter().zip(&l.placed).any(|(a, b)| distance(a, b) > MOVED) {
-            self.left.insert(id, l.now);
+        let left = if l.unsettled() { l.lay } else { l.now };
+        if left.iter().zip(&l.placed).any(|(a, b)| distance(a, b) > MOVED) {
+            self.left.insert(id, left);
         }
     }
 }
@@ -302,7 +315,7 @@ fn follow(mut loose: ResMut<LooseSkeletons>, phys: Option<ResMut<PhysState>>, sk
         }
         let rests = asleep || l.calm >= CALM_TIME || *t >= MAX_MOVING;
         if l.window == 0.0 || rests {
-            if let Some(why) = lost(&mut phys, l) {
+            if let Some(why) = lost(&mut phys, id, l) {
                 info!("loose skeletons: {id:08X} put back and held: {why}");
                 l.now = l.lay.clone();
                 let start = RagdollStart { form_id: id, ragdoll: &l.data, scale: l.scale, nodes: &l.now, velocity: [0.0; 3], parts: &[], asleep: true };
@@ -354,5 +367,83 @@ mod tests {
         l.take_up(&mut phys, 2);
         assert!(l.laid.is_empty() && !l.left.contains_key(&1));
         assert_eq!(l.left[&2][0].translation[0], 30.0);
+    }
+
+    const BONES: u32 = 0x0015_3170;
+
+    fn at(p: [f32; 3]) -> Iso {
+        Iso { translation: p, rotation: Iso::IDENTITY.rotation }
+    }
+
+    /// Two joined bones, end to end along x, whose nodes lie inside their shapes.
+    fn bones() -> Arc<Ragdoll> {
+        use fnv_collide::ragdoll::{JointKind, RagdollBody, RagdollJoint};
+        let bone = |x: f32| RagdollBody {
+            object: fnv_collide::CollisionObject {
+                node: None,
+                node_block: 0,
+                node_transform: at([x, 0.0, 0.0]),
+                body_transform: Iso::IDENTITY,
+                motion: Motion::Dynamic,
+                layer: 4,
+                mass: 4.0,
+                friction: 0.3,
+                restitution: 0.0,
+                shape: fnv_collide::Shape::Capsule { a: [0.0; 3], b: [20.0, 0.0, 0.0], radius: 3.0 }.into(),
+                shell: 0.0,
+                material: None,
+                wind: false,
+            },
+            linear_damping: 0.1,
+            angular_damping: 0.05,
+            stored: at([x, 0.0, 0.0]),
+            unit: 7.0,
+            inertia: None,
+        };
+        let joint = RagdollJoint { block: 0, a: 0, b: 1, pivot_a: [20.0, 0.0, 0.0], pivot_b: [0.0; 3], kind: JointKind::Ball, max_friction: 0.0, strength: None };
+        Arc::new(Ragdoll { bodies: vec![bone(0.0), bone(20.0)], joints: vec![joint], problems: vec![] })
+    }
+
+    /// The two bones, which last lay at height `lay` and are at `now`, `apart` more than
+    /// their joint allows; placed at 0.
+    fn stirred(lay: f32, now: f32, apart: f32) -> Laid {
+        let pair = |z: f32, apart: f32| vec![at([0.0, 0.0, z]), at([20.0 + apart, 0.0, z])];
+        Laid { on: Entity::PLACEHOLDER, data: bones(), scale: 1.0, now: pair(now, apart), placed: pair(0.0, 0.0), lay: pair(lay, 0.0), draw: false, moving: Some(1.0), since: vec![], window: 0.0, calm: 0.0, built: 0 }
+    }
+
+    #[test]
+    fn a_bone_does_not_lie_on_itself() {
+        let world = |l: &Laid, floor: Option<f32>| {
+            let mut phys = PhysState::default();
+            phys.space = nvf_play::phys::cells::Space::Interior(7);
+            phys.cells.insert(nvf_play::phys::cells::PhysCell::Interior(7), Default::default());
+            if let Some(z) = floor {
+                phys.world.add_terrain((0, 0), &vec![z; fnv_world::land::SIDE * fnv_world::land::SIDE]);
+            }
+            phys.world.lay_object_ragdoll(&RagdollStart { form_id: BONES, ragdoll: &l.data, scale: 1.0, nodes: &l.now, velocity: [0.0; 3], parts: &[], asleep: false });
+            phys
+        };
+        let l = stirred(0.0, -100.0, 0.0);
+        assert!(lost(&mut world(&l, None), BONES, &l).is_some(), "its own shape is no floor");
+        assert!(lost(&mut world(&l, Some(-120.0)), BONES, &l).is_none(), "on a ledge below");
+        let l = stirred(0.0, -5.0, 0.0);
+        assert!(lost(&mut world(&l, None), BONES, &l).is_none(), "settled a little");
+    }
+
+    /// The cell is left while one still falls: nothing would wake it where it was then.
+    #[test]
+    fn one_falling_or_torn_as_its_cell_is_left_is_kept_where_it_last_lay() {
+        let left = |l: Laid| {
+            let (mut all, mut phys) = (LooseSkeletons::default(), PhysState::default());
+            all.laid.insert(BONES, l);
+            all.take_up(&mut phys, BONES);
+            all.left.remove(&BONES).map(|n| n[1].translation)
+        };
+        assert_eq!(left(stirred(-10.0, -300.0, 0.0)), Some([20.0, 0.0, -10.0]), "falling");
+        assert_eq!(left(stirred(-10.0, 90.0, 0.0)), Some([20.0, 0.0, -10.0]), "thrown up by a blast");
+        assert_eq!(left(stirred(-10.0, -10.0, 60.0)), Some([20.0, 0.0, -10.0]), "torn");
+        assert_eq!(left(stirred(0.0, -300.0, 0.0)), None, "as placed, if it was never moved before");
+        assert_eq!(left(stirred(-10.0, -14.0, 2.0)), Some([22.0, 0.0, -14.0]), "sliding on the floor: where it is");
+        assert_eq!(left(Laid { moving: None, ..stirred(0.0, -300.0, 0.0) }), Some([20.0, 0.0, -300.0]), "at rest down a shaft: there");
     }
 }
