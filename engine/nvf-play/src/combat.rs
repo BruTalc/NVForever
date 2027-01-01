@@ -2114,6 +2114,7 @@ impl Combat {
         if grenade_restitution != restitution {
             info!("combat: fGrenadeRestitution {restitution} is no share of a speed: read as {grenade_restitution}");
         }
+        let grenade_friction = forms.setting(live_settings::GRENADE_FRICTION).unwrap_or(CombatTuning::default().grenade_friction);
         let fists = forms.by_edid("Fists");
         Combat {
             forms,
@@ -2122,6 +2123,7 @@ impl Combat {
             settings_revision: 0,
             tuning: CombatTuning {
                 grenade_restitution,
+                grenade_friction,
                 ..CombatTuning::default()
             },
             weapon: None,
@@ -2667,6 +2669,11 @@ impl Combat {
     pub fn magazine_for_save(&self) -> Option<(u32, u32)> {
         let cy = self.cycle.as_ref().filter(|c| !c.no_ammo)?;
         Some((self.weapon?.0, cy.magazine))
+    }
+
+    /// The weapon in hand and the type of ammo it is loaded with (`Game::player_loaded`).
+    pub fn loaded_ammo(&self) -> Option<(FormId, FormId)> {
+        self.weapon.zip(self.ammo)
     }
 
     /// Write the rounds in the weapon in hand onto its equipped unit in the player's
@@ -4672,6 +4679,8 @@ struct PhysView<'a> {
     /// The characters of the actors another system walks (`PhysState::npcs`).
     npcs: Vec<Key>,
     actors: Vec<(ActorId, V3, f32)>,
+    /// Where each of `actors` stands ([`CombatWorld::stands_at`]).
+    standing: HashMap<ActorId, V3>,
     /// Published scaled BBX widths used by actor blocking [design, #2535].
     actor_block_radii: &'a HashMap<u32, f32>,
     /// The corpses whose ragdoll took over from their hit volume (`crate::hitvol`), with
@@ -4849,6 +4858,10 @@ impl CombatWorld for PhysView<'_> {
         self.actors.iter().chain(&self.corpses).filter(near).map(|&(id, c, _)| (id, c)).collect()
     }
 
+    fn stands_at(&self, actor: ActorId) -> Option<V3> {
+        self.standing.get(&actor).copied()
+    }
+
     fn aim_points(&self, actor: ActorId) -> Vec<V3> {
         let physics = self.physics.borrow();
         if self.actors.iter().any(|&(id, ..)| id == actor) {
@@ -4936,6 +4949,18 @@ fn view<'p>(phys: &'p mut PhysState, script: Option<&ScriptState>, sim: Option<&
     let ghosts = ghosts(script, phys, sim);
     let mut actors: Vec<(ActorId, V3, f32)> =
         phys.world.actor_volumes().filter_map(|id| phys.world.actor_volume(id).map(|v| (id as ActorId, v.center(), v.radius))).collect();
+    // Where they stand is the reference's position; a co-op player's stand-in is met where its
+    // hit volume is, ahead of its drawn body (`crate::hitvol::CoopHitPoses`) [design].
+    let game = script.and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+    let mut standing: HashMap<ActorId, V3> = actors
+        .iter()
+        .filter_map(|&(a, ..)| {
+            let id = FormId(a as u32);
+            let led = game.is_some_and(|g| g.is_coop_player(id));
+            let at = sim.filter(|_| !led).and_then(|s| s.world.peek(id)).map(|r| r.pos);
+            at.or_else(|| phys.world.actor_volume(id.0).map(|v| v.feet)).map(|p| (a, p))
+        })
+        .collect();
     // The player has no hit volume (its capsule is its body), so it was never among the
     // actors a blast reaches: mines, grenades and an NPC's incinerator did it no harm
     // (the owner's playtest list 7 items 19 and 29). Its capsule's middle stands in for
@@ -4943,6 +4968,7 @@ fn view<'p>(phys: &'p mut PhysState, script: Option<&ScriptState>, sim: Option<&
     if let Some(ch) = phys.player.as_ref() {
         let h = ch.params.height.max(0.0);
         actors.push((PLAYER, [ch.feet[0], ch.feet[1], ch.feet[2] + h / 2.0], ch.params.radius));
+        standing.insert(PLAYER, ch.feet);
     }
     // A corpse's hit volume is dropped once its ragdoll is built (`crate::hitvol`): blasts
     // reach it by its ragdoll's bodies instead, or a mine or grenade beside a settled corpse
@@ -4958,7 +4984,7 @@ fn view<'p>(phys: &'p mut PhysState, script: Option<&ScriptState>, sim: Option<&
     let player = phys.player.as_ref().map(|c| c.key());
     let npcs = phys.npcs.values().map(|b| b.ch.key()).collect();
     let held = phys.world.held_key();
-    PhysView { physics: std::cell::RefCell::new(&mut phys.world), player, npcs, actors, actor_block_radii: &phys.actor_block_radii, corpses, ghosts, protected: Vec::new(), passes: layers::shot_ignores(), only: std::cell::Cell::new(None), held }
+    PhysView { physics: std::cell::RefCell::new(&mut phys.world), player, npcs, actors, standing, actor_block_radii: &phys.actor_block_radii, corpses, ghosts, protected: Vec::new(), passes: layers::shot_ignores(), only: std::cell::Cell::new(None), held }
 }
 
 fn coop_blocks_hit(script: Option<&ScriptState>, by: Option<FormId>, target: FormId) -> bool {
@@ -7487,7 +7513,9 @@ fn hit_actor_inner(
     }
     // The hit's effects go on before its damage (`hit_effects`).
     let span = info_span!("combat::hit_effects").entered();
-    with_world(rt, sim, |rt| hit_effects::apply(&mut rt.game, &mut stats.hit_effects, target, effects, info.attacker));
+    if !effects.is_empty() {
+        with_world(rt, sim, |rt| rt.game.hit_to_come(target, f64::from(dealt), &info, |g| hit_effects::apply(g, &mut stats.hit_effects, target, effects, info.attacker)));
+    }
     drop(span);
     let span = info_span!("combat::game_hit").entered();
     let mut r = with_world(rt, sim, |rt| rt.game.hit(target, dealt as f64, info));
@@ -7666,7 +7694,9 @@ fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, i
         let health = with_world(rt, sim, |rt| fnv_game::functions::actor_value(&mut rt.game, FormId::PLAYER_REF, fnv_game::actor_values::HEALTH).unwrap_or(0.0));
         return Some(HitResult { health, immune: true, ..HitResult::default() });
     }
-    with_world(rt, sim, |rt| hit_effects::apply(&mut rt.game, &mut stats.hit_effects, FormId::PLAYER_REF, effects, info.attacker));
+    if !effects.is_empty() {
+        with_world(rt, sim, |rt| rt.game.hit_to_come(FormId::PLAYER_REF, f64::from(dealt), &info, |g| hit_effects::apply(g, &mut stats.hit_effects, FormId::PLAYER_REF, effects, info.attacker)));
+    }
     let limb_before = info.limb.and_then(|l| with_world(rt, sim, |rt| fnv_game::functions::actor_value(&mut rt.game, FormId::PLAYER_REF, l.condition).ok()));
     let mut r = with_world(rt, sim, |rt| rt.game.hit(FormId::PLAYER_REF, dealt as f64, info));
     if r.corpse {
@@ -10834,6 +10864,16 @@ fn throw_casing(casings: &mut MessageWriter<CasingFx>, anim: &WeaponAnim, fx: Op
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_casing_events(id: FormId, fx: &fnv_combat::fx::WeaponFx) -> Vec<CasingFx> {
+    let mut world = bevy::prelude::World::new();
+    world.init_resource::<Messages<CasingFx>>();
+    let mut state = bevy::ecs::system::SystemState::<MessageWriter<CasingFx>>::new(&mut world);
+    let anim = WeaponAnim { casing: Some(([0.0; 3], [0.0, 0.0, 1.0])), ..Default::default() };
+    throw_casing(&mut state.get_mut(&mut world).unwrap(), &anim, Some(fx), id, &Rules::defaults());
+    world.resource_mut::<Messages<CasingFx>>().drain().collect()
+}
+
 pub fn clip_timing(attack: Option<(f32, Option<f32>, Option<f32>)>, reload: Option<(f32, Option<f32>)>, reload_open: Option<f32>, next_attack: Option<(f32, &str)>, attach: Option<f32>) -> ClipTiming {
     ClipTiming {
         attach_time: attach,
@@ -11008,6 +11048,19 @@ mod tests {
         assert!(!take_mine_mark(&mut c.mine_blasts, e, at));
         // A destructible's stage blast (a shot mine's) stays in its game.
         assert!(!blast_is_shared(true));
+    }
+
+    /// The load order's `fGrenadeFriction` reaches the roll.
+    #[test]
+    fn a_grenades_friction_is_the_load_orders() {
+        use super::*;
+        for (set, read) in [(None, 5.0), (Some(2000.0), 2000.0)] {
+            let mut forms = CombatForms::default();
+            if let Some(v) = set {
+                forms.settings.insert("fgrenadefriction".into(), fnv_sim::settings::Setting::Float(v));
+            }
+            assert_eq!(Combat::from_forms(forms).tuning.grenade_friction, read, "{set:?}");
+        }
     }
 
     #[test]
@@ -13671,6 +13724,31 @@ mod tests {
             let stats = app.world().resource::<CombatStats>();
             assert_eq!(stats.swings, 1);
             assert_eq!(stats.melee_hits, 0);
+        }
+
+        #[test]
+        fn code_mod_is_aiming_includes_an_unarmed_block_without_sights() {
+            use fnv_script::vm::XVal;
+
+            let mut app = make_app(false, false);
+            app.add_systems(PostUpdate, crate::script_input::tell_player_state);
+            let ctx = fnv_game::functions::Ctx {
+                unit: "mod".into(), opcode: 0, on: None, self_ref: None,
+                action_ref: None, quest: None, inst: None, in_condition: false,
+            };
+            for (held, expected) in [(true, 1.0), (false, 0.0)] {
+                let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+                if held {
+                    mouse.press(MouseButton::Right);
+                } else {
+                    mouse.release(MouseButton::Right);
+                }
+                step(&mut app, 0.05);
+                let mut script = app.world_mut().resource_mut::<ScriptState>();
+                let game = &mut script.rt.as_mut().unwrap().game;
+                assert!(!game.jip2.told.sights_up);
+                assert_eq!(game.invoke_gameplay_extender("IsAiming", &ctx, &[]), Some(Ok(XVal::Num(expected))));
+            }
         }
 
         #[test]
