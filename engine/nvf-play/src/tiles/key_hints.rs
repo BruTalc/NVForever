@@ -11,6 +11,7 @@
 use super::stats_menu::find_named;
 use fnv_ui::expr::{Arg, Op};
 use fnv_ui::{TileId, Ui, Value};
+use crate::pad::{Labels, MenuAt};
 use bevy::prelude::*;
 
 pub(super) const LABEL: &str = "PCShortcutLabel";
@@ -66,6 +67,50 @@ pub(super) fn show_key(ui: &mut Ui, button: TileId) {
 pub(super) fn show_key_at(ui: &mut Ui, path: &str) {
     if let Some(button) = ui.find_tile(path) {
         show_key(ui, button);
+    }
+}
+
+/// The key a page writes beside one of its buttons: the device's in use, and every text that is
+/// NVForever's or the file's own there, so that a script's own text is known from them.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct KeyHint {
+    pub text: String,
+    ours: Vec<String>,
+}
+
+impl KeyHint {
+    /// The load order's string `setting` (the file's `_PCButtonText`) on the keyboard, the
+    /// button that presses one of `keys` in the menu `at` with a controller
+    /// (`crate::pad::game_hint`).
+    pub fn of_game(game: &fnv_game::Game<'_>, setting: &str, keys: &[KeyCode], at: MenuAt) -> KeyHint {
+        let file = fnv_game::ui_loading::game_string(game, setting);
+        KeyHint::new(crate::pad::game_hint(&file, keys, at), file, keys, at)
+    }
+
+    /// The first of `keys` on the keyboard, where the file's string (`setting`) names a key
+    /// that does something else in NVForever's menu.
+    pub fn of_keys(game: &fnv_game::Game<'_>, setting: &str, keys: &[KeyCode], at: MenuAt) -> KeyHint {
+        KeyHint::new(crate::pad::hint(keys, at), fnv_game::ui_loading::game_string(game, setting), keys, at)
+    }
+
+    fn new(text: String, file: String, keys: &[KeyCode], at: MenuAt) -> KeyHint {
+        let mut ours = vec![file.trim().to_string()];
+        for l in [Labels::Keys, Labels::Xbox, Labels::PlayStation] {
+            let name = crate::pad::hint_name_as(keys, at, l);
+            ours.extend([format!("{name})"), format!("[{name}]")]);
+        }
+        KeyHint { text, ours }
+    }
+
+    /// Write the key beside the button at `path`, and show it ([`show_key`]). A text a script
+    /// or a mod's file put there stays.
+    pub fn write(&self, ui: &mut Ui, path: &str) {
+        let Some(button) = ui.find_tile(path) else { return };
+        show_key(ui, button);
+        let now = ui.tile(button).get("_PCButtonText").map(|v| v.text().trim().to_string());
+        if now.is_none_or(|t| t != self.text && self.ours.contains(&t)) {
+            ui.set_trait(button, "_PCButtonText", Value::Str(self.text.clone()));
+        }
     }
 }
 
@@ -186,7 +231,6 @@ mod tests {
     #[test]
     fn a_change_of_device_alone_reaches_the_trader_and_the_container() {
         use crate::menu::model::{MenuModel, Mode};
-        use crate::pad::Labels;
         use crate::script::{ScriptState, MENU_BARTER, MENU_CONTAINER};
         use crate::tiles::{barter_menu, container_menu, draw, vanilla, write_container, HAS_CONTROLLER};
         use fnv_sim::FormId;
@@ -236,6 +280,102 @@ mod tests {
                 let menu = tree.menus().next().unwrap();
                 let seen: Vec<String> = shown(tree, menu).iter().map(|k| k.rsplit(' ').next().unwrap().to_string()).collect();
                 assert_eq!(seen, keys, "trader: {barter}, turn {turn}");
+            }
+        }
+    }
+
+    /// #11277: the Wait, quantity and tutorial menus through their own write systems, open and at
+    /// rest. A change of the device alone writes the keys anew, connected controller or not, each
+    /// shown once; a script's own text on a button stays over every change.
+    #[test]
+    fn a_change_of_device_alone_reaches_the_wait_quantity_and_tutorial_menus() {
+        use crate::menu::model::{MenuModel, Mode, Quantity};
+        use crate::script::ScriptState;
+        use crate::tiles::{draw, menus, tutorial_menu, vanilla, wait_menu, HAS_CONTROLLER};
+        use fnv_sim::FormId;
+
+        // Each button of the file with its key tiles and the file's own key.
+        let keyed = |xml: &str, buttons: &[(&str, &str)]| {
+            buttons.iter().fold(xml.to_string(), |xml, (name, key)| {
+                let at = xml.find(&format!("name=\"{name}\">")).expect("the button") + format!("name=\"{name}\">").len();
+                format!("{}<_PCButtonText>{key}</_PCButtonText>{FIXTURE}{}", &xml[..at], &xml[at..])
+            })
+        };
+        const WAIT: usize = 0;
+        const QUANTITY: usize = 1;
+        const TUTORIAL: usize = 2;
+        for (page, keys, pad, own) in [
+            (WAIT, ["E)", "X)"].as_slice(), ["A)", "B)"].as_slice(), "SleepWaitMenu/NOGLOW_BRANCH/SWM_MainRect/SWM_CancelButton"),
+            (QUANTITY, &["A)", "E)"], &["A)", "B)"], "QuantityMenu/NOGLOW_BRANCH/QM_MainRect/QM_CancelButton"),
+            (TUTORIAL, &["A)", "S)", "E)"], &["RT)", "LT)", "B)"], "TutorialMenu/NOGLOW_BRANCH/TM_Background/TM_depth_rect/TM_close_button"),
+        ] {
+            let _own = crate::pad::labels_at(Labels::Keys);
+            let mut script = ScriptState::over_no_plugins();
+            let game = &mut script.rt.as_mut().unwrap().game;
+            game.ui_files = Some(Box::new(MemSource::default()));
+            let mut app = App::new();
+            // The labels are this thread's.
+            app.edit_schedule(Update, |s| { s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new()); });
+            app.init_resource::<Assets<Image>>().init_resource::<draw::TileFonts>().init_resource::<crate::pause::ModsEntry>().init_resource::<Time>();
+            let switch = vanilla::TileMenus { sleep_wait: page == WAIT, quantity: page == QUANTITY, tutorial: page == TUTORIAL, ..Default::default() };
+            match page {
+                WAIT => {
+                    game.ui_tree = wait_menu::tests::menu_changed(|x| keyed(x, &[("SWM_WaitButton", "W)"), ("SWM_CancelButton", "E)")]));
+                    game.menu = Some(crate::script::MENU_SLEEP_WAIT);
+                    app.insert_resource(crate::wait::WaitMenu(Some(crate::wait::model::Model::open(false)))).insert_resource(crate::wait::model::Words::default());
+                }
+                QUANTITY => {
+                    let buttons = r#"<rect name="QM_OKButton"></rect><rect name="QM_CancelButton"></rect><rect name="QM_AmountMeter"/>"#;
+                    menus::tests::load_whole_prompt(&mut game.ui_tree, |x| keyed(&x.replace(r#"<rect name="QM_AmountMeter"/>"#, buttons), &[("QM_OKButton", "A)"), ("QM_CancelButton", "E)")]));
+                    game.menu = Some(crate::script::MENU_CONTAINER);
+                    let mut m = MenuModel::test_empty(Mode::Container(FormId(0x100)));
+                    m.quantity = Some(Quantity { cmd: crate::menu::model::Command::One, side: crate::menu::model::Side::Player, row: 0, item: None, units: None, max: 5, amount: 2, label: None });
+                    app.insert_resource(crate::menu::ActiveMenu(Some(m)));
+                }
+                _ => {
+                    game.ui_tree = tutorial_menu::tests::menu_changed(|x| keyed(&x.replace("<target>&true;</target><text name=\"button_text\"/>", "<text name=\"button_text\"/>"), &[("TM_next_button", "A)"), ("TM_prev_button", "S)"), ("TM_close_button", "E)")]));
+                    game.menu = Some(fnv_game::game::menus::TUTORIAL);
+                    // More than one page: Next and Previous show.
+                    game.tutorial = vec![FormId(0x100), FormId(0x101)];
+                }
+            }
+            app.insert_resource(switch)
+                .insert_resource(crate::sim::test_world::sim(vec![], vec![]))
+                .insert_resource(script)
+                .init_resource::<crate::tutorial_menu::TutorialView>();
+            crate::tiles::install_menu_writers_for_tests(&mut app);
+
+            let seen = |app: &mut App| {
+                let mut state = app.world_mut().resource_mut::<ScriptState>();
+                let tree = &mut state.rt.as_mut().unwrap().game.ui_tree;
+                tree.update();
+                let menu = tree.menus().next().unwrap();
+                shown(tree, menu).iter().map(|k| k.rsplit(' ').next().unwrap().to_string()).collect::<Vec<_>>()
+            };
+            let turn = |app: &mut App, device: Labels, connected: f64| {
+                crate::pad::set_labels(device);
+                let mut state = app.world_mut().resource_mut::<ScriptState>();
+                let tree = &mut state.rt.as_mut().unwrap().game.ui_tree;
+                let globals = tree.globals();
+                tree.set_trait(globals, HAS_CONTROLLER, Value::Num(connected));
+                app.update();
+            };
+            let turns = [(Labels::Keys, 0.0), (Labels::Xbox, 1.0), (Labels::Keys, 1.0), (Labels::Xbox, 1.0), (Labels::Keys, 0.0)];
+            for (i, (device, connected)) in turns.into_iter().enumerate() {
+                turn(&mut app, device, connected);
+                assert_eq!(seen(&mut app), if device == Labels::Keys { keys } else { pad }, "page {page}, turn {i}");
+            }
+            // The last button's text a script's own.
+            let mut state = app.world_mut().resource_mut::<ScriptState>();
+            let tree = &mut state.rt.as_mut().unwrap().game.ui_tree;
+            let button = tree.find_tile(own).unwrap();
+            tree.set_trait(button, "_PCButtonText", Value::Str("Mine".into()));
+            for (i, (device, connected)) in turns.into_iter().enumerate() {
+                turn(&mut app, device, connected);
+                let all = seen(&mut app);
+                let wanted = if device == Labels::Keys { keys } else { pad };
+                let (last, rest) = all.split_last().unwrap();
+                assert_eq!((last.as_str(), rest), ("Mine", wanted[..wanted.len() - 1].iter().map(|s| s.to_string()).collect::<Vec<_>>().as_slice()), "page {page}, a script's text, turn {i}");
             }
         }
     }
