@@ -146,9 +146,18 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
   11228-lists-and-settings-over-a-load.
 - A list that holds a form made while the game runs (TempCloneForm) is not handed over:
   that form is gone, and the mod's block makes both again [design].
-- **Still lost at a load during play** (#11228): effect lists of magic items, perks,
-  packages, dialogue records and destruction data. Each is a whole changed record or a
-  table of its own; they are kept at a load within one process.
+- **Perks, magic items' effects and packages** (#11228, `fnv_game::record_edits`): a perk's
+  level, flags and entry values (SetPerkLevel, SetPerkFlag, SetNthPerkEntryValue1 and 2), an
+  effect's values and base effect (SetNthEffectTraitNumeric, SetNthEffectBase), a package's
+  flags and target (SetPackageFlag, SetPackageTargetReference). Each record goes over whole,
+  by the same rule as a list. These are the functions of that kind the two scanned mod lists
+  use [observed: docs/handoff/modlist-function-counts.json]; that the original keeps them
+  over a load during play is [hypothesis: not savebaked, not measured].
+- **Still lost at a load during play** (#11228), none of it used in those two lists: entries
+  added to or taken from a perk or an effect list (a perk with one is left out whole), a
+  perk entry's form, function and text, a package's location, dialogue
+  records, destruction data. They are kept at a load within one
+  process.
 
 ## 6. Open (to observe), collected
 

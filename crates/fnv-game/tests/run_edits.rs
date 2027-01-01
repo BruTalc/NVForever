@@ -21,6 +21,11 @@ const CHEST: FormId = FormId(0x812);
 const HOUND: FormId = FormId(0x813);
 const WOLF: FormId = FormId(0x814);
 const PACK: FormId = FormId(0x815);
+const QUICK: FormId = FormId(0x816);
+const DOSE: FormId = FormId(0x817);
+const STROLL: FormId = FormId(0x818);
+const MGEF_A: FormId = FormId(0x819);
+const MGEF_B: FormId = FormId(0x81A);
 
 struct Fixture {
     data: GameData,
@@ -36,8 +41,33 @@ fn fixture() -> Fixture {
     };
     let setting = |id: u32, name: &str, data: [u8; 4]| record(b"GMST", 0, id, &[sub(b"EDID", z(name)), sub(b"DATA", data.to_vec())]);
     let chest = [sub(b"EDID", z("Chest")), sub(b"CNTO", [ITEM_A.0.to_le_bytes(), 1i32.to_le_bytes()].concat()), sub(b"DATA", vec![0; 5])];
+    let u32s = |v: &[u32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    // A perk of one entry point with one number, an actor effect of two entries, a package.
+    let quick = [
+        sub(b"EDID", z("Quick")),
+        sub(b"DATA", vec![0, 2, 1, 1, 0]),
+        sub(b"PRKE", vec![2, 0, 0]),
+        sub(b"DATA", vec![23, 3, 1]),
+        sub(b"EPFT", vec![1]),
+        sub(b"EPFD", 1.5f32.to_le_bytes().to_vec()),
+        sub(b"PRKF", vec![]),
+    ];
+    let efit = |magnitude: u32| sub(b"EFIT", [u32s(&[magnitude, 0, 30, 0]), (-1i32).to_le_bytes().to_vec()].concat());
+    let efid = || sub(b"EFID", MGEF_A.0.to_le_bytes().to_vec());
+    let dose = [sub(b"EDID", z("Dose")), sub(b"SPIT", vec![0; 16]), efid(), efit(4), efid(), efit(6)];
+    let stroll = [
+        sub(b"EDID", z("Stroll")),
+        sub(b"PKDT", vec![0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0]),
+        sub(b"PLDT", [3i32.to_le_bytes(), [0; 4], [0; 4]].concat()),
+        sub(b"PSDT", vec![0xFF, 0xFF, 0, 0xFF, 0, 0, 0, 0]),
+    ];
+    let mgef = |id: FormId, name: &str| record(b"MGEF", 0, id.0, &[sub(b"EDID", z(name)), sub(b"DATA", vec![0; 72])]);
     let bytes = [
         tes4(),
+        top(b"MGEF", &[mgef(MGEF_A, "MgefA"), mgef(MGEF_B, "MgefB")].concat()),
+        top(b"SPEL", &record(b"SPEL", 0, DOSE.0, &dose)),
+        top(b"PERK", &record(b"PERK", 0, QUICK.0, &quick)),
+        top(b"PACK", &record(b"PACK", 0, STROLL.0, &stroll)),
         top(b"GMST", &[setting(0x820, "fMadeUp", 2.0f32.to_le_bytes()), setting(0x821, "iMadeUp", 5i32.to_le_bytes())].concat()),
         top(b"MISC", &[misc(ITEM_A, "ItemA"), misc(ITEM_B, "ItemB"), misc(ITEM_C, "ItemC")].concat()),
         top(b"CREA", &[record(b"CREA", 0, HOUND.0, &[sub(b"EDID", z("Hound"))]), record(b"CREA", 0, WOLF.0, &[sub(b"EDID", z("Wolf"))])].concat()),
@@ -215,4 +245,66 @@ fn flags_keywords_and_respawning_go_along() {
     assert!(new.world.container_respawns(CHEST));
     assert!(new.jip2.keywords[&ITEM_A].contains("madeup"));
     assert_eq!(sent(&new), sent(&g));
+}
+
+type Effects = Vec<(FormId, u32, u32)>;
+
+/// What a script reads of the perk, the effects and the package.
+fn records(g: &Game) -> (u8, bool, f32, Effects, u32, Option<fnv_game::package::Target>) {
+    let perk = g.perk_def(QUICK).unwrap();
+    let fnv_game::data::PerkEffect::EntryPoint(entry) = &perk.entries[0].effect else { panic!("an entry point") };
+    let effects = g.effect_list(DOSE).iter().map(|e| (e.effect, e.magnitude, e.duration)).collect();
+    let package = g.package_def(&STROLL).unwrap();
+    (perk.min_level, perk.hidden, fnv_game::perks::first_value(entry).unwrap(), effects, package.flags, package.target)
+}
+
+const RECORDS: &str = "SetNthPerkEntryValue1 Quick 0 (2 * GetNthPerkEntryValue1 Quick 0)\n\
+    SetPerkLevel Quick 9\n\
+    SetPerkFlag Quick 2 1\n\
+    SetNthEffectTraitNumeric Dose 1 0 (2 * GetNthEffectTraitNumeric Dose 1 0)\n\
+    SetNthEffectBase Dose 0 MgefB\n\
+    SetPackageFlag Stroll 9 1\n\
+    SetPackageTargetReference Stroll Player";
+
+/// #11228: what mods change of perks, effects and packages goes along, whether it was made
+/// once in play or is made again by a block under GetGameRestarted that multiplies.
+#[test]
+fn perks_effects_and_packages_go_along_and_grow_only_once() {
+    let f = fixture();
+    let mut g = game(&f);
+    let plain = records(&g);
+    assert_eq!((plain.0, plain.1, plain.2, plain.4, plain.5), (2, false, 1.5, 0, None));
+    assert_eq!(plain.3, [(MGEF_A, 4, 30), (MGEF_A, 6, 30)]);
+    run(&mut g, RECORDS);
+    let edited = records(&g);
+    assert_eq!((edited.0, edited.1, edited.2, edited.4), (9, true, 3.0, 1 << 9));
+    assert_eq!(edited.3, [(MGEF_B, 4, 30), (MGEF_A, 12, 30)]);
+    assert!(edited.5.is_some());
+
+    let save = g.checked_snapshot().unwrap();
+    let mut new = load(&f, &g, &save);
+    for _ in 0..2 {
+        assert_eq!(records(&new), edited);
+        run(&mut new, &format!("if GetGameRestarted\n{RECORDS}\nendif"));
+        assert_eq!(records(&new), edited, "the block ran once, at the launch");
+        new = load(&f, &new, &save);
+    }
+    assert_eq!(sent(&new), sent(&g));
+    // Nothing of it is in the save.
+    let world = World::restore(&f.forms, &f.refs, &save.sim).unwrap();
+    let fresh = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &save).unwrap();
+    assert_eq!(records(&fresh), plain);
+}
+
+/// A perk with an entry a script added is left out: a value's place among the entries
+/// would not be the record's.
+#[test]
+fn a_perk_with_an_added_entry_is_not_handed_over() {
+    let f = fixture();
+    let mut g = game(&f);
+    run(&mut g, "SetPerkLevel Quick 9");
+    let added = g.perk_def(QUICK).unwrap().entries[0].clone();
+    g.lu3.perk_edits.get_mut(&QUICK).unwrap().entries.push(added);
+    let save = g.checked_snapshot().unwrap();
+    assert_eq!(load(&f, &g, &save).perk_def(QUICK), f.data.perk(QUICK));
 }

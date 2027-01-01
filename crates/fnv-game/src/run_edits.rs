@@ -46,6 +46,9 @@ pub(crate) struct RunEdits {
     ref_radius: BTreeMap<FormId, f32>,
     radiation: BTreeMap<FormId, f32>,
     password_notes: BTreeMap<FormId, Option<FormId>>,
+    /// Perks, magic items' effects, packages.
+    #[serde(default)]
+    records: crate::record_edits::RecordEdits,
 }
 
 impl RunEdits {
@@ -59,6 +62,7 @@ impl RunEdits {
             + self.ref_radius.len()
             + self.radiation.len()
             + self.password_notes.len()
+            + self.records.len()
     }
 
     /// Only what `of` has an edit of too, as it is here.
@@ -74,6 +78,7 @@ impl RunEdits {
         self.ref_radius.retain(|id, _| of.ref_radius.contains_key(id));
         self.radiation.retain(|id, _| of.radiation.contains_key(id));
         self.password_notes.retain(|id, _| of.password_notes.contains_key(id));
+        self.records = self.records.only(&of.records);
         self
     }
 }
@@ -81,7 +86,7 @@ impl RunEdits {
 impl Game<'_> {
     /// Whether `id` names the same form in another process with the same plugins: neither a
     /// form nor a reference made while the game runs.
-    fn lasts(&self, id: FormId) -> bool {
+    pub(crate) fn lasts(&self, id: FormId) -> bool {
         id.0 < 0xFE00_0000 && !crate::ext_state::nvse_data::is_clone_alias(id) && !self.clones.contains_key(&id)
     }
 
@@ -114,6 +119,7 @@ impl Game<'_> {
             ref_radius: placed(&self.other.lutana.ref_radius),
             radiation: placed(&self.showoff.radiation),
             password_notes: self.terminals.password_notes.iter().filter(|(&id, n)| lasts(id) && n.is_none_or(lasts)).map(|(&id, &n)| (id, n)).collect(),
+            records: self.record_edits(),
         }
     }
 
@@ -152,5 +158,6 @@ impl Game<'_> {
         self.other.lutana.ref_radius.extend(edits.ref_radius);
         self.showoff.radiation.extend(edits.radiation);
         self.terminals.password_notes.extend(edits.password_notes);
+        self.put_record_edits(edits.records);
     }
 }
