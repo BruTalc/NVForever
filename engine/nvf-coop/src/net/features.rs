@@ -33,6 +33,9 @@ const VATS_STYLE_LOCK: u32 = 5257;
 pub(super) const TERMINAL_CHOICE: u32 = 9684;
 /// What an attack or a reload was (#6398, [`crate::acts`]). A peer without it plays plain ones.
 pub(super) const ACTS: u32 = 6398;
+/// What the host's quests lend and take back ([`crate::progress::Progress::Loan`],
+/// #10934). A guest without it keeps what it was lent, as before.
+pub(super) const QUEST_LOANS: u32 = 10934;
 /// The host's actors' stealth fields and script shaders (#9147, [`crate::stealth`]): host to
 /// guest only. A guest without it draws them from its own game, as before.
 pub(super) const STEALTH: u32 = 9147;
@@ -63,6 +66,9 @@ pub(super) const VENDOR_TERMS: u32 = 10692;
 /// Which players are cloaked (#10905, [`crate::cloak`]), both ways. A peer without it is told
 /// of none and tells none: its player is measured and drawn as not cloaked, as before.
 pub(super) const CLOAK: u32 = 10905;
+/// A guest's hit on the weapon an NPC holds ([`super::HitView::WEAPON`], #11002), guest to host
+/// only. A host without it is sent none: that weapon takes no harm from the guest.
+pub(super) const WEAPON_HITS: u32 = 11002;
 /// A guest's item through a trap's volume (#10904): [`crate::repl::Trap::Crossed`], guest to
 /// host only. Neither side sends it without the feature: a guest's item then sets off no
 /// tripwire, as before.
@@ -104,6 +110,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         7779 => Some("Perk Triggers"),
         8119 => Some("Friendly Fire Effects"),
         8120 => Some("Quest Log Sync"),
+        WEAPON_HITS => Some("Hits on Held Weapons"),
         PARTY_GUEST_MENU => Some("Party Guest Menu"),
         SCENE_CLONES => Some("Temporary Scene Clones"),
         CHAT => Some("Co-op Chat"),
@@ -115,6 +122,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         REWARD_EARLY => Some("Early Quest Rewards"),
         VATS_STYLE_LOCK => Some("V.A.T.S. Style Lock"),
         TERMINAL_CHOICE => Some("Guest Terminal Choices"),
+        QUEST_LOANS => Some("Quest Loans"),
         SNEAK => Some("Guest Sneak"),
         STEALTH => Some("Stealth Fields"),
         LOCKOUT => Some("Terminal Lockout"),
