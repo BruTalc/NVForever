@@ -497,3 +497,38 @@ fn an_explosion_without_data_leaves_no_reference() {
     step(&mut a, 1.0 / 60.0);
     assert_eq!(live_blasts(&a), 0);
 }
+
+/// B42 Quickthrow's throw (#9801, #5655): the shooter fires and is gone from the place in
+/// the same script run. The shot leaves from where it was fired, its reference is in that
+/// cell, where the mod's walk over the cell's projectiles finds it, and the source the
+/// script then sets is the one blamed for the hit.
+#[test]
+fn a_shot_leaves_the_place_its_shooter_has_already_left() {
+    let mut a = lifecycle_app(0, 1, 5000.0);
+    query(&mut a, "Player.FireWeapon OwnedGun\nPlayer.SetPos X 900\nPlayer.SetPos Z -300");
+    a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
+        let mut sim = world.resource_mut::<SimState>();
+        with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| rt.game.world.get(FormId::PLAYER_REF).unwrap().cell = None);
+    });
+    step(&mut a, 1.0 / 60.0);
+    step(&mut a, 1.0 / 60.0);
+    let c = a.world().resource::<Combat>();
+    assert_eq!(c.flying.len(), 1);
+    assert_eq!(c.flying[0].origin, [10.0, 20.0, 94.0]);
+    let r = c.flying[0].rref.expect("a reference for scripts");
+    assert_eq!(a.world().resource::<SimState>().world.peek(r).unwrap().cell, Some(CELL));
+    on(&mut a, r, &format!("subject.SetProjectileRefSource (StringToRef \"{:08X}\")", GUN.0));
+    step(&mut a, 1.0 / 60.0);
+    assert_eq!(a.world().resource::<Combat>().flying[0].by.actor, GUN);
+}
+
+/// A creature without bounds in its record: half its drawn body's height up, and at its
+/// feet when nothing of it is drawn.
+#[test]
+fn a_creatures_shot_leaves_from_the_middle_of_its_body() {
+    let stand = Stand { pos: [1.0, 2.0, 3.0], rot: [0.0; 3], cell: None, middle: None };
+    let from = |stand, drawn| script_shot(stand, drawn, FormId(0x77), GUN, None, None).fire.origin;
+    assert_eq!(from(stand, None), [1.0, 2.0, 3.0]);
+    assert_eq!(from(stand, Some(80.0)), [1.0, 2.0, 43.0]);
+    assert_eq!(from(Stand { middle: Some(-40.0), ..stand }, Some(80.0)), [1.0, 2.0, -37.0]);
+}

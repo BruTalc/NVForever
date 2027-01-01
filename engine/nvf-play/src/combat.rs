@@ -155,7 +155,7 @@ use fnv_game::combat::LimbHit;
 use fnv_game::detection::SoundLevel;
 use crate::control::PlayerControl;
 use crate::script::{with_world, ScriptState};
-use fnv_game::combat::{CombatRequest, DestructionChange, HitInfo, HitResult};
+use fnv_game::combat::{CombatRequest, DestructionChange, HitInfo, HitResult, Stand};
 use crate::phys::PhysState;
 use crate::player::{MoveIntent, Player, MAX_PITCH};
 use crate::sim::SimState;
@@ -1728,6 +1728,12 @@ pub struct VatsBlast {
 /// that bounces and rolls beside its mark still counts as coming].
 pub const VATS_FLY_OFF: f32 = 384.0;
 
+/// A shot a script asked for, and the cell its shooter stood in then.
+struct ScriptShot {
+    fire: ActorFire,
+    cell: Option<FormId>,
+}
+
 struct Flying {
     p: Projectile,
     /// The point VATS mode sent it at, for an explosive of the player's ([`VatsBlast`]),
@@ -1755,6 +1761,8 @@ struct Flying {
     /// was asked for; the speed multiplier last applied.
     rref: Option<FormId>,
     registered: bool,
+    /// The cell a script's shot was fired in ([`ScriptShot`]); its shooter's when `None`.
+    fired_in: Option<FormId>,
     speed_mult: f32,
     /// Where its flight ended without a hit (`ProjEvent::Expired`).
     ended_at: Option<V3>,
@@ -1995,7 +2003,7 @@ pub struct Combat {
     next_visual: u64,
     pending: Vec<Pending>,
     /// Shots scripts asked for (`FireWeapon`), fired with the actors' shots next frame.
-    script_shots: Vec<ActorFire>,
+    script_shots: Vec<ScriptShot>,
     /// People blocking now and the way each faces (horizontal, game space): the engine's
     /// combat AI says each frame (docs/design/combat-ai.md §14.3).
     pub guarding: HashMap<FormId, [f32; 2]>,
@@ -2412,7 +2420,7 @@ impl Combat {
             force: 0.0,
             by,
             rref: None,
-            registered: false,
+            registered: false, fired_in: None,
             speed_mult: 1.0,
             ended_at: None,
             gassed: Vec::new(),
@@ -2452,7 +2460,7 @@ impl Combat {
             force: 0.0,
             by,
             rref: None,
-            registered: false,
+            registered: false, fired_in: None,
             speed_mult: 1.0,
             ended_at: None,
             gassed: Vec::new(),
@@ -6047,7 +6055,7 @@ pub(crate) fn fire(
                         sound,
                     };
                     let vats_aim = vats_shot.filter(|_| p.explosion.is_some() && !p.mine);
-                    c.flying.push(Flying { p, vats_aim, nearest: f32::INFINITY, told_off: false, id: c.next_visual, proj, shown, dir, from_muzzle, origin: leaving.origin, seen: leaving.seen, tracer, projectiles_per_shot: chain.projectiles_per_shot, force, by, rref: None, registered: false, speed_mult: 1.0, ended_at: None, gassed: Vec::new(), proj_zones_hit: Vec::new() });
+                    c.flying.push(Flying { p, vats_aim, nearest: f32::INFINITY, told_off: false, id: c.next_visual, proj, shown, dir, from_muzzle, origin: leaving.origin, seen: leaving.seen, tracer, projectiles_per_shot: chain.projectiles_per_shot, force, by, rref: None, registered: false, fired_in: None, speed_mult: 1.0, ended_at: None, gassed: Vec::new(), proj_zones_hit: Vec::new() });
                 }
                 if let (Some(pid), Some(v)) = (vats_spawned_id, vats.as_deref_mut()) {
                     v.note_projectile(pid);
@@ -8997,7 +9005,8 @@ fn actor_attacks(
     // NPC blows from its front are then blocked as an NPC's are (combat-ai.md §14.3).
     let player_guard = c.player_blocks(control.as_deref().is_some_and(|k| k.aiming), anim.as_deref().is_some_and(|a| a.ready)).then(|| player.as_deref().map(|p| p.look_dir())).flatten().map(|d| [d[0], d[1]]);
     let script_shots = std::mem::take(&mut c.script_shots);
-    for (s, scripted) in shots.read().map(|s| (s, false)).chain(script_shots.iter().map(|s| (s, true))) {
+    for (s, script_cell) in shots.read().map(|s| (s, None)).chain(script_shots.iter().map(|s| (&s.fire, Some(s.cell)))) {
+        let scripted = script_cell.is_some();
         if let Some(probe) = launch_probe.as_deref_mut() { probe.request(s, scripted); }
         let probe_request = grenade_probe.request(s, &sim.world);
         // The shooter's own body is never hit: the player's is `PLAYER`, not its FormID (a
@@ -9087,7 +9096,7 @@ fn actor_attacks(
             let tracer = !suppress_tracer && (rolled || (shown && instant(&p)));
             let dir = vec::normalize(p.vel);
             c.next_visual += 1;
-            c.flying.push(Flying { p, vats_aim: None, nearest: f32::INFINITY, told_off: false, id: c.next_visual, proj, shown, dir, from_muzzle: s.muzzle.is_some(), origin: leaving.origin, seen: leaving.seen, tracer, projectiles_per_shot: chain.projectiles_per_shot, force, by, rref: None, registered: false, speed_mult: 1.0, ended_at: None, gassed: Vec::new(), proj_zones_hit: Vec::new() });
+            c.flying.push(Flying { p, vats_aim: None, nearest: f32::INFINITY, told_off: false, id: c.next_visual, proj, shown, dir, from_muzzle: s.muzzle.is_some(), origin: leaving.origin, seen: leaving.seen, tracer, projectiles_per_shot: chain.projectiles_per_shot, force, by, rref: None, registered: false, fired_in: script_cell.flatten(), speed_mult: 1.0, ended_at: None, gassed: Vec::new(), proj_zones_hit: Vec::new() });
             if let Some(flying) = c.flying.last() {
                 grenade_probe.accepted(probe_request, s, &flying.p, flying.proj, flying.id);
                 if let Some(probe) = launch_probe.as_deref_mut() { probe.inserted(s, scripted, flying, &sim.world); }
@@ -9322,22 +9331,20 @@ pub fn wobble(script: Option<&ScriptState>, actor: FormId) -> f32 {
 /// The shot `FireWeapon` asks of `from` (`fnv_game::functions` fighting): from the
 /// reference's centre straight ahead along its rotation, with no spread [documented:
 /// GECK wiki FireWeapon, "from the center of the reference … straight out"]. The centre
-/// is the reference's origin, an actor's raised to its middle (half of 128 units)
-/// [hypothesis]; ahead is its heading (z, clockwise from north) tilted by its x angle,
-/// a positive x looking down [hypothesis: the game turns both clockwise]. The model's
+/// is the reference's origin raised to its middle (`Stand::middle`) [hypothesis]; a
+/// creature whose record has no bounds, half its drawn body's height (`drawn`), and one
+/// that draws nothing (a mod's hidden thrower, B42 Quickthrow's, put at the hand to throw
+/// from) none [hypothesis]; ahead is its heading (z, clockwise from north) tilted by its x
+/// angle, a positive x looking down [hypothesis: the game turns both clockwise]. The model's
 /// projectile node (a non-actor's `ProjectileNode`, FireWeaponEx's node) gives the start
 /// when its place is known, and the ProjectileNode's +Y axis the way (`aim`, #9035).
-fn script_shot(sim: &SimState, from: FormId, weapon: FormId, muzzle: Option<[f32; 3]>, aim: Option<[f32; 3]>) -> Option<ActorFire> {
-    // A reference nothing has moved yet (a rigged shotgun) stands where it was placed.
-    let (pos, rot) = match sim.world.peek(from) {
-        Some(s) => (s.pos, s.rot),
-        None => sim.world.placed.get(from).map(|p| (p.pos, p.rot))?,
-    };
-    let actor = from == FormId::PLAYER_REF || sim.is_actor(from.0);
-    let [x, _, z] = rot;
+fn script_shot(stand: Stand, drawn: Option<f32>, from: FormId, weapon: FormId, muzzle: Option<[f32; 3]>, aim: Option<[f32; 3]>) -> ScriptShot {
+    let pos = stand.pos;
+    let middle = stand.middle.unwrap_or_else(|| drawn.map_or(0.0, |h| h / 2.0));
+    let [x, _, z] = stand.rot;
     let aim = aim.unwrap_or([z.sin() * x.cos(), z.cos() * x.cos(), -x.sin()]);
-    let origin = muzzle.unwrap_or([pos[0], pos[1], pos[2] + if actor { 64.0 } else { 0.0 }]);
-    Some(ActorFire { shooter: from, weapon, origin, aim, cone: 0.0, muzzle: None, harmless: false, sure: None })
+    let origin = muzzle.unwrap_or([pos[0], pos[1], pos[2] + middle]);
+    ScriptShot { fire: ActorFire { shooter: from, weapon, origin, aim, cone: 0.0, muzzle: None, harmless: false, sure: None }, cell: stand.cell }
 }
 
 /// A door travel leaves the shots of the space left behind: what is in flight, the hits
@@ -9569,9 +9576,9 @@ fn fly(
         for req in requests {
             let actor = match req {
                 CombatRequest::Detonate(actor) => actor,
-                CombatRequest::Fire { from, weapon, muzzle, aim } => {
-                    match script_shot(&sim, from, weapon, muzzle, aim) {
-                        Some(shot) => c.script_shots.push(shot),
+                CombatRequest::Fire { from, weapon, stand, muzzle, aim } => {
+                    match stand {
+                        Some(stand) => c.script_shots.push(script_shot(stand, phys.actor_heights.get(&from.0).copied(), from, weapon, muzzle, aim)),
                         None => debug!("combat: FireWeapon on {from}: no such reference in the world"),
                     }
                     continue;
@@ -9656,7 +9663,7 @@ fn fly(
                 if !f.registered {
                     f.registered = true;
                     let damage = forms.weapons.get(&f.by.weapon).map_or(0.0, |w| w.base_damage as f32);
-                    f.rref = rt.game.projectile_fired(f.proj, f.by.actor, f.by.weapon, damage, f.p.pos);
+                    f.rref = rt.game.projectile_fired_in(f.proj, f.by.actor, f.by.weapon, damage, f.p.pos, f.fired_in);
                     debug!("combat: shot reference {:?} for {} (speed {:.0}, hitscan {})", f.rref, f.proj, f.p.speed, f.p.hitscan);
                 }
                 let Some(r) = f.rref else { continue };

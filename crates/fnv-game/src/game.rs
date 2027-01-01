@@ -2992,10 +2992,11 @@ pub struct Game<'a> {
     /// the engine to take.
     pub combat_requests: Vec<crate::combat::CombatRequest>,
     /// FireWeapon shots of references whose model's nodes the engine has not published
-    /// yet (the first ask publishes them): (from, weapon, frames left to wait). Each
+    /// yet (the first ask publishes them): (from, weapon, where it stood when asked,
+    /// frames left to wait). Each
     /// leaves from the ProjectileNode once it is known, or from the centre when the wait
     /// is over (`functions::fighting::fire_weapon`, #9035); not saved.
-    pub fire_waiting: Vec<(FormId, FormId, u8)>,
+    pub fire_waiting: Vec<(FormId, FormId, Option<crate::combat::Stand>, u8)>,
     /// Vetoed KillActor attempts awaiting the host's dismemberment decision. Not saved.
     pub pending_scripted_kills: Vec<crate::combat::PendingScriptedKill>,
     /// Destruction stage changes made by scripts (`DamageObject`), with their
