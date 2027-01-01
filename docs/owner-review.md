@@ -150,8 +150,8 @@ the bullet and note the ruling in the spec it links to.
     The scope comes up as Block is pressed, the zoom running behind it (#6972; was 0.25 s
     later, at full zoom). ([weapon-scopes](spec-notes/weapon-scopes.md))
 12. **Blood on the screen when hurt.** As the original, measured: one splat for each
-    10 health lost and 1 to 3 more by chance, for 20 s, at most 25, as dark as the original's. It can cover
-    the view in fights. Less? ([screen-splatter §6](spec-notes/screen-splatter.md))
+    10 health lost and 1 to 3 more by chance, for 20 s, at most 25, as dark as the original's (under 6 health lost not measured, so
+    small hits in quick succession are a guess). It can cover the view in fights. Less? ([screen-splatter §6](spec-notes/screen-splatter.md))
 27. **NPCs use their stimpaks.** A hurt NPC (in a fight, or hit within the last 15 s) uses
     a stimpak it carries when at most 25 % of the heal would be wasted, or at any amount
     below 35 % health, 3 s apart at least; the idle plays on the upper body so it keeps

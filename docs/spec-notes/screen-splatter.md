@@ -88,7 +88,10 @@ iBloodSplatterMaxCount)` splats, a guess):
   in third person too [observed]; not DamageActorValue, not falls [observed]; not god mode
   (no Health lost) [design].
 - **How much**: `lost / 10` plus a random number from 1 to 3, the fraction of the sum dropped;
-  the maximum Health does not matter [observed, tested on fresh values, §6]. They are a call's with the factors 1 and the duration `fBloodSplatterDuration`.
+  the maximum Health does not matter [observed for 6 Health lost and more, tested on fresh values, §6].
+  Under 6 nothing was measured. The same rule is used there, so even the smallest hit gives 1 to 3
+  splats, and a flamer or automatic fire can fill the screen to the cap with little Health lost
+  [hypothesis]. They are a call's with the factors 1 and the duration `fBloodSplatterDuration`.
 - **Cap**: hits add splats only while the screen holds fewer than `iBloodSplatterMaxCount`,
   up to it (25 measured) [observed]. The scripts' calls are not capped by it (§5); whether their
   splats count toward it is not known: here they do [design].
@@ -231,6 +234,9 @@ failed if a count was above the most the rule can give, or a mean off by more th
 | 50 | 5 to 7 | 6, 7 | 6.29 | 6.32 |
 | 90 | 9 to 11 | 10, 11 | 10.17 | 10.12 |
 
+The smallest loss in any job is 6, so the rule is [observed] from 6 up and [hypothesis] under it. The job
+`low` of `make_scripts.py` is written for losses of about 0.6 to 4.5; it has not been run.
+
 (The 5s and 9s, two each, are missed splats: the predicted shares had 5% and 15% of them.)
 
 **Clearing** [observed, twice each in two starts]. ClearScreenSplatter 4 s after
@@ -326,6 +332,11 @@ same: NVForever's sun glow at the top right is wider and more orange. In NVForev
 cases run into each other (the job waits for the splats to fade at ten times the
 game's speed, and NVForever's session clock runs at that speed too), so only the last three are used.
 
-**Not measured**: other resolutions of this build of the scripts (the 16:9 size rests on the
+**Seen in one setting only**: every picture of this section is at 4:3 against a bright daytime sky.
+That darkness, red and fade are the same at night, indoors or over bright scenery is
+[hypothesis]; only the darkness at 16:9 has the older night pictures of §5 as a check (above).
+
+**Not measured**: losses under 6 Health, hits that follow each other quickly (a flamer, automatic
+fire), other resolutions of this build of the scripts (the 16:9 size rests on the
 table above), night or indoor backgrounds, brighter scenery, what
 the flare settings do, co-op (each player's own game draws its own screen).

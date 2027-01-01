@@ -21,7 +21,8 @@
 //!   times the opacity, at most 1, so a strong splat's soft edge spreads;
 //! - strength: a splat leaves `(1 - alpha)²` of the shown picture's brightness, and of its
 //!   red more: the alpha times the colour atlas's red times a tint that grows from the
-//!   screen's top left to its bottom right (`screen_splatter/splat.wesl`) [observed, §6].
+//!   screen's top left to its bottom right (`screen_splatter/splat.wesl`) [observed against
+//!   a bright daytime sky, §6; hypothesis over anything else].
 //!   So its red is never brighter than what is behind it;
 //! - time: the call's duration (else `fBloodSplatterDuration`); the splat stays as it
 //!   is for `fBloodSplatterFadeStart` of it, then fades evenly to nothing at its end
@@ -40,7 +41,8 @@
 //! explosion; not a fall, not DamageActorValue [observed]; not god mode) adds
 //! a tenth of the lost Health plus a random 1 to 3 splats, the fraction dropped, whatever
 //! the maximum Health, at the call factors 1 and the setting's duration, while the screen
-//! holds fewer than `iBloodSplatterMaxCount` splats [observed]. ClearScreenSplatter
+//! holds fewer than `iBloodSplatterMaxCount` splats [observed for 6 Health lost and more;
+//! hypothesis for less, which was not measured]. ClearScreenSplatter
 //! leaves them [observed]; the console's ClearScreenBlood takes them too [documented].
 //!
 //! **No flare**: the original shows no light of its own in a splat at any opacity factor
@@ -83,7 +85,8 @@ const ATLAS_SIDE: usize = 2;
 /// [observed, screen-splatter.md §6].
 const SIDE: f32 = 2.0;
 /// A hit's splats: one for each `HURT_STEP` Health lost and a random number in
-/// `HURT_CHANCE` more, the fraction of the sum dropped [observed, screen-splatter.md §6].
+/// `HURT_CHANCE` more, the fraction of the sum dropped [observed from 6 Health lost up,
+/// hypothesis below, screen-splatter.md §6].
 const HURT_STEP: f32 = 10.0;
 const HURT_CHANCE: [f32; 2] = [1.0, 3.0];
 /// How much of the colour atlas's red a splat with alpha 1 leaves of the red under it, for
@@ -193,8 +196,8 @@ pub fn splats_for(t: &SplatterTrigger, s: &SplatterSettings, rng: &mut ChaCha8Rn
 
 /// The splats a hit that took `lost` Health from the player adds, with `on` splats already
 /// on the screen: `lost / 10` plus a random 1 to 3, the fraction dropped, while the screen
-/// holds fewer than `iBloodSplatterMaxCount`; factors 1, the setting's duration [observed,
-/// screen-splatter.md §6].
+/// holds fewer than `iBloodSplatterMaxCount`; factors 1, the setting's duration [observed
+/// from 6 Health lost up, hypothesis below, screen-splatter.md §6].
 pub fn hurt_splats(lost: f32, on: usize, s: &SplatterSettings, rng: &mut ChaCha8Rng) -> Vec<Splat> {
     let cap = s.max_count.clamp(0.0, MAX_SPLATS as f32) as usize;
     if lost.is_nan() || lost <= 0.0 || on >= cap {
@@ -560,6 +563,7 @@ mod tests {
         let s = SplatterSettings::default();
         let mut rng = ChaCha8Rng::seed_from_u64(3);
         // The fewest and the most splats a hit can leave (screen-splatter.md §6), and their mean.
+        // Under 6 Health lost the rule is a hypothesis.
         for (lost, least, most, mean) in [(0.1, 1, 3, 1.51), (6.0, 1, 3, 2.1), (22.0, 3, 5, 3.7), (30.0, 4, 5, 4.5), (45.0, 5, 7, 6.0), (60.0, 7, 8, 7.5), (200.0, 21, 22, 21.5), (250.0, 25, 25, 25.0), (5000.0, 25, 25, 25.0)] {
             let n: Vec<usize> = (0..2000).map(|_| hurt_splats(lost, 0, &s, &mut rng).len()).collect();
             assert_eq!((n.iter().min(), n.iter().max()), (Some(&least), Some(&most)), "{lost} Health lost");

@@ -1,8 +1,8 @@
 """Set rules for the number of splats beside the counts of the runs.
 
 Usage: python rule.py            the counts by Health lost, how many splats the count misses, and how well each rule fits
-       python rule.py before     without fresh2, whose hits are the rule's own test
-       python rule.py JOB        only the runs of that job (amount, kinds, fresh, fresh2), and the new rule's shares beside what was seen
+       python rule.py before     without fresh2 and low, whose hits are the rule's own tests
+       python rule.py JOB        only the runs of that job (amount, kinds, fresh, fresh2, low), and the new rule's shares beside what was seen
 Reads counts/original-*.txt; a case's cause and maximum Health come from make_scripts.py. The picture 0.5 s after the hit counts (for case 26 of `amount`, with
 the sun in the view by then, the one at 0.11 s). Third person cases and the actor blown apart are left out: something else moves in those pictures.
 A splat is missed with a chance that grows with their number (MISS, from the TriggerScreenSplatter rows, whose number is known).
@@ -60,7 +60,7 @@ def load(only=""):
     hits, known = defaultdict(list), defaultdict(list)
     for p in sorted(HERE.glob("original-*.txt")):
         job = p.stem.split("-")[1]
-        if job not in ("amount", "kinds", "fresh", "fresh2") or p.stem.endswith("fit") or only == "before" and job == "fresh2" or only not in ("", "before", job):
+        if job not in ("amount", "kinds", "fresh", "fresh2", "low") or p.stem.endswith("fit") or only == "before" and job in ("fresh2", "low") or only not in ("", "before", job):
             continue
         rows = {(int(f[0]), int(f[1])): f for f in map(str.split, p.read_text().splitlines()[1:])}
         for b, c in enumerate(JOBS[job]):
