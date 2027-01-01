@@ -339,9 +339,12 @@ mod tests {
                     game.tutorial = vec![FormId(0x100), FormId(0x101)];
                 }
             }
+            let globals = game.ui_tree.globals();
+            game.ui_tree.set_trait(globals, HAS_CONTROLLER, Value::Num(0.0));
             app.insert_resource(switch)
                 .insert_resource(crate::sim::test_world::sim(vec![], vec![]))
                 .insert_resource(script)
+                .insert_resource(State::new(crate::PlayState::Playing))
                 .init_resource::<crate::tutorial_menu::TutorialView>();
             crate::tiles::install_menu_writers_for_tests(&mut app);
 
@@ -352,15 +355,24 @@ mod tests {
                 let menu = tree.menus().next().unwrap();
                 shown(tree, menu).iter().map(|k| k.rsplit(' ').next().unwrap().to_string()).collect::<Vec<_>>()
             };
-            let turn = |app: &mut App, device: Labels, connected: f64| {
+            let turn = |app: &mut App, device: Labels, connected: bool| {
                 crate::pad::set_labels(device);
-                let mut state = app.world_mut().resource_mut::<ScriptState>();
-                let tree = &mut state.rt.as_mut().unwrap().game.ui_tree;
-                let globals = tree.globals();
-                tree.set_trait(globals, HAS_CONTROLLER, Value::Num(connected));
+                // The writer keeps the trait to the controllers there are.
+                let pad = app.world_mut().query_filtered::<Entity, With<Gamepad>>().iter(app.world()).next();
+                match (pad, connected) {
+                    (None, true) => {
+                        app.world_mut().spawn(Gamepad::default());
+                    }
+                    (Some(pad), false) => {
+                        app.world_mut().despawn(pad);
+                    }
+                    _ => {}
+                }
                 app.update();
+                let tree = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.ui_tree;
+                assert_eq!(tree.tile(tree.globals()).get(HAS_CONTROLLER).unwrap().num(), f64::from(u8::from(connected)));
             };
-            let turns = [(Labels::Keys, 0.0), (Labels::Xbox, 1.0), (Labels::Keys, 1.0), (Labels::Xbox, 1.0), (Labels::Keys, 0.0)];
+            let turns = [(Labels::Keys, false), (Labels::Xbox, true), (Labels::Keys, true), (Labels::Xbox, true), (Labels::Keys, false)];
             for (i, (device, connected)) in turns.into_iter().enumerate() {
                 turn(&mut app, device, connected);
                 assert_eq!(seen(&mut app), if device == Labels::Keys { keys } else { pad }, "page {page}, turn {i}");

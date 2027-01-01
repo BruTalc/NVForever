@@ -1410,7 +1410,7 @@ pub(super) mod tests {
     fn whole_prompt() -> Ui {
         let mut ui=Ui::new();load_whole_prompt(&mut ui,str::to_owned);ui
     }
-    pub(super) fn load_whole_prompt(ui:&mut Ui,change:impl FnOnce(&str)->String) {
+    pub(in crate::tiles) fn load_whole_prompt(ui:&mut Ui,change:impl FnOnce(&str)->String) {
         let xml=r#"<menu name="QuantityMenu"><rect name="NOGLOW_BRANCH"><image name="QM_Background"/><rect name="QM_MainRect"><rect name="QM_AmountMeter"/></rect></rect></menu>"#;
         let src=MemSource::default().with("q.xml",&change(xml));
         ui.load_menu(&src,"q.xml").unwrap();
