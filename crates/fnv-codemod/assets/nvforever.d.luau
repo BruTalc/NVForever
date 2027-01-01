@@ -167,6 +167,7 @@ declare quests: {
 declare actors: {
     get_position: (actor: FormId) -> (Vec3?, HostError?),
     get_heading: (actor: FormId) -> (number?, HostError?),
+    -- game.read (0.3.1+). Before placement this returns nil and a "not-found" error.
     get_equipped_weapon: (actor: FormId) -> (FormId?, HostError?),
     get_av: (id: FormId, av: string) -> number,
     get_base_av: (id: FormId, av: string) -> number,
@@ -175,6 +176,7 @@ declare actors: {
     race: (id: FormId) -> FormId,
     is_female: (id: FormId) -> boolean,
     faction_rank: (id: FormId, faction: FormId) -> number?,
+    -- game.read. Your spawn's ref_id reports an empty list until placement.
     equipped: (id: FormId) -> { FormId },
     in_combat: (id: FormId) -> boolean,
     combat_target: (id: FormId) -> FormId?,
@@ -182,6 +184,8 @@ declare actors: {
     mod_av: (id: FormId, av: string, delta: number) -> (),
     damage_av: (id: FormId, av: string, value: number) -> (),
     restore_av: (id: FormId, av: string, value: number) -> (),
+    -- game.write. Both calls accept your content.spawn_world_ref result's ref_id.
+    -- Before placement, up to 64 changes run in order when the actor appears.
     equip: (id: FormId, item: FormId, silent: boolean?) -> (),
     unequip: (id: FormId, item: FormId, silent: boolean?) -> (),
     kill: (id: FormId, killer: FormId?) -> (),
@@ -756,6 +760,8 @@ declare content: {
     define_misc: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     define_perk: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     define_faction: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
+    -- With clone_from: `inventory` comes on top of the cloned actor's items. An item's
+    -- `equip`, and `level` and `health`, are checked but not used yet.
     define_npc: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     define_world_object: (spec: { [string]: any }) -> (RuntimeFormResult?, HostError?),
     resolve_runtime_form: (key: string) -> FormId?,
@@ -792,6 +798,8 @@ declare dialogue_audio: {
 declare dialogue: typeof(dialogue_audio)
 
 declare quests_world: {
+    -- content.define. New active objectives and completions use the game's quest notices.
+    -- Stage or text changes alone are silent. Restoring a save does not replay notices.
     register_quest: (spec: { quest_key: string, title: string, description: string?, priority: number?, active: boolean? }) -> (OwnedHandle?, HostError?),
     set_quest_stage: (quest_key: string, stage: number, log_entry: string?) -> (boolean?, HostError?),
     set_quest_objective: (quest_key: string, obj_id: number, text: string, target: any, state: "active" | "completed" | "failed") -> (boolean?, HostError?),
