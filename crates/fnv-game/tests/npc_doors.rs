@@ -861,6 +861,10 @@ fn unlock_doors_at_location_headless_applies_only_in_the_locations_cell() {
 }
 
 fn location_list_game(f: &mut Fixture, flag: u32, locked: bool) -> Game<'_> {
+    location_list_game_of(f, Default::default(), flag, locked)
+}
+
+fn location_list_game_of(f: &mut Fixture, ty: fnv_game::package::PackageType, flag: u32, locked: bool) -> Game<'_> {
     f.data.actors.get_mut(&FormId(NPC)).unwrap().packages = vec![FormId(LOCATION_PACK)];
     use fnv_game::package::{Location, LocationKind, PackageDef};
     use fnv_sim::refs::Lock;
@@ -872,7 +876,7 @@ fn location_list_game(f: &mut Fixture, flag: u32, locked: bool) -> Game<'_> {
     f.refs.by_cell.entry(FormId(LOCATION_CELL)).or_default().push(there);
     f.refs.refs.get_mut(&there).unwrap().cell = Some(FormId(LOCATION_CELL));
     let location = Some(Location { kind: LocationKind::InCell(Some(FormId(LOCATION_CELL))), radius: 0 });
-    f.data.package_defs.insert(FormId(LOCATION_PACK), PackageDef { flags: flag, location, ..Default::default() });
+    f.data.package_defs.insert(FormId(LOCATION_PACK), PackageDef { ty, flags: flag, location, ..Default::default() });
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
     let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..GameConfig::default() });
     g.new_game();
@@ -895,6 +899,28 @@ fn reset_ai(g: &mut Game, actor: FormId) {
     use fnv_game::functions::Ctx;
     let ctx = Ctx { unit: "test".into(), opcode: 0x11FA, on: Some(actor), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
     g.call_function(&ctx, &[]);
+}
+
+/// The looks five times a second at the end of a Must Reach travel (#11069) leave the "at
+/// location" doors to the ordinary turn: a lock the player picks there is not back at once
+/// [design].
+#[test]
+fn a_finished_must_reach_travel_locks_its_doors_again_at_its_turn_only() {
+    use fnv_game::package::{flags, PackageType};
+    let mut f = fixture();
+    let mut g = location_list_game_of(&mut f, PackageType::Travel, flags::MUST_REACH_LOCATION | flags::LOCK_DOORS_AT_LOCATION, false);
+    let npc = FormId(NPC_REF);
+    g.frames(30);
+    g.world.get(npc).unwrap().cell = Some(FormId(LOCATION_CELL));
+    g.package_goal_met(npc);
+    assert!(locked(&g, REF_PLAIN), "on arrival");
+    let turns = g.package_stats.turns;
+    set_door_locked(&mut g, FormId(REF_PLAIN), false);
+    g.frames(60 * 8);
+    assert!(g.package_stats.turns - turns > 20, "it looks for a package all the time");
+    assert!(!locked(&g, REF_PLAIN), "the picked lock stays open until its turn");
+    g.frames(60 * 3);
+    assert!(locked(&g, REF_PLAIN), "its turn of 10 s here");
 }
 
 /// #7858: restarting the same package (invalidated-errand reevaluation, `ResetAI`, or

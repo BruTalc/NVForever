@@ -545,7 +545,7 @@ impl<'a> Game<'a> {
     fn begin_package(&mut self, actor: FormId, package: FormId) {
         self.run_package_event(actor, package, 0);
         let scripted = self.data.packages.get(&package).is_some_and(|p| p[0].is_some());
-        let rolls = self.package_def(&package).is_some_and(|d| d.conditions.iter().any(|c| c.function == GET_RANDOM_PERCENT));
+        let rolls = self.package_rolls(&package);
         let current = |g: &Game| g.extra.get(&actor).and_then(|e| e.current_package) == Some(package);
         let past = scripted && !rolls && current(self) && self.package_has_done_state(package) && !self.package_conditions_pass(actor, package);
         if let Some(e) = self.extra.get_mut(&actor).filter(|e| e.current_package == Some(package)) {
@@ -639,6 +639,7 @@ impl<'a> Game<'a> {
         if !self.at_package_location(actor, package) {
             return 0;
         }
+        self.extra.entry(actor).or_default().location_doors_at = Some(self.time);
         self.package_doors(actor, package, flags::LOCK_DOORS_AT_LOCATION, flags::UNLOCK_DOORS_AT_LOCATION)
     }
 
@@ -1547,6 +1548,7 @@ impl<'a> Game<'a> {
         // A run without loaded cells has no picture to hold up, and every actor of the
         // world in the queue.
         let most = if self.loaded_cells.is_empty() { usize::MAX } else { MOST_CHOICES };
+        let interval = self.cfg.package_interval.unwrap_or(PACKAGE_INTERVAL);
         let (mut taken, mut started) = (0, None);
         while taken < most {
             let Some(&(bits, a)) = self.package_queue.first() else { break };
@@ -1562,9 +1564,14 @@ impl<'a> Game<'a> {
             }
             started.get_or_insert_with(std::time::Instant::now);
             taken += 1;
+            let extra_look = self.looks_for_a_package(a);
             self.update_package(a);
-            // Doors kept locked or unlocked while the actor is at the package's location.
-            if let Some(p) = self.extra.get(&a).and_then(|e| e.current_package) {
+            // Doors kept locked or unlocked while the actor is at the package's location. A
+            // new package's were done as it began; the extra looks at the end of a Must Reach
+            // travel leave them to the turn they would have without those, or a lock the
+            // player picked would be back at once [design, #11069].
+            let doors_due = !extra_look || self.extra.get(&a).and_then(|e| e.location_doors_at).is_none_or(|at| now >= at + interval);
+            if let Some(p) = self.extra.get(&a).and_then(|e| e.current_package).filter(|_| doors_due) {
                 self.package_location_doors(a, p);
             }
             self.package_chosen(a);
@@ -1603,7 +1610,10 @@ impl<'a> Game<'a> {
     /// 0x01010015, a Travel without the flag, at their turn; hypothesis: that this flag is what
     /// tells them apart, the packages differ in others too]. Not one under way, nor a package
     /// given up or whose actor a script moved off (it would be taken up again at every look),
-    /// nor a script package, which has its own hold [design].
+    /// nor a script package, which has its own hold [design]. Nor one with a random roll
+    /// among its packages' conditions: every look would roll again, and the trooper of the
+    /// Silver Rush warehouse (NPC_ 0x00173FB5), all of whose packages are such travels, would
+    /// never stand still [design: what the original does there was not measured].
     fn looks_for_a_package(&self, actor: FormId) -> bool {
         self.extra.get(&actor).is_some_and(|e| {
             e.package_goal_met
@@ -1611,7 +1621,12 @@ impl<'a> Game<'a> {
                 && !e.package_relocated
                 && e.script_package.is_none()
                 && e.current_package.and_then(|p| self.package_def(&p)).is_some_and(|d| d.ty == PackageType::Travel && d.has(flags::MUST_REACH_LOCATION))
-        })
+        }) && !self.package_list(actor).iter().any(|p| self.package_rolls(p))
+    }
+
+    /// Whether `package` has a random roll among its conditions.
+    fn package_rolls(&self, package: &FormId) -> bool {
+        self.package_def(package).is_some_and(|d| d.conditions.iter().any(|c| c.function == GET_RANDOM_PERCENT))
     }
 
     /// Sets `actor`'s next turn, queued when it comes before the next scan.
