@@ -174,7 +174,8 @@ fits a multiplier applied to the Health damage at the end.
   with or without DR. Its blasts with neither were weaker than the original's: 124 on the
   trooper, 118.3 and 74.8 (the mine) on the player. That build still had the old falloff, which
   took something off where the player stands on the explosion. Since #11176 the falloff is the
-  original's (combat-rules.md §11.1); the scripts have not been played again with it.
+  original's (combat-rules.md §11.1), and NVForever at c6cd201ff1, played on 2027-01-01 with the
+  same scripts, takes what the table says in all 72 blasts.
 
 - **DT first** in the first capture [observed 2026-11-21, JIP LN's patches not stated]:
   Hunting Rifle on DT 19, DR 30: (39 − 19) × 0.7 = 14. Anti-Materiel Rifle (82.5) on DT 17,
