@@ -575,7 +575,8 @@ pub struct RefExtra {
     #[serde(skip)]
     pub codemod_held: bool,
     /// Visual base selected at creation by a code mod's explicit face request.
-    /// Keep it separate from AgeRace and SexChange overrides.
+    /// Keep it separate from AgeRace and SexChange overrides. In no save: the mod's first
+    /// definition after a load sets it again ([`Game::restore_codemod_faces`]).
     #[serde(skip)]
     pub codemod_face: Option<FormId>,
     /// Its own OnLoad block set `unconscious` (SetUnconscious 1), until it is cleared: an

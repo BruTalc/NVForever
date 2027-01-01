@@ -34,7 +34,9 @@ local scout = assert(content.define_npc({
 ```
 
 Use a loaded NPC base FormID for `face_from`. The donor supplies the visual
-template, race and sex for new spawns. Existing residents keep their appearance.
+template, race and sex for new spawns. Existing residents keep their appearance
+until the game is loaded. A save does not keep the donor, so after a load they take
+the one in the mod's first definition of the NPC.
 The definition supplies the new ID, name and factions. A matching NPC clone
 supplies the starting inventory, with the definition's `inventory` on top.
 Without a matching clone the definition supplies the inventory. With `face_from`,

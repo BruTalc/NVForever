@@ -303,6 +303,9 @@ struct Phase2cState {
     /// Dirty forms whose `FormStore` / `GameData` / `CombatForms` overlays need syncing.
     dirty_forms: BTreeSet<u32>,
     removed_forms: BTreeSet<u32>,
+    /// Runtime NPCs defined since this world began: the first definition gives the
+    /// references from its save their face donor again.
+    defined_npcs: BTreeSet<u32>,
     dirty_leveled_add: Vec<LeveledInjectionRecord>,
     dirty_leveled_remove: Vec<(u64, bool)>,
     /// Active AI orders & pending updates to push into `fnv_ai::Ai`.
@@ -733,6 +736,7 @@ impl Phase2cBridge {
         st.legacy_refs = legacy.into_iter().collect();
         st.world_instance = Some(world_instance);
         st.spawned_refs.clear();
+        st.defined_npcs.clear();
         st.container_rules.clear();
         st.rules_world = None;
         st.rules_presence = None;
@@ -2070,6 +2074,7 @@ pub(crate) fn sync_phase2c_world(
         }
     }
 
+    let mut first_defined = Vec::new();
     for (id, mut spec_opt, layers) in dirty_forms {
         let fid = FormId(id);
         // Filter the local copy once so inventory, traits and fallback appearance
@@ -2176,6 +2181,9 @@ pub(crate) fn sync_phase2c_world(
                 } else if let Some(src) = npc.clone_from {
                     rt.game.data.set_runtime_template_base(fid, src);
                 }
+                if bridge.state.lock().unwrap_or_else(PoisonError::into_inner).defined_npcs.insert(id) {
+                    first_defined.push(fid);
+                }
             }
         }
 
@@ -2225,6 +2233,9 @@ pub(crate) fn sync_phase2c_world(
     //    nonpersistent aggression/confidence layered overrides, and encounter spawner ticking.
     if let Some(rt) = script.rt.as_mut() {
         nvf_play::script::with_world(rt, &mut sim, |rt| {
+            for base in first_defined {
+                rt.game.restore_codemod_faces(base);
+            }
             let player_cell = rt.game.world.peek(FormId::PLAYER_REF).and_then(|s| s.cell);
             for (ref_id, spec) in spawns {
                 let cell = spec.cell.map(FormId).or(player_cell);
@@ -4518,6 +4529,95 @@ assert(#actors.equipped(ref) == 0)
                     }
                 });
             });
+        }
+    }
+
+    /// A save keeps no face donor: after a load the references in it take race and sex from
+    /// the mod's first definition again, also when the form was rebound to another FormID or
+    /// the donor is another one now.
+    #[test]
+    fn saved_references_take_the_donor_of_the_first_definition_after_a_load() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_codemod::phase2c::NpcDef;
+        use nvf_play::{script::ScriptState, sim::SimState};
+
+        fn in_game<R>(world: &mut World, f: impl FnOnce(&mut fnv_game::Game<'_>) -> R) -> R {
+            world.resource_scope(|world, mut sim: Mut<SimState>| {
+                let mut script = world.resource_mut::<ScriptState>();
+                nvf_play::script::with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| f(&mut rt.game))
+            })
+        }
+        let looks = |world: &mut World, r: FormId| in_game(world, |g| (g.actor_race(r), g.actor_female(r)));
+        let place = |world: &mut World, base: u32| {
+            in_game(world, |g| g.create_at(FormId(base), Some(FormId(SYNC_CELL)), [0.0; 3], [0.0; 3]).unwrap())
+        };
+        let define = |world: &mut World, bridge: &Phase2cBridge, token: u64, form_id: u32, face_from: Option<u32>| {
+            bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
+                owner: test_owner("sample", 1),
+                token: HandleToken::new(token).unwrap(),
+                form_id,
+                spec: RuntimeFormSpec::Npc(NpcDef {
+                    key: "scout".into(), name: "Scout".into(),
+                    clone_from: None, face_from,
+                    race: None, female: false, level: 1, health: None,
+                    factions: vec![], inventory: vec![],
+                }),
+            })]);
+            world.run_system_once(sync_phase2c_world).unwrap();
+        };
+        let donors_look = (Some(FormId(SYNC_RACE)), true);
+        let no_look = (None, false);
+
+        // The donor before the save: the same female one as after it, then a male one.
+        for (saved_donor, saved_look) in [(SYNC_INHERITED, donors_look), (SYNC_NPC_BASE, no_look)] {
+            let dir = tempfile::tempdir().unwrap();
+            let bridge = Phase2cBridge::default();
+            let mut world = build_actor_play_world(dir.path(), &bridge);
+            let saved_id = bridge.allocate_runtime_form("sample", "scout", RuntimeFormKind::Npc).unwrap();
+            define(&mut world, &bridge, 1, saved_id, None);
+            let plain = place(&mut world, saved_id);
+            define(&mut world, &bridge, 2, saved_id, Some(saved_donor));
+            let scout = place(&mut world, saved_id);
+            assert_eq!(looks(&mut world, scout), saved_look);
+            // Within a session a definition leaves the references made before it alone.
+            define(&mut world, &bridge, 3, saved_id, Some(SYNC_INHERITED));
+            assert_eq!(looks(&mut world, plain), no_look);
+            assert_eq!(looks(&mut world, scout), saved_look);
+            let section = bridge.export_runtime_forms_section().unwrap();
+            let body = save_and_read_body(&mut world, "scout");
+
+            // Another mod has the saved FormID now, so the load rebinds the scout's.
+            let bridge = Phase2cBridge::default();
+            let mut world = build_actor_play_world(dir.path(), &bridge);
+            assert_eq!(bridge.allocate_runtime_form("other", "first", RuntimeFormKind::Misc).unwrap(), saved_id);
+            let (rebind, tombstones) = bridge.plan_runtime_forms_restore(&section, &["sample".to_string()].into());
+            let mut value = fnv_game::snapshot_serde::snapshot_to_value(&body.game).unwrap();
+            fnv_save::rebind_runtime_forms_json(&mut value, &rebind, &tombstones);
+            let snapshot = fnv_game::snapshot_serde::snapshot_from_value(value).unwrap();
+            world.resource_scope(|world, mut sim: Mut<SimState>| {
+                let mut script = world.resource_mut::<ScriptState>();
+                script.rt.as_mut().unwrap().restore_save(&mut sim, snapshot).unwrap();
+                bridge.reset_for_new_session(sim.world.instance_id(), sim.world.legacy_spawn_ids());
+            });
+            let live_id = bridge.allocate_runtime_form("sample", "scout", RuntimeFormKind::Npc).unwrap();
+            assert_ne!(live_id, saved_id);
+            in_game(&mut world, |g| {
+                assert_eq!(g.world.peek(scout).unwrap().base, FormId(live_id));
+                assert!(!g.loaded_cells.contains(&FormId(SYNC_CELL)), "the scout's cell is not loaded");
+            });
+            // Without the definition nothing supplies them.
+            world.run_system_once(sync_phase2c_world).unwrap();
+            assert_eq!(looks(&mut world, scout), no_look);
+
+            define(&mut world, &bridge, 1, live_id, Some(SYNC_INHERITED));
+            assert_eq!(looks(&mut world, scout), donors_look);
+            // The renderer draws this one from the definition after a load as well.
+            assert_eq!(looks(&mut world, plain), donors_look);
+            // Only the first definition does this.
+            define(&mut world, &bridge, 2, live_id, Some(SYNC_NPC_BASE));
+            assert_eq!(looks(&mut world, scout), donors_look);
+            let later = place(&mut world, live_id);
+            assert_eq!(looks(&mut world, later), no_look);
         }
     }
 
