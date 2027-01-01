@@ -4033,7 +4033,7 @@ pub struct Game<'a> {
     /// and the steps the outermost of them and every run under it have taken: one budget
     /// of [`GameConfig::max_steps`] for the whole call tree ([`Game::open_run`], #1991).
     runs_open: u32,
-    run_steps: u64,
+    pub(crate) run_steps: u64,
     /// GetGameRestarted or GetGameLoaded answered true inside the open call tree: its
     /// once-per-start setup may loop over every loaded form, so it gets the Script
     /// Runner's budget ([`Game::opts`]); cleared when the next outermost run opens.
@@ -4042,6 +4042,8 @@ pub struct Game<'a> {
     /// fields held before the open run asked GetGameRestarted (`crate::form_edits`).
     pub(crate) carried_edits: crate::form_edits::FormEdits,
     pub(crate) carried_before: Option<crate::form_edits::FormEdits>,
+    /// The statement of the open run ([`Game::run_steps`]) whose GetGameLoaded came true.
+    pub(crate) loaded_at: Option<u64>,
     /// Depth of active menu/page-script scopes (`Game::page_tick`, `Game::page_menu_event`,
     /// `MenuMode` blocks, menu open/close handlers, and `Game::tick` menu callbacks while
     /// `Game::time_held` holds); raised only via unwind-safe RAII guards so console
@@ -5707,6 +5709,7 @@ impl<'a> Game<'a> {
             init_run: false,
             carried_edits: Default::default(),
             carried_before: None,
+            loaded_at: None,
             menu_budget_depth: 0,
             stack_base: 0,
             stack_hop: STACK_HOP,
@@ -15054,8 +15057,8 @@ impl Host for Exec<'_, '_> {
         let seen = if restarted { &mut self.game.restarted_seen } else { &mut self.game.loaded_seen };
         let first = seen.insert(key);
         self.game.init_run |= first;
-        if first && restarted {
-            self.game.hold_carried();
+        if first {
+            self.game.note_game_loaded(restarted);
         }
         first
     }

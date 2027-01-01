@@ -634,9 +634,10 @@ fn ready_file() -> PathBuf {
     std::env::temp_dir().join(format!("nvforever-handoff-{}-{nanos}.ready", std::process::id()))
 }
 
-/// The scripts' edits of forms for the new run (`nvf_play::session_edits`, #11202).
-fn session_edits_arg(script: Option<&nvf_play::script::ScriptState>, ready: &Path) -> Option<String> {
-    let edits = script?.edits_to_carry()?;
+/// The scripts' edits of forms for the new run (`nvf_play::session_edits`, #11202); none
+/// from a co-op guest in the host's world (`solo`: its own game is kept beside it).
+fn session_edits_arg(script: Option<&nvf_play::script::ScriptState>, solo: Option<&nvf_play::save::SoloBase>, ready: &Path) -> Option<String> {
+    let edits = script?.edits_to_carry(solo.is_some())?;
     edits.write(&nvf_play::session_edits::file(ready)).inspect_err(|e| warn!("load: the scripts' edits of forms are not handed over: {e}")).ok()
 }
 
@@ -647,7 +648,7 @@ fn session_edits_arg(script: Option<&nvf_play::script::ScriptState>, ready: &Pat
 pub fn leave<H: crate::seams::LeaveHold>(
     (mut asked, mut to_menu, mut refused): (MessageReader<LoadRequest>, MessageReader<nvf_play::pause::MainMenuRequest>, MessageReader<nvf_play::save::LoadRefused>),
     (writes, hold, run_time): (Res<SaveWrites>, Option<Res<H>>, Option<Res<RunTime>>),
-    (governor, script): (Option<Res<crate::quality_governor::Governor>>, Option<Res<nvf_play::script::ScriptState>>),
+    (governor, script, solo): (Option<Res<crate::quality_governor::Governor>>, Option<Res<nvf_play::script::ScriptState>>, Option<Res<nvf_play::save::SoloBase>>),
     mut handoff: ResMut<Handoff>,
     (mut cover, mut uncover): (MessageWriter<CoverRequest>, MessageWriter<Uncover>),
     #[cfg(not(target_os = "android"))]
@@ -720,7 +721,7 @@ pub fn leave<H: crate::seams::LeaveHold>(
                 args.truncate(args.len() - 2);
                 args.extend(handoff.1.iter().map(|why| format!("--load-refused={why}")));
                 args.extend(crate::quality_governor::carry_args(governor.as_deref()));
-                args.extend(session_edits_arg(script.as_deref(), &file));
+                args.extend(session_edits_arg(script.as_deref(), solo.as_deref(), &file));
                 match crate::android::restart(&args) {
                     Ok(()) => { *h = Leaving::HandedOver(None); }
                     Err(error) => { warn!("load: {error}; staying"); uncover.write(Uncover); }
@@ -735,7 +736,7 @@ pub fn leave<H: crate::seams::LeaveHold>(
                 args.extend(handoff.1.iter().map(|why| format!("--load-refused={why}")));
                 // Adaptive quality's step goes on in the new run (quality_governor.rs, #8572).
                 args.extend(crate::quality_governor::carry_args(governor.as_deref()));
-                args.extend(session_edits_arg(script.as_deref(), &file));
+                args.extend(session_edits_arg(script.as_deref(), solo.as_deref(), &file));
                 std::env::current_exe()
                     .map_err(|e| format!("cannot find this program to start it again: {e}"))
                     .and_then(|exe| {

@@ -10,6 +10,9 @@
 //! original's result is the carried value itself. So a run in which it came true, the Script Runner's
 //! restart files and the start menu's frames leave the carried fields as they were before
 //! that run ([`Game::close_run`], [`Game::keep_carried_edits`]) [design, #11202].
+//!
+//! GetGameLoaded is true after a load in the original too, and in the new process in the
+//! same run: what a mod sets under it for the loaded save stays ([`Game::note_game_loaded`]).
 
 use crate::game::Game;
 use fnv_script::vm::XVal;
@@ -141,16 +144,26 @@ impl Game<'_> {
         self.carried_edits = edits;
     }
 
-    /// GetGameRestarted came true in the run that is open: what the carried fields hold now
-    /// stays ([`Game::put_back_carried`]).
-    pub(crate) fn hold_carried(&mut self) {
-        if !self.carried_edits.is_empty() && self.carried_before.is_none() {
+    /// GetGameRestarted (`restarted`) or GetGameLoaded came true in the run that is open.
+    ///
+    /// - GetGameRestarted: what the carried fields hold now stays, whatever the run sets
+    ///   from here on ([`Game::put_back_carried`]).
+    /// - GetGameLoaded: that ends here, so a block under it, or under `GetGameRestarted ||
+    ///   GetGameLoaded`, sets its fields for good.
+    /// - Both in one statement, in either order: a classic `if` asks both, and the original
+    ///   runs the block after a load for GetGameLoaded alone. So nothing is held.
+    pub(crate) fn note_game_loaded(&mut self, restarted: bool) {
+        if !restarted {
+            self.put_back_carried();
+            self.loaded_at = Some(self.run_steps);
+        } else if self.loaded_at != Some(self.run_steps) && !self.carried_edits.is_empty() && self.carried_before.is_none() {
             self.carried_before = Some(self.form_edits().only(&self.carried_edits));
         }
     }
 
-    /// That run is over.
+    /// That run is over, or GetGameLoaded came true in it.
     pub(crate) fn put_back_carried(&mut self) {
+        self.loaded_at = None;
         if let Some(before) = self.carried_before.take() {
             if self.form_edits().only(&before) != before {
                 self.put_form_edits(before);

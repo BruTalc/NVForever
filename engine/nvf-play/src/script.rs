@@ -367,8 +367,12 @@ pub struct PendingGame(pub Box<fnv_game::game::GameSnapshot>, pub PathBuf, pub c
 
 impl ScriptState {
     /// The form edits a new run is given: this run's, or those it was given itself while its
-    /// own scripts have not started (the main menu).
-    pub fn edits_to_carry(&self) -> Option<crate::session_edits::SessionEdits> {
+    /// own scripts have not started (the main menu). None from a `guest` in a co-op host's
+    /// world: they stay there (`crate::session_edits`).
+    pub fn edits_to_carry(&self, guest: bool) -> Option<crate::session_edits::SessionEdits> {
+        if guest {
+            return None;
+        }
         match &self.rt {
             Some(rt) => crate::session_edits::SessionEdits::of(&rt.game),
             None => self.session_edits.clone(),
