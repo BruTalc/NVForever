@@ -443,6 +443,29 @@ location, in cell (radius ignored), near reference; the radius is editable.
 - **Travel**: go to the destination, using navmesh preferred triangles "but not in
   interiors"; stop at the edge of the destination radius; the destination must be on the
   navmesh. Package idles play at the destination.
+  - **To a person or creature** (#9336) [hypothesis: the original is not measured, observer
+    check `9336-travel-to-someone-who-walks`]: a location that is an actor ("near
+    reference") is where that actor is now, through doors too, not where it stood when the
+    package began. The way is planned again when it has moved 64 units or a tenth of the
+    distance left, if that is more, at most every 0.5 s [design]. Within the package's
+    radius the walker has arrived (the distance `GetDistance` gives); when it chooses its
+    next package is the same as after any Travel (Must Reach Location, §3). While the package is
+    still the one chosen, it sets off again when that one is 64 units out of the radius
+    [design]. Where there is no way to that one for the moment (a locked door between, off
+    the navmesh; not for a creature that opens no doors with only a load door in the way:
+    its package is set aside at once) it stands, keeps the package and looks again after 2 s, then 4, 8 and 16,
+    for 3 minutes, as a Follow package does (#7047) [design]. Still open: a package that begins
+    with its walker already there measures flat, up to 256 units up or down, so one a floor
+    above that person counts as arrived while `GetDistance` is still over the radius.
+    What speaks for it: `MS08HarknessConfrontZimmerTravel` (TTW 0A063BEA) names `ZimmerRef`
+    himself and holds while `GetDistance ZimmerRef` is over its own radius
+    [observed: `fnvtool ai show --package`]; Zimmer walks between his cabin and the lab by
+    his schedule, so a walk to where he had stood ended in an empty cabin and the scene
+    never played.
+  - **Led and following at once** (#9336) [design]: one that follows the actor whose Escort
+    package leads it (Harkness and Zimmer) comes up as near as the escort asks for, 64 units
+    inside the escort distance, and is the first of that actor's followers. Behind the
+    bodyguard it stood 160 units off for good, with the escort waiting for it from 150.
   - **At an xMarkerHeading** (built 2026-11-08) [documented: GECK wiki, NPC population,
     level-design.md: the heading version "shows which way an actor standing there will
     face"]: an actor whose package location resolves to a placed xMarkerHeading (the
@@ -991,7 +1014,7 @@ normal package behavior"]:
     reached within three times the arrival distance), then buys one: the cheapest such
     item it can pay for (lowest form ID on a tie), among what the vendor sells by its
     services (vendor-services.md §4; 2026-10-21). The price is what the player would
-    pay at the actor's own Barter skill: the item's value (SetItemValue's, else the
+    pay at the actor's own Barter skill: the item's value (a script's, else the
     record's; condition not counted) times `fBarterBuyBase + Barter × fBarterBuyMult /
     100`, never under the value, rounded to the nearest cap, halves up. Its caps go into
     the merchant container, where the vendor's caps are, and the item comes out of it.

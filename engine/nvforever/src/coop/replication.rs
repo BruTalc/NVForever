@@ -391,6 +391,8 @@ pub(super) struct Repl {
     /// Shared loot's messages heard this frame (the sender; 0 for the host's), and what the
     /// host and this guest keep of it.
     pub(super) loot_in: Vec<(u8, nvf_coop::loot::Loot)>,
+    /// A guest's: the unlocks by its scripts told lately (`share_doors`).
+    pub(super) unlock_pace: super::loot::Pace,
     pub(super) loot: super::loot::State,
     pub(super) vendors: super::vendors::State,
     /// The host's: each guest's perks as its game last told them, until the guest's actor
@@ -1578,6 +1580,15 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 fnv_game::sound::CoopEffect::AnimReset(on) => Some(Effect::AnimReset { on: on.0 }),
                 fnv_game::sound::CoopEffect::Shader { on, shader, millis } => Some(Effect::Shader { on: on.0, shader: shader.0, millis }),
                 fnv_game::sound::CoopEffect::ShaderStop { on, shader } => Some(Effect::ShaderStop { on: on.0, shader: shader.0 }),
+                fnv_game::sound::CoopEffect::GuestMoved { who, cell, pos, yaw } => {
+                    let summon = summon_to(&sim.world, cell, pos, yaw);
+                    let to: Vec<u8> = actors_of.iter().filter(|(_, a)| **a == who).map(|(id, _)| *id).collect();
+                    info!("replication: a script moved player {} to {cell} {pos:?}: it alone goes there", to.first().map_or(0, |i| i + 1));
+                    if !to.is_empty() {
+                        summons.push((summon, to));
+                    }
+                    None
+                }
                 fnv_game::sound::CoopEffect::PlayerMoved => {
                     // Where the script put the host's player.
                     let summon = summon_here(&sim.world)?;
@@ -2482,12 +2493,14 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         // A look dresses this game's copy of an actor, adding a worn item it
                         // lacks: not a put into a body the player has open (`loot::flush`).
                         let dressing = matches!(c.value, Value::Look { .. }) && r.loot.watching(c.reference);
+                        // What its scripts keep in there is no take either (`loot`, module notes).
+                        let stock = script.as_deref().and_then(|s| s.rt.as_ref()).filter(|_| dressing).map(|rt| rt.game.coop_script_stock.clone()).unwrap_or_default();
                         if dressing {
-                            super::loot::flush(link, &mut r.loot, sim, c.reference);
+                            super::loot::flush(link, &mut r.loot, sim, &stock, c.reference);
                         }
                         let applied = apply_heard(sim, r, &c, residents.as_deref_mut(), commands, locks);
                         if dressing {
-                            super::loot::resync(&mut r.loot, sim, c.reference);
+                            super::loot::resync(&mut r.loot, sim, &stock, c.reference);
                         }
                         if matches!(c.value, Value::Look { .. }) {
                             let id = FormId(c.reference);
@@ -4572,11 +4585,15 @@ fn goes_along(scene: bool, host: Option<(Place, [f32; 3])>, guests: &[GuestAt]) 
 /// A summon to where the host's player is now.
 fn summon_here(world: &fnv_sim::World) -> Option<Effect> {
     let s = world.peek(FormId::PLAYER_REF)?;
-    let cell = s.cell?;
-    Some(match world.placed.world_of(cell) {
-        Some(w) => Effect::Summon { interior: 0, world: w.0, pos: s.pos, yaw: s.rot[2] },
-        None => Effect::Summon { interior: cell.0, world: 0, pos: s.pos, yaw: s.rot[2] },
-    })
+    Some(summon_to(world, s.cell?, s.pos, s.rot[2]))
+}
+
+/// A summon to a spot in `cell`.
+fn summon_to(world: &fnv_sim::World, cell: FormId, pos: [f32; 3], yaw: f32) -> Effect {
+    match world.placed.world_of(cell) {
+        Some(w) => Effect::Summon { interior: 0, world: w.0, pos, yaw },
+        None => Effect::Summon { interior: cell.0, world: 0, pos, yaw },
+    }
 }
 
 /// Of the guests a greeting waits for (`far`) in a story scene that holds the host `since`,
@@ -7572,7 +7589,7 @@ mod tests {
                 w.resource_scope(|w, mut sim: Mut<SimState>| {
                     let mut coop = w.resource_mut::<Coop>();
                     let coop = &mut *coop;
-                    loot::flush(coop.link.as_ref().unwrap(), &mut coop.repl.loot, &mut sim, SAFE);
+                    loot::flush(coop.link.as_ref().unwrap(), &mut coop.repl.loot, &mut sim, &Default::default(), SAFE);
                     coop.host_lobby = off();
                 });
             } else {

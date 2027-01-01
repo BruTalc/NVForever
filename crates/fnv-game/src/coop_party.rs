@@ -249,6 +249,10 @@ pub enum Request {
     /// This player's quest weapon sets off `explosion` at `at` in the host's world, Party mode
     /// or not (`crate::coop_quest_tools`).
     Blast { explosion: FormId, at: [f32; 3] },
+    /// An item chosen in a terminal, whose script the host runs in its world too
+    /// (`crate::coop_terminal`): told, not asked, with Party mode on or off. `items` and
+    /// `told`: what the guest carried and was before the script ran.
+    TerminalChoice { pick: crate::coop_terminal::TerminalPick, items: Vec<(FormId, i32)>, told: Told },
 }
 
 /// The host's record of one guest's conversation.
@@ -515,6 +519,18 @@ pub struct PartyState {
     /// ([`Game::party_open`], [`Game::party_pick`]): a condition on where the player is
     /// reads that actor's place ([`Game::party_place_of`]).
     pub acting_at: Option<FormId>,
+    /// The host: the terminal item's result script it runs for a guest (its unit's key), whose
+    /// calls on its user are the guest's own (`crate::coop_terminal`).
+    pub terminal_unit: Option<std::sync::Arc<str>>,
+    /// Menus each guest entered through scripted links at the current terminal.
+    pub terminal_child: BTreeMap<u8, (FormId, BTreeSet<FormId>)>,
+    /// The host: its own character while [`PartyState::terminal_unit`] runs, for the stages the
+    /// script sets ([`Game::terminal_stage`]).
+    pub(crate) host_self: Option<crate::coop_terminal::HostSelf>,
+    /// The host: a stage a guest's terminal script set runs now. The items are still the guest's.
+    pub(crate) terminal_staging: bool,
+    /// A guest with a host that runs terminal choices and awards nested script XP.
+    pub terminals_shared: bool,
     /// The host: what each guest said of its character (skills, S.P.E.C.I.A.L., karma, perks).
     pub traits: BTreeMap<u8, Traits>,
     /// The host: where each guest is by its own word (space, feet), from the pose the host heard
@@ -720,7 +736,7 @@ pub fn within(a: Option<(FormId, [f32; 3])>, b: Option<(FormId, [f32; 3])>, reac
 /// ShowLoveTesterMenuParams, ShowRaceMenu, ShowTraitMenu and ShowSPECIALBookMenuParams
 /// (`crate::functions`). ShowBarterMenu and ShowCaravanMenu are not here: a guest runs those
 /// itself ([`Game::guest_lines`]).
-const SCREEN_MENUS: [u16; 11] = [0x117A, 0x1250, 0x1254, 0x1256, 0x1252, 0x11F1, 0x11F2, 0x1245, 0x10DA, 0x1268, 0x11EE];
+pub(crate) const SCREEN_MENUS: [u16; 11] = [0x117A, 0x1250, 0x1254, 0x1256, 0x1252, 0x11F1, 0x11F2, 0x1245, 0x10DA, 0x1268, 0x11EE];
 
 /// Whether a program with these `calls` (`crate::intro::calls`) opens one of [`SCREEN_MENUS`].
 pub(crate) fn opens_screen_menu(calls: &BTreeMap<u16, u64>) -> bool {
@@ -851,6 +867,8 @@ impl Game<'_> {
     /// returned as a change.
     pub(crate) fn party_swap<R>(&mut self, guest: u8, items: &BTreeMap<FormId, i32>, conv: Option<Conversation>, f: impl FnOnce(&mut Self) -> R) -> (R, Option<Conversation>, Vec<(FormId, i32)>) {
         let host_talk = std::mem::replace(&mut self.dialogue, conv);
+        // Whose line the host's own talk shows is the host's screen too.
+        let host_line_speaker = self.line_speaker.take();
         let hook = self.ui_dialogue_hook.take();
         // The host's Pip-Boy is the host's screen, not the guest's: it is set aside for the
         // run, so the guest's lines are said through ([`Game::skip_response`] stops under
@@ -981,6 +999,7 @@ impl Game<'_> {
                 )
         });
         let conv = std::mem::replace(&mut self.dialogue, host_talk);
+        self.line_speaker = host_line_speaker;
         self.ui_dialogue_hook = hook;
         self.party_restore_host_menu(host_menu);
         for loan in std::mem::take(&mut self.party.back) {
@@ -1485,6 +1504,7 @@ impl Game<'_> {
             return Reply::refused(Refusal::NotAvailable);
         }
         let before = talk.conv.lines;
+        let bout = self.bout_before(info);
         self.party_echo_stop(guest);
         let mut lines = Vec::new();
         self.party.acting_at = at;
@@ -1504,6 +1524,7 @@ impl Game<'_> {
             }
         });
         self.party.acting_at = None;
+        self.bout_signed(bout, at);
         match picked {
             Ok(()) => {
                 let then = self.party_then(guest, at, conv, talk.speaker);
