@@ -30,6 +30,13 @@ The wiki says that the skill NONE means the recipe can be crafted at any skill a
 menu shows no skill requirement. It also says a recipe "will only become usable once the
 player has all the listed ingredients" [documented].
 
+**Changed by scripts.** Lutana's setters (docs/spec-notes/ext-lutana.md §3) and
+SetRecipeCategory / SetRecipeSubcategory change a copy of the record, which the menu and
+every recipe function read (`fnv_game::live_reads::recipe`, `recipes_in_category`). The
+copies last until the game is quit: a load in the same run keeps them, as it keeps the
+form-list and perk edits [design]. An item a script listed twice is shown once and both
+counts are taken [design; what the original's menu does with two entries is not observed].
+
 ## 2. Opening the menu
 
 `station.ShowRecipeMenu category` (alias `Craft`) takes a category or a subcategory
