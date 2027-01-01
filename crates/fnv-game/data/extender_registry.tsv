@@ -2639,7 +2639,7 @@ setactortiltangle	nvse_gaps	partial	Stores per-actor X/Y tilt angle in degrees a
 setactorunarmedeffect	nvse_jip11	review	Overrides the spell template for the session. Original probe w6d2_30 confirms invalid and null effects preserve the prior spell. Verify enchantments, persistence and combat delivery.
 setactorvaluealt	nvse_jg6	implemented	Sets the coded actor value's base via the watched vanilla SetAV handler and records the pre-first-set base for UnsetAV. Out-of-range codes are rejected without change.
 setactorvelocity	nvse_jip13	implemented	Sets a reference's velocity on one axis for a frame through the engine's SetVel path (a short push along the ground, or up/down).
-setactorvoicetype	nvse_jip2	partial	Changes GetActorVoiceType readback, but dialogue still resolves the original actor voice.
+setactorvoicetype	nvse_jip2	partial	Changes GetActorVoiceType readback, the voice files a line is looked up in and what GetIsVoiceType sees. That the files are looked for in that voice alone is a hypothesis.
 setaddictionchance	nvse_jip8	implemented	Sets the ALCH ENIT addiction chance as given, including out-of-range values, used by the ingestion addiction roll through ingestible_def.
 setaddictioneffect	nvse_jip8	implemented	Sets the ALCH withdrawal effect, ignoring explicit null and clearing on a non-SPEL form, used by ingestion through ingestible_def.
 setaimarc	script	partial	Alias of SetWeaponAimArc resolved through the catalogue. Stores DNAM aim_arc for this session so the getter reads it back. NPC firing angles keep using the authored aim arc.
