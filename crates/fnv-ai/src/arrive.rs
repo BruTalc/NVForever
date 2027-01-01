@@ -382,6 +382,9 @@ fn placed_on_an_actor(game: &Game, actor: FormId, def: &PackageDef) -> bool {
     if def.ty == PackageType::Guard && def.remain_near_reference() {
         return true;
     }
+    if def.posted_at_linked_ref() {
+        return game.linked_ref(actor).is_some_and(is_actor);
+    }
     match def.location.map(|l| l.kind) {
         Some(LocationKind::NearReference(Some(r))) => is_actor(r),
         Some(LocationKind::NearLinked) => game.linked_ref(actor).is_some_and(is_actor),
