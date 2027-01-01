@@ -1,0 +1,298 @@
+//! Clutter skeletons lie loose (#9288, docs/spec-notes/dead-on-spawn.md §5.1): in the
+//! original walking into one, a shot or a blast moves the bones it reaches with the bones
+//! joined to those, and they stay where they were left, over a cell change too [observed].
+//!
+//! - **Laid**: a skeleton drawn in its stored pose (`nvf_play::clutter_pose::LooseSkeleton`)
+//!   has collision held where it lies (`phys::prepare::hold_jointed`). Once that is in, it
+//!   is set aside and the model's bodies are put in the same pose, joined by the model's
+//!   constraints and asleep (`PhysWorld::lay_object_ragdoll`), so nothing moves until it is
+//!   touched [design: two of the four measured creep by themselves in the original].
+//! - **Touched**: the bodies that move take their shapes along. Calm for
+//!   `ragdoll::CALM_TIME`, or still moving after [`MAX_MOVING`], they sleep where they are,
+//!   still loose.
+//! - **Left**: drawn again after its cell was unloaded, one that was moved lies where it was
+//!   left. Not in saves: a loaded game has them as placed [design: not measured].
+//! - One that a script moves is held as before [design: not met].
+//!
+//! Log: `loose skeletons: <ref> <model>: <n> bodies laid asleep[, where they were left]`,
+//! `loose skeletons: <ref> moves`, `loose skeletons: <ref> rests after <s> s: <n> of <m>
+//! bodies moved, the farthest <d> units; joints apart by at most <g> units`.
+
+use crate::ragdoll::{bevy_affine, game_iso, net_motion, CALM_SPEED, CALM_SPIN, CALM_TIME, CALM_WINDOW};
+use bevy::prelude::*;
+use fnv_collide::ragdoll::Ragdoll;
+use fnv_collide::{Iso, Motion};
+use fnv_phys::RagdollStart;
+use fnv_sim::FormId;
+use nvf_assets::data::GameData;
+use nvf_assets::guard::guarded;
+use nvf_play::clutter_pose::LooseSkeleton;
+use nvf_play::phys::PhysState;
+use nvf_play::script::ScriptState;
+use nvf_play::sim::SimState;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// One still moving this long after it was touched sleeps where it is, seconds
+/// [engineering choice, a cost guard as `wrecks::MAX_FALLING`].
+const MAX_MOVING: f32 = 20.0;
+
+/// A body farther than this from its place has moved, game units (the log).
+const MOVED: f32 = 1.0;
+
+/// A reference farther than this from its placement was moved by a script, game units (and
+/// radians).
+const SCRIPT_MOVED: f32 = 0.5;
+
+/// A skeleton laid down.
+struct Laid {
+    /// The entity its [`LooseSkeleton`] is on.
+    on: Entity,
+    data: Arc<Ragdoll>,
+    scale: f32,
+    /// Where each body's node is now, and where it was placed (game space).
+    now: Vec<Iso>,
+    placed: Vec<Iso>,
+    /// Its shapes are not where its bodies are.
+    draw: bool,
+    /// Seconds it has been moving.
+    moving: Option<f32>,
+    since: Vec<Option<Iso>>,
+    window: f32,
+    calm: f32,
+    /// `PhysState::refs_built` when its held collision was last set aside.
+    built: u64,
+}
+
+#[derive(Resource, Default)]
+struct LooseSkeletons {
+    laid: HashMap<u32, Laid>,
+    /// Where moved ones no longer in the world were left.
+    left: HashMap<u32, Vec<Iso>>,
+    /// The models' bodies (`None`: not usable, the model stays held).
+    cache: HashMap<String, Option<Arc<Ragdoll>>>,
+    /// The game they belong to (`ScriptRuntime`'s runtime and session).
+    session: Option<(u64, u64)>,
+    stepped: Option<f64>,
+    count: usize,
+    touched: usize,
+}
+
+pub struct LooseSkeletonsPlugin;
+
+impl Plugin for LooseSkeletonsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<LooseSkeletons>().add_systems(Update, (lay, follow).chain().after(nvf_play::PlaySet::Physics)).add_systems(Last, report);
+    }
+}
+
+fn distance(a: &Iso, b: &Iso) -> f32 {
+    (0..3).map(|i| (a.translation[i] - b.translation[i]).powi(2)).sum::<f32>().sqrt()
+}
+
+/// Whether the simulation has a reference away from where it was placed.
+fn script_moved(placed: &([f32; 3], [f32; 3]), pos: [f32; 3], rot: [f32; 3]) -> bool {
+    (0..3).any(|i| (placed.0[i] - pos[i]).abs() > SCRIPT_MOVED || (placed.1[i] - rot[i]).abs() > SCRIPT_MOVED)
+}
+
+impl LooseSkeletons {
+    fn data(&mut self, data: &GameData, path: &str) -> Option<Arc<Ragdoll>> {
+        let key = fnv_vfs::normalize(path);
+        if let Some(r) = self.cache.get(&key) {
+            return r.clone();
+        }
+        // All its bodies move: one on a fixed part would hang from it.
+        let read = crate::wrecks::read_bodies(data, &key).filter(|r| r.bodies.iter().all(|b| b.object.motion == Motion::Dynamic));
+        self.cache.insert(key, read.clone());
+        read
+    }
+
+    /// Take `id` out of the world, keeping where it was left.
+    fn take_up(&mut self, phys: &mut PhysState, id: u32) {
+        let Some(l) = self.laid.remove(&id) else { return };
+        phys.world.remove_ragdoll(id);
+        if l.now.iter().zip(&l.placed).any(|(a, b)| distance(a, b) > MOVED) {
+            self.left.insert(id, l.now);
+        }
+    }
+}
+
+/// Lay the skeletons drawn in their stored pose down once their collision is in.
+#[allow(clippy::too_many_arguments)]
+fn lay(
+    mut loose: ResMut<LooseSkeletons>,
+    data: Option<Res<GameData>>,
+    phys: Option<ResMut<PhysState>>,
+    script: Option<Res<ScriptState>>,
+    sim: Option<Res<SimState>>,
+    skeletons: Query<(Entity, Ref<LooseSkeleton>, &ChildOf)>,
+    globals: Query<&GlobalTransform>,
+) {
+    let (Some(data), Some(mut phys), Some(sim)) = (data, phys, sim) else { return };
+    let loose = &mut *loose;
+    let session = script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| (rt.runtime_id, rt.session_epoch));
+    if loose.session != session {
+        // Another game: everything lies as placed.
+        for id in loose.laid.keys().copied().collect::<Vec<_>>() {
+            loose.take_up(&mut phys, id);
+        }
+        loose.left.clear();
+        loose.session = session;
+    }
+    // No longer drawn, without the collision it took the place of (its cell is unloaded, a
+    // script disabled it), or gone with the physics world it was in.
+    let gone: Vec<u32> = loose.laid.iter().filter(|(id, l)| skeletons.get(l.on).is_err() || !phys.has_collision(**id) || !phys.world.is_object_ragdoll(**id)).map(|(id, _)| *id).collect();
+    for id in gone {
+        loose.take_up(&mut phys, id);
+    }
+    for (on, s, parent) in &skeletons {
+        let id = s.reference;
+        // Its parent's place is known from the frame after it was spawned.
+        if s.is_added() || !phys.has_collision(id) {
+            continue;
+        }
+        let away = sim.world.peek(FormId(id)).is_some_and(|r| script_moved(&s.placed, r.pos, r.rot));
+        if let Some(l) = loose.laid.get_mut(&id) {
+            if away {
+                info!("loose skeletons: {id:08X} was moved by a script: held from here on");
+                loose.laid.remove(&id);
+                phys.world.remove_ragdoll(id);
+                phys.world.set_ref_keyframed_solid(id, true);
+            } else if l.built != phys.refs_built {
+                // Collision built again is held solid: set aside again.
+                phys.world.set_ref_keyframed_solid(id, false);
+                l.built = phys.refs_built;
+            }
+            continue;
+        }
+        if away {
+            continue;
+        }
+        let Ok(parent) = globals.get(parent.parent()) else { continue };
+        let at = parent.affine() * s.at;
+        let placed: Vec<Iso> = s.nodes.iter().map(|n| game_iso(&(at * *n))).collect();
+        if !placed.first().is_some_and(|p| phys.ready_at(p.translation)) {
+            continue;
+        }
+        let Some(rag) = loose.data(&data, &s.path).filter(|r| r.bodies.len() == placed.len()) else { continue };
+        let scale = at.matrix3.x_axis.length();
+        let left = loose.left.remove(&id).filter(|l| l.len() == placed.len());
+        let again = left.is_some();
+        let now = left.unwrap_or_else(|| placed.clone());
+        phys.world.set_ref_keyframed_solid(id, false);
+        let start = RagdollStart { form_id: id, ragdoll: &rag, scale, nodes: &now, velocity: [0.0; 3], parts: &[], asleep: false };
+        let built = match guarded(|| Ok(phys.world.lay_object_ragdoll(&start))) {
+            Ok(b) => b,
+            Err(e) => {
+                warn!("loose skeletons: {id:08X}: not built ({e}); held");
+                phys.world.remove_ragdoll(id);
+                phys.world.set_ref_keyframed_solid(id, true);
+                loose.cache.insert(fnv_vfs::normalize(&s.path), None);
+                continue;
+            }
+        };
+        info!("loose skeletons: {id:08X} {}: {} bodies laid asleep{}", s.path, built.bodies, if again { ", where they were left" } else { "" });
+        loose.count += 1;
+        let built = phys.refs_built;
+        loose.laid.insert(id, Laid { on, data: rag, scale, now, placed, draw: true, moving: None, since: Vec::new(), window: 0.0, calm: 0.0, built });
+    }
+}
+
+/// The bodies that move take their shapes along, until they rest.
+fn follow(mut loose: ResMut<LooseSkeletons>, phys: Option<ResMut<PhysState>>, skeletons: Query<(&LooseSkeleton, &ChildOf)>, globals: Query<&GlobalTransform>, mut transforms: Query<&mut Transform>) {
+    let Some(mut phys) = phys else { return };
+    let loose = &mut *loose;
+    // The game time physics stepped since the last frame (as `wrecks::follow`).
+    let stepped = phys.world.stepped_secs();
+    let dt = loose.stepped.replace(stepped).map_or(0.0, |was| (stepped - was).max(0.0) as f32);
+    for (&id, l) in loose.laid.iter_mut() {
+        let asleep = phys.world.ragdoll_asleep(id);
+        if asleep && l.moving.is_none() && !l.draw {
+            continue;
+        }
+        let Some(bodies) = phys.world.ragdoll_nodes(id) else { continue };
+        let drawn = phys.world.drawn_ragdoll_nodes(id, phys.draw_alpha());
+        for (to, b) in l.now.iter_mut().zip(&bodies) {
+            if let Some(b) = b {
+                *to = Iso { translation: b.translation, rotation: b.rotation };
+            }
+        }
+        if let Ok((s, parent)) = skeletons.get(l.on) {
+            let up = globals.get(parent.parent()).map_or(bevy::math::Affine3A::IDENTITY, |g| g.affine().inverse());
+            for (e, b, own) in &s.shapes {
+                let Some(Some(pose)) = drawn.as_ref().unwrap_or(&bodies).get(*b) else { continue };
+                // The node's own scale stays.
+                let scale = l.scale * s.nodes[*b].matrix3.x_axis.length();
+                let m = up * bevy_affine(pose.translation, &pose.rotation, scale) * *own;
+                if let Ok(mut t) = transforms.get_mut(*e).map(|t| t.map_unchanged(|t| t)) {
+                    if m.is_finite() {
+                        t.set_if_neq(Transform::from_matrix(Mat4::from(m)));
+                    }
+                }
+            }
+        }
+        l.draw = !asleep;
+        if l.moving.is_none() {
+            if asleep {
+                continue;
+            }
+            info!("loose skeletons: {id:08X} moves");
+            loose.touched += 1;
+            (l.moving, l.calm, l.window) = (Some(0.0), 0.0, 0.0);
+            l.since.clear();
+        }
+        let t = l.moving.get_or_insert(0.0);
+        *t += dt;
+        // Calm as a corpse is: by its bodies' net motion over short windows.
+        let now: Vec<Option<Iso>> = l.now.iter().copied().map(Some).collect();
+        l.window += dt;
+        if l.since.len() != now.len() {
+            (l.since, l.window) = (now, 0.0);
+        } else if l.window >= CALM_WINDOW {
+            let calm = net_motion(&l.since, &now, l.window).iter().all(|&(v, w)| v < CALM_SPEED && w < CALM_SPIN);
+            l.calm = if calm { l.calm + l.window } else { 0.0 };
+            (l.since, l.window) = (now, 0.0);
+        }
+        if asleep || l.calm >= CALM_TIME || *t >= MAX_MOVING {
+            let secs = *t;
+            phys.world.rest_object_ragdoll(id);
+            (l.moving, l.draw) = (None, true);
+            let far: Vec<f32> = l.now.iter().zip(&l.placed).map(|(a, b)| distance(a, b)).collect();
+            let moved = far.iter().filter(|&&d| d > MOVED).count();
+            let nodes: Vec<Option<Iso>> = l.now.iter().copied().map(Some).collect();
+            let gap = fnv_phys::ragdoll::widest_joint_gap(&l.data, l.scale, &[], &nodes).map_or(0.0, |g| g.1);
+            info!("loose skeletons: {id:08X} rests after {secs:.1} s: {moved} of {} bodies moved, the farthest {:.0} units; joints apart by at most {gap:.1} units", far.len(), far.iter().copied().fold(0.0, f32::max));
+        }
+    }
+}
+
+fn report(mut exit: MessageReader<AppExit>, loose: Res<LooseSkeletons>) {
+    if exit.read().next().is_some() && loose.count > 0 {
+        info!("loose skeletons summary: {} laid, moved {} times, {} left moved in cells not loaded", loose.count, loose.touched, loose.left.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_skeleton_a_script_moved_is_told_from_one_as_placed() {
+        let placed = ([100.0, 200.0, 50.0], [0.0, 0.0, 1.0]);
+        assert!(!script_moved(&placed, [100.0, 200.1, 50.0], [0.0, 0.0, 1.0]));
+        assert!(script_moved(&placed, [100.0, 210.0, 50.0], [0.0, 0.0, 1.0]));
+        assert!(script_moved(&placed, [100.0, 200.0, 50.0], [0.0, 0.0, 2.5]));
+    }
+
+    #[test]
+    fn one_moved_is_kept_where_it_was_left_and_one_untouched_is_not() {
+        let at = |x: f32| Iso { translation: [x, 0.0, 0.0], rotation: Iso::IDENTITY.rotation };
+        let laid = |x: f32| Laid { on: Entity::PLACEHOLDER, data: Arc::new(Ragdoll { bodies: vec![], joints: vec![], problems: vec![] }), scale: 1.0, now: vec![at(x)], placed: vec![at(0.0)], draw: false, moving: None, since: vec![], window: 0.0, calm: 0.0, built: 0 };
+        let (mut l, mut phys) = (LooseSkeletons::default(), PhysState::default());
+        l.laid.extend([(1, laid(0.0)), (2, laid(30.0))]);
+        l.take_up(&mut phys, 1);
+        l.take_up(&mut phys, 2);
+        assert!(l.laid.is_empty() && !l.left.contains_key(&1));
+        assert_eq!(l.left[&2][0].translation[0], 30.0);
+    }
+}

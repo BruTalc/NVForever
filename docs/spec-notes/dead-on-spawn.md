@@ -322,13 +322,29 @@ owner's screenshot of the original shows one lying on the floor.
   keeping the file's. The body's own offset under its node is unchanged. The same rule
   and the same entries as the drawing (`fnv_world::xrgd`), so the two cannot part.
   The posed bodies are held where they lie (keyframed, `hold_jointed`) like any jointed
-  clutter: the game's constraints are not modelled [hypothesis that the original keeps
-  them at rest until touched; not checked: observer check
-  9288-clutter-skeletons-touched]. Such a reference has no drawn-floor
+  clutter, but for the clutter skeletons, which lie loose (below, #9288). Such a reference
+  has no drawn-floor
   surfaces (`DrawnFloors`, read from the file's unposed geometry). Tallied
   `xrgd_posed` in the physics loader, which logs `phys: 0x… <model>: collision posed from
   XRGD (N bodies)` for each. When the entries do not fit (count or a body without
   a node) neither the drawing nor the collision is posed.
+- **In the original the clutter skeletons are loose bodies** (#9288) [observed 2027-01-01 by
+  script, six launches: four skeletons of `SLGoodspringsCaveINT`, two of Fallout 3's
+  `DunwichBuilding01` in Tale of Two Wastelands; the measurement is on the issue]. The
+  player running through one is not stopped and shoves the groups of joined bones in the
+  way, not the others; a shot moves the group it hits; a grenade's blast moves every group;
+  within a group the bones stay joined. After a cell change they lie where they were left.
+  Untouched, two of the four in the cave lay dead still and two settled and crept a little;
+  what starts those is not known. Not measured: grabbing one (observer check
+  9288-clutter-skeletons-touched), a save, a cell reset, and any other held jointed model.
+- **In NVForever** [design] (`engine/nvforever/src/loose_skeletons.rs`): a moveable static
+  under `clutter\skeleton\` of three or more bodies, drawn in its `XRGD` pose with rigid
+  shapes only, is laid down asleep as the model's bodies and constraints in place of the
+  held ones (`PhysWorld::lay_object_ragdoll`), so that none moves until it is touched. Calm
+  again, or after 20 s, it sleeps where it is, still loose. Its pose is kept over a cell
+  change while the game runs, and is not in saves. The grab key does not take it. Gory
+  parts, whose skins are baked in the pose, containers and every other jointed model stay
+  held.
 - Not checked: whether the original's bodies are solid in exactly this pose (no capture
   taken); the 1,570 REFR were not sorted by base type, so `XRGD` on other types is not
   posed.

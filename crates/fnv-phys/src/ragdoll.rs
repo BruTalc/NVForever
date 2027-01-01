@@ -231,7 +231,7 @@ pub(crate) struct RagdollBodies {
     /// A placed object's jointed bodies (a swinging trap, [`PhysWorld::add_object_ragdoll`]),
     /// not an actor's: its colliders report the reference ([`Owner::Ref`]) and its
     /// keyframed and static bodies are fixed.
-    object: bool,
+    pub(crate) object: bool,
     /// A living actor's rig for a code mod ([`PhysWorld::add_living_ragdoll`]), not a
     /// corpse's: the actor keeps its hit volume.
     pub(crate) living: bool,
@@ -629,6 +629,33 @@ impl PhysWorld {
     pub fn add_object_ragdoll(&mut self, s: &RagdollStart) -> RagdollReport {
         let nodes: Vec<Option<Iso>> = (0..s.ragdoll.bodies.len()).map(|i| s.nodes.get(i).copied()).collect();
         self.build_ragdoll(s.form_id, s.ragdoll.clone(), s.scale, Vec::new(), Vec::new(), &nodes, s.velocity, s.asleep, true)
+    }
+
+    /// Lay the jointed bodies of placed object `s.form_id` down asleep (a clutter skeleton,
+    /// docs/spec-notes/dead-on-spawn.md §5.1): as [`PhysWorld::add_object_ragdoll`], but
+    /// they stay where they are put, as placed clutter does ([`crate::PreparedRef::asleep`]),
+    /// until something touches or pushes them; then only the parts joined to what was
+    /// touched move.
+    pub fn lay_object_ragdoll(&mut self, s: &RagdollStart) -> RagdollReport {
+        let report = self.add_object_ragdoll(&RagdollStart { asleep: false, velocity: [0.0; 3], ..*s });
+        self.rest_object_ragdoll(s.form_id);
+        report
+    }
+
+    /// Put a placed object's moving bodies to sleep where they are, still loose: unlike one
+    /// held at rest ([`PhysWorld::set_ragdoll_at_rest`]) it gives way to a character. What
+    /// touches something awake stays awake. Returns false without such a ragdoll.
+    pub fn rest_object_ragdoll(&mut self, form_id: u32) -> bool {
+        let Some(r) = self.ragdolls.get(&form_id).filter(|r| r.object && !r.at_rest) else { return false };
+        for &h in r.bodies.iter().flatten() {
+            let Some(b) = self.w.bodies.get_mut(h).filter(|b| b.is_dynamic()) else { continue };
+            // As placed clutter (`PhysWorld::insert_ref`).
+            b.activation_mut().normalized_linear_threshold = crate::world::PLACED_SLEEP_SPEED * self.k * 0.5;
+            b.sleep();
+            self.pending_sleep.push(h);
+        }
+        self.mark_dirty(crate::world::DirtyBy::Bodies);
+        true
     }
 
     /// Build a ragdoll: dynamic bodies and joints, or fixed bodies alone when `at_rest`.

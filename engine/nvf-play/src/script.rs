@@ -488,7 +488,7 @@ fn next_runtime_id() -> u64 {
 pub struct Runtime {
     pub game: Game<'static>,
     /// Monotonic identifier unique to this `Runtime` instance [design].
-    pub(crate) runtime_id: u64,
+    pub runtime_id: u64,
     pub codemods: Option<Box<dyn crate::codemod_hooks::CodemodSession>>,
     /// The cell last handed to `Game::player_entered`.
     player_cell: Option<FormId>,
