@@ -3,6 +3,13 @@
 //! never draw them (`world::load_cell`). The rule and its sources: `fnv_world::imposter`,
 //! docs/spec-notes/world.md §2.
 //!
+//! A listed reference without the flag is drawn from the list too (#11287: the two nuclear
+//! clouds after Lonesome Road, 68,000 and 151,000 units from the Canyon Wreckage [observed in
+//! the original, 2027-01-01]). It is an ordinary reference of its cell as well, so the list
+//! draws it only while nothing else does ([`from_list`]): not while its cell is loaded or
+//! drawn by the full-detail ring or the distant objects, and not when it is visible when
+//! distant, which the distant land's own blocks hold [design].
+//!
 //! WastelandNV's are the Strip's walls, hotels and light glows and the South Vegas
 //! buildings, as flat stand-ins seen from far vantage points (StripImposter,
 //! StripImposterBlackMountain, StripImposterJacobstown); near Vegas
@@ -22,7 +29,7 @@ use crate::emittance::EmittanceState;
 use crate::world::{bevy_to_game, ref_affine, spawn_model, Streamer, WorldData, WorldRoot};
 use bevy::prelude::*;
 use fnv_sim::FormId;
-use fnv_world::placed::base_object;
+use fnv_world::placed::{base_object, placement_visible_when_distant};
 use nvf_assets::model::ModelCtx;
 use nvf_play::script::ScriptState;
 use std::collections::{BTreeSet, HashMap};
@@ -33,8 +40,46 @@ pub struct Imposters {
     /// The worldspace and the regions (indices into `WorldData::imposters`) the camera
     /// was in when the drawn set was chosen; `None` before the first choice.
     chosen: Option<(u32, Vec<usize>)>,
+    /// What those regions list, and whether the list may draw each.
+    listed: Vec<(fnv_world::Placement, Listed)>,
+    /// The listed references another path drew when the drawn set was chosen.
+    covered: Vec<u32>,
     /// Reference → the entity holding its model (a child of the world root).
     drawn: HashMap<u32, Entity>,
+}
+
+/// What a region's list means for a reference it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Listed {
+    /// An imposter by its own flag: drawn from the list alone.
+    Flagged,
+    /// Without the flag, drawn with its cell too; the grid square it stands in.
+    Plain((i32, i32)),
+    /// Never drawn from the list: off at the start, or held by the distant land's blocks.
+    Never,
+}
+
+/// The kind of a listed reference; `distant`: it is visible when distant.
+fn listed_kind(p: &fnv_world::Placement, enabled: bool, distant: bool) -> Listed {
+    if !enabled {
+        Listed::Never
+    } else if p.imposter {
+        Listed::Flagged
+    } else if distant || !p.draws_base_model() {
+        Listed::Never
+    } else {
+        Listed::Plain(fnv_world::cell_of(p.position[0], p.position[1]))
+    }
+}
+
+/// Whether the list draws a reference of this kind; `covered` is asked only for one without
+/// the flag: whether its grid square's own drawing shows it.
+fn from_list(kind: Listed, covered: impl FnOnce((i32, i32)) -> bool) -> bool {
+    match kind {
+        Listed::Flagged => true,
+        Listed::Plain(cell) => !covered(cell),
+        Listed::Never => false,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -49,6 +94,8 @@ pub fn update(
     mut emittance: ResMut<EmittanceState>,
     mut script: Option<ResMut<ScriptState>>,
     seamless: Option<Res<nvf_play::seamless::SeamlessSettings>>,
+    ring: Res<crate::full_detail::FullDetailRing>,
+    far: Res<crate::distant_objects::DistantState>,
 ) {
     // The scripts' data loads on a thread and may arrive after the first choice, so the
     // drawn set is handed over in any frame it differs, not only when it changes.
@@ -62,20 +109,34 @@ pub fn update(
         (0..rs.len()).filter(|&i| rs[i].world == Some(world.world) && rs[i].contains(g.x, g.y)).collect()
     };
     let key = (world.world, regions);
-    if state.chosen.as_ref() == Some(&key) {
+    let rs = &world.imposters.regions;
+    let moved = state.chosen.as_ref() != Some(&key);
+    if moved {
+        let listed: BTreeSet<u32> = key.1.iter().flat_map(|&i| rs[i].refs.iter().copied()).collect();
+        // Enabled at the start; a script's Enable or Disable later is `RefVisual` sync's
+        // (nvf-play).
+        state.listed = listed
+            .iter()
+            .filter_map(|&r| world.index.placement(world.lo, world.schema, r))
+            .map(|p| {
+                let kind = listed_kind(&p, world.enabled(&p, 0), placement_visible_when_distant(world.lo, &p));
+                (p, kind)
+            })
+            .collect();
+    }
+    let drawn_there = |r: u32, c: (i32, i32)| streamer.loaded.contains_key(&c) || ring.draws(c, r) || far.draws(c, r);
+    let covered: Vec<u32> = state
+        .listed
+        .iter()
+        .filter(|(p, kind)| matches!(kind, Listed::Plain(_)) && !from_list(*kind, |c| drawn_there(p.form_id, c)))
+        .map(|(p, _)| p.form_id)
+        .collect();
+    if !moved && state.covered == covered {
         return;
     }
-    let rs = &world.imposters.regions;
-    let listed: BTreeSet<u32> = key.1.iter().flat_map(|&i| rs[i].refs.iter().copied()).collect();
-    // Only flagged references (the GECK draws a listed one only with the flag
-    // [documented: GECK wiki "Reference"]), enabled at the start; a script's Enable or
-    // Disable later is `RefVisual` sync's (nvf-play).
-    let want: Vec<(u32, fnv_world::Placement)> = listed
-        .iter()
-        .filter_map(|&r| Some((r, world.index.placement(world.lo, world.schema, r)?)))
-        .filter(|(_, p)| p.imposter && world.enabled(p, 0))
-        .collect();
-    let gone: Vec<u32> = state.drawn.keys().filter(|r| !listed.contains(r)).copied().collect();
+    let want: Vec<fnv_world::Placement> =
+        state.listed.iter().filter(|(p, kind)| from_list(*kind, |_| covered.contains(&p.form_id))).map(|(p, _)| p.clone()).collect();
+    let gone: Vec<u32> = state.drawn.keys().filter(|r| !want.iter().any(|p| p.form_id == **r)).copied().collect();
     for r in &gone {
         if let Some(e) = state.drawn.remove(r) {
             commands.entity(e).despawn();
@@ -84,7 +145,8 @@ pub fn update(
     let s = &mut *streamer;
     let ajar_doors = crate::doors::ajar_drawn(seamless.as_deref());
     let mut added = 0;
-    for (r, p) in &want {
+    for p in &want {
+        let r = &p.form_id;
         if state.drawn.contains_key(r) {
             continue;
         }
@@ -104,6 +166,7 @@ pub fn update(
         names.join(", ")
     );
     state.chosen = Some(key);
+    state.covered = covered;
     hand_to_scripts(&mut script, &state.drawn);
 }
 
@@ -117,4 +180,29 @@ fn hand_to_scripts(script: &mut Option<ResMut<ScriptState>>, drawn: &HashMap<u32
     let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else { return };
     rt.game.imposter_refs = drawn.keys().map(|&r| FormId(r)).collect();
     info!("imposters: {} drawn references' scripts run (fnv_game imposter_refs)", rt.game.imposter_refs.len());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::tests::flagged_placement;
+
+    /// #11287: a listed reference is drawn from the list with or without its own Imposter
+    /// flag; without it only while its cell's own drawing does not show it.
+    #[test]
+    fn a_listed_reference_needs_no_flag() {
+        let flagged = flagged_placement(true, false);
+        let mut plain = flagged_placement(false, false);
+        plain.position = [-93_165.0, -113_259.0, 13_170.0];
+        let kind = listed_kind(&plain, true, false);
+        assert_eq!(kind, Listed::Plain((-23, -28)));
+        assert!(from_list(kind, |_| false), "its cell is not drawn: the list shows it");
+        assert!(!from_list(kind, |c| c == (-23, -28)), "drawn with its cell: not twice");
+        assert_eq!(listed_kind(&plain, true, true), Listed::Never, "the distant land's blocks hold it");
+        assert_eq!(listed_kind(&plain, false, false), Listed::Never, "off at the start");
+        assert_eq!(listed_kind(&flagged_placement(false, true), true, false), Listed::Never, "an editor volume");
+        let kind = listed_kind(&flagged, true, true);
+        assert_eq!(kind, Listed::Flagged, "as before, also when visible when distant");
+        assert!(from_list(kind, |_| panic!("not asked: cells never draw it")));
+    }
 }

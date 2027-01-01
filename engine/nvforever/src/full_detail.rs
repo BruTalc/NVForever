@@ -402,6 +402,12 @@ fn grid_hash<'a>(cells: impl Iterator<Item = &'a Grid>) -> u64 {
 }
 
 impl FullDetailRing {
+    /// Whether the ring draws reference `r` of cell `c` (imposters.rs: a region's listed
+    /// reference is not drawn a second time).
+    pub(crate) fn draws(&self, c: Grid, r: u32) -> bool {
+        self.cells.get(&c).is_some_and(|cell| !cell.leaving && !cell.small.contains(&r))
+    }
+
     /// Drop every ring cell and every reading now: a door's travel, a change of
     /// worldspace, going indoors (the loaded cells go at once then too).
     fn clear(&mut self, commands: &mut Commands) {
