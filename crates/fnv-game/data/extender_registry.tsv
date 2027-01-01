@@ -2700,7 +2700,7 @@ setbaseeffectflag	nvse_jip8	implemented	Sets any of the MGEF DATA flag bits 0-31
 setbaseeffectscript	nvse_jip8	implemented	Sets a script-type MGEF's associated script (SCPT only) for the session, read through magic_effect_def when the effect applies.
 setbasefactionrank	nvse_jip11	review	Updates the faction template for the session and immediately affects placed actors. Original probes and tests agree on live changes. Verify persistence after saving and reloading.
 setbaseform	nvse_lu3	partial	Changes the calling reference's base form for the session (not the player), but the drawn reference is not rebuilt with the new base.
-setbaseitemvalue	call	partial	Takes the form then the value and stores DATA value for this session with no record type check. GetItemValue and ammo traits read it, but menu and barter prices use the authored value.
+setbaseitemvalue	call	partial	Takes the form then the value and stores DATA value for this session with no record type check. GetItemValue, ammo traits and the menus' prices read it; an ingestible keeps its value in ENIT.
 setbasekarma	nvse_jip2	partial	Changes GetBaseKarma readback, but actor values and crime calculations still use the original karma.
 setbipediconpathalt	nvse_jg5	partial	Sets ICON or ICO2 override read by GetBipedIconPath, tested. Inventory icon rendering reads plugin fields not override, and 0 return for non-ARMO is hypothesis
 setbipediconpathex	script	partial	Formats the path from its values, then sets the session ICON or ICO2 path by biped code (0 and 2 male, 1 and 3 female) read by GetBipedIconPath. Inventory icon rendering still uses the authored ICON.
@@ -3297,7 +3297,7 @@ setuistringreveal	ui_more	review	Reveals string trait letter by letter over time
 setuitexoffset	nvse_itr1	implemented	Stores wrapped texture offsets for image and radial tiles, and the tile renderer applies them, refusing values that are not finite numbers and other tile kinds.
 setuitypewriter	nvse_small	review	Writes up to 260 letters to _TSn and animates _TAn alphas (duration <= 0 stops to 0), tested. Out-mode half-duration split is [hypothesis] and shuffle uses a fixed seed [decision].
 setuiupdatesound	nvse_jg7	implemented	Stores the SOUN form for sound types 1 to 4. Quest messages play it ahead of the default sounds.
-setvalue	script	partial	Alias of SetBaseItemValue in form value order. Stores the DATA/value session override (carried across same-session loads on loaded bases) read by GetItemValue, GetBaseItemValue and ammo traits, but inventory and shop worth still use the authored record value, ALCH keeps its value in ENIT, and no item-type check is made.
+setvalue	script	partial	Alias of SetBaseItemValue in form value order. Stores the DATA/value session override (carried across same-session loads on loaded bases) read by GetItemValue, GetBaseItemValue, ammo traits and inventory and shop worth; ALCH keeps its value in ENIT, and no item-type check is made.
 setvaluealt	nvse_gaps	implemented	Overrides a base item's value for the session, including across loads.
 setvariable	call	implemented	Writes a named numeric script variable on the target.
 setvariablefloat	nvse_lu3	implemented	Exact delegation to SetVariable: writes the named numeric script variable on the reference or quest parent (arg 2), 0 when no such variable. SetVariable is tested.

@@ -144,7 +144,7 @@ fn with_live(old: Option<&Inventory>, new: Option<Inventory>) -> Option<Inventor
 /// Session-only runtime overrides for an item base form (or `TempCloneForm` item alias),
 /// synchronized from script setters such as `SetEquipmentSlotsMask`, `SetEquipmentBipedMask`,
 /// `SetArmorClass`, `SetIsPowerArmor`, `SetIsPlayable`, `SetArmorDT`, `SetArmorArmorRating`,
-/// `SetWeight`, and `SetObjectHealth`. Not serialized in [`Snapshot`].
+/// `SetWeight`, `SetObjectHealth`, and `SetValueAlt`. Not serialized in [`Snapshot`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ItemOverride {
     pub slots: Option<u32>,
@@ -155,6 +155,8 @@ pub struct ItemOverride {
     pub armor_dr: Option<f32>,
     pub weight: Option<f32>,
     pub health: Option<i32>,
+    /// What it is worth in caps ([`crate::forms::Item::worth`]).
+    pub value: Option<i32>,
     pub weapon_damage: Option<f32>,
 }
 
@@ -1853,6 +1855,16 @@ impl<'a> World<'a> {
     /// Effective base weight (`DATA/weight`) for `item`.
     pub fn effective_weight(&self, item: FormId) -> Option<f32> {
         self.item_override(item).and_then(|o| o.weight).or_else(|| self.resolve_item(item)?.weight)
+    }
+
+    /// What `item` is worth in caps ([`crate::forms::Item::worth`]), honoring session
+    /// overrides; per field across clone origins, as [`World::effective_weapon_damage`].
+    pub fn effective_worth(&self, item: FormId) -> Option<i32> {
+        self.item_overrides
+            .get(&item)
+            .and_then(|o| o.value)
+            .or_else(|| self.clone_items.get(&item).and_then(|o| self.item_overrides.get(o).and_then(|ov| ov.value)))
+            .or_else(|| self.resolve_item(item)?.worth())
     }
 
     /// Effective full health (`DATA/health`) for `item`.

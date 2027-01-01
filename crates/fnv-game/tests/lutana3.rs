@@ -99,7 +99,7 @@ fn fixture() -> Fixture {
         ],
     );
     let cont = record(b"CONT", 0, CONT, &[sub(b"EDID", z("TestChest"))]);
-    let misc = record(b"MISC", 0, MISC, &[sub(b"EDID", z("TestJunk"))]);
+    let misc = record(b"MISC", 0, MISC, &[sub(b"EDID", z("TestJunk")), sub(b"DATA", [75i32.to_le_bytes(), 1f32.to_le_bytes()].concat())]);
     let stat = record(b"STAT", 0, STAT, &[sub(b"EDID", z("TestRock"))]);
     let room = record(b"CELL", 0, ROOM, &[sub(b"EDID", z("TestRoom")), sub(b"DATA", vec![1])]);
     let hall = record(b"CELL", 0, HALL, &[sub(b"EDID", z("TestHall")), sub(b"DATA", vec![1])]);
@@ -521,6 +521,30 @@ fn perk_level_and_flag_overrides_reach_consumers_and_session() {
     assert_eq!(fnv_game::chargen::requirement_line(&same_run, FormId(PERK)), "Level 8--");
     assert!(fnv_game::chargen::TraitSheet::of_player(&same_run).traits.contains(&FormId(PERK)));
     assert!(!fnv_game::levelup::PerkSheet::of_player(&mut same_run, 10).perks.contains(&FormId(PERK)));
+}
+
+/// A price a script sets is what the item is worth on every screen, for each function that
+/// sets one, the last one winning, and lasts over a load as the script's reading of it does.
+#[test]
+fn a_price_a_script_sets_is_the_items_worth() {
+    let f = fixture();
+    let mut g = game(&f);
+    let junk = FormId(MISC);
+    assert_eq!(g.world.effective_worth(junk), Some(75));
+    q(&mut g, "SetValueAlt TestJunk 777");
+    assert_eq!((g.world.effective_worth(junk), n(&mut g, "GetValueAlt TestJunk")), (Some(777), 777.0));
+    q(&mut g, "SetBaseItemValue TestJunk 12");
+    assert_eq!(g.world.effective_worth(junk), Some(12));
+    // A clone is worth what its original is, an edit of its own notwithstanding, until it
+    // has a price itself.
+    let XVal::Ref(clone) = q(&mut g, "ref rClone\nlet rClone := TempCloneForm TestJunk 0\nSetWeight 3 rClone\nSetFunctionValue rClone") else { panic!("no clone") };
+    assert_eq!(g.world.effective_worth(FormId(clone)), Some(12));
+    // SetItemValue after it: the session does not bring the older price back.
+    q(&mut g, "TestJunk.SetItemValue 40");
+    let session = g.take_session();
+    let mut later = game(&f);
+    later.put_session(session);
+    assert_eq!(later.world.effective_worth(junk), Some(40));
 }
 
 /// What a co-op guest's mods unlock or take for the player near by is kept for the host; what

@@ -159,6 +159,8 @@ pub const WEAPON_HITS_FEATURE: u32 = features::WEAPON_HITS;
 pub const CROSSINGS_FEATURE: u32 = features::CROSSINGS;
 /// Negotiated optional lost body parts as state (`engine/nvf-coop/features/parts-gone.wire`, #11126).
 pub const PARTS_GONE_FEATURE: u32 = features::PARTS_GONE;
+/// Negotiated optional script-set vendor prices (`engine/nvf-coop/features/vendor-prices.wire`, #11187).
+pub const VENDOR_PRICES_FEATURE: u32 = features::VENDOR_PRICES;
 /// Lock changes and digests name the reference that owns the lock.
 pub const OWN_LOCKS_FEATURE: u32 = features::OWN_LOCKS;
 
@@ -1706,6 +1708,7 @@ impl Session {
         let radio = crate::action::is_audio(&item);
         let spawn = crate::progress::is_spawn(&item);
         let loan = crate::progress::is_loan(&item);
+        let prices = crate::vendor::is_prices(&item);
         if self.is_host() {
             // A guest that did not agree to award numbers gets the reward without one.
             let plain = crate::progress::reward_without_award(&item);
@@ -1722,6 +1725,9 @@ impl Session {
                     continue;
                 }
                 if loan && !p.agreed.as_ref().is_some_and(|a| a.has(features::QUEST_LOANS)) {
+                    continue;
+                }
+                if prices && !p.agreed.as_ref().is_some_and(|a| a.has(features::VENDOR_PRICES)) {
                     continue;
                 }
                 let numbered = p.agreed.as_ref().is_some_and(|a| a.has(features::REWARD_EARLY));
@@ -1741,7 +1747,7 @@ impl Session {
         } else if radio && !self.radio_sync() {
             true
         } else {
-            !spawn && !loan && self.rel.push(item)
+            !spawn && !loan && !prices && self.rel.push(item)
         }
     }
 
@@ -3575,6 +3581,9 @@ impl Session {
                         continue;
                     }
                     if crate::progress::is_loan(&item) && !self.supports(from, features::QUEST_LOANS) {
+                        continue;
+                    }
+                    if crate::vendor::is_prices(&item) && !self.supports(from, features::VENDOR_PRICES) {
                         continue;
                     }
                     self.push_event(Event::Reliable { id: 0, item });

@@ -1864,6 +1864,38 @@ fn quest_loans_go_only_to_a_guest_that_agreed() {
     }
 }
 
+/// The host's script-set prices go only to the guests that agreed to them (#11187); one that
+/// comes on a link that did not is dropped, and the stock that follows is not.
+#[test]
+fn a_vendors_script_prices_go_only_to_a_guest_that_agreed() {
+    use crate::vendor::{self, Body, Vendor};
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let mut guests = [guest(&hub, 2), guest(&hub, 3), guest(&hub, 4)];
+    guests[1].offer.without_feature(features::VENDOR_PRICES);
+    guests[2].offer.bump_revision(features::VENDOR_PRICES);
+    let mut now = Instant::now();
+    guests.iter_mut().for_each(|g| g.tick(now));
+    host.tick(now);
+    guests.iter_mut().for_each(|g| g.tick(now));
+    let item = |body| vendor::pack(&Vendor { merchant: 42, id: 7, body });
+    let prices = item(Body::Prices(vec![(9, 50)]));
+    let stock = item(Body::Stock { repair: None, barter: None, caps: 3, last: true, lines: vec![] });
+    assert!(host.send_reliable(None, prices.clone()));
+    // Past the host's own check.
+    assert!(host.peers[1].rel.push(prices.clone()));
+    assert!(host.send_reliable(None, stock.clone()));
+    assert!(!guests[0].send_reliable(None, prices.clone()), "a guest sends none");
+    now += Duration::from_millis(10);
+    host.tick(now);
+    for g in &mut guests {
+        g.tick(now);
+        let to = g.id().unwrap();
+        let got: Vec<_> = g.take_events().into_iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item) } else { None }).collect();
+        assert_eq!(got, if to == 1 { vec![prices.clone(), stock.clone()] } else { vec![stock.clone()] }, "guest {to}");
+    }
+}
+
 /// A numbered reward on a link that did not agree to it is dropped, and what follows is not.
 #[test]
 fn an_unagreed_numbered_reward_is_dropped_and_the_stream_goes_on() {
