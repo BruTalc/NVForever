@@ -1011,9 +1011,6 @@ impl Plugin for CoopPlugin {
             .add_systems(Update, scene::end_own_held_idle.run_if(coop_runs))
             // `tell_ended` always: the main menu's run after a lobby ended has no lobby.
             .add_systems(Update, (leave::guest_leaves.after(take_events).before(crate::handoff::leave::<crate::coop::HoldLeave>).run_if(coop_runs), leave::tell_ended))
-            // Skipped before a lobby, their readers may see the last frame's main menu or quit
-            // request on the frame one opens: the game is leaving then anyway.
-            .add_systems(Last, (leave::host_ends, leave::guest_exit_hold).run_if(coop_runs))
             .init_resource::<LitPuppets>()
             .add_systems(
                 Update,
@@ -1028,6 +1025,7 @@ impl Plugin for CoopPlugin {
             // the code mods' local events in single player too.
             .add_systems(Update, (progress::progress, story::share_story.run_if(coop_runs), opening_kit::give.run_if(coop_runs), codemod_sync::pump, codemod_revive::pump).chain().after(take_events));
         add_story_offer(app);
+        leave::add_quit_systems(app);
         error_dialog::add(app);
     }
 }
