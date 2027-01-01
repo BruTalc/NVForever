@@ -11,7 +11,8 @@
 //!   `ragdoll::CALM_TIME`, or still moving after [`MAX_MOVING`], they sleep where they are,
 //!   still loose.
 //! - **Left**: drawn again after its cell was unloaded, one that was moved lies where it was
-//!   left. Not in saves: a loaded game has them as placed [design: not measured].
+//!   left, and so it does in a game saved after that and loaded (the save's part
+//!   `loose_skeletons`) [observed: #11275].
 //! - **Put back**: many are placed partly in the floor. One of those stirred can be pushed
 //!   out under it, or jam there while the bones joined to it go on [observed: a mirelurk
 //!   nest's piles]. One with a bone over nothing at all, or torn apart at a joint, is put back
@@ -23,8 +24,10 @@
 //! Log: `loose skeletons: <ref> <model>: <n> bodies laid asleep[, where they were left]`,
 //! `loose skeletons: <ref> moves`, `loose skeletons: <ref> rests after <s> s: <n> of <m>
 //! bodies moved, the farthest <d> units; joints apart by at most <g> units`, `loose
-//! skeletons: <ref> put back and held: <why>`.
+//! skeletons: <ref> put back and held: <why>`, `load: <n> moved clutter skeletons lie where they
+//! were left`.
 
+use crate::ragdoll::saved::{packed, unpacked};
 use crate::ragdoll::{bevy_affine, game_iso, net_motion, CALM_SPEED, CALM_SPIN, CALM_TIME, CALM_WINDOW};
 use bevy::prelude::*;
 use fnv_collide::ragdoll::Ragdoll;
@@ -35,9 +38,10 @@ use nvf_assets::data::GameData;
 use nvf_assets::guard::guarded;
 use nvf_play::clutter_pose::LooseSkeleton;
 use nvf_play::phys::PhysState;
+use nvf_play::save::SaveHook;
 use nvf_play::script::ScriptState;
 use nvf_play::sim::SimState;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// One still moving this long after it was touched sleeps where it is, seconds
@@ -102,8 +106,47 @@ pub struct LooseSkeletonsPlugin;
 
 impl Plugin for LooseSkeletonsPlugin {
     fn build(&self, app: &mut App) {
+        nvf_play::save::add_save_hook(app, SAVE_HOOK);
         app.init_resource::<LooseSkeletons>().add_systems(Update, (lay, follow).chain().after(nvf_play::PlaySet::Physics)).add_systems(Last, report);
     }
+}
+
+/// Where the moved ones lie, in saves.
+const SAVE_HOOK: SaveHook = SaveHook {
+    key: "loose_skeletons",
+    save: |w| {
+        let moved = w.get_resource::<LooseSkeletons>()?.moved();
+        (!moved.is_empty()).then(|| serde_json::to_value(moved).ok()).flatten()
+    },
+    load: |w, v| {
+        let session = w.get_resource::<ScriptState>().and_then(session_of);
+        w.resource_scope(|w, mut loose: Mut<LooseSkeletons>| {
+            // Those laid in the meantime are laid again, from the save.
+            let laid: Vec<u32> = loose.laid.drain().map(|(id, _)| id).collect();
+            if let Some(mut phys) = w.get_resource_mut::<PhysState>() {
+                for id in laid {
+                    phys.world.remove_ragdoll(id);
+                }
+            }
+            match serde_json::from_value(v.clone()) {
+                Ok(moved) => info!("load: {} moved clutter skeletons lie where they were left", loose.put_back(&moved, session)),
+                Err(e) => warn!("load: where the clutter skeletons lay could not be read: {e}"),
+            }
+        });
+    },
+    remap: Some(|v, r| {
+        let Some(m) = v.as_object_mut() else { return };
+        let now = |id: &str| id.parse::<FormId>().ok().and_then(|f| r.map(f.0)).map(|f| FormId(f).to_string());
+        *m = std::mem::take(m).into_iter().filter_map(|(id, pose)| Some((now(&id)?, pose))).collect();
+    }),
+};
+
+/// Skeletons' poses by FormID (hex text), as a save has them ([`packed`]).
+type Saved = BTreeMap<String, Vec<[f32; 7]>>;
+
+/// The game now running (`ScriptRuntime`'s runtime and session).
+fn session_of(script: &ScriptState) -> Option<(u64, u64)> {
+    script.rt.as_ref().map(|rt| (rt.runtime_id, rt.session_epoch))
 }
 
 fn distance(a: &Iso, b: &Iso) -> f32 {
@@ -152,6 +195,12 @@ impl Laid {
         let off = |(was, is): (&Iso, &Iso)| (was.translation[2] - is.translation[2]).abs() > DROPPED;
         self.moving.is_some() && (self.lay.iter().zip(&self.now).any(off) || self.torn().is_some())
     }
+
+    /// Where it is to lie when it is laid again, if not as placed.
+    fn left(&self) -> Option<&Vec<Iso>> {
+        let left = if self.unsettled() { &self.lay } else { &self.now };
+        left.iter().zip(&self.placed).any(|(a, b)| distance(a, b) > MOVED).then_some(left)
+    }
 }
 
 impl LooseSkeletons {
@@ -170,10 +219,23 @@ impl LooseSkeletons {
     fn take_up(&mut self, phys: &mut PhysState, id: u32) {
         let Some(l) = self.laid.remove(&id) else { return };
         phys.world.remove_ragdoll(id);
-        let left = if l.unsettled() { l.lay } else { l.now };
-        if left.iter().zip(&l.placed).any(|(a, b)| distance(a, b) > MOVED) {
-            self.left.insert(id, left);
+        if let Some(left) = l.left() {
+            self.left.insert(id, left.clone());
         }
+    }
+
+    /// The moved ones, in the world or not.
+    fn moved(&self) -> Saved {
+        let laid = self.laid.iter().filter_map(|(&id, l)| Some((id, l.left()?)));
+        self.left.iter().map(|(&id, p)| (id, p)).chain(laid).map(|(id, p)| (FormId(id).to_string(), p.iter().map(packed).collect())).collect()
+    }
+
+    /// Take a save's `moved` ones for the game `session`; how many could be used.
+    fn put_back(&mut self, moved: &Saved, session: Option<(u64, u64)>) -> usize {
+        let pose = |p: &Vec<[f32; 7]>| p.iter().map(unpacked).collect::<Option<Vec<Iso>>>();
+        self.left = moved.iter().filter_map(|(id, p)| Some((id.parse::<FormId>().ok()?.0, pose(p)?))).collect();
+        self.session = session;
+        self.left.len()
     }
 }
 
@@ -190,9 +252,9 @@ fn lay(
 ) {
     let (Some(data), Some(mut phys), Some(sim)) = (data, phys, sim) else { return };
     let loose = &mut *loose;
-    let session = script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| (rt.runtime_id, rt.session_epoch));
+    let session = script.as_deref().and_then(session_of);
     if loose.session != session {
-        // Another game: everything lies as placed.
+        // Another game: everything lies as placed, unless its save says otherwise.
         for id in loose.laid.keys().copied().collect::<Vec<_>>() {
             loose.take_up(&mut phys, id);
         }
@@ -367,6 +429,26 @@ mod tests {
         l.take_up(&mut phys, 2);
         assert!(l.laid.is_empty() && !l.left.contains_key(&1));
         assert_eq!(l.left[&2][0].translation[0], 30.0);
+    }
+
+    /// #11275: saved and loaded, a moved one lies where it was left, in the world or not.
+    #[test]
+    fn a_save_keeps_where_the_moved_ones_lie() {
+        let mut l = LooseSkeletons::default();
+        l.laid.insert(BONES, Laid { moving: None, ..stirred(-3.0, -3.0, 0.0) });
+        l.laid.insert(2, Laid { moving: None, ..stirred(0.0, 0.0, 0.0) });
+        l.laid.insert(3, stirred(-10.0, -300.0, 0.0));
+        l.left.insert(4, vec![at([7.0, 8.0, 9.0])]);
+        let saved = serde_json::to_value(l.moved()).unwrap();
+        let mut again = LooseSkeletons::default();
+        assert_eq!(again.put_back(&serde_json::from_value(saved).unwrap(), Some((1, 2))), 3, "not the one that lies as placed");
+        assert_eq!(again.session, Some((1, 2)), "they are this game's");
+        let z = |id: u32| again.left[&id][0].translation[2];
+        assert_eq!((z(BONES), z(3), z(4)), (-3.0, -10.0, 9.0), "one falling: where it last lay");
+        assert!(again.left[&BONES][0].rotation.iter().zip(&Iso::IDENTITY.rotation).all(|(a, b)| (a - b).abs() < 1e-4));
+        // One that cannot be read is left out.
+        let broken = Saved::from([(FormId(5).to_string(), vec![[f32::NAN; 7]])]);
+        assert_eq!(again.put_back(&broken, None), 0);
     }
 
     const BONES: u32 = 0x0015_3170;
