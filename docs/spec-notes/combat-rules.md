@@ -1709,9 +1709,19 @@ feet, level with the body and straight overhead.
 - Before, ours fell in a straight line to a quarter at the radius, over the distance to the
   nearest body part. The new rule is stronger up to three quarters of the radius and weaker
   beyond.
-- Measured a second time, independently, by BruTalc, with the same rule as the result: the
-  player, a trooper and a giant radscorpion [observed:
-  https://github.com/Forever-Engine/NVForever/issues/11176#issuecomment-8270471908].
+- **A second, independent measurement** by BruTalc gave the same rule: 199 blasts around the
+  player, an NCR trooper and a giant radscorpion, placed with `PlaceAtMe` at the same runway
+  [observed: the original, December 31, 2026, 3:56 to 4:02 PM and 8:09 to 8:10 PM US Eastern,
+  1.4.0.525, xNVSE 6.4.8, JIP LN 57.30 with its game patches off, no other plugin; JIP LN's
+  script runner ran the steps; `tools/capture/blast_falloff`, its README.md for the steps,
+  `counts/` for every blast]. 145 of them had a damage and a radius of our own (radius 200, 400
+  and 800), the rest the grenade's and the mine's. The 119 hits on the player and the trooper
+  are within 0.00001 of the rule, as a share of the damage before armor. The radscorpion's are
+  within 0.0015, but for one blast that went off while it was still being moved and is not
+  counted; it kept shifting a little, which may be why it is less exact [hypothesis]. None hit
+  from the radius on, none inside it missed. East, north, west, northeast and straight up gave
+  the same. The push was set to 0. First told in
+  https://github.com/Forever-Engine/NVForever/issues/11176#issuecomment-8270471908.
 - Every EXPL uses this rule [hypothesis: two were measured].
 - Destructible objects, references without a body and corpses use the same rule here, but that
   was not measured for them [design]. Their distance is a different one, too: for an object the

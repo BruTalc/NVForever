@@ -312,7 +312,7 @@ clamp	nvse_jip	implemented	Applies the lower bound first, then the upper bound, 
 clamptoground	nvse_jippp	implemented	Queues a ClampToGround request drained each tick by nvf-play script::apply_clamps (PhysState::clamp_ground); base forms raise NoReference as observed. Tested in small_libs and nvf-play phys tests.
 clear	script	stub	Returns 0 without clearing anything when called from a script. Only typing clear, cls or clr at the console empties the scrollback.
 clearactivequest	nvse_jip10	implemented	Clears the active quest. GetActiveObjectives then returns no array.
-clearallhotkeys	nvse_lu2	partial	Clears all eight script hotkey slots and their health/mod data, but the live player hotkey wheel uses separate engine bindings and is unchanged.
+clearallhotkeys	nvse_lu2	implemented	Clears the player's hotkeys, the items they would take back and their units. Key 2 is only cleared for scripts while it is Ammo Swap.
 cleararmoralttexture	nvse_jg5	partial	Removes session armor alt texture on models 1-4 by 3D index (all for -1) and reads back via getters including TempCloneForm isolation, tested. Drawn models still read plugin textures.
 clearbit	script	implemented	Clears a selected bit in a 32-bit integer.
 clearcinematictextqueue	nvse_showoff4	review	Increments quest_updates_killed so quest_messages drops waiting quest lines. Whether the currently shown on-screen line also clears is [hypothesis].
@@ -322,7 +322,7 @@ cleardialoguetopicoverrides	nvse_itr2	implemented	Removes the hidden and order r
 cleareyemesh	nvse_itr1	partial	Removes the stored eye mesh pair for an EYES form; appearance::sync_eye_meshes syncs to ActorWorld and fnv_actor::resolve restores race default eye meshes on the actor's next Update3D; live visual eye-mesh reload parity remains [design]/[hypothesis].
 clearfalldamagemult	nvse_itr1	implemented	Clears the named actor override, or every override plus the global multiplier with no actor. The fall damage path reads the remaining multiplier.
 clearfilecacheshowoff	mod_files	partial	Evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, game root folder) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29]; other types return 0 (unprobed path-normalization edge cases remain partial).
-clearhotkey	nvse_other	partial	Clears a script hotkey without changing the live hotkey wheel.
+clearhotkey	nvse_other	implemented	Clears one of the player's hotkeys, and the item it would take back once carried again.
 clearjipsaveddata	nvse_jip10	partial	Variable and link cleanup spans all owners. Only aux variables and RefMaps have scoped filtering.
 clearmedialocationcontrolleroverride	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
 clearmessagequeue	nvse_hud	implemented	Zeroes the queued corner message count and note notices and latches a clear request with an event watermark so the engine queue removes shown and waiting messages while same frame messages queued after the call still show.
@@ -1189,8 +1189,8 @@ gethitlocationlingering	nvse_showoff5	implemented	last hit location. -1 when nev
 gethitnode	nvse_unlisted	partial	Returns the BPNN body-part node of the last hit location, but only for creatures with BPTD data, so NPC actors read NULL even after a hit. The hit case is [hypothesis] and untested, only the no-hit NULL is tested.
 gethitprojectile	script	implemented	Returns the projectile or explosion reference recorded for the hit.
 gethitweapon	script	implemented	Returns the weapon reference or form recorded for the hit.
-gethotkeyitem	nvse_other	partial	Reads the script hotkey table. Live player hotkey assignments are not synchronized to it.
-gethotkeyitemref	nvse_jip9	partial	Returns an inventory reference for the key from the script hotkey table when the item is still carried. Live engine hotkey slots are not synced to that table.
+gethotkeyitem	nvse_other	implemented	Reads the item on one of the player's hotkeys, kept in step with the live slots before and after each frame's scripts.
+gethotkeyitemref	nvse_jip9	implemented	Returns an inventory reference for the item on one of the player's hotkeys when it is still carried.
 gethotkeyslot	nvse_jg6	implemented	Returns the 1-8 hotkey slot holding the inventory reference's base item, or 0 when none.
 gethudshudderpower	nvse_hud	stub	Returns 0 regardless of HUD movement.
 gethudvisibilityflags	nvse_sup6	implemented	Returns the shared HUD visibility mask (the same flags as GetHUDVisibilityOverride).
@@ -2589,7 +2589,7 @@ resetfalltime	nvse_jip11	implemented	Queues the actor so the engine measures the
 resetinterioralt	nvse_showoff4	implemented	Marks interior CELL in expired_cells_full for full reset on next load reviving respawning dead [documented]; exterior CELL refusal (0) and interior CELL acceptance (1) observed in rg26_06_showoff_reset_fade_vats.
 restoreactorvaluealt	nvse_jg6	implemented	Restores the coded actor value via the watched vanilla RestoreAV handler. Out-of-range codes are rejected without change.
 restoreavalt	nvse_jg6	implemented	Alias of RestoreActorValueAlt: restores the coded actor value via the watched vanilla RestoreAV handler. Out-of-range codes are rejected without change.
-restorehotkeys	nvse_lu2	partial	Restores the eight script hotkey slots from a SaveHotkeys array of item, health and mods entries, but the live player hotkey wheel uses separate engine bindings and is unchanged.
+restorehotkeys	nvse_lu2	implemented	Puts a SaveHotkeys array of item, health and mods entries back on the player's hotkeys. An item no hotkey can hold is left out.
 resurrectactorex	nvse_itr2	review	Resurrects actor in place with bit 0 resetting base inventory (and re-rolling NPC weapon mods). Skipping an animated stand-up remains [hypothesis].
 resurrectall	nvse_itr2	implemented	Resurrects dead actors in the loaded cells around the player and returns how many. Tested
 rewardkarmaalt	nvse_jg6	implemented	Changes karma by the given value without the corner-message note.
@@ -2608,7 +2608,7 @@ runscriptsnippet	nvse_gaps	partial	Runs the formatted snippet on the player at o
 sandbox	nvse_small	intentional	Catalogue includes the GECK wiki sandbox test page, which is not a script function. Returns 0 by design.
 savecachedini	mod_files	review	Alias of SaveCachedIniFile sharing the same handler: writes sorted cached keys to Data\Config (or Data-bounded relative path via ini_data_path) in NVForever's layer and returns 1, or 0 if uncached. NVF exit-script test verifies flushed value on disk only; uncached 0, comment/order/casing format, and original parity remain unprobed.
 savecachedinifile	mod_files	review	Writes sorted cached keys into the Data\Config file in NVForever's layer and returns 1 (0 if uncached or write fails); existing keys keep casing in place while new sections/keys are written lower-case via ini_set. NVF test checks cached write/readback only; uncached 0, comments/order/casing preservation, and original parity are unprobed.
-savehotkeys	nvse_lu2	partial	Returns eight script hotkey entries without reading live player bindings.
+savehotkeys	nvse_lu2	implemented	Returns the player's eight hotkeys as item, health and mods entries (health -1 for any unit).
 sayto_getquest	nvse_unlisted2	stub	Always returns a null reference. No SayTo context is read.
 sayto_getspeakingactor	nvse_unlisted2	stub	Always returns a null reference. No SayTo context is read.
 sayto_gettopic	nvse_showoff4	review	Returns topic of the first running say_to speech line for the calling actor, else 0 (silent baseline 0 observed in rg26_06b_showoff_sayto_status_clear); queued and multiple-line selection remains unprobed.
@@ -2907,9 +2907,9 @@ sethandgrip	script	implemented	Alias of SetWeaponHandGrip. Sets the grip for thi
 sethardcorestageeffect	nvse_jip11	review	Known need stage only, SPEL only (explicit 0 and non-SPEL are no-ops, omitted effect clears; observed w6d2_30 and tested via getter). Applied by needs.rs only on stage transition; that timing, missing needs.rs test coverage, and save persistence remain hypotheses.
 sethardcorestagethreshold	nvse_jip2	implemented	Updates a known hardcore stage threshold and immediately reevaluates the corresponding need.
 sethealth	script	implemented	Updates the form's base health: an item's for condition and value, an NPC's or creature's for its maximum health. Not saved.
-sethotkey	nvse_lu2	partial	Assigns a carried item in the script hotkey table. The live player hotkey wheel uses separate bindings.
-sethotkeyitem	nvse_other	partial	Stores a carried item in the script hotkey table for slots 1-8. The player's live hotkey wheel slots are separate and unchanged.
-sethotkeyitemref	nvse_jip9	partial	Sets key 1 or 3 to 8 in the script hotkey table from a player inventory reference and returns 1. Engine hotkey slots do not follow that table.
+sethotkey	nvse_lu2	implemented	Puts a carried item on one of the player's hotkeys, for its unit of the given health and mods. Key 2 is kept for scripts only while it is Ammo Swap.
+sethotkeyitem	nvse_other	implemented	Puts a carried item on one of the player's hotkeys, for the unit in use or else the first. Key 2 is kept for scripts only while it is Ammo Swap.
+sethotkeyitemref	nvse_jip9	implemented	Puts a player inventory reference's item on hotkey 1 or 3 to 8 and returns 1.
 sethudshudderpower	nvse_jg7	partial	Queues a HudShudder request with the power value. No engine caller drains take_jg7_requests.
 sethudvisibilityflags	nvse_sup6	implemented	Writes the shared HUD visibility mask (the same flags as SetHUDVisibilityOverride), with values cast to u32 so -1 sets all bits.
 sethudvisibilityoverride	nvse_hud	partial	Stores the mask as u32 (so -1 wraps to all bits) and the getter reads it back but no HUD code reads it so the elements are not actually hidden or shown.

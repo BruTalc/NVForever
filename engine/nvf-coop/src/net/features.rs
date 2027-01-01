@@ -14,6 +14,7 @@ pub(super) const PARTY_GUEST_MENU: u32 = 8122;
 pub(super) const ITEM_USE: u32 = 7758;
 pub(super) const SCENE_CLONES: u32 = 9437;
 pub(super) const SNEAK: u32 = 8176;
+pub(super) const WHISPER: u32 = 6648;
 pub(super) const CHAT: u32 = 8124;
 pub(super) const MECHANISMS: u32 = 9023;
 /// Listen to Conversation (#5218). A peer without it is told nothing of it: it is no
@@ -28,6 +29,9 @@ pub(super) const PARTY_BOX_VARS: u32 = 8621;
 pub(super) const REWARD_EARLY: u32 = 8652;
 /// Real-time V.A.T.S. and its co-op style lock (#5257).
 const VATS_STYLE_LOCK: u32 = 5257;
+/// A guest's terminal choice (#9684). Revision 4 names the item by its original TERM slot.
+/// Nested script XP stays with the host, and the choice carries no payment.
+pub(super) const TERMINAL_CHOICE: u32 = 9684;
 /// What an attack or a reload was (#6398, [`crate::acts`]). A peer without it plays plain ones.
 pub(super) const ACTS: u32 = 6398;
 /// What the host's quests lend and take back ([`crate::progress::Progress::Loan`],
@@ -115,12 +119,14 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         SCENE_CLONES => Some("Temporary Scene Clones"),
         CHAT => Some("Co-op Chat"),
         MECHANISMS => Some("Shared Mechanisms"),
+        WHISPER => Some("Whisper Addresses"),
         8167 => Some("Party Host Busy"),
         RADIO_SYNC => Some("Radio Sync"),
         PARTY_BOX_VARS => Some("Party Box Numbers"),
         10012 => Some("Guest Quest Tools"),
         REWARD_EARLY => Some("Early Quest Rewards"),
         VATS_STYLE_LOCK => Some("V.A.T.S. Style Lock"),
+        TERMINAL_CHOICE => Some("Guest Terminal Choices"),
         QUEST_LOANS => Some("Quest Loans"),
         SNEAK => Some("Guest Sneak"),
         STEALTH => Some("Stealth Fields"),
@@ -263,6 +269,12 @@ impl Offer {
         self.features.retain(|f| f.id != id);
     }
 
+    pub(crate) fn terminal_revision(&mut self, revision: u16) {
+        let terminal = self.features.iter_mut().find(|f| f.id == TERMINAL_CHOICE).unwrap();
+        assert_eq!((terminal.id, terminal.revision, terminal.required), (9684, 4, false));
+        terminal.revision = revision;
+    }
+
     pub(crate) fn bump_revision(&mut self, id: u32) {
         if let Some(f) = self.features.iter_mut().find(|f| f.id == id) {
             f.revision = f.revision.saturating_add(1);
@@ -287,6 +299,17 @@ mod tests {
     fn spatial_subtitles_use_the_issue_id_in_packets_and_offers() {
         assert_eq!(LINE_SOURCES, 10723);
         assert!(LOCAL.contains(&Feature { id: LINE_SOURCES, revision: 1, required: false }));
+    }
+
+    #[test]
+    fn an_older_chat_link_keeps_public_chat_without_whisper_addresses() {
+        let current = Offer::default();
+        let mut old = current.clone();
+        old.without(6648);
+        assert!(current.select(&current).unwrap().has(6648));
+        for agreed in [old.select(&current).unwrap(), current.select(&old).unwrap()] {
+            assert!(agreed.has(CHAT) && !agreed.has(6648));
+        }
     }
 
     #[test]
