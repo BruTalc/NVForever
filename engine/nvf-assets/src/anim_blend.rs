@@ -1555,7 +1555,7 @@ mod tests {
             let mut a = animator();
             a.smooth_seams(smooth.then_some(0.3));
             a.set_extra(vec![ExtraNode { name: "##Shell".into(), entity: Entity::from_raw_u32(9).unwrap(), bind: Transform::IDENTITY }]);
-            let shell = a.locals.len() - 1;
+            let shell = a.locals.len();
             let mut out = Vec::new();
             for frame in 0..90 {
                 if frame % 30 == 0 {
