@@ -404,9 +404,9 @@ Off, both are as they were: a guest's use changes only its own game.
 Before, the panel ran in the guest's game on the guest's quests: it said that the console is
 unresponsive while the host's satellites were configured [observed: two games on one build].
 
-**Quest weapons and what a quest supplies** [design, #10012] (`fnv_game::coop_quest_tools`), Party
-mode or not, found in the scripts and never by name; in FalloutNV.esm Euclid's C-Finder is the only
-one of each [observed]:
+**Quest weapons, what a quest supplies and held items' quests** [design, #10012]
+(`fnv_game::coop_quest_tools`), Party mode or not, found in the scripts and never by name; in
+FalloutNV.esm Euclid's C-Finder is the only one of the first two [observed]:
 
 - A weapon whose OnFire block starts a quest: that quest and the objects its scripts place run in the
   game of the player who fired, reading the other story quests as the host has them. The explosion
@@ -418,6 +418,23 @@ one of each [observed]:
   its own items and the host's quest variables, and the host's supply is no longer handed out to
   everyone. **One charge a day, and none while one is held, is the original's own rule** [observed:
   SCPT `0x000E282C`, single player too]: the day of a strike is each player's own.
+- A quest whose script is what makes an item work while the player has it: each player's game runs it
+  for its own player, at the quest's own delay and once per hour that player waits, and an item it
+  uses up is that player's own loss. The rule: GameMode blocks alone, without a variable; conditions
+  that ask only about the player, one of them how many of an item they have; and under that one only
+  calls that change the player (a cast on them, at least one; an item taken from them; a message; a
+  sound; a misc stat). Of the 490 quest scripts of the ten masters two fit: the Vault 13 canteen's
+  (ClassicPack.esm QUST `0x00174095`) and that of the auto-inject stimpaks and the Snakebit
+  Tourniquet (LonesomeRoad.esm QUST `0x0100CDCE`) [observed: FNV 1.4.0.525, every quest script read
+  with `fnvtool script decode --all`, 2027-01-01]. Tale of Two Wastelands 3.4 changes both scripts, and
+  they still fit [observed: the same way, same day].
+
+Not covered by the last: the auto-inject stimpaks still do nothing for a guest, because their part of
+the script also asks whether the player is in combat. `Game::player_in_combat` asks this game's own
+actors, and those in a guest's game notice nobody [hypothesis: read in the code, not run]. Hours only
+the host waits raise a guest's needs without a run of these quests [hypothesis: read at the engine's
+`guest_hours_passed`, not run]. Quests that keep variables (Old World Blues' stealth suit, the
+add-ons' perk quests) stay the host's.
 
 Known limits of the strike [observed: two games on one build]: it has no attacker, as any explosion a
 script places, so it hurts the host's player whatever Friendly fire is set to; and it does not hurt the
