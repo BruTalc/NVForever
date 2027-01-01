@@ -227,6 +227,7 @@ whole loads took is no reference.]
 |---|---|---|---|---|
 | Outside to outside (`cow`), 6 loads | the last view stands for 0.02-0.43 s, then picture, tip and emblem at full brightness in one frame; after 0.22-0.40 s a hard cut to a second picture and tip | in one frame | 0.03-0.05 s (once 0.43) | fades up evenly over 0.20-0.28 s, HUD included |
 | A save loaded from inside the game (`con_LoadGame`), 2 loads | the same; the second picture after 0.10 and 0.68 s | in one frame | 0.03 and 0.18 s | the same fade |
+| A save loaded at start-up, before the main menu showed, 2 loads | no screen | - | not noted | the same fade |
 | Door into an interior, 9 loads | the emblem alone on black, no picture or tip, in a load of 32 s too; no emblem either in two short ones | in one frame | 0.82-1.03 s | at full brightness in one frame |
 | Door to the outside, its cell still loaded, 9 loads | no screen | - | 0.02-0.05 s | fades up over 0.25-0.28 s |
 
@@ -236,7 +237,10 @@ What NVForever does:
 
 - **Into an interior** the emblem alone on black: by a door, a script or the console, and by
   the same rule for a save made in one and a start in one [hypothesis: only doors were
-  measured; observer check 11297-save-made-inside]. Three cases keep a picture [design]: a
+  measured; observer check 11297-save-made-inside]. Open: §4's frames, with picture and tip,
+  come from a save at Doc Mitchell's house. If it was made inside the house, it speaks against
+  this. Nor is it noted whether one of the nine doors led to an interior with a loading screen
+  of its own (§2); with the row below off, NVForever never shows those screens there. Three cases keep a picture [design]: a
   travel after a script's EnableLoadingMenu (a screen for anywhere, §3); the screen over the way
   back to the main menu and the wait after New Game's film; and, with the player's
   Location-specific loading screens on, an interior that has screens of its own.
@@ -249,7 +253,8 @@ What NVForever does:
   included; inside it is there in one frame. The game goes on under the fade [design: whether
   the original's does is not known].
 - **Not copied** [design]: the 0.8-1.0 s of black after a load into an interior, which looks
-  like the original's own loading, and the last view standing still before a screen.
+  like the original's own loading, the last view standing still before a screen, and
+  a start-up load with no screen: ours shows one while it loads.
 - **Not built**: a door to the outside with no screen because its cells are still loaded.
   NVForever drops them inside, so that door shows a screen (the Seamless doors row is the way
   without one).

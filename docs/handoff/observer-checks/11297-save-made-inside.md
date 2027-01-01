@@ -1,4 +1,4 @@
-# Does loading a save made in an interior show a picture, or only the emblem?
+# Does a load into an interior ever show a picture: a save made inside, an interior with its own screen?
 
 Priority: P3
 Needs: a save made in an interior with a loading screen of its own (one of the records with a
@@ -15,3 +15,8 @@ Steps in the original, video at 60 pictures a second:
 
 Report for each load: picture and tip or only the emblem; whether the picture changes, and
 after how long; whether the world fades up after it.
+
+3. Go through a door into an interior that has a loading screen of its own (loading-screens.md
+   §2: 19 locations name cells), a few times.
+
+Report: whether its picture ever shows.
