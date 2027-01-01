@@ -4781,6 +4781,7 @@ struct LambdaCapture<'a> {
 /// What lasts for the session across a load ([`Game::take_session`]).
 #[derive(Default)]
 pub struct Session {
+    ammo_effects: std::collections::HashMap<FormId, Vec<FormId>>,
     climate_refresh_gen: u64,
     optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
@@ -7959,6 +7960,10 @@ impl<'a> Game<'a> {
     /// GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
         let mut session = Session {
+            ammo_effects: self.other.jip7.ammo_effects.iter()
+                .filter(|(id, _)| self.data.sig(**id) == Some(*b"AMMO"))
+                .map(|(&id, list)| (id, list.iter().copied().filter(|&e| self.data.sig(e) == Some(*b"AMEF")).collect()))
+                .collect(),
             climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
             optional_patches: std::mem::take(&mut self.gaps.optional_patches),
             ..Session::default()
@@ -8212,7 +8217,11 @@ impl<'a> Game<'a> {
                 }
             }
         }
+        for (id, list) in s.ammo_effects {
+            self.set_ammo_effects(id, list);
+        }
         for (form, playable) in s.playable_overrides {
+            self.note_ammo_change(form);
             self.playable_overrides.insert(form, playable);
             self.world.mutate_item_override(form, |ov| {
                 ov.non_playable = Some(!playable);
@@ -11436,6 +11445,9 @@ impl<'a> Game<'a> {
             // EnableFastTravel, example `0 0 0`].
             if was_interior && !console && placed.world_of(c).is_some() && !self.player.fast_travel.keep {
                 self.player.fast_travel.travel_disabled = false;
+            }
+            if self.other.jip12.room.is_some_and(|r| r.cell != c) {
+                self.other.jip12.room = None;
             }
             if let Some(w) = placed.world_of(c) {
                 self.other.jg6.last_exterior_world = Some(w);
