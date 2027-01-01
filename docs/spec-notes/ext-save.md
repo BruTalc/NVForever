@@ -125,6 +125,10 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
 - So for a field that was handed over, a script run in which GetGameRestarted came true
   leaves the value from before that run; so do the Script Runner's restart files and the
   start menu's frames. Other fields take what the mod sets [design].
+- **Only for a script that had its turn before the load** (#11256). The scripts
+  GetGameRestarted was true for go to the new process with the edits. One that was not among
+  them (a quest that starts later, an object's script reached only now) runs its block for
+  the first time, so what it sets or adds stays, and is held from the next load on [design].
 - **The session's other edits go the same way** (#11228, `fnv_game::run_edits`): game
   settings; leveled item and actor lists with their flags; form lists; base containers and
   container respawn flags; encounter zone edits; keywords; and the values scripts set on
@@ -178,6 +182,11 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
   inside a running game starts no process, so the guest's game keeps them while it is there.
 - **The settings page's restart** (`pause::restart_prompt`) is a load or the way to the main menu,
   so the edits go with it too, though NVForever was started again on the player's word [design].
+- **Game settings out of INI files** (`Tweaks\GameSettings`, `fnv_game::stewie_inis`) are handed
+  over like those a script set: a file edited while the game runs counts once the game was
+  closed, as in the original, which reads them at its start [hypothesis: not measured].
+- **A limit**: actors already loaded in the save that have no leveled pick in it pick during the
+  restore, before the lists are handed over, so from the plugins' own lists [design].
 - **Still lost at a load during play** (#11228), none of it used in those two lists: entries
   added to or taken from a perk or an effect list (a perk with one is left out whole), a
   perk entry's form, function and text, a package's location, dialogue
