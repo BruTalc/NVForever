@@ -121,34 +121,51 @@ impl WorldSession {
 
     /// The edit of leveled list `id` in a world whose save holds the additions `now`
     /// (AddItemToLeveledList), where the one it was made in held `then` ([`follow_save`]).
-    pub fn leveled_follow_save(&mut self, id: FormId, then: &[LeveledEntry], now: &[LeveledEntry]) {
+    pub fn leveled_follow_save(&mut self, id: FormId, then: &[LeveledEntry], now: &[LeveledEntry], removed: Removed) {
         if let Some(l) = self.leveled_edits.get_mut(&id) {
-            follow_save(&mut l.entries, then, now, |list, e| list.push(e));
+            follow_save(&mut l.entries, then, now, removed, |list, e| list.push(e));
         }
     }
 }
 
+/// What a list that is put back does about the save's additions a script took out of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removed {
+    /// A save was loaded: what it holds is back, whatever a script did in between
+    /// [observed 2027-01-01: the original, #11228's comment of that day].
+    ComesBack,
+    /// The game goes on: it stays out.
+    StaysOut,
+}
+
 /// An edited list holds the additions that are in the save beside the session's own. Make
 /// `list`, edited while the save's were `then`, the list of a game whose save has `now`:
-/// those only `then` has go, those only `now` has come in by `add`. What both have stays as
-/// the edit left it, removed ones too [design].
-pub fn follow_save<T: PartialEq + Clone>(list: &mut Vec<T>, then: &[T], now: &[T], add: impl Fn(&mut Vec<T>, T)) {
-    let without = |a: &[T], b: &[T]| {
-        let mut left = a.to_vec();
-        for x in b {
-            if let Some(i) = left.iter().position(|y| y == x) {
-                left.remove(i);
-            }
-        }
-        left
-    };
-    for gone in without(then, now) {
-        if let Some(i) = list.iter().rposition(|x| *x == gone) {
-            list.remove(i);
+/// those only `then` has go, those only `now` has come in by `add`, each counted once. What
+/// both have stays where it stands; if a script took it out, `removed` says. An equal entry
+/// of the record's or the session's own cannot be told from the save's, so one of two equal
+/// ones taken out counts as not the save's [design].
+pub fn follow_save<T: PartialEq + Clone>(list: &mut Vec<T>, then: &[T], now: &[T], removed: Removed, add: impl Fn(&mut Vec<T>, T)) {
+    let take = |from: &mut Vec<T>, x: &T| from.iter().rposition(|y| y == x).map(|i| from.remove(i)).is_some();
+    let (mut gone, mut new) = (then.to_vec(), Vec::new());
+    for x in now {
+        if !take(&mut gone, x) {
+            new.push(x.clone());
         }
     }
-    for new in without(now, then) {
-        add(list, new);
+    if removed == Removed::ComesBack {
+        // Those both have and the list has not.
+        let mut left = list.clone();
+        let mut both = now.to_vec();
+        for x in &new {
+            take(&mut both, x);
+        }
+        new.extend(both.into_iter().filter(|x| !take(&mut left, x)));
+    }
+    for x in gone {
+        take(list, &x);
+    }
+    for x in new {
+        add(list, x);
     }
 }
 
@@ -158,16 +175,21 @@ mod tests {
 
     #[test]
     fn a_list_follows_the_save_it_is_loaded_with() {
-        let follow = |list: &[u32], then: &[u32], now: &[u32]| {
+        let put = |list: &[u32], then: &[u32], now: &[u32], removed| {
             let mut l = list.to_vec();
-            follow_save(&mut l, then, now, |l, x| l.push(x));
+            follow_save(&mut l, then, now, removed, |l, x| l.push(x));
             l
         };
+        let follow = |list: &[u32], then: &[u32], now: &[u32]| put(list, then, now, Removed::ComesBack);
         // 1 and 2 are the record's, 7 the session's, 5 and 6 additions in a save.
         assert_eq!(follow(&[1, 2, 5, 7], &[5], &[5]), [1, 2, 5, 7], "the same save");
         assert_eq!(follow(&[1, 2, 5, 7], &[5], &[]), [1, 2, 7], "a save from before the addition");
         assert_eq!(follow(&[1, 2, 7], &[], &[6]), [1, 2, 7, 6], "a save with one of its own");
-        assert_eq!(follow(&[1, 2, 7], &[5], &[5]), [1, 2, 7], "one a script took out stays out");
+        assert_eq!(follow(&[1, 2, 7], &[5], &[5]), [1, 2, 7, 5], "one a script took out is back");
+        assert_eq!(follow(&[1, 2, 7], &[5], &[]), [1, 2, 7], "but not from a save without it");
+        assert_eq!(follow(&[1, 7], &[5, 6], &[5]), [1, 7, 5], "only what this save holds");
+        assert_eq!(follow(&[2, 5, 7], &[5], &[5]), [2, 5, 7], "the record's own 1 stays out");
+        assert_eq!(put(&[1, 2, 7], &[5], &[5], Removed::StaysOut), [1, 2, 7], "no load: it stays out");
         assert_eq!(follow(&[1, 5, 5], &[5, 5], &[5]), [1, 5], "counted one by one");
     }
 

@@ -4,6 +4,10 @@
 //! The old run writes them to a file beside the handoff's and names it on the new run's
 //! command line ([`ARG`]); the new run reads the file at its start and deletes it, so nothing
 //! stays once the game is closed and no save holds them.
+//!
+//! In co-op no edits cross between a guest's own game and the host's world [design]: a guest
+//! hands none over when it leaves or loads a save, and a run that starts as a guest drops
+//! those it was given (nvforever's `main`).
 
 use fnv_game::form_edits::FormEdits;
 use serde::{Deserialize, Serialize};
@@ -55,4 +59,21 @@ pub fn file(ready: &Path) -> PathBuf {
     let mut name = ready.as_os_str().to_owned();
     name.push(".edits");
     name.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::script::ScriptState;
+
+    #[test]
+    fn a_guest_in_a_hosts_world_hands_no_edits_over() {
+        let mut s = ScriptState::over_no_plugins();
+        let (forms, refs) = (fnv_sim::FormStore::default(), fnv_sim::RefTable::default());
+        let world = fnv_sim::World::new(&forms, &refs, Default::default());
+        s.rt = None;
+        s.session_edits = Some(SessionEdits { plugins: Vec::new(), edits: FormEdits::default() });
+        assert!(s.edits_to_carry(&world, false).is_some());
+        assert!(s.edits_to_carry(&world, true).is_none());
+    }
 }

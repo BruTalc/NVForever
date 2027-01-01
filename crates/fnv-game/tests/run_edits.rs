@@ -172,6 +172,32 @@ fn a_restart_block_adds_to_a_list_once_over_two_loads() {
     assert_eq!((list_members(&fresh, FORMS), loot(&fresh), pack(&fresh)), (vec![ITEM_A], vec![ITEM_A], vec![HOUND]));
 }
 
+/// [`Game::note_game_loaded`]'s rule holds for settings and lists too: GetGameLoaded first puts
+/// back what the block under GetGameRestarted did, and what the run does from there on stays,
+/// also when one condition asks both: it stops at the first that is true, so a script that
+/// runs again has its block run twice, and only the run for GetGameLoaded counts.
+#[test]
+fn what_a_run_does_to_lists_under_getgameloaded_stays() {
+    let f = fixture();
+    let mut g = game(&f);
+    run(&mut g, "ListAddForm Forms ItemB\nLeveledListAddForm Loot ItemB 1 1\nLeveledListAddForm Pack Wolf 1 1\nBaseAddItem ItemB 2 Chest\nSetNumericGameSetting fMadeUp 6");
+    let save = g.checked_snapshot().unwrap();
+    let all = |g: &Game| (list_members(g, FORMS), loot(g), pack(g), chest(g), g.world.setting_f32("fMadeUp"));
+
+    let mut new = load(&f, &g, &save);
+    run(&mut new, "if GetGameRestarted\nListAddForm Forms ItemB\nListRemoveForm Forms ItemA\nLeveledListAddForm Loot ItemB 1 1\nLeveledListAddForm Pack Wolf 1 1\nBaseAddItem ItemB 2 Chest\nSetNumericGameSetting fMadeUp 18\nendif\n\
+        if GetGameLoaded\nListAddForm Forms ItemC\nLeveledListAddForm Loot ItemC 1 1\nLeveledListAddForm Pack Hound 1 1\nBaseAddItem ItemB 1 Chest\nSetNumericGameSetting fMadeUp (1 + (GetNumericGameSetting fMadeUp))\nendif");
+    assert_eq!(all(&new), (vec![ITEM_A, ITEM_B, ITEM_C], vec![ITEM_A, ITEM_B, ITEM_C], vec![HOUND, HOUND, WOLF], 3, Some(7.0)));
+
+    for both in ["GetGameLoaded || GetGameRestarted", "GetGameRestarted || GetGameLoaded"] {
+        let mut new = load(&f, &g, &save);
+        let body = format!("if {both}\nListAddForm Forms ItemC\nSetNumericGameSetting fMadeUp 9\nendif");
+        run(&mut new, &body);
+        run(&mut new, &body);
+        assert_eq!((list_members(&new, FORMS), new.world.setting_f32("fMadeUp")), (vec![ITEM_A, ITEM_B, ITEM_C], Some(9.0)), "{both}");
+    }
+}
+
 /// What the block changes that was not handed over stays changed: the first load after the
 /// old process never ran it, or ran it before the mod's list had that entry.
 #[test]
@@ -216,6 +242,35 @@ fn an_edited_list_takes_the_additions_of_the_save_it_is_loaded_with() {
     assert_eq!(list_members(&later, FORMS), [ITEM_C, ITEM_A, ITEM_B]);
     assert_eq!(loot(&later), [ITEM_A, ITEM_B, ITEM_C]);
     assert_eq!(pack(&later), [HOUND, HOUND, WOLF]);
+}
+
+/// [observed: ext-save.md §5] What the loaded save holds is in its lists again, once, though
+/// a script took it out before the load; out of a save without it, it stays out. What a
+/// script takes out without a load after it stays out, a run under GetGameRestarted too.
+#[test]
+fn an_addition_of_the_save_a_script_took_out_is_back_after_the_load() {
+    const SAVED: &str = "AddFormToFormList Forms ItemC\nAddItemToLeveledList Loot ItemC 1 1\nAddCreatureToLeveledList Pack Wolf 1";
+    const SESSION: &str = "ListAddForm Forms ItemB\nLeveledListAddForm Loot ItemB 1 1";
+    const TAKEN: &str = "ListRemoveForm Forms ItemC\nLeveledListRemoveForm Loot ItemC\nLeveledListRemoveForm Pack Wolf";
+    let f = fixture();
+    let mut g = game(&f);
+    let before = g.checked_snapshot().unwrap();
+    run(&mut g, SAVED);
+    let after = g.checked_snapshot().unwrap();
+    let all = |g: &Game| (sorted(list_members(g, FORMS).into_iter()), loot(g), pack(g));
+    let with = (vec![ITEM_A, ITEM_B, ITEM_C], vec![ITEM_A, ITEM_B, ITEM_C], vec![HOUND, WOLF]);
+    let without = (vec![ITEM_A, ITEM_B], vec![ITEM_A, ITEM_B], vec![HOUND]);
+    run(&mut g, SESSION);
+    assert_eq!(all(&g), with);
+    run(&mut g, TAKEN);
+    assert_eq!(all(&g), without);
+    assert_eq!(all(&load(&f, &g, &before)), without);
+    let mut new = load(&f, &g, &after);
+    assert_eq!(all(&new), with);
+    run(&mut new, TAKEN);
+    run(&mut new, "if GetGameRestarted\nListAddForm Forms ItemB\nendif");
+    assert_eq!(all(&new), without, "no load since");
+    assert_eq!(all(&load(&f, &new, &after)), with, "and back at the next");
 }
 
 /// A list with a form made while the game runs is not handed over: the form is gone, and

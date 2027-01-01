@@ -130,20 +130,24 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
   container respawn flags; encounter zone edits; keywords; and the values scripts set on
   placed references and terminals (required faction rank, radius, radiation, password
   note). None of these functions is savebaked, so what they change lasts for the session
-  (§1) [documented: Category: Savebaked Functions]; each one over a load during play is
-  [hypothesis], not measured in the original.
+  (§1) [documented: Category: Savebaked Functions]. A game setting, ListAddForm's and
+  LeveledListAddForm's entries, an item added to a base container, its respawn flag and a
+  keyword are there, once each, after each of three loads in one run, and gone after the
+  game is closed [observed 2027-01-01: the original, #11228]; the others are [hypothesis].
 - **A list is handed over whole**, and the rule for fields above holds for each list: a run
   in which GetGameRestarted came true leaves it as it was. So a mod that adds an entry there
-  has one entry after any number of loads, as in the original, where the block runs once
-  [hypothesis: follows from the same two rules, not measured]. An addition the mod makes
+  has one entry after any number of loads, as in the original, where GetGameRestarted is
+  true once in a run [observed 2027-01-01: #11228, false after 39 later loads]. An addition the mod makes
   later than that run (a queued call, a later frame) is not covered and comes twice.
 - **Additions that are in the save stay the save's.** AddFormToFormList,
   AddItemToLeveledList, AddNPCToLeveledList and AddCreatureToLeveledList are saved
   (actor-list-additions.md for the last two); an edited list holds them too. The new
   process takes out those of the save the list was edited in and puts in those of the save
-  that is loaded; one a script removed from the list stays out [design]. What the
-  original's list holds when an older save is loaded is not documented: observer check
-  11228-lists-and-settings-over-a-load.
+  that is loaded [observed 2027-01-01: the original, [#11228](https://github.com/Forever-Engine/NVForever/issues/11228):
+  an addition is gone after loading a save from before it, and there once after loading its
+  own save]. **One a script removed (ListRemoveForm, LeveledListRemoveForm) is back, once,
+  when a save that holds it is loaded** [observed: the same run, a form list and a leveled
+  item list]; the actor lists go the same way [hypothesis]. Without a load it stays out.
 - A list that holds a form made while the game runs (TempCloneForm) is not handed over:
   that form is gone, and the mod's block makes both again [design].
 - **Perks, magic items' effects and packages** (#11228, `fnv_game::record_edits`): a perk's
@@ -153,6 +157,27 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
   by the same rule as a list. These are the functions of that kind the two scanned mod lists
   use [observed: docs/handoff/modlist-function-counts.json]; that the original keeps them
   over a load during play is [hypothesis: not savebaked, not measured].
+- **GetGameLoaded ends that** [design]. After a load it is true in the original too [documented:
+  §1], and in the new process it comes true in the same run as GetGameRestarted. From there on
+  the run sets fields and lists for good, as a mod does that sets a weapon's damage from a saved
+  variable. An entry a mod adds to a list under it is added at every load, as in the original, where
+  the block runs after every load too [hypothesis: follows from §1].
+  What the run set before it, under GetGameRestarted, is put back first. Both in one
+  statement (`if GetGameLoaded || GetGameRestarted`) count as GetGameLoaded, in either order.
+  A limit: a run that asks GetGameLoaded, then GetGameRestarted in a later statement, and only
+  after that sets a field for the load (both answers kept in variables first, or one block inside the
+  other) still loses it.
+- **Measured** in the original, one run and a restart (issue #11228, 2027-01-01) [observed]: list
+  entries, a game setting, a container's item and respawn flag and a keyword that scripts changed stayed
+  through every load, were gone once the game was closed and were in no save. GetGameRestarted was
+  true at the first call and false after the 39 loads that followed. Weapon and ammo fields and
+  a mod that multiplies a value were not in that run.
+- **Co-op** [design]: no edits cross between a guest's own game and the host's world. A guest that
+  joins through a load starts without those of its own game, and one that leaves, or loads
+  a save, takes none of the host's world with it. Its own do not come back either. A join from
+  inside a running game starts no process, so the guest's game keeps them while it is there.
+- **The settings page's restart** (`pause::restart_prompt`) is a load or the way to the main menu,
+  so the edits go with it too, though NVForever was started again on the player's word [design].
 - **Still lost at a load during play** (#11228), none of it used in those two lists: entries
   added to or taken from a perk or an effect list (a perk with one is left out whole), a
   perk entry's form, function and text, a package's location, dialogue
