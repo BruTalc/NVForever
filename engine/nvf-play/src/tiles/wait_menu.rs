@@ -73,7 +73,7 @@ pub struct Shown {
     pub menu: TileId,
     pub view: View,
     /// Wait's and Cancel's keys ([`hints`]).
-    pub hints: [KeyHint; 2],
+    pub(super) hints: [KeyHint; 2],
 }
 
 /// The keys beside Wait and Cancel: E and X, as the original shows them [observed:

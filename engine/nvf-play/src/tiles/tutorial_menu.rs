@@ -94,7 +94,7 @@ pub struct Shown {
     pub at: usize,
     pub of: usize,
     /// Next's, Previous's and Close's keys ([`hints`]).
-    pub hints: [KeyHint; 3],
+    pub(super) hints: [KeyHint; 3],
 }
 
 /// The keys beside Next, Previous and Close: the file's strings, and with a controller the
