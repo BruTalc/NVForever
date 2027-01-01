@@ -48,7 +48,9 @@ fn with_ammo(target: FormId, list_id: FormId, name: &str) -> Fixture {
     let ammo = [record(b"AMMO", 0, AMMO.0, &[sub(b"EDID", z("SyncAmmo"))]), record(b"AMMO", 0, AMMO_B.0, &[sub(b"EDID", z("SyncAmmoB"))])].concat();
     let list = record(b"FLST", 0, list_id.0, &[sub(b"EDID", z(name)), sub(b"LNAM", AMMO.0.to_le_bytes().to_vec())]);
     let spare = record(b"FLST", 0, SPARE.0, &[sub(b"EDID", z("SpareParts")), sub(b"LNAM", OTHER.0.to_le_bytes().to_vec())]);
-    let body = [header, group(b"WEAP", &weapons), group(b"AMMO", &ammo), group(b"FLST", &[list, spare].concat())].concat();
+    let extra = |sig, id, name| group(sig, &record(sig, 0, id, &[sub(b"EDID", z(name))]));
+    let body = [header, group(b"WEAP", &weapons), group(b"AMMO", &ammo), group(b"FLST", &[list, spare].concat()),
+        extra(b"NPC_", FormId::PLAYER_BASE.0, "SyncShooter"), extra(b"PROJ", 0x914, "SyncBolt"), extra(b"AMEF", 0x915, "SyncPulse")].concat();
     let plugins = Box::leak(vec![fnv_esm::Plugin::parse(&body, "WeaponStats.esm".into()).unwrap()].into_boxed_slice());
     let state = ScriptState::over_plugins(plugins);
     let lo = fnv_esm::LoadOrder::new(plugins).unwrap();
@@ -263,8 +265,8 @@ fn the_weapon_in_hand_plays_its_new_clips() {
     assert_eq!(c.equipped, None);
 }
 
-const LIST: FormId = FormId(0x914);
-const SPARE: FormId = FormId(0x915);
+const LIST: FormId = FormId(0x916);
+const SPARE: FormId = FormId(0x917);
 
 fn live(f: Fixture) -> App {
     let mut c = Combat::from_forms(f.forms);
@@ -364,3 +366,6 @@ fn ammo_list_clone_is_available_to_weapon_setter_in_same_sync() {
     assert!(!forms.form_lists.contains_key(&copy));
     assert_eq!(forms.weapons[&GUN].ammo, Some(AMMO));
 }
+
+#[path = "script_ammo_stats_tests.rs"]
+mod script_ammo_stats_tests;

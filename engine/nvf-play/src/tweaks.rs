@@ -740,6 +740,15 @@ const SKILL_POINTS_START: (i32, f64) = (10, 0.5);
 const SKILL_BASES: usize = 31;
 
 impl TweakSettings {
+    /// The Barter Prices by Kind tweak's multipliers, while it is on.
+    pub(crate) fn barter_kind_mults(&self) -> Option<crate::menu::model::BarterKindMults> {
+        self.barter_by_kind.then_some(crate::menu::model::BarterKindMults {
+            sell: [self.barter_sell_armor, self.barter_sell_weapon, self.barter_sell_aid, self.barter_sell_ammo, self.barter_sell_misc, self.barter_sell_weapon_mod],
+            buy: [self.barter_buy_armor, self.barter_buy_weapon, self.barter_buy_aid, self.barter_buy_ammo, self.barter_buy_misc, self.barter_buy_weapon_mod],
+            water_unscaled: self.barter_water_unscaled,
+        })
+    }
+
     /// Hand the skill-point numbers to the rule while it is on.
     fn apply_skill_points(&mut self) {
         if self.game.skill_points.is_some() {
@@ -2006,7 +2015,7 @@ impl Plugin for TweaksPlugin {
         switch!(app, "pov-follows-weapon", "View Follows the Weapon", "Drawing the weapon goes to first person, holstering it to third. (Stewie's Tweaks bTogglePOVWhenHolsteringWeapon)", pov_follows_weapon);
         part!(app, "kill-cam-chance", "Kill Camera Chance", "The share of kill cameras that play (after the Kill Camera setting's own choice); 100% changes nothing. (Stewie's Tweaks bChanceBasedKillcams)", kill_cam_chance);
         // [design] Intercoms bypass a custom range in the listener's space (voice::subtitle_in_reach).
-        amount!(app, "subtitle-distance", "Subtitle Distance", "Set the range for general subtitles in game units (0 keeps the default). Intercoms in your interior or worldspace ignore this limit. (Stewie's Tweaks bCustomSubtitleDistance)", 10000.0, f32, game.subtitle_distance);
+        amount!(app, "subtitle-distance", "Subtitle Distance", "How far off subtitles show, in game units (0: the default). Intercoms in your interior or world ignore it. (Stewie's Tweaks bCustomSubtitleDistance)", 10000.0, f32, game.subtitle_distance);
         switch!(app, "sneak-criticals-head", "Sneak Criticals Head Only", "Sneak attacks are criticals only on the head. (Stewie's Tweaks bSneakCriticalsHeadshotsOnly)", game.sneak_criticals_head_only);
         switch!(app, "compare-weapons", "Compare Weapons", "A weapon's DAM and DPS in the Pip-Boy show the difference from the weapon in hand (both whole). (Stewie's Tweaks bCompareWeaponStats)", game.compare_weapons);
         switch!(app, "warn-encumbrance", "Weight Warning", "In a container, the player's weight shows red when taking the selected item would be too much to carry. (Stewie's Tweaks bContainerEncumbranceIndicator)", warn_encumbrance);
@@ -3582,11 +3591,7 @@ pub(crate) fn sync(
         if m.free_item_price != tweaks.free_item_price {
             m.free_item_price = tweaks.free_item_price;
         }
-        let kind_mults = tweaks.barter_by_kind.then_some(crate::menu::model::BarterKindMults {
-            sell: [tweaks.barter_sell_armor, tweaks.barter_sell_weapon, tweaks.barter_sell_aid, tweaks.barter_sell_ammo, tweaks.barter_sell_misc, tweaks.barter_sell_weapon_mod],
-            buy: [tweaks.barter_buy_armor, tweaks.barter_buy_weapon, tweaks.barter_buy_aid, tweaks.barter_buy_ammo, tweaks.barter_buy_misc, tweaks.barter_buy_weapon_mod],
-            water_unscaled: tweaks.barter_water_unscaled,
-        });
+        let kind_mults = tweaks.barter_kind_mults();
         if m.barter_kind_mults != kind_mults {
             m.barter_kind_mults = kind_mults;
         }
