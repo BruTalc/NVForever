@@ -368,7 +368,12 @@ Off, the guest's conversation limits remain. Shared mechanisms below work in eit
    the Pip-Boy is closed for the host with its close event, so the arm lowers and the new menu
    takes input; a message box, tutorial or book waits over it as it does outside Party mode
    [design, #9274: closing is simpler than holding the guest's menu until the host leaves the
-   Pip-Boy, and the host can always leave the new menu]. Any other host menu (a container, barter, wait, message
+   Pip-Boy, and the host can always leave the new menu]. A message box that a line of the guest's
+   talk shows by script does not end that talk: the run sets it aside, says the rest (the line's end
+   script, its follow-up or its choices) and puts it back for the host to close
+   (`Game::party_run`) [design: a player alone closes the box and the talk goes on; known limit: the
+   box is on the host's screen, not the guest's, and the guest's next pick waits until it is
+   closed]. Any other host menu (a container, barter, wait, message
    box) or a loading screen holds the request: the host answers `HostBusy` (refusal code 8,
    declared as the required wire feature 8167 in `engine/nvf-coop/features/party-host-busy.wire`),
    which the guest shows as "The host is busy. Try again in a moment." and may ask again; a pick
@@ -466,6 +471,15 @@ the host's own come back with the swap and the change goes to the guest (`Msg::T
 makes it (`Game::party_apply_traits`). With Shared faction standing on, a reputation change is made on the host's
 standing instead. A companion perk goes to the host (`coop-shared-progress.md` §4.1). A perk counts as the host's story
 and is taken back when the guest leaves, unless its claimed stages keep it.
+
+**Lessons: a perk an NPC teaches** [design] (`fnv_game::lessons`). A line whose scripts only give the
+player unplayable perks, with a message, a screen tint or variables, is over for the whole world once
+one player had it, by Say Once (INFO 0x0008F070) or by a quest variable it sets itself (0x0015CA8E)
+[observed: FalloutNV.esm, `fnvtool dialogue lines` and `fnvtool script decompile`], while the perk is
+that one player's. In a co-op game neither holds such a
+line back from a player without its perk; the line's other conditions do. Unchanged: a player who has
+the perk, a game alone, a line that also gives an item, sets a stage or takes a payment, and a
+companion's perk. A player who lost such a perk to a script can ask again in co-op.
 
 **Never twice** [design]: karma and perks from a quest stage's script, or from the line that set a stage, are sent
 with that source (`coop_joint::Source`). The guest marks them in its claim ledger (`ClaimLedger::live`, saved with the
