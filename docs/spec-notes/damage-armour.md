@@ -181,7 +181,8 @@ fits a multiplier applied to the Health damage at the end.
   with or without DR. Its blasts with neither were weaker than the original's: 124 on the
   trooper, 118.3 and 74.8 (the mine) on the player. That build still had the old falloff, which
   took something off where the player stands on the explosion. Since #11176 the falloff is the
-  original's (combat-rules.md §11.1); the scripts have not been played again with it.
+  original's (combat-rules.md §11.1), and NVForever at c6cd201ff1, played on 2027-01-01 with the
+  same scripts, takes what the table says in all 72 blasts.
 - More blasts, the same rule [observed 2027-01-01, the fifth capture; hypothesis: other
   explosions, creatures and robots]. All four blasts of a pair fit it:
 
