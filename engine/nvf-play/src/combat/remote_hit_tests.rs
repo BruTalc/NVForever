@@ -567,6 +567,34 @@ fn npc_body_hits_keep_the_floor_after_resistance() {
     });
 }
 
+/// #10929: DR first, then DT, as in `damage::hit`, for a hit without a round's effects.
+#[test]
+fn an_npc_hit_takes_dr_off_before_dt() {
+    with_god_mode_off("an_npc_hit_takes_dr_off_before_dt", |a| {
+        guest_capsule(a);
+        equip_armor(a, VEST);
+        {
+            let mut c = a.world_mut().resource_mut::<Combat>();
+            c.forms.armor.get_mut(&VEST).unwrap().dr_raw = 5000;
+            c.tuning.dt_floor = 0.2;
+        }
+        let limb = LimbHit { condition: fnv_game::combat::TORSO, health_percent: 20.0, damage: 20.0, points: false };
+        let mut before = 0.0;
+        // 20 x 0.5 - 5, where DT first would leave 7.5. 14 x 0.5 - 5 is under the
+        // floor's fifth of 14, and DT first would leave 4.5.
+        for (weapon, sent, left) in [(GUN, 20.0, 5.0), (CLUB, 20.0, 5.0), (GUN, 14.0, 2.8)] {
+            let limb = LimbHit { damage: f64::from(sent), ..limb };
+            land_player_relay(a, RelayedHit { weapon: Some(weapon), limb: Some(limb), ..player_relay(sent, 0) });
+            let total = a.world().resource::<CombatStats>().player_damage;
+            assert!((total - before - left).abs() < 1e-4, "{weapon}: {} of {left}", total - before);
+            before = total;
+            let game = &a.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            let limb = game.jip.hits[&FormId::PLAYER_REF].limb_damage;
+            assert!((limb - f64::from(left)).abs() < 1e-4, "{weapon}: limb {limb} of {left}");
+        }
+    });
+}
+
 #[test]
 fn an_npc_arm_shot_multiplies_health_after_armour_only() {
     with_god_mode_off("an_npc_arm_shot_multiplies_health_after_armour_only", |a| {
@@ -644,7 +672,23 @@ fn npc_protection_uses_the_round_weapon_and_named_resistance() {
             assert!((damage - 2.0).abs() < 1e-6);
         }
         a.world_mut().resource_mut::<Combat>().forms.ammo_effects.insert(effect, AmmoEffect::from_numeric(1, 0, 50.0));
-        assert_eq!(land(a, half), (2.5, 2.5), "flat DR already halved the hit on the host");
+        // Flat DR already halved ten on the host. 10 x 0.5 - 5 leaves the floor here.
+        let (hp, damage) = land(a, half);
+        assert!((hp - 2.0).abs() < 1e-4 && (damage - 2.0).abs() < 1e-4, "{hp}, {damage} of 2");
+        // The round took 40 to 18 on the bare stand-in: 40 x 0.5 - 2.
+        {
+            let mut c = a.world_mut().resource_mut::<Combat>();
+            let flat_dt = FormId(0xb76);
+            c.forms.ammo.get_mut(&round).unwrap().effects.push(flat_dt);
+            c.forms.ammo_effects.insert(flat_dt, AmmoEffect::from_numeric(2, 0, 2.0));
+        }
+        let both = RelayedHit { dealt: 18.0, limb: Some(LimbHit { damage: 18.0, ..limb }), ..hit };
+        // Against the vest's DT 5 and then also DR 10: 40 x 0.5 - 7 and 40 x 0.4 - 7.
+        for (dr_raw, left) in [(0, 13.0), (1000, 9.0)] {
+            a.world_mut().resource_mut::<Combat>().forms.armor.get_mut(&VEST).unwrap().dr_raw = dr_raw;
+            let (hp, damage) = land(a, both);
+            assert!((hp - left).abs() < 1e-4 && (damage - left).abs() < 1e-4, "{hp}, {damage} of {left}");
+        }
         a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&GUN).unwrap().flags.push("Ignores Normal Weapon Resistance".into());
         assert_eq!(land(a, hit), (10.0, 10.0));
         a.world_mut().resource_mut::<Combat>().forms.weapons.get_mut(&GUN).unwrap().resist = Some("Fire Resistance".into());

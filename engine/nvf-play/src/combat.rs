@@ -7101,14 +7101,14 @@ fn npc_through_armour(c: &Combat, mut script: Option<&mut ScriptState>, sim: &mu
     }).unwrap_or_default();
     let effects: Vec<_> = effects.iter().collect();
     let threshold = |v| damage::apply_effects(v, &effects, "DT Mod").max(0.0);
-    let scale = |v| 1.0 - damage::apply_effects(v, &effects, "DR Mod").clamp(0.0, c.rules.max_armor_rating) / 100.0;
-    // The stand-in has already paid any flat DT or DR on the round.
-    let bare = scale(0.0);
+    let resistance = |v| damage::apply_effects(v, &effects, "DR Mod").clamp(0.0, c.rules.max_armor_rating);
+    // The stand-in has already paid any flat DR, then DT, on the round
+    // (`damage::dr_then_dt`): undo the DT first, then the DR.
+    let bare = 1.0 - resistance(0.0) / 100.0;
     if bare <= 0.0 {
         return raw * remaining;
     }
-    let modified = raw / bare + threshold(0.0);
-    let through = (modified - threshold(dt)) * scale(dr);
+    let modified = (raw + threshold(0.0)) / bare;
     // Recover the floor's input, never reapply Damage Mod. If the host already
     // hit the floor, the inverse overestimates it, so cap the result at the
     // received amount. Fall back to that amount for non-invertible mods.
@@ -7121,7 +7121,8 @@ fn npc_through_armour(c: &Combat, mut script: Option<&mut ScriptState>, sim: &mu
             _ => Some(v),
         }
     });
-    let floor = before.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(raw) * c.tuning.dt_floor;
+    let floor_base = before.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(raw);
+    let (through, floor) = damage::dr_then_dt(modified, floor_base, threshold(dt), resistance(dr), c.tuning.dt_floor);
     through.max(floor).min(raw) * remaining
 }
 

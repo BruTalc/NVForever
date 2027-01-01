@@ -75,11 +75,11 @@ guest's screen whether the host draws it or not
 [observed: two-player run, 2026-12-31] Before that rule, a leg crippled far from
 the host counted there and the NPC did not limp on the guest's screen.
 
-[design] For [direct NPC hits](coop-npc-hits.md) the guest subtracts DT,
-applies DR, enforces the damage floor and then applies the part multiplier,
+[design] For [direct NPC hits](coop-npc-hits.md) the guest applies DR,
+subtracts DT, enforces the damage floor and then applies the part multiplier,
 as in `fnv-combat` `damage::hit`. Respect the weapon's armour bypass and
-apply named resistance after the floor. Account for DT and DR the round
-already applied on the bare stand-in. Reverse damage modifiers for the
+apply named resistance after the floor. Account for DR and DT the round
+already applied on the bare stand-in, undoing the DT first. Reverse damage modifiers for the
 floor when possible, otherwise estimate it from the amount received.
 Armour wear uses the amount before the part multiplier. Melee wears body
 armour even when the head supplied localized protection. The host sends
