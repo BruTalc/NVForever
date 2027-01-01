@@ -1,22 +1,29 @@
 //! Arena fights in co-op: whoever signs up is the player of that fight, and nobody else.
 //!
-//! - The Thorn's fights are one script's work [observed: FalloutNV.esm, SCPT 0x00134FF0]. Red
-//!   Lucy's line marks in her quest that the player fights; while that mark stands, an object in
-//!   the pit moves "the player" into the cage a moment later, trigger volumes wait for the
-//!   player, and the beasts are set on the player.
+//! - The Thorn's fights are one script's work [observed: FalloutNV.esm, SCPT 0x00134FF0,
+//!   `fnvtool script decompile`]. Red Lucy's line marks in her quest that the player fights;
+//!   while that mark stands, an object in the pit moves "the player" into the cage a moment
+//!   later, trigger volumes wait for the player, and the beasts are set on the player.
 //! - In co-op a guest's talk runs in the host's world, where "the player" is the host's: a
 //!   guest that signed up sent the host into the cage from wherever it was, and stayed behind
-//!   itself [observed: in game, 2026-12-31].
+//!   itself [observed: a two-player game of NVForever, 2026-12-31; the original has no co-op].
 //! - **The rule** [design]: while a guest's fight is on, "the player" in the arena's own scripts
 //!   is that guest's actor. Its steps set the arena's triggers off and the host's do not. The
 //!   move into the cage takes the fighter alone, whoever it is: the others may watch.
 //! - **A lost fight.** Alone, dying loads a save from before the sign-up. A guest that dies
 //!   comes back beside the host, or may leave for good, and the pit's doors would stay locked
 //!   with the fight on. So the fight is then called off [design]: the arena's variables, its
-//!   doors and its beasts are as they were before the guest signed up.
+//!   doors and its beasts are as they were before the guest signed up, and whom its scripts
+//!   restrained (the host's companions) is free again, unless restrained before.
+//! - **The fight's factions.** The scripts put the fighter and the beasts into two factions and
+//!   take "the player" out in the last beast's death [observed: FalloutNV.esm, SCPT 0x00134FF0
+//!   and 0x001347D1, `fnvtool script decompile`]. A kill of another player's is a run about that
+//!   player, so the fighter would stay in. So however the fight ends, the fighter and the beasts
+//!   are then in those factions only as before the sign-up [design].
 //! - **What counts** is read from the scripts ([`find_arenas`]), so a mod's arena built the same
 //!   way counts too.
 
+use crate::functions::actor::{faction_rank, restore_faction};
 use crate::game::{event, Game, InstKey};
 use crate::GameData;
 use fnv_script::ir::{Arg, Expr, Op, Stmt, Token, VarRef, VarSlot};
@@ -29,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A fighter back up this far (units) from where it fell has respawned elsewhere [design].
 const RESPAWNED: f32 = 512.0;
 /// Seconds a fighter that got up is watched for that jump [design]: its own game says it is
-/// up a moment before it says where [observed: in game, 2026-12-31].
+/// up a moment before it says where [observed: a two-player game of NVForever, 2026-12-31].
 const WATCHED: f64 = 10.0;
 /// Seconds of game time a fighter may be missing before its fight is called off: a dropped
 /// connection comes back in less [design].
@@ -54,6 +61,9 @@ pub struct Arena {
     /// What those scripts and lines lock, and the quest's variables they set.
     pub doors: BTreeSet<FormId>,
     pub vars: BTreeSet<u16>,
+    /// Whom they restrain, but for the player, and the factions they put somebody in.
+    pub holds: BTreeSet<FormId>,
+    pub factions: BTreeSet<FormId>,
 }
 
 /// A guest's fight that is on ([`Game::bout`]).
@@ -79,6 +89,12 @@ struct Before {
     doors: Vec<Door>,
     /// The beasts: the actors the quest's variables name once signed up.
     beasts: Vec<(FormId, Option<FormId>, [f32; 3])>,
+    /// Those of [`Arena::holds`] that were restrained already.
+    #[serde(default)]
+    held: Vec<FormId>,
+    /// Each actor's rank in one of [`Arena::factions`] where a script had changed it.
+    #[serde(default)]
+    ranks: Vec<(FormId, FormId, i8)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -96,6 +112,8 @@ struct Reads {
     sets: Vec<(FormId, u16, Option<i32>)>,
     asks: BTreeSet<(FormId, u16)>,
     locks: BTreeSet<FormId>,
+    holds: BTreeSet<FormId>,
+    factions: BTreeSet<FormId>,
     fights_player: bool,
     /// The `quest.variable == n` that hold where a GameMode block moves the player.
     moves_when: BTreeSet<(FormId, u16, i32)>,
@@ -104,7 +122,7 @@ struct Reads {
 struct Reader<'d, 'a> {
     data: &'d GameData,
     unit: &'a crate::data::Compiled,
-    ops: [u16; 3],
+    ops: [u16; 5],
     out: Reads,
 }
 
@@ -145,7 +163,7 @@ impl Reader<'_, '_> {
     }
 
     fn body(&mut self, stmts: &[Stmt], game_mode: bool, when: &mut Vec<(FormId, u16, i32)>) {
-        let [move_to, start_combat, lock] = self.ops;
+        let [move_to, start_combat, lock, restrain, join] = self.ops;
         for s in stmts {
             match s {
                 Stmt::Set { target, expr } => {
@@ -177,6 +195,10 @@ impl Reader<'_, '_> {
                         self.out.fights_player = true;
                     } else if call.opcode == lock {
                         self.out.locks.extend(on);
+                    } else if call.opcode == restrain && !matches!(call.args.first(), Some(Arg::Int(0))) {
+                        self.out.holds.extend(on.filter(|&r| r != FormId::PLAYER_REF));
+                    } else if call.opcode == join {
+                        self.out.factions.extend(first);
                     }
                 }
                 _ => {}
@@ -185,7 +207,7 @@ impl Reader<'_, '_> {
     }
 }
 
-fn reads(data: &GameData, unit: &crate::data::Compiled, ops: [u16; 3]) -> Reads {
+fn reads(data: &GameData, unit: &crate::data::Compiled, ops: [u16; 5]) -> Reads {
     let mut r = Reader { data, unit, ops, out: Reads::default() };
     r.body(&unit.program.top, false, &mut Vec::new());
     for b in &unit.program.blocks {
@@ -199,8 +221,8 @@ fn reads(data: &GameData, unit: &crate::data::Compiled, ops: [u16; 3]) -> Reads 
 /// with the player [hypothesis, fit to the data: the Thorn is the one in the official masters].
 fn find_arenas(data: &GameData) -> Vec<Arena> {
     let op = |n: &str| data.table.by_name(n);
-    let (Some(m), Some(c), Some(l)) = (op("MoveTo"), op("StartCombat"), op("Lock")) else { return Vec::new() };
-    let ops = [m, c, l];
+    let (Some(m), Some(c), Some(l), Some(r), Some(f)) = (op("MoveTo"), op("StartCombat"), op("Lock"), op("SetRestrained"), op("AddToFaction")) else { return Vec::new() };
+    let ops = [m, c, l, r, f];
     let quests: BTreeSet<FormId> = data.quests.values().filter_map(|q| q.script).collect();
     let scripts: BTreeMap<FormId, Reads> = data.scripts.keys().filter(|s| !quests.contains(s)).filter_map(|&s| Some((s, reads(data, data.enabled_script(s)?, ops)))).collect();
     let kept: BTreeSet<(FormId, u16, i32)> = scripts.values().filter(|r| r.fights_player).flat_map(|r| r.moves_when.iter().copied()).collect();
@@ -217,13 +239,15 @@ fn find_arenas(data: &GameData) -> Vec<Arena> {
         let own: BTreeSet<FormId> = scripts.iter().filter(|(_, r)| r.asks.contains(&(quest, var))).map(|s| *s.0).collect();
         let all = || own.iter().map(|s| &scripts[s]).chain(lines.iter().filter(|(i, _)| signs.contains(i)).map(|l| &l.1));
         let doors: BTreeSet<FormId> = all().flat_map(|r| r.locks.iter().copied()).collect();
+        let holds = all().flat_map(|r| r.holds.iter().copied()).collect();
+        let factions = all().flat_map(|r| r.factions.iter().copied()).collect();
         let vars: BTreeSet<u16> = all().flat_map(|r| &r.sets).filter(|s| s.0 == quest).map(|s| s.1).collect();
         let trigger = |s: &FormId| data.enabled_script(*s).is_some_and(|u| u.has_block(event::ON_TRIGGER_ENTER));
         let other = || scripts.iter().filter(|(s, _)| !own.contains(s) && trigger(s));
         let seals = other().filter(|(_, r)| r.sets.is_empty() && !r.locks.is_disjoint(&doors)).map(|s| *s.0).collect();
         let touches = |r: &Reads| r.asks.iter().copied().chain(r.sets.iter().map(|s| (s.0, s.1))).any(|(q, v)| q == quest && vars.contains(&v));
         let closed = other().filter(|(_, r)| touches(r)).map(|s| *s.0).collect();
-        out.push(Arena { quest, var, on, lines: signs, scripts: own, seals, closed, doors, vars });
+        out.push(Arena { quest, var, on, lines: signs, scripts: own, seals, closed, doors, vars, holds, factions });
     }
     out
 }
@@ -238,9 +262,12 @@ impl Game<'_> {
         self.var(InstKey::Quest { quest: a.quest }, a.var).num() as i32 == a.on
     }
 
-    fn bout_arena(&self) -> Option<&Arena> {
-        let b = self.bout.as_ref()?;
+    fn arena_of(&self, b: &Bout) -> Option<&Arena> {
         self.arenas().iter().find(|a| (a.quest, a.var) == (b.quest, b.var))
+    }
+
+    fn bout_arena(&self) -> Option<&Arena> {
+        self.arena_of(self.bout.as_ref()?)
     }
 
     /// The guest who is the player in `script` now: its fight is on and this is one of that
@@ -284,7 +311,10 @@ impl Game<'_> {
         let a = self.arenas().iter().find(|a| a.lines.contains(&info) && !self.arena_on(a))?;
         let key = InstKey::Quest { quest: a.quest };
         let doors = a.doors.iter().map(|&door| Door { door, lock: self.world.lock_of(door).map(|l| (l.locked, l.level)), open: self.world.peek(door).is_some_and(|s| s.open) }).collect();
-        let before = Before { vars: a.vars.iter().map(|&v| (v, self.var(key, v))).collect(), doors, beasts: Vec::new() };
+        let held = a.holds.iter().copied().filter(|r| self.extra.get(r).is_some_and(|e| e.restrained)).collect();
+        // Everybody's: who the beasts are is known only after the pick.
+        let ranks = self.extra.iter().flat_map(|(&r, e)| a.factions.iter().filter_map(move |&f| e.factions.get(&f).map(|&rank| (r, f, rank)))).collect();
+        let before = Before { vars: a.vars.iter().map(|&v| (v, self.var(key, v))).collect(), doors, beasts: Vec::new(), held, ranks };
         Some(Bout { quest: a.quest, var: a.var, fighter: FormId::PLAYER_REF, before, fell: None, missing: None })
     }
 
@@ -318,8 +348,9 @@ impl Game<'_> {
         let on = self.bout_arena().is_some_and(|a| self.arena_on(a));
         let (g, fell, missing) = (b.fighter, b.fell, b.missing);
         if !on {
+            let Some(b) = self.bout.take() else { return };
             tracing::info!("co-op: the fight of {} is over", self.data.name(b.quest));
-            self.bout = None;
+            self.bout_factions_back(&b, false);
             return;
         }
         let here = self.is_coop_actor(g);
@@ -352,10 +383,32 @@ impl Game<'_> {
         }
     }
 
+    /// The fight `b` has ended: its fighter and its beasts are in the arena's factions as they
+    /// were before the sign-up. After a fight that was fought out, one the scripts took out of
+    /// a faction themselves stays out.
+    fn bout_factions_back(&mut self, b: &Bout, called_off: bool) {
+        let Some(factions) = self.arena_of(b).map(|a| a.factions.clone()) else { return };
+        for r in std::iter::once(b.fighter).chain(b.before.beasts.iter().map(|x| x.0)) {
+            for &f in &factions {
+                if called_off || faction_rank(self, r, f) >= 0 {
+                    let before = b.before.ranks.iter().find(|x| (x.0, x.1) == (r, f)).map(|x| x.2);
+                    restore_faction(self, r, f, before);
+                }
+            }
+        }
+    }
+
     /// End the guest's fight as if it had never signed up.
     fn call_off(&mut self, why: &str) {
         let Some(b) = self.bout.take() else { return };
         tracing::info!("co-op: the fight of {} is called off: {why}", self.data.name(b.quest));
+        self.bout_factions_back(&b, true);
+        let holds = self.arena_of(&b).map(|a| a.holds.clone()).unwrap_or_default();
+        for r in holds.iter().filter(|r| !b.before.held.contains(r)) {
+            if let Some(e) = self.extra.get_mut(r) {
+                e.restrained = false;
+            }
+        }
         let key = InstKey::Quest { quest: b.quest };
         for (v, value) in b.before.vars {
             self.instances.entry(key).or_default().vars.insert(v, value);
