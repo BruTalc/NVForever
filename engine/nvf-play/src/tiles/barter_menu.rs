@@ -316,6 +316,7 @@ fn write(ui: &mut Ui, s: &Snapshot, st: &mut BarterTiles) {
     set(ui, EXIT, "visible", on(true));
     set(ui, ACCEPT, "target", on(s.chosen));
     for (button, hint) in [ACCEPT, EXIT].into_iter().zip(&s.hints) {
+        super::key_hints::show_key_at(ui, button);
         set(ui, button, "_PCButtonText", Value::Str(hint.clone()));
     }
     // [hypothesis] As with the container, the text inherits no parent alpha/brightness.
@@ -1155,5 +1156,18 @@ pub(crate) mod tests {
         let empty_exit = step(game, (650.0, 455.0), true);
         assert_eq!(empty_exit.clicks.len(), 1);
         assert_eq!(empty_exit.clicks[0].tile, exit_tile);
+    }
+
+    /// #11231.
+    #[test]
+    fn the_keys_follow_the_device_whatever_is_connected() {
+        let (mut ui, mut st) = (fixture(|x| super::super::key_hints::with_keys(&x)), BarterTiles::default());
+        for (i, button) in [ACCEPT, EXIT].into_iter().enumerate() {
+            super::super::key_hints::assert_follows(&mut ui, |ui| ui.find_tile(button).unwrap(), ["[A]", "[Y]"], |ui, device| {
+                let mut s = snapshot();
+                s.hints[i] = ["[A]", "[Y]"][device].into();
+                frame(ui, &s, &mut st);
+            });
+        }
     }
 }

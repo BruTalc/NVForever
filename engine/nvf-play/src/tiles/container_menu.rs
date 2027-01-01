@@ -189,6 +189,7 @@ pub fn write(ui: &mut Ui, s: &Snapshot, st: &mut ContainerTiles) {
     // The file's own one blank without a note [documented].
     set(ui, SUBTITLE, "string", Value::Str(s.note.clone().unwrap_or_else(|| " ".into())));
     set(ui, TAKE_ALL, "target", on(s.take_all));
+    super::key_hints::show_key_at(ui, TAKE_ALL);
     set(ui, TAKE_ALL, "_PCButtonText", Value::Str(s.take_all_hint.clone()));
     set(ui, BACKGROUND, "alpha", Value::Num(BACKGROUND_ALPHA));
 }
@@ -1278,5 +1279,17 @@ mod tests {
             game.menu_picks(crate::script::MENU_CONTAINER).selected,
             Some(MenuPick::Item { owner: FormId::PLAYER_REF, item: rounds })
         );
+    }
+
+    /// #11231.
+    #[test]
+    fn the_key_follows_the_device_whatever_is_connected() {
+        let mut ui = menu_changed(|x| x.replace(r#"<string>Go</string></text></image>"#, &format!(r#"<string>Go</string></text>{}</image>"#, super::super::key_hints::FIXTURE)));
+        let mut st = ContainerTiles::default();
+        super::super::key_hints::assert_follows(&mut ui, |ui| ui.find_tile(TAKE_ALL).unwrap(), ["[R]", "[X]"], |ui, device| {
+            let mut s = snapshot(&[(1, "A")], &[(2, "B")], Side::Player, 0);
+            s.take_all_hint = ["[R]", "[X]"][device].into();
+            frame(ui, &s, &mut st);
+        });
     }
 }

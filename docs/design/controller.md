@@ -473,7 +473,9 @@ modifier; each is taken once every button is up. A stick direction is taken at o
   (the container, barter and Pip-Boy pages) take the new names at their next redraw.
   Not followed: the hint words the tiled Wait/Sleep, tutorial and message menus take
   from their files' `_PCButtonText` (opt-in `[UI] TileMenus`), and the original's own
-  button pictures (NVForever draws its own glyphs in their place, §3a).
+  button pictures (NVForever draws its own glyphs in their place, §3a). Where the code
+  writes `_PCButtonText`, the tile with it shows with a controller connected too
+  (`tiles/key_hints.rs`, #11231; docs/spec-notes/pipboy.md §5.1.3).
 - **The mouse pointer sleeps with the controller** [design, #2310; whether the original
   hides its pointer with a controller is a hypothesis not checked]. With Input Device =
   Controller the window's pointer is hidden in every menu, box and conversation

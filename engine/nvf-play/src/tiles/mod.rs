@@ -47,6 +47,7 @@ pub mod local_map_service;
 pub mod projected_ui;
 pub mod modern_minimap;
 mod item_menu;
+mod key_hints;
 pub mod dialog_menu;
 pub mod draw;
 mod global_image_metrics;
@@ -1404,6 +1405,10 @@ impl Plugin for TilesPlugin {
             .add_systems(Update, projected_ui::draw.in_set(PlaySet::Ui).after(draw::draw))
             .add_systems(Update, hud_mod_states::tell.in_set(PlaySet::Ui).after(draw::draw))
             .add_systems(PostUpdate, vanilla::hide_hand_built.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
+        // A test aid, off unless its times are set.
+        if let Some(at) = key_hints::tell_at() {
+            app.insert_resource(at).add_systems(Update, key_hints::tell.in_set(PlaySet::Ui).after(draw::draw));
+        }
     }
 }
 
