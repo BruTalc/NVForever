@@ -187,9 +187,14 @@ Not built, though the original has them:
 - The picture stage: `meshes\interface\loading\loadinganim01.nif` (Background, Slide01/02,
   strips, Glare, brighten; sequences Forward, Backward, Left; the sounds
   `UILoadScreenInitial` and `UILoadScreenMicroFiche01` in its text keys). Its motion is not
-  measured. So no picture comes in over about 0.6 s and there is no black screen with only
-  the emblem for a short load or the start of one: NVForever shows picture and emblem from
-  the screen's first frame.
+  measured. The original cuts to its screens: the last view stands still for 0.02 to 0.43 s,
+  then picture, tip and emblem are there at full light in one frame; 0.1 to 0.7 s later
+  picture and tip change once, also by a cut; the screen goes to black in one frame
+  [observed 2027-01-01, two runs on Windows, 28 loads recorded at 60 pictures a second;
+  loads from the main menu and fast travel not measured]. Doors into an interior show only
+  the emblem on black [observed, the same runs]; NVForever shows picture and emblem from
+  the screen's first frame there too. The Loading screen fade-in row (off by default) brings
+  the screen up out of black over 0.6 s instead [design, `docs/design/loading-screen.md`].
 - Several tips for one load (`tile_slide`, `tip_text_01/02` in the file); not timed.
 - The objective, stats and level bar, and with them LSCT's other types, its font 2 and
   stats field. Orientation is read by no one (0 in the one LSCT).
