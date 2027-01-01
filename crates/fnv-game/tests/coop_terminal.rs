@@ -759,6 +759,37 @@ fn the_host_shares_a_stages_pay_and_keeps_its_own_items() {
 }
 
 #[test]
+fn a_terminal_stage_lends_only_to_guests_and_takes_back_once_in_either_order() {
+    use fnv_game::coop_loans::Loan;
+
+    let f = fixture();
+    let mut h = game(&f, 100.0);
+    h.coop_rewards.on = true;
+    h.coop_terminal_choose(1, None, &BTreeMap::new(), pick(STAGE_ITEM.0, STAGE_ITEM.1)).unwrap();
+    let gift = h.coop_rewards.gifts[0];
+    let loan = Loan { item: FormId(GIFT), count: 1, quest: Some(FormId(QUEST)) };
+    assert_eq!(h.player.coop_lent, [loan]);
+    assert!(h.player.coop_loans.lent.is_empty());
+    for host_first in [false, true] {
+        let mut g = guest(&f);
+        if !host_first {
+            choose_stage(&mut g);
+        }
+        assert_eq!(g.take_coop_gift(&gift, &mut None), Ok(i32::from(host_first)));
+        if host_first {
+            choose_stage(&mut g);
+        }
+        assert_eq!(g.player.coop_loans.lent, [loan]);
+        g.world.add_item(FormId::PLAYER_REF, FormId(GIFT), 1).unwrap();
+        assert_eq!(g.coop_take_back(1, loan), Ok(1));
+        assert_eq!(g.coop_take_back(1, loan), Ok(0));
+        let mut saved = g.snapshot();
+        g.coop_story_to_undo().undo_on(&mut saved);
+        assert_eq!(saved.sim.refs[&FormId::PLAYER_REF].inventory.as_ref().unwrap().count(FormId(GIFT)), 1);
+    }
+}
+
+#[test]
 fn a_stage_moves_the_hosts_standing_when_the_party_shares_it() {
     let f = fixture();
     let mut h = game(&f, 100.0);

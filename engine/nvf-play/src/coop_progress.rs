@@ -224,7 +224,7 @@ impl CoopProgress {
         // Credits are for an actor in the old run. A replacement must
         // neither receive them nor claim the old slot's pending offers.
         self.outbox.retain_mut(|w| match w {
-            Shared::KillCredit { to, .. } | Shared::HitCredit { to, .. } => *to != id,
+            Shared::KillCredit { to, .. } | Shared::HitCredit { to, .. } | Shared::Loan { who: to, lent: true, .. } => *to != id,
             Shared::Stage { to, .. } if id < 8 => {
                 *to &= !(1 << id);
                 *to != 0
@@ -253,6 +253,7 @@ impl CoopProgress {
                 Shared::For { to, what } if *to == id => (what.as_ref(), false),
                 Shared::Stage { to, .. } if just_left && id < 8 && *to & (1 << id) != 0 => (item, true),
                 Shared::Reward { .. } | Shared::Gift { .. } | Shared::QuestEnded { .. } if just_left => (item, true),
+                Shared::Loan { who, lent: false, .. } if just_left && *who != id => (item, true),
                 _ => return true,
             };
             if away.backlog.len() < Returns::KEEP_MAX {
@@ -303,13 +304,16 @@ impl CoopProgress {
     /// the slot connects before its JointChoice arrives.
     pub fn live_recipients(&mut self, item: &Shared) -> Option<Vec<u8>> {
         if self.role != Role::Host || (self.returns.away.is_empty() && self.returns.waiting.is_empty())
-            || !matches!(item, Shared::Stage { .. } | Shared::Gift { .. } | Shared::QuestEnded { .. })
+            || !matches!(item, Shared::Stage { .. } | Shared::Gift { .. } | Shared::Loan { lent: false, .. } | Shared::QuestEnded { .. })
         {
             return None;
         }
         let mut ids = Vec::new();
         for id in self.connected.clone() {
-            if matches!(item, Shared::Stage { to, .. } if id >= 8 || *to & (1 << id) == 0) || self.defer_if_blocked(id, item) {
+            if matches!(item, Shared::Stage { to, .. } if id >= 8 || *to & (1 << id) == 0)
+                || matches!(item, Shared::Loan { who, .. } if *who == id)
+                || self.defer_if_blocked(id, item)
+            {
                 continue;
             }
             if matches!(item, Shared::Stage { .. }) {
@@ -333,7 +337,7 @@ impl CoopProgress {
     /// Drain after refreshing the connected slots for this frame.
     pub fn take_outbox(&mut self) -> Vec<Shared> {
         if self.role == Role::Host && self.outbox.iter().any(|w| matches!(w,
-            Shared::Reward { .. } | Shared::Gift { .. } | Shared::Stage { .. } | Shared::QuestEnded { .. } | Shared::For { .. }
+            Shared::Reward { .. } | Shared::Gift { .. } | Shared::Loan { lent: false, .. } | Shared::Stage { .. } | Shared::QuestEnded { .. } | Shared::For { .. }
         )) {
             let lost: Vec<_> = self.joint_peers.keys().copied().filter(|id| !self.connected.contains(id)).collect();
             for id in lost {
@@ -474,6 +478,9 @@ impl Returns {
                     Shared::Reward { .. } if id < 8 && sent & (1 << id) != 0 => None,
                     Shared::Stage { quest, stage, line, line_end, prior, .. } if on && id < 8 => Some(Shared::Stage { quest, stage, line, line_end, prior, to: 1 << id }),
                     Shared::Stage { .. } => None,
+                    // A take-back kept while away or behind a full stream
+                    // still applies if the player returns in the actor's slot.
+                    Shared::Loan { id, item, count, quest, lent: false, .. } => Some(Shared::Loan { id, item, count, quest, who: 0, lent: false }),
                     w => Some(w),
                 })
                 .map(|w| Shared::For { to: id, what: Box::new(w) })
@@ -492,11 +499,6 @@ impl Returns {
             Shared::Reward { quest, .. } | Shared::Gift { quest, .. } => Some(*quest).filter(|q| *q != 0),
             Shared::Loan { quest, lent: false, .. } => Some(*quest).filter(|q| *q != 0),
             _ => return Vec::new(),
-        };
-        // Taken back from whoever is away, too: its number may be `who`'s when it is back.
-        let what = &match what {
-            Shared::Loan { id, item, count, quest, .. } => Shared::Loan { id: *id, item: *item, count: *count, quest: *quest, who: 0, lent: false },
-            w => w.clone(),
         };
         let mut warn = Vec::new();
         for a in self.away.values_mut() {
@@ -949,11 +951,17 @@ fn take_inbox(
             }
             // A quest unique can only be accepted after its offer. If the
             // guest is still loading, keep that order across frames too.
-            gift @ Shared::Gift { quest, .. } if role == Role::Guest && id == 0
-                && p.held.iter().any(|w| matches!(w, Shared::Stage { quest: q, .. } if *q == quest)) =>
+            // A take-back must also wait for a held gift of that item,
+            // even when another quest asks for it.
+            pending @ (Shared::Gift { .. } | Shared::Loan { lent: false, .. })
+                if role == Role::Guest && id == 0 && p.held.iter().any(|held| match (held, &pending) {
+                    (Shared::Stage { quest: q, .. }, Shared::Gift { quest, .. }) => q == quest,
+                    (Shared::Gift { item: i, .. }, Shared::Loan { item, .. }) => i == item,
+                    _ => false,
+                }) =>
             {
                 if p.held.len() < Returns::KEEP_MAX && p.held_since.is_some_and(|t| now.saturating_duration_since(t) < HOLD_FOR) {
-                    p.held.push(gift);
+                    p.held.push(pending);
                 }
             }
             Shared::Gift { batch, item, count, quest, stage } if p.role == Role::Guest && id == 0 => {
@@ -1951,16 +1959,39 @@ mod tests {
     }
 
     #[test]
+    fn a_take_back_stays_behind_the_gift_across_a_drop_and_a_slot_change() {
+        let now = std::time::Instant::now();
+        let gift = Shared::Gift { batch: 1, item: 11, count: 1, quest: 7, stage: 10 };
+        let note = |who, lent| Shared::Loan { id: 9, item: 11, count: 1, quest: 7, who, lent };
+        let mut p = CoopProgress { role: Role::Host, connected: [2].into(), joint_peers: [(1, (81, true))].into(), ..default() };
+        p.outbox = vec![gift.clone(), note(2, false), note(1, true)];
+        p.forget_join(1);
+        assert_eq!(p.take_outbox(), [gift.clone(), note(2, false)]);
+        // A second slot is still waiting to identify itself. The acting guest
+        // has already given its own copy back.
+        p.connected.insert(3);
+        assert_eq!(p.live_recipients(&gift), Some(vec![]));
+        assert_eq!(p.live_recipients(&note(2, false)), Some(vec![]));
+        p.joint_peers = [(2, (81, true)), (3, (83, true))].into();
+        let (_, back) = p.returns.track(&p.joint_peers, &p.connected, &default(), now);
+        assert_eq!(back[0].items, [gift.clone(), note(0, false)].map(|what| Shared::For { to: 2, what: Box::new(what) }));
+        let mut sent = Vec::new();
+        p.send_waiting(|id, w| { sent.push((id, w.clone())); true });
+        assert_eq!(sent, [(3, gift), (3, note(2, false))]);
+    }
+
+    #[test]
     fn a_gift_waits_for_its_offer_while_the_guests_own_save_is_loading() {
         let stage = Shared::Stage { quest: 7, stage: 10, line: 0, line_end: false, prior: vec![], to: 2 };
         let gift = Shared::Gift { batch: 1, item: 11, count: 1, quest: 7, stage: 10 };
+        let take = Shared::Loan { id: 9, item: 11, count: 1, quest: 8, who: 0, lent: false };
         let p = CoopProgress {
-            role: Role::Guest, my_id: Some(1), joint_on: Some(true), inbox: vec![(0, stage.clone()), (0, gift.clone())], ..default()
+            role: Role::Guest, my_id: Some(1), joint_on: Some(true), inbox: vec![(0, stage.clone()), (0, gift.clone()), (0, take.clone())], ..default()
         };
         let mut app = App::new();
         app.insert_resource(p).add_message::<LoadRequest>().add_systems(Update, take_inbox);
         app.update();
-        assert_eq!(progress(&mut app).held, [stage, gift]);
+        assert_eq!(progress(&mut app).held, [stage, gift, take]);
     }
 
     #[test]

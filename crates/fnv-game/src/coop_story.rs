@@ -149,6 +149,20 @@ impl CoopStory {
             n -= c;
         }
         self.hand_outs.retain(|h| h.kind != HandOutKind::Item || h.count > 0);
+        // A gift matched to a local terminal grant is in the net change
+        // instead. Retire only the positive change, never create a refund.
+        if n > 0 {
+            for (h, extra) in self.terminal_grants.iter_mut().rev().filter(|(h, _)| h.item == item) {
+                if let Some((_, _, net)) = self.items.iter_mut().find(|(i, e, _)| *i == item && *e == *extra) {
+                    let c = n.min(h.count).min((*net).max(0));
+                    *net -= c;
+                    h.count -= c;
+                    n -= c;
+                }
+            }
+            self.terminal_grants.retain(|(h, _)| h.count > 0);
+            self.items.retain(|g| g.2 != 0);
+        }
     }
 
     /// This record with the hand-outs `earned` returns true for left out (they stay in

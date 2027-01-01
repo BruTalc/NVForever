@@ -1064,6 +1064,11 @@ impl Game<'_> {
             if let Some(balance) = g.balance.get_mut(&(g.remote, item)) {
                 let matched = count.max(0).min((*balance).max(0));
                 *balance -= matched;
+                // The local stage already gave these units. They are as much
+                // on loan as the remainder that we add below.
+                if matched > 0 {
+                    self.coop_note_loan(0, Loan { item, count: matched, quest: gift.quest });
+                }
                 count -= matched;
                 if count == 0 {
                     return Ok(0);
