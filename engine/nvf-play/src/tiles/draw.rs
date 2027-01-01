@@ -2527,8 +2527,7 @@ fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut Fon
     }
     if let Some(ui) = ui.filter(|_| whole) {
         let words = prompt_words(ui, &pieces);
-        if words.is_some() && words != drawn.told_prompt {
-            let [key, word] = words.as_ref().unwrap();
+        if let Some([key, word]) = words.as_ref().filter(|_| words != drawn.told_prompt) {
             info!("tiles: {HUD_MENU}: the prompt's key \"{key}\" and word \"{word}\" drawn");
             drawn.told_prompt = words;
         }
