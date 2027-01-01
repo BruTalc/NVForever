@@ -61,7 +61,7 @@ function on_init()
         },
         tuning = { engine_force = 36000, brake_force = 28000, max_speed_units = 1600, anti_roll = 5200 },
     }))
-    car = assert(vehicles.spawn_vehicle("car", { x = -68275, y = 4800, z = 8700 }, { x = 0, y = 0, z = 0, w = 1 }))
+    car = assert(vehicles.spawn_vehicle("car", { x = -65700, y = 2350, z = 8425 }, { x = 0, y = 0, z = 0, w = 1 }))
     events_v02.subscribe("movement-tick")
 end
 
@@ -89,7 +89,9 @@ function on_event_v02(kind, data)
         start = now
     end
     if clock > 1 and clock < 5 then
-        vehicles.set_controls(car, { throttle = 0.6, steer = 0.5 })
+        local v = vehicles.get_vehicle_state(car).linear_vel
+        -- No faster than 150 units a second: at full pace this turn tips the car over.
+        vehicles.set_controls(car, { throttle = if math.sqrt(v.x ^ 2 + v.y ^ 2) < 150 then 0.6 else 0, steer = 0.5 })
         worst = math.max(worst, now.off)
     elseif once("brake", 5) then
         vehicles.set_controls(car, { brake = 1, handbrake = true })
@@ -98,6 +100,9 @@ function on_event_v02(kind, data)
         log.info(string.format("drove %.0f units, turned %.0f degrees, at most %.1f units off on the way",
             apart(now.car, start.car), between(now.way, start.way), worst))
         log.info(string.format("still seated: %.2f units off, %.2f degrees askew", now.off, now.askew))
+        local st, on = vehicles.get_vehicle_state(car), 0
+        for _, w in ipairs(st.wheels) do if w.grounded then on += 1 end end
+        log.info(string.format("the car stands on %d wheels", on))
         log.info(string.format("the seat is at (%.0f, %.0f, %.1f)", now.seat.x, now.seat.y, now.seat.z))
     end
     if once("out", 22) then
