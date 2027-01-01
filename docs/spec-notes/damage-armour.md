@@ -138,7 +138,9 @@ fits a multiplier applied to the Health damage at the end.
   (Nexus mod 63997, 5.6.1) calls it a least share the game enforces too]. NVForever reads it
   for every hit and blast (`CombatTuning::floor_of`), so at 0 armour can stop a hit entirely.
   [hypothesis] That it holds for every attacker and target, and that the original does the
-  same at other values: none was measured. A share below 0 counts as 0 [design].
+  same at other values: none was measured. A share below 0 counts as 0 [design]. One above 1
+  is taken as it is: at 1.5 every hit deals one and a half times its damage, on someone
+  without armour too; what the original does there was not measured either.
 
 ## 3. The critical bonus
 
