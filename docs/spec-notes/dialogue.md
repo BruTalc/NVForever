@@ -881,8 +881,35 @@ looked at, hypothesis that it does the same there]. NVForever does the same by d
   to turn in the middle of a line. Nothing is saved.
 - *The choices* stay with whoever spoke last: they answer that one.
 - *Not covered*: a co-op player who listens in still sees the actor; through a talking
-  activator the activator stays; the talk gestures between lines and the turn of the body are
-  the actor's and the renderer's as before.
+  activator the activator stays; the talk gestures between lines are the actor's as before.
+
+**The group turns to whom a line is said** while the tweak is on (`Game::talk_faces`, a
+player's idea). Everything here is [design]; how the original's members stand during the talk
+was not measured.
+
+- *The records name no listener.* The lines are all alike in the two fields that could tell
+  (next speaker, listener idle) [observed: `fnvtool dialogue lines --all`, retail
+  FalloutNV.esm and Old World Blues, read on 2026-12-31].
+- *So a short rule names one* (`Game::line_addressee`), the first of these that holds: the
+  member the line's own text calls by name; whoever the same speaker's line before was said to;
+  whoever spoke the line before, since the player last chose; the player. A name counts as a
+  call when the last word of the record's name stands alone between punctuation, so a
+  translation works as far as its texts use the records' names, and falls back on the other
+  three. The rule is a guess: where several members answer the player in turn without a name,
+  each faces the one before instead of the player.
+- *Who turns:* the speaker and the member spoken to, to each other. One who speaks to the
+  player, or spoke last when the choices appear, faces the player. The conversation's actor
+  faces the player unless it is one of the two. Nobody else moves.
+- *How:* bodies only, where they stand, at the speed an actor turns to the player at
+  (`Ai::update_held`); at once where the picture is frozen. Not one on furniture, rooted or dead.
+- *After the talk* each goes back to the heading it had (`Ai::turn_back`), the conversation's
+  actor to the player, as after any talk. One that walks off, sits down or fights is left to
+  that. Nothing is saved.
+- *What it reaches:* only an actor who says another's lines in the line's quest: Dr. Klein, and
+  the bartender and food supplier of the Ultra-Luxe.
+- *Not covered:* co-op (a guest sees no turning); a person's head still looks at the player
+  while the body turns to another (the Ultra-Luxe pair; the Think Tank's members have no head
+  tracking).
 
 ## 5. Conversations (`crate::dialogue`)
 
