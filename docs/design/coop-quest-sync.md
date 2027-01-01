@@ -406,7 +406,8 @@ one of each [observed]:
 - A weapon whose OnFire block starts a quest: that quest and the objects its scripts place run in the
   game of the player who fired, reading the other story quests as the host has them. The explosion
   goes off in the host's world (`Blast`, `T_BLAST = 10`: only one such a weapon makes, near the guest,
-  at most one every 2 s), so it hits the host's world's actors. With the host's player in another
+  at most one per guest every 2 real seconds), so it hits the host's world's actors. A guest
+  leaving or starting over takes its queued strikes and cooldown with it. With the host's player in another
   space the host sends it back and the guest sees it alone: it hurts nobody.
 - A quest whose GameMode gives the player an item once the player has none: each guest asks that of
   its own items and the host's quest variables, and the host's supply is no longer handed out to
@@ -441,10 +442,11 @@ scripts on them, read and change the host's character. A story NPC's talk is not
 (`story_gate`), and the NPC does not turn to the guest. The result script of a line runs when the
 line is picked, not when it has been said.
 
-**Menu lines are left out for a guest** [design, a first step]: the repair, recipe, casino, barber and
-surgeon menus open on the screen of the game that runs the line, and the host runs a guest's lines. So
-they are not offered to a guest in Party mode (`Game::party_host_only`), and a pick of one is refused;
-Trade, Caravan and chips stay the guest's own. Running them on the guest's game is a follow-up.
+**Menu lines are left out for a guest** [design, a first step]: the casino, barber and surgeon menus open
+on the screen of the game that runs the line, and the host runs a guest's lines. So they are not offered
+to a guest in Party mode (`Game::party_host_only`), and a pick of one is refused. Trade, Caravan, chips
+and the repair and crafting menus stay the guest's own: such a line runs on the guest's game
+(`Game::guest_lines`), as without Party mode.
 
 **A doctor's services are the guest's own** [design, #9275]: a heal, a cure, a rad removal and a clinic
 doctor's implant (a line that gives the player a perk, `crate::coop_services`) are offered to a guest
