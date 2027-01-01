@@ -265,7 +265,7 @@ impl UiMaterial for SplatMaterial {
     /// The shader gives what each colour keeps of the picture under it, so the blend is
     /// `under * (1 - alpha) + under * colour`: the red is tinted, never lit. On a layer of
     /// the interface alone (frame generation) there is nothing under it: there a splat is
-    /// dark without its red.
+    /// dark without its red, which the frame generation takes from the real frame.
     fn specialize(descriptor: &mut RenderPipelineDescriptor, _key: UiMaterialKey<Self>) {
         let blend = BlendState { color: BlendComponent { src_factor: BlendFactor::Dst, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add }, alpha: BlendComponent::OVER };
         for target in descriptor.fragment.iter_mut().flat_map(|f| &mut f.targets).flatten() {
