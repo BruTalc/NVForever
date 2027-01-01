@@ -367,8 +367,8 @@ const RECORDS: &str = "SetNthPerkEntryValue1 Quick 0 (2 * GetNthPerkEntryValue1 
     SetPackageFlag Stroll 9 1\n\
     SetPackageTargetReference Stroll Player";
 
-/// #11228: what mods change of perks, effects and packages goes along, whether it was made
-/// once in play or is made again by a block under GetGameRestarted that multiplies.
+/// #11228: what mods change of perks, effects and packages goes along, and a block under
+/// GetGameRestarted that multiplies does it once, however many loads follow.
 #[test]
 fn perks_effects_and_packages_go_along_and_grow_only_once() {
     let f = fixture();
@@ -376,7 +376,7 @@ fn perks_effects_and_packages_go_along_and_grow_only_once() {
     let plain = records(&g);
     assert_eq!((plain.0, plain.1, plain.2, plain.4, plain.5), (2, false, 1.5, 0, None));
     assert_eq!(plain.3, [(MGEF_A, 4, 30), (MGEF_A, 6, 30)]);
-    run(&mut g, RECORDS);
+    run(&mut g, &format!("if GetGameRestarted\n{RECORDS}\nendif"));
     let edited = records(&g);
     assert_eq!((edited.0, edited.1, edited.2, edited.4), (9, true, 3.0, 1 << 9));
     assert_eq!(edited.3, [(MGEF_B, 4, 30), (MGEF_A, 12, 30)]);
@@ -403,7 +403,7 @@ fn perks_effects_and_packages_go_along_and_grow_only_once() {
 fn what_a_run_does_to_a_perk_under_getgameloaded_stays() {
     let f = fixture();
     let mut g = game(&f);
-    run(&mut g, RECORDS);
+    run(&mut g, &format!("if GetGameRestarted\n{RECORDS}\nendif"));
     let (_, hidden, value, effects, flags, target) = records(&g);
     let save = g.checked_snapshot().unwrap();
     let mut new = load(&f, &g, &save);
