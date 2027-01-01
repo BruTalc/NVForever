@@ -298,11 +298,13 @@ resting pose it feeds. Surveyed with a private script over FalloutNV.esm (not co
   fit says nothing about how the whole body lies, and on a skeleton with another root body
   entry 0 is not understood [hypothesis]. **In NVForever** [design]: a creature's stored pose
   is held at rest, like a human's, when its root body is `Bip01 NonAccum` and the pose fits
-  (`authored_pose::fits_joints`); any other settles as before. Twelve of the 24 were looked
-  at in the game: of the eleven that start dead (the twelfth is a live one, disabled at
-  first) the radroach and the second FEV subject were not in the picture, and the other nine
-  lie or stand on what they were placed on, the gurney's FEV subject on its gurney, ED-E on the workbench, a robobrain with its
-  hand on a step [observed in NVForever 2027-01-01]. Not checked against the original.
+  (`authored_pose::fits_joints`); any other settles as before. The 24 were looked at in
+  the game [observed in NVForever 2027-01-01]: one is alive and disabled at first, and the
+  23 that start dead lie or stand on something, none in the air: the FEV subjects on the
+  gurney and on the floor, ED-E on the workbench, a second eyebot on a wall, a robobrain with
+  its hand on a step, the broken Mister Gutsies and Handies on the floor or on a desk. Two sentry bots
+  lie oddly but are carried: one upside down on its head between barrels, one on its side over
+  a fallen computer and its own gun. Not checked against the original.
 
 ### 5.1 Clutter skeletons (`REFR` with `XRGD`) [2026-10-16, playtest list 5 item 71]
 
