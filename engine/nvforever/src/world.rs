@@ -3251,7 +3251,7 @@ fn spawn_ref(
             // Enable can show them (actors.rs `SpawnedDisabled`); other models are
             // nvf-play's (`script_draw.rs`).
             if !p.deleted() {
-                spawn_dormant(commands, cell_e, world, &p, r, to_cell, models, actors, light_scale, emittance, stats, waits.then_some(&mut *waiting));
+                spawn_dormant(commands, cell_e, world, &p, r, to_cell, models, actors, light_scale, emittance, base_models, stats, waits.then_some(&mut *waiting));
             }
             stats.refs_skipped_disabled += 1;
             return;
@@ -3907,10 +3907,11 @@ pub(crate) fn spawn_dormant(
     actors: &mut Option<ActorDraw<'_, '_>>,
     light_scale: f32,
     emittance: &mut crate::emittance::EmittanceState,
+    base_models: &EditedModels,
     stats: &mut StreamStats,
     waiting: Option<&mut Vec<WaitingActor>>,
 ) {
-    let Some(base) = p.base.and_then(|b| base_object(world.lo, world.schema, b)) else { return };
+    let Some(base) = p.base.and_then(|b| base_object(world.lo, world.schema, b)).map(|b| base_models.apply(b)) else { return };
     let rt = to_cell * ref_affine(p);
     match (&base.sig, actors.as_mut()) {
         (b"NPC_" | b"CREA", Some((aw, parts, sim, ahead))) => {
