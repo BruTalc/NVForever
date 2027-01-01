@@ -3,9 +3,9 @@
 //!
 //! - Such a line is over once it was said, or once a quest variable its own script sets says
 //!   that it was [observed: FalloutNV.esm INFO 0x0008F070 for the first kind, 0x0015CA8E for the
-//!   second]. In the original the one player there is has the perk from then on.
+//!   second, read with `fnvtool dialogue lines` and `fnvtool script decompile`]. In the original the one player there is has the perk from then on.
 //! - In co-op the world is shared and perks are each player's own, so the first to learn shut
-//!   the other out [observed: two games of one co-op session, 0x0008F070].
+//!   the other out [observed: NVForever's own co-op, two games of one session, 0x0008F070].
 //! - **The rule** [design]: in a co-op game ([`Game::coop_game`]) such a line stays open to a
 //!   player without its perk. Neither Say Once nor the variable its own script sets to 1 holds
 //!   it back then; its other conditions (a skill, the story) do. For whoever has the perk, and
@@ -15,7 +15,8 @@
 //!   gives an item, sets a stage or takes a payment is a reward or a sale and is left alone, as
 //!   are companions' perks, which are the host's (`crate::coop_uniques`).
 //! - **Experience** may come with it: mods give 0x0008F070 some, and a variable that holds it
-//!   back [observed: YUPTTW.esm and BraveNewWorld.esm]. Script XP goes to every player at once
+//!   back [observed: that INFO in YUPTTW.esm and BraveNewWorld.esm, read with
+//!   `fnvtool esm decode`]. Script XP goes to every player at once
 //!   (`crate::coop_rewards`), so it is paid the first time the lesson is given and not again
 //!   ([`Game::lesson_paid`]): a guest who joined later learns the perk without it, as it gets
 //!   no other script XP from before it came [design].
@@ -27,7 +28,8 @@ use fnv_script::unit::RefSlot;
 use fnv_script::vm::{ArgValue, Value};
 use fnv_sim::FormId;
 
-/// GetQuestVariable's condition function index [observed: INFO 0x0015CA8E's CTDAs].
+/// GetQuestVariable's condition function index [observed: INFO 0x0015CA8E's CTDAs,
+/// `fnvtool esm decode`].
 const GET_QUEST_VARIABLE: u16 = 79;
 
 /// What a lesson line teaches, and the quest variables it sets to 1.
