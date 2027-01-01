@@ -1058,7 +1058,11 @@ World Blues) has an empty HNAM list and no default: `NVDLC03Lobotomite01Avg` (ma
 `NVDLC03Lobotomite01AvgF` (woman) both set HairBun, GetHair returns it for both, and both are
 bald. Roy is bald on top with thin white hair at the sides and back, which fits his race's
 default, HairBaldingOld. `PrimmTrooper04` (woman, HairBase) has short dark hair, which fits
-her race's default, HairAfricanAmericanF, by eye. The player's chosen look keeps its hair
+her race's default, HairAfricanAmericanF, by eye. `DeadSlaveFemale` (HairBun, not listed by
+CaucasianOldAged) has full hair combed to one side, as `PrimmRubyNash`, whose own hair is her
+race's default, has it. `VFSRatChasingChild03` (girl, HairChildMShort02) has a chin-length bob
+with a fringe, the boy `NellisBoomerKid06` the same record's short hair; that the bob is her
+race's default, HairChildF06, is [hypothesis: by eye, mesh not compared]. The player's chosen look keeps its hair
 [design: the creator offers only what the race lists]. Built in
 `crates/fnv-actor/src/resolve.rs::valid_hair`.
 
@@ -1140,9 +1144,31 @@ the white of the same eye (one place and hour, medians):
 | EyeDarkBrown | 7 | 0.70 (0.54 to 0.90) |
 | no ENAM, race lists EyeDarkBrown first | 2 | 0.65 and 0.76 |
 
-[hypothesis] The raider and child races, of whom nobody without ENAM was photographed,
-follow the same rule (raiders list EyeRaider first). Without an ENAM list the eye model
-keeps its own texture [design].
+[observed, 2027-01-01, a second set: the face straight on, one place, hour and distance; the
+same ratio, and green to blue in the same way, left and right eye]
+
+| Person | Race | ENAM | Blue/red | Green/blue |
+|---|---|---|---|---|
+| `NellisJack` | Caucasian | EyeBlue | 1.15, 1.11 | 0.93, 0.96 |
+| `VFSJeanBaptisteCutting` | AfricanAmerican | EyeBlue | 1.04, 1.12 | 1.00, 0.96 |
+| `CrimsonCaravanBlake` | AfricanAmerican | EyeGreen | 0.86, 0.90 | 1.20, 1.17 |
+| `QJHawkins` | CaucasianRaider | EyeDarkBrown | 0.75, 0.81 | 1.22, 1.16 |
+| `WestsideHector` | CaucasianChild | EyeDarkBrown | 0.86, 0.72 | 1.18, 1.28 |
+| `188Samuel` | Caucasian | none | 1.06, 1.10 | 0.99, 0.96 |
+| `Roy` | CaucasianOldAged | none | 1.06, 1.00 | 1.00, 1.03 |
+| `PrimmTrooper04` | AfricanAmerican | none | 1.08, 1.11 | 0.99, 0.96 |
+| `MedicalClinicGuardAAM` | AfricanAmerican | none | 1.10, 1.13 | 0.97, 0.96 |
+| `NellisBoomerKid06` | CaucasianChild | none | 1.10, 1.12 | 0.97, 0.95 |
+| `VFSRatChasingChild03` | CaucasianChild | none | 1.10, 1.13 | 0.98, 0.95 |
+| `NellisBoomerKid02` | AfricanAmericanChild | none | 0.73, 0.79 | 1.20, 1.19 |
+
+Each without ENAM has the colour of the first eye its race lists: blue for all but
+AfricanAmericanChild, which lists EyeDarkBrown first. Two raiders without ENAM, `1ECookCook`
+(CaucasianRaider) and `1EFiendViolet` (AfricanAmericanRaider), have by eye the red-veined eye
+of `V03MotorRunner`, whose record names EyeRaider, the first their races list (the white being
+red, the ratio says nothing there). `1ECookCook` and `NellisBoomerKid06`, each placed twice,
+had the same eyes both times. [hypothesis] The races not photographed follow the same rule.
+Without an ENAM list the eye model keeps its own texture [design].
 
 [observed: `fnvtool actor appearance --all`, FalloutNV.esm] The rule gives 1,628 of 3,386
 placed NPCs (532 bases) their eyes, 43 of them ghouls; §4.4's gives 67 placed NPCs (51
