@@ -27,11 +27,20 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def load(name, path):
-    """A module by its file: casino_luck has a make_scripts.py too."""
+def load(name, path, **imports):
+    """A module by its file: casino_luck has a make_scripts.py too. `imports` are what its own plain imports find, only while it loads."""
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    before = {k: sys.modules.get(k) for k in imports}
+    sys.modules.update(imports)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        for k, old in before.items():
+            if old is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = old
     return module
 
 
@@ -40,9 +49,8 @@ sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != HERE]
 run_repeat = load("casino_run_repeat", HERE.parent / "casino_luck/run_repeat.py")
 make_scripts = load("creature_dt_make_scripts", HERE / "make_scripts.py")
 analyze = load("creature_dt_analyze", HERE / "analyze.py")
-sys.modules["make_scripts"] = make_scripts   # make_targets.py builds on it
-make_targets = sys.modules["make_targets"] = load("creature_dt_make_targets", HERE / "make_targets.py")
-analyze_targets = load("creature_dt_analyze_targets", HERE / "analyze_targets.py")
+make_targets = load("creature_dt_make_targets", HERE / "make_targets.py", make_scripts=make_scripts)
+analyze_targets = load("creature_dt_analyze_targets", HERE / "analyze_targets.py", make_targets=make_targets)
 
 GAME, LAUNCHER = "FalloutNV.exe", "FalloutNVLauncher.exe"
 JOBS = ("full", "extra", "guns", "worn", "wear", "wear2", "wear3", "short", *make_targets.JOBS)

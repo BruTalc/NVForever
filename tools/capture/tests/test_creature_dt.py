@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 import re
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -364,6 +365,12 @@ class Runner(unittest.TestCase):
 
 class Blasts(unittest.TestCase):
     """make_targets.py's jobs and the reading of their logs."""
+
+    def test_loading_leaves_casino_lucks_modules_alone(self):
+        """casino_luck's plain `import make_scripts` has to find its own, whichever test loads first."""
+        mine = make_targets.ms, analyze_targets.mt
+        self.assertEqual(mine, (run_original.make_scripts, make_targets))
+        self.assertFalse([k for k in ("make_scripts", "make_targets") if sys.modules.get(k) in mine])
 
     def log(self, order, job="blasts", case=0, damage=125.0, ended=True):
         name, _, kit, steps, shots = make_targets.CASES[job][case]
