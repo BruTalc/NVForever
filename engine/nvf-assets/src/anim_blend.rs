@@ -1657,7 +1657,7 @@ mod tests {
         use fnv_nif::anim::{Key, KeyKind, Keys};
         let key = |time: f32, x: f32| Key { time, value: [x, 0.0, 0.0], forward: [0.0; 3], backward: [0.0; 3], tbc: [0.0; 3] };
         let track = |keys: Vec<Key<3>>| Arc::new(TransformTrack { translation: Channel::Keys(Keys { kind: KeyKind::Linear, keys }), rotation: Channel::Static(None), euler: None, scale: Channel::Static(None), per_cycle: None });
-        let base = clip(&[("A", [0.0, 0.0, 0.0], 30)], 0.5);
+        let base = clip(&[("A", [0.0, 0.0, 0.0], 30), ("##Shell", [0.0, 0.0, 0.0], 30)], 0.5);
         // The arm goes out and comes back; the shell goes from -30 to its chamber at 0.
         let round = Arc::new(Clip {
             tracks: vec![("A".to_string(), track(vec![key(0.0, 1.0), key(0.25, 3.0), key(0.5, 1.0)])), ("##Shell".to_string(), track(vec![key(0.0, -30.0), key(0.5, 0.0)]))],
