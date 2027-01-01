@@ -1817,6 +1817,11 @@ pub struct PlayerState {
     /// Casino winnings level (0–4) per casino (CSNO), set by the casino games (Layer 6).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub casino_levels: BTreeMap<FormId, i32>,
+    /// The winnings level a casino's winnings quest was last started for (`crate::casino`):
+    /// 0 for none yet, written with every level in `casino_levels`. A level without an
+    /// entry here is from a save older than this field (`casino::read_older_save`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub casino_comp_levels: BTreeMap<FormId, i32>,
     /// The net chips won at each casino over every game (`crate::casino`; a ban at the
     /// casino's max winnings).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
@@ -4783,6 +4788,7 @@ struct LambdaCapture<'a> {
 /// What lasts for the session across a load ([`Game::take_session`]).
 #[derive(Default)]
 pub struct Session {
+    ammo_effects: std::collections::HashMap<FormId, Vec<FormId>>,
     climate_refresh_gen: u64,
     optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
@@ -7962,6 +7968,10 @@ impl<'a> Game<'a> {
     /// GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
         let mut session = Session {
+            ammo_effects: self.other.jip7.ammo_effects.iter()
+                .filter(|(id, _)| self.data.sig(**id) == Some(*b"AMMO"))
+                .map(|(&id, list)| (id, list.iter().copied().filter(|&e| self.data.sig(e) == Some(*b"AMEF")).collect()))
+                .collect(),
             climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
             optional_patches: std::mem::take(&mut self.gaps.optional_patches),
             ..Session::default()
@@ -8215,7 +8225,11 @@ impl<'a> Game<'a> {
                 }
             }
         }
+        for (id, list) in s.ammo_effects {
+            self.set_ammo_effects(id, list);
+        }
         for (form, playable) in s.playable_overrides {
+            self.note_ammo_change(form);
             self.playable_overrides.insert(form, playable);
             self.world.mutate_item_override(form, |ov| {
                 ov.non_playable = Some(!playable);
@@ -11440,6 +11454,9 @@ impl<'a> Game<'a> {
             if was_interior && !console && placed.world_of(c).is_some() && !self.player.fast_travel.keep {
                 self.player.fast_travel.travel_disabled = false;
             }
+            if self.other.jip12.room.is_some_and(|r| r.cell != c) {
+                self.other.jip12.room = None;
+            }
             if let Some(w) = placed.world_of(c) {
                 self.other.jg6.last_exterior_world = Some(w);
             } else if self.other.jg6.last_exterior_world.is_none() {
@@ -13464,6 +13481,7 @@ impl<'a> Game<'a> {
         }
         g.stand_everyone_up();
         g.player = s.player.clone();
+        crate::casino::read_older_save(&mut g);
         g.story_locked = g.player.reconcile_restored_controls();
         // The world does not save the level it rolls at.
         g.sync_player_level();

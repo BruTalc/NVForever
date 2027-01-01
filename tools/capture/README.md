@@ -797,6 +797,17 @@ Plays slots, blackjack and roulette in the original by script and counts the win
 (docs/spec-notes/casino-luck.md §2), with a small run anyone with the game can repeat:
 [casino_luck/README.md](casino_luck/README.md).
 
+## A radio station's conversations (`radio_conversations/`)
+
+Asks two of the original's stations for conversations and reads how far they get with nobody
+listening, on the Pip-Boy, beside a radio in the world, and with the station disabled in a line
+(docs/spec-notes/radio.md §5): [radio_conversations/README.md](radio_conversations/README.md).
+
+## Reputation titles on screen (`reputation_titles/`)
+
+Shows the original's box for each of the 16 pairs of fame and infamy level
+(docs/spec-notes/reputation.md §3): [reputation_titles/README.md](reputation_titles/README.md).
+
 ## The companion wheel's buttons (`companion_wheel/`)
 
 Presses the wheel's buttons on three companions in the original and reads their variables after
@@ -823,6 +834,16 @@ operators begin without a `<copy>`, and with a text's `zoom`, with and without U
 texts of its own into a copy of the game, reads their traits with `GetUIFloat` and takes the
 files out again. How to run it is in its docstring; `menu_text/original.txt` holds what it
 printed for the original on 2026-12-30.
+
+## The menus' own words (`menu_words/`)
+
+The menus and crosshair prompts whose words `docs/spec-notes/screen-strings-observed.md` still
+lacked, one screenshot each: [menu_words/README.md](menu_words/README.md).
+
+## End scripts of radio lines (`radio_end_scripts/`)
+
+Whether the original runs them, tried on two stations without a clear answer (#11136):
+[radio_end_scripts/README.md](radio_end_scripts/README.md).
 
 ## NVSE / extender black-box probe harness (`nvse/`)
 

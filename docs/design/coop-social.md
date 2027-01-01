@@ -249,6 +249,16 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 - Not carried [design]: the hit's projectile, the base weapon damage the scripts' getter
   reads, and an unarmed effect that needs a power attack. Those hits still land with their
   damage and their other effects.
+- [design] A guest's hit on the weapon an NPC holds (#11002, `HitView::WEAPON`) goes to the
+  host the same way, with the damage that comes off the weapon, and the guest's own game wears
+  and drops nothing. The host checks it as any hit (the target an actor in reach, the damage
+  within what the guest's weapon can do), wears the weapon its NPC holds, and drops it once
+  when it breaks. For an NPC the host does not draw it is the weapon its simulation has
+  equipped. A weapon that falls out of a living hand on the host, broken by anyone or let go
+  with a crippled arm, is then every player's, as a death drop is (`RefState::player_drop`),
+  and the guests near the NPC are told whose hand it left (coop-anim-sync.md, "A weapon out of
+  the hand"). Another player's weapon is that player's own: a hit on it, a guest's,
+  the host's player's or an NPC's in the host's world, does nothing, with Friendly Fire on or off.
 - [design] The host tells a guest who hit it: a player by its puppet's reference (its id,
   the host's 0, added to 0xFE00C000; `attacker_out`), since the host's own number for a player, or for a
   stand-in, means another or nobody in the guest's game; anyone else by reference; 0 for
