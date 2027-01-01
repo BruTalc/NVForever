@@ -244,6 +244,9 @@ starts, `counts/rule-low.txt`. The rule's predictions were fixed first, **and it
 of all hits may be off by 0.2 and a row's by 0.4. After the first start a second rule was written
 down, a loss under 5 counts as 5, and the second start was its test. **It passed**: on those 48 hits its
 log-likelihood is -48.8, the first rule's -60.1 (a lead of 2 was asked for).
+By the first limits that start alone just misses: its mean is 2.21 against 1.98 (off by 0.23, limit
+0.2), and the row at 4.5 lost 2.42 against 1.98 (off by 0.44, limit 0.4). Both starts together are well
+inside (2.06 against 1.98), but the first of them made the rule.
 
 | Health lost | 1 / 2 / 3 splats, both starts | Mean seen | In the second start | Without the least of 5 | With it |
 |---|---|---|---|---|---|
