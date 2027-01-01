@@ -527,7 +527,8 @@ fn lay_over(
             // again where it stands when it next walks.
             if let Some(res) = residents.as_deref_mut() {
                 // Only a resident's height goes over to its feet's while it gets up.
-                if !res.put_walker(id, feet, crate::nav::tr_heading(&t)) {
+                let game = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
+                if !res.gets_up_at(game, id, feet, crate::nav::tr_heading(&t)) {
                     lift = 0.0;
                 }
                 // On another level the way it was on is gone: it takes up its

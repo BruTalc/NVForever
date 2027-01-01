@@ -3,6 +3,7 @@
 
 use super::{Clock, Core, Residents};
 use crate::outfits::tests::{actor_forms, empty_world_data, game, OTHER};
+use fnv_ai::Activity;
 use fnv_game::Game;
 use fnv_nav::record::{NavMeshRecord, Triangle};
 use fnv_nav::{NavGraph, Space};
@@ -49,6 +50,10 @@ pub(super) struct Scene {
     pub(super) follower: FormId,
 }
 
+fn residents() -> Residents {
+    Residents::build(&empty_world_data(), &[], Clock { hour: Some(12.0), days_passed: Some(0.0), rate: 0.0 }, 100.0, true).unwrap()
+}
+
 /// The follower just brought along to `at`.
 pub(super) fn scene(at: [f32; 3]) -> Scene {
     let forms = Box::leak(Box::new(actor_forms(vec![])));
@@ -57,11 +62,37 @@ pub(super) fn scene(at: [f32; 3]) -> Scene {
     let cell = FormId(CELL);
     let follower = game.world.place(OTHER, Some(cell), at, [0.0; 3], 1).unwrap();
     game.set_actor_place(FormId::PLAYER_REF, Some(cell), [0.0, 0.0, 0.0], 0.0).unwrap();
-    let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: Some(12.0), days_passed: Some(0.0), rate: 0.0 }, 100.0, true).unwrap();
+    let mut residents = residents();
     residents.core.ai.add(&game, follower).unwrap();
     game.teleported.insert(follower);
     game.brought_along.insert(follower);
     Scene { game, core: residents.core, nav: nav(), follower }
+}
+
+/// Got up over its ragdoll elsewhere: the game has a restrained actor there too, on this
+/// level or another, and its package is not taken up afresh. A co-op guest leaves the game's
+/// place to the host (#11282).
+#[test]
+fn a_restrained_actor_gets_up_where_scripts_have_it() {
+    let (from, up, below) = ([10.0, 20.0, 0.0], [200.0, 30.0, 0.0], [210.0, 30.0, -300.0]);
+    for (restrained, guest) in [(true, false), (false, false), (true, true)] {
+        let Scene { mut game, core, follower, .. } = scene(from);
+        let mut residents = Residents { core, ..residents() };
+        game.coop_guest = guest;
+        game.extra.entry(follower).or_default().restrained = restrained;
+        residents.core.ai.agents.get_mut(&follower).unwrap().activity = Activity::There;
+        let at = |game: &Game, r: &Residents| (game.world.peek(follower).unwrap().pos, r.core.ai.agents[&follower].walker.feet);
+        assert!(residents.gets_up_at(Some(&mut game), follower, up, 1.0));
+        assert_eq!(at(&game, &residents), (if guest { from } else { up }, up));
+        if guest {
+            continue;
+        }
+        assert!(residents.gets_up_at(Some(&mut game), follower, below, 1.0));
+        assert_eq!(residents.got_up_elsewhere(&mut game, follower, below, 1.0), !restrained);
+        assert_eq!(at(&game, &residents), (below, below));
+        assert_eq!(residents.core.ai.agents[&follower].activity, if restrained { Activity::There } else { Activity::None });
+        assert!(!residents.gets_up_at(Some(&mut game), FormId(0x999), up, 1.0));
+    }
 }
 
 impl Scene {

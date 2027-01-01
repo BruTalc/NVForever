@@ -2357,9 +2357,7 @@ impl Residents {
     }
 
     /// Put an actor's walker where its body now stands (game space feet, heading), as
-    /// after getting up from furniture: a knocked-out actor laid over its ragdoll to get up
-    /// (`knockouts.rs`) is drawn there from now on. False for an actor that is not a
-    /// resident.
+    /// after getting up from furniture. False for an actor that is not a resident.
     pub fn put_walker(&mut self, actor: FormId, feet: [f32; 3], heading: f32) -> bool {
         let Some(a) = self.core.ai.agents.get_mut(&actor) else { return false };
         a.walker.feet = feet;
@@ -2368,17 +2366,29 @@ impl Residents {
         true
     }
 
+    /// A knocked-out actor laid over its ragdoll to get up (`knockouts.rs`): it is drawn
+    /// there from now on, and scripts and saves have it there ([`fnv_ai::Ai::stand_at`],
+    /// #11282). On a co-op guest the game's place stays the host's. False for an actor that
+    /// is not a resident.
+    pub fn gets_up_at(&mut self, game: Option<&mut fnv_game::Game>, actor: FormId, feet: [f32; 3], heading: f32) -> bool {
+        match game {
+            Some(game) if !game.coop_guest => self.core.ai.stand_at(game, actor, feet, heading),
+            _ => self.put_walker(actor, feet, heading),
+        }
+    }
+
     /// `actor` got up on another level than the one it was knocked down on (it fell while
     /// it lay, `knockouts`): the game has it where it stands, its walker starts there, and
     /// it takes up its package afresh as after a script's move ([`Ai::relocate`]), so the
-    /// walk it was on is not kept and it is not moved back along it (#7421). False for an
+    /// walk it was on is not kept and it is not moved back along it (#7421). A restrained
+    /// one is on no walk: its package goes on as it is (#11282). False for it and for an
     /// actor the AI does not look after.
     pub fn got_up_elsewhere(&mut self, game: &mut fnv_game::Game, actor: FormId, feet: [f32; 3], heading: f32) -> bool {
         if let Ok(st) = game.world.get(actor) {
             st.pos = feet;
             st.rot[2] = heading;
         }
-        if !self.core.ai.agents.contains_key(&actor) {
+        if !self.core.ai.agents.contains_key(&actor) || game.extra.get(&actor).is_some_and(|e| e.restrained) {
             return false;
         }
         self.core.ai.relocate(game, actor);
