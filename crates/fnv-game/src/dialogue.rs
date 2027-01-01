@@ -1114,6 +1114,7 @@ impl<'a> Game<'a> {
         self.emit(EventKind::LineStarted { speaker: actor, target: Some(FormId::PLAYER_REF), topic, info, seconds });
         self.cover_info(info);
         self.last_line_said = Some(info);
+        self.note_line_speaker(actor, info);
         let mut first_line = false;
         if let Some(c) = self.dialogue.as_mut() {
             c.line = Some(Line { topic, info, response: skip, remaining: first });
@@ -1147,7 +1148,10 @@ impl<'a> Game<'a> {
     /// One response beginning in a conversation or as world speech. Remote world
     /// speech keeps its idles but does not dispatch local script events.
     pub(crate) fn start_spoken_response(&mut self, speaker: FormId, listener: Option<FormId>, topic: Option<FormId>, info: FormId, response: usize) {
-        self.ask_response_idles(speaker, listener, info, response);
+        // The line of somebody else the conversation shows speaking: the idle is that one's.
+        let in_talk = self.dialogue.as_ref().is_some_and(|c| c.actor == speaker && c.line.as_ref().is_some_and(|l| l.info == info));
+        let idler = self.shown_speaker().filter(|_| in_talk).unwrap_or(speaker);
+        self.ask_response_idles(idler, listener, info, response);
         let Some(topic) = topic.filter(|_| self.handled("itr:ondialoguetext")) else { return };
         let dv = self.dialogue_view();
         let Some(def) = dv.info(&info) else { return };

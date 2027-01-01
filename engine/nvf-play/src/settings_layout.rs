@@ -710,7 +710,7 @@ mod shared_table_tests {
         no-caps-added subtitle-names compass-pips-danger neutral-foes-compass sneak-label-standing no-xp-meter-combat \
         no-limb-indicator skip-death-cam skip-death-cam-attack help-is-console heartbeat-fade heartbeat-fade-seconds \
         terminal-fade terminal-fade-seconds containers-show-ammo descriptive-marker-added no-grenade-indicator \
-        grenade-indicator-harmless grenade-indicator-destructibles keep-acting-notes hide-completed-quests \
+        grenade-indicator-harmless grenade-indicator-destructibles keep-acting-notes show-line-speaker hide-completed-quests \
         hide-marker-reputation no-show-quest-location hide-trait-ranks hide-quest-item-figures single-item-figures \
         mark-other-ammo show-fame-infamy take-all-confirm take-all-confirm-min repair-all-confirm repair-all-threshold \
         take-all-stays hide-equipped-barter hide-equipped-containers title-case-categories no-right-click-drop \
