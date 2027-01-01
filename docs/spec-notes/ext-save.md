@@ -130,20 +130,24 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
   container respawn flags; encounter zone edits; keywords; and the values scripts set on
   placed references and terminals (required faction rank, radius, radiation, password
   note). None of these functions is savebaked, so what they change lasts for the session
-  (§1) [documented: Category: Savebaked Functions]; each one over a load during play is
-  [hypothesis], not measured in the original.
+  (§1) [documented: Category: Savebaked Functions]. A game setting, ListAddForm's and
+  LeveledListAddForm's entries, an item added to a base container, its respawn flag and a
+  keyword are there, once each, after each of three loads in one run, and gone after the
+  game is closed [observed 2027-01-01: the original, #11228]; the others are [hypothesis].
 - **A list is handed over whole**, and the rule for fields above holds for each list: a run
   in which GetGameRestarted came true leaves it as it was. So a mod that adds an entry there
-  has one entry after any number of loads, as in the original, where the block runs once
-  [hypothesis: follows from the same two rules, not measured]. An addition the mod makes
+  has one entry after any number of loads, as in the original, where GetGameRestarted is
+  true once in a run [observed 2027-01-01: #11228, false after 39 later loads]. An addition the mod makes
   later than that run (a queued call, a later frame) is not covered and comes twice.
 - **Additions that are in the save stay the save's.** AddFormToFormList,
   AddItemToLeveledList, AddNPCToLeveledList and AddCreatureToLeveledList are saved
   (actor-list-additions.md for the last two); an edited list holds them too. The new
   process takes out those of the save the list was edited in and puts in those of the save
-  that is loaded; one a script removed from the list stays out [design]. What the
-  original's list holds when an older save is loaded is not documented: observer check
-  11228-lists-and-settings-over-a-load.
+  that is loaded [observed 2027-01-01: the original, [#11228](https://github.com/Forever-Engine/NVForever/issues/11228):
+  an addition is gone after loading a save from before it, and there once after loading its
+  own save]. **One a script removed (ListRemoveForm, LeveledListRemoveForm) is back, once,
+  when a save that holds it is loaded** [observed: the same run, a form list and a leveled
+  item list]; the actor lists go the same way [hypothesis]. Without a load it stays out.
 - A list that holds a form made while the game runs (TempCloneForm) is not handed over:
   that form is gone, and the mod's block makes both again [design].
 - **Still lost at a load during play** (#11228): effect lists of magic items, perks,

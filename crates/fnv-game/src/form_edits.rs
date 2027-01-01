@@ -13,6 +13,7 @@
 
 use crate::game::Game;
 use fnv_script::vm::XVal;
+use fnv_sim::session_edits::Removed;
 use fnv_sim::FormId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -102,8 +103,12 @@ impl Game<'_> {
         self.edits_for_new_process(&self.world).only(&self.carried_edits)
     }
 
-    /// Make `edits` again, over what this game has.
+    /// Make `edits` again, over what this game has, in the game they were read in.
     pub fn put_form_edits(&mut self, edits: FormEdits) {
+        self.put_edits(edits, Removed::StaysOut);
+    }
+
+    fn put_edits(&mut self, edits: FormEdits, removed: Removed) {
         self.other.acbs_flags.extend(edits.acbs_flags);
         self.actor_flags_gen += 1;
         self.other.power_armor.extend(edits.power_armor);
@@ -121,7 +126,7 @@ impl Game<'_> {
             self.world.mutate_item_override(form, |ov| ov.non_playable = Some(!playable));
         }
         if edits.run.len() > 0 {
-            self.put_run_edits(edits.run);
+            self.put_run_edits(edits.run, removed);
         }
     }
 
@@ -157,7 +162,7 @@ impl Game<'_> {
     /// Take over the edits of the process before this one (module notes).
     pub fn carry_form_edits(&mut self, mut edits: FormEdits) {
         edits.fields.retain(|form, _| self.data.sigs.contains_key(form));
-        self.put_form_edits(edits.clone());
+        self.put_edits(edits.clone(), Removed::ComesBack);
         self.carried_edits = edits;
     }
 

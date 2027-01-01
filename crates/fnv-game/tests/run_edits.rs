@@ -188,6 +188,35 @@ fn an_edited_list_takes_the_additions_of_the_save_it_is_loaded_with() {
     assert_eq!(pack(&later), [HOUND, HOUND, WOLF]);
 }
 
+/// [observed: ext-save.md §5] What the loaded save holds is in its lists again, once, though
+/// a script took it out before the load; out of a save without it, it stays out. What a
+/// script takes out without a load after it stays out, a run under GetGameRestarted too.
+#[test]
+fn an_addition_of_the_save_a_script_took_out_is_back_after_the_load() {
+    const SAVED: &str = "AddFormToFormList Forms ItemC\nAddItemToLeveledList Loot ItemC 1 1\nAddCreatureToLeveledList Pack Wolf 1";
+    const SESSION: &str = "ListAddForm Forms ItemB\nLeveledListAddForm Loot ItemB 1 1";
+    const TAKEN: &str = "ListRemoveForm Forms ItemC\nLeveledListRemoveForm Loot ItemC\nLeveledListRemoveForm Pack Wolf";
+    let f = fixture();
+    let mut g = game(&f);
+    let before = g.checked_snapshot().unwrap();
+    run(&mut g, SAVED);
+    let after = g.checked_snapshot().unwrap();
+    let all = |g: &Game| (sorted(list_members(g, FORMS).into_iter()), loot(g), pack(g));
+    let with = (vec![ITEM_A, ITEM_B, ITEM_C], vec![ITEM_A, ITEM_B, ITEM_C], vec![HOUND, WOLF]);
+    let without = (vec![ITEM_A, ITEM_B], vec![ITEM_A, ITEM_B], vec![HOUND]);
+    run(&mut g, SESSION);
+    assert_eq!(all(&g), with);
+    run(&mut g, TAKEN);
+    assert_eq!(all(&g), without);
+    assert_eq!(all(&load(&f, &g, &before)), without);
+    let mut new = load(&f, &g, &after);
+    assert_eq!(all(&new), with);
+    run(&mut new, TAKEN);
+    run(&mut new, "if GetGameRestarted\nListAddForm Forms ItemB\nendif");
+    assert_eq!(all(&new), without, "no load since");
+    assert_eq!(all(&load(&f, &new, &after)), with, "and back at the next");
+}
+
 /// A list with a form made while the game runs is not handed over: the form is gone, and
 /// the block that made it makes both again.
 #[test]

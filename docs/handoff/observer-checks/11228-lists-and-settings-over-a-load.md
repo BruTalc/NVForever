@@ -1,6 +1,6 @@
 # What of a script's session edits does a load during play keep, and what does an older save do to a list?
 
-Priority: P2
+Priority: P3
 Needs: the original with xNVSE, JIP LN and lStewieAl's or LU's leveled-list functions; the
 console; two saves made in one run of the game, unattended; text output is enough.
 Spec: #11228, [ext-save.md](../../spec-notes/ext-save.md) §5
@@ -26,8 +26,19 @@ Report:
   times? (NVForever: once, after each; gone after step 6.)
 - Is X in the lists after loading A, which was made before it? (NVForever: no.)
 - How many X are there after loading B the second time: one or two? (NVForever: one.)
-- After step 5, is X back? (NVForever: no, until the game is closed.)
+- After step 5, is X back? (NVForever: yes, once.)
 - With a script that adds Y under `GetGameRestarted`: how many Y after two loads?
   (NVForever: one.)
 - Does a keyword (`AssignKeyword`), `SetZoneMinLevel` and `SetContainerRespawns` last over
   the loads of step 4? (NVForever: yes [hypothesis].)
+
+**Partial answer, 2027-01-01** [observed: the original with the extenders, one run and then
+a restart; #11228's comment of that day; the game's own lists]. Y, the setting, the
+container's item, its respawn flag and the keyword: there once after each load, gone after
+step 6. X: not there after loading A, one after loading B. **After step 5 X is back, once in
+each list**, and NVForever does the same now. `GetGameRestarted` is true once in a run.
+
+Still open, and all that is left to do (P3):
+
+- `SetZoneMinLevel` over a load: no extender in that copy has it.
+- Step 5 for an actor list (`AddCreatureToLeveledList`, then `LeveledListRemoveForm`).

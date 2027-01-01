@@ -11,13 +11,14 @@
 //! An edited form list, leveled item list or actor list also holds the additions that are
 //! in the save (AddFormToFormList, AddItemToLeveledList, AddNPCToLeveledList). Those
 //! belong to the save, so the list goes with the additions the old game's save had, and the
-//! new game exchanges them for those of the save it loaded ([`follow_save`]) [design].
+//! new game exchanges them for those of the save it loaded ([`follow_save`]). One a script
+//! took out is back after a load of a save that holds it [observed: ext-save.md §5].
 
 use crate::ext_state::nvse_anh::ZoneChange;
 use crate::ext_state::nvse_leveled::LevList;
 use crate::game::Game;
 use fnv_sim::forms::LeveledEntry;
-use fnv_sim::session_edits::follow_save;
+use fnv_sim::session_edits::{follow_save, Removed};
 use fnv_sim::world::WorldSession;
 use fnv_sim::{FormId, World};
 use serde::{Deserialize, Serialize};
@@ -117,10 +118,11 @@ impl Game<'_> {
         }
     }
 
-    /// Make `edits` again, over what this game and its world have.
-    pub(crate) fn put_run_edits(&mut self, mut edits: RunEdits) {
+    /// Make `edits` again, over what this game and its world have; `removed`: whether a save
+    /// was loaded since they were read.
+    pub(crate) fn put_run_edits(&mut self, mut edits: RunEdits, removed: Removed) {
         for (&id, saved) in &edits.leveled_saved {
-            edits.world.leveled_follow_save(id, saved, self.world.leveled_added(id));
+            edits.world.leveled_follow_save(id, saved, self.world.leveled_added(id), removed);
         }
         // Back to a list with no flags of its own, if it was one.
         self.other.lev_flags.retain(|id, _| !edits.leveled_saved.contains_key(id));
@@ -130,7 +132,7 @@ impl Game<'_> {
             for (id, Edited { mut list, saved }) in edits.actor_lists {
                 let entry = |list: &[(u16, FormId)]| -> Vec<_> { list.iter().map(|&(level, actor)| (level, actor, 1, None)).collect() };
                 let now = self.forms.actor_list_additions.get(&id).map(Vec::as_slice).unwrap_or_default();
-                follow_save(&mut list.entries, &entry(&saved), &entry(now), |l, e| l.push(e));
+                follow_save(&mut list.entries, &entry(&saved), &entry(now), removed, |l, e| l.push(e));
                 self.other.lev_actors.insert(id, list);
             }
             self.actor_sources_stale = true;
@@ -142,7 +144,7 @@ impl Game<'_> {
             for (id, Edited { mut list, saved }) in edits.form_lists {
                 let now = self.form_lists.get(&id).map(Vec::as_slice).unwrap_or_default();
                 // AddFormToFormList puts a form at the top, and only if the list has it not.
-                follow_save(&mut list, &saved, now, |l, f| if !l.contains(&f) { l.insert(0, f) });
+                follow_save(&mut list, &saved, now, removed, |l, f| if !l.contains(&f) { l.insert(0, f) });
                 self.list_edits.insert(id, list);
             }
         }
