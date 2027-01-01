@@ -3077,7 +3077,7 @@ setnthperkentrystring	nvse_lu3	implemented	Sets an entry-point entry's button la
 setnthperkentryvalue1	nvse_jip2	implemented	Changes the first numeric value of a perk entry point for the session. An invalid index returns -1.
 setnthperkentryvalue2	nvse_jip2	implemented	Changes the second numeric value (EPFD[4..8]) of a two-value perk entry point for the session, propagating live into entry_point and GetPerkModifier [hypothesis: live probe observed only the no-op cases]. Returns 0 without mutating for single-value, non-EntryPoint, OOB, or non-PERK entries.
 setnumericgamesetting	nvse_misc	implemented	Changes a numeric game setting and reports success. Integer settings truncate fractional values.
-setnumericinisetting	nvse_settings	implemented	Updates an existing numeric INI setting for the session. Unknown keys fail and camera FOV keys are clamped.
+setnumericinisetting	nvse_settings	implemented	Updates an existing numeric INI setting for the session. Unknown keys fail and camera FOV keys are clamped. fMouseSensitivity scales the mouse look at once.
 setnumproj	script	partial	Alias of SetWeaponNumProjectiles. Stores the DNAM projectile count read by the getter, but live shots use the authored projectile count in weapon stats.
 setobjecteffect	nvse_gaps	implemented	Changes or clears a compatible object enchantment, including on cloned forms.
 setobjecthealth	call	implemented	Updates the object's base health used for condition and item value calculations.
