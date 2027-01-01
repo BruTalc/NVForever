@@ -2491,6 +2491,9 @@ fn a_laid_object_rests_until_struck_and_moves_by_its_joined_parts() {
     let now: Vec<Option<Iso>> = nodes(&w, BONES).into_iter().map(Some).collect();
     let gap = fnv_phys::ragdoll::widest_joint_gap(&rag, 1.0, &[], &now).unwrap().1;
     assert!(gap < 1.0, "joined still: {gap}");
+    // A trap's or a wreck's parts, not laid down, take no shot, as before.
+    w.add_object_ragdoll(&start(BONES + 1, &rag, &rest));
+    assert!(w.push_ref(BONES + 1, [130.0, 100.0, 5.0], [0.0, 4800.0, 0.0], 300.0).is_none());
 }
 
 /// #9288: a laid skeleton does not stop a character, who shoves the bones in the way aside

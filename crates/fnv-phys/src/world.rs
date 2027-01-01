@@ -1293,13 +1293,13 @@ impl PhysWorld {
     /// to `at` gains `impulse ÷ mass` of speed, at most `max_dv`, and is turned as a blow
     /// at `at` turns it, by at most [`crate::ragdoll::MAX_PUSH_SPIN`] (as
     /// [`PhysWorld::push_ragdoll`] bounds it: a small body struck off centre would
-    /// otherwise spin fast enough to pass through what it rests on). The loose parts of a
-    /// placed object ([`PhysWorld::add_object_ragdoll`]) count as its bodies. Returns the speed
+    /// otherwise spin fast enough to pass through what it rests on). The parts of a
+    /// placed object that lie loose ([`PhysWorld::lay_object_ragdoll`]) count as its bodies. Returns the speed
     /// gained, `None` when the reference has no dynamic body.
     pub fn push_ref(&mut self, form_id: u32, at: [f32; 3], impulse: [f32; 3], max_dv: f32) -> Option<f32> {
         let k = self.k;
         let p = vec3(at) * k;
-        let parts = self.ragdolls.get(&form_id).filter(|r| r.object).into_iter().flat_map(|r| r.bodies.iter().flatten());
+        let parts = self.ragdolls.get(&form_id).filter(|r| r.laid).into_iter().flat_map(|r| r.bodies.iter().flatten());
         let (b, _) = self
             .refs
             .get(&form_id)

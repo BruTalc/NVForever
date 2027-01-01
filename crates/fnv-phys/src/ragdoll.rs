@@ -232,6 +232,10 @@ pub(crate) struct RagdollBodies {
     /// not an actor's: its colliders report the reference ([`Owner::Ref`]) and its
     /// keyframed and static bodies are fixed.
     pub(crate) object: bool,
+    /// An object's bodies that lie loose ([`PhysWorld::lay_object_ragdoll`]): a shot moves
+    /// them ([`PhysWorld::push_ref`]), which it does not a trap's or a wreck's [design: only
+    /// the clutter skeletons were measured, #9288].
+    pub(crate) laid: bool,
     /// A living actor's rig for a code mod ([`PhysWorld::add_living_ragdoll`]), not a
     /// corpse's: the actor keeps its hit volume.
     pub(crate) living: bool,
@@ -646,7 +650,8 @@ impl PhysWorld {
     /// held at rest ([`PhysWorld::set_ragdoll_at_rest`]) it gives way to a character. What
     /// touches something awake stays awake. Returns false without such a ragdoll.
     pub fn rest_object_ragdoll(&mut self, form_id: u32) -> bool {
-        let Some(r) = self.ragdolls.get(&form_id).filter(|r| r.object && !r.at_rest) else { return false };
+        let Some(r) = self.ragdolls.get_mut(&form_id).filter(|r| r.object && !r.at_rest) else { return false };
+        r.laid = true;
         for &h in r.bodies.iter().flatten() {
             let Some(b) = self.w.bodies.get_mut(h).filter(|b| b.is_dynamic()) else { continue };
             // As placed clutter (`PhysWorld::insert_ref`).
@@ -669,7 +674,7 @@ impl PhysWorld {
         let start_velocity = Some(vec3(velocity) * k).filter(|v| v.is_finite()).unwrap_or_default();
         let n = data.bodies.len();
         let joints = vec![Vec::new(); data.joints.len()];
-        let mut rag = RagdollBodies { bodies: vec![None; n], local: Vec::with_capacity(n), collide: vec![0; n], at_rest, data: data.clone(), scale, parts, joints, cut, small: false, object, settle: None, living: false, through: Vec::new(), parted: Vec::new() };
+        let mut rag = RagdollBodies { bodies: vec![None; n], local: Vec::with_capacity(n), collide: vec![0; n], at_rest, data: data.clone(), scale, parts, joints, cut, small: false, object, laid: false, settle: None, living: false, through: Vec::new(), parted: Vec::new() };
         // The bodies' shapes in the bind pose, for the self-collision pairs.
         let mut rest: Vec<Vec<(Pose, SharedShape)>> = Vec::with_capacity(n);
         for (i, b) in data.bodies.iter().enumerate() {

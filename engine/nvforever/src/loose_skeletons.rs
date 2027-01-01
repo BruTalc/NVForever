@@ -12,11 +12,16 @@
 //!   still loose.
 //! - **Left**: drawn again after its cell was unloaded, one that was moved lies where it was
 //!   left. Not in saves: a loaded game has them as placed [design: not measured].
+//! - **Put back**: many are placed partly in the floor. One of those stirred can be pushed
+//!   out under it, or jam there while the bones joined to it go on [observed: a mirelurk
+//!   nest's piles]. One with a bone over nothing at all, or torn apart at a joint, is put back
+//!   where it last lay, and held there [design].
 //! - One that a script moves is held as before [design: not met].
 //!
 //! Log: `loose skeletons: <ref> <model>: <n> bodies laid asleep[, where they were left]`,
 //! `loose skeletons: <ref> moves`, `loose skeletons: <ref> rests after <s> s: <n> of <m>
-//! bodies moved, the farthest <d> units; joints apart by at most <g> units`.
+//! bodies moved, the farthest <d> units; joints apart by at most <g> units`, `loose
+//! skeletons: <ref> put back and held: <why>`.
 
 use crate::ragdoll::{bevy_affine, game_iso, net_motion, CALM_SPEED, CALM_SPIN, CALM_TIME, CALM_WINDOW};
 use bevy::prelude::*;
@@ -44,6 +49,17 @@ const MOVED: f32 = 1.0;
 /// radians).
 const SCRIPT_MOVED: f32 = 0.5;
 
+/// A bone this far under where it last lay may have left the world, game units [design: past
+/// what a bone settles by].
+const DROPPED: f32 = 20.0;
+
+/// With nothing this far under it, it has [design: deeper than any cave's drop].
+const VOID: f32 = 8000.0;
+
+/// Joined bones this far apart are torn apart, game units at scale 1 [design: a sound joint
+/// stays within a unit].
+const TORN: f32 = 15.0;
+
 /// A skeleton laid down.
 struct Laid {
     /// The entity its [`LooseSkeleton`] is on.
@@ -53,6 +69,8 @@ struct Laid {
     /// Where each body's node is now, and where it was placed (game space).
     now: Vec<Iso>,
     placed: Vec<Iso>,
+    /// Where they last lay at rest.
+    lay: Vec<Iso>,
     /// Its shapes are not where its bodies are.
     draw: bool,
     /// Seconds it has been moving.
@@ -93,6 +111,35 @@ fn distance(a: &Iso, b: &Iso) -> f32 {
 /// Whether the simulation has a reference away from where it was placed.
 fn script_moved(placed: &([f32; 3], [f32; 3]), pos: [f32; 3], rot: [f32; 3]) -> bool {
     (0..3).any(|i| (placed.0[i] - pos[i]).abs() > SCRIPT_MOVED || (placed.1[i] - rot[i]).abs() > SCRIPT_MOVED)
+}
+
+/// Whether nothing is under `p`: no collision, and no terrain either (one over it does not
+/// count). `false` while a cell near it is not loaded.
+fn over_nothing(phys: &mut PhysState, p: [f32; 3]) -> bool {
+    if !phys.ready_near(p, 100.0) || phys.terrain_z(p[0], p[1]).is_some_and(|z| z < p[2] + DROPPED) {
+        return false;
+    }
+    let filter = fnv_phys::Filter { exclude_layers: fnv_phys::layers::object_ignores(), ..Default::default() };
+    phys.ray(p, [0.0, 0.0, -1.0], VOID, filter).is_none()
+}
+
+/// Why a moving skeleton has to be put back, if it has to.
+fn lost(phys: &mut PhysState, l: &Laid) -> Option<String> {
+    let gap = l.gap();
+    if gap > TORN * l.scale.max(1.0) {
+        return Some(format!("joined bones {gap:.0} units apart"));
+    }
+    let under: Vec<usize> = l.lay.iter().zip(&l.now).enumerate().filter(|(_, (was, is))| was.translation[2] - is.translation[2] > DROPPED).map(|(i, _)| i).collect();
+    let i = under.into_iter().find(|&i| over_nothing(phys, l.now[i].translation))?;
+    Some(format!("body {i} is over nothing, {:.0} units down", l.lay[i].translation[2] - l.now[i].translation[2]))
+}
+
+impl Laid {
+    /// How far apart the pivots of its worst joint are.
+    fn gap(&self) -> f32 {
+        let nodes: Vec<Option<Iso>> = self.now.iter().copied().map(Some).collect();
+        fnv_phys::ragdoll::widest_joint_gap(&self.data, self.scale, &[], &nodes).map_or(0.0, |g| g.1)
+    }
 }
 
 impl LooseSkeletons {
@@ -194,7 +241,7 @@ fn lay(
         info!("loose skeletons: {id:08X} {}: {} bodies laid asleep{}", s.path, built.bodies, if again { ", where they were left" } else { "" });
         loose.count += 1;
         let built = phys.refs_built;
-        loose.laid.insert(id, Laid { on, data: rag, scale, now, placed, draw: true, moving: None, since: Vec::new(), window: 0.0, calm: 0.0, built });
+        loose.laid.insert(id, Laid { on, data: rag, scale, lay: now.clone(), now, placed, draw: true, moving: None, since: Vec::new(), window: 0.0, calm: 0.0, built });
     }
 }
 
@@ -253,14 +300,27 @@ fn follow(mut loose: ResMut<LooseSkeletons>, phys: Option<ResMut<PhysState>>, sk
             l.calm = if calm { l.calm + l.window } else { 0.0 };
             (l.since, l.window) = (now, 0.0);
         }
-        if asleep || l.calm >= CALM_TIME || *t >= MAX_MOVING {
-            let secs = *t;
+        let rests = asleep || l.calm >= CALM_TIME || *t >= MAX_MOVING;
+        if l.window == 0.0 || rests {
+            if let Some(why) = lost(&mut phys, l) {
+                info!("loose skeletons: {id:08X} put back and held: {why}");
+                l.now = l.lay.clone();
+                let start = RagdollStart { form_id: id, ragdoll: &l.data, scale: l.scale, nodes: &l.now, velocity: [0.0; 3], parts: &[], asleep: true };
+                if let Err(e) = guarded(|| Ok(phys.world.add_object_ragdoll(&start))) {
+                    warn!("loose skeletons: {id:08X}: not built ({e})");
+                }
+                (l.moving, l.draw) = (None, true);
+                continue;
+            }
+        }
+        if rests {
+            let secs = l.moving.unwrap_or(0.0);
             phys.world.rest_object_ragdoll(id);
             (l.moving, l.draw) = (None, true);
             let far: Vec<f32> = l.now.iter().zip(&l.placed).map(|(a, b)| distance(a, b)).collect();
             let moved = far.iter().filter(|&&d| d > MOVED).count();
-            let nodes: Vec<Option<Iso>> = l.now.iter().copied().map(Some).collect();
-            let gap = fnv_phys::ragdoll::widest_joint_gap(&l.data, l.scale, &[], &nodes).map_or(0.0, |g| g.1);
+            let gap = l.gap();
+            l.lay = l.now.clone();
             info!("loose skeletons: {id:08X} rests after {secs:.1} s: {moved} of {} bodies moved, the farthest {:.0} units; joints apart by at most {gap:.1} units", far.len(), far.iter().copied().fold(0.0, f32::max));
         }
     }
@@ -287,7 +347,7 @@ mod tests {
     #[test]
     fn one_moved_is_kept_where_it_was_left_and_one_untouched_is_not() {
         let at = |x: f32| Iso { translation: [x, 0.0, 0.0], rotation: Iso::IDENTITY.rotation };
-        let laid = |x: f32| Laid { on: Entity::PLACEHOLDER, data: Arc::new(Ragdoll { bodies: vec![], joints: vec![], problems: vec![] }), scale: 1.0, now: vec![at(x)], placed: vec![at(0.0)], draw: false, moving: None, since: vec![], window: 0.0, calm: 0.0, built: 0 };
+        let laid = |x: f32| Laid { on: Entity::PLACEHOLDER, data: Arc::new(Ragdoll { bodies: vec![], joints: vec![], problems: vec![] }), scale: 1.0, now: vec![at(x)], placed: vec![at(0.0)], lay: vec![at(0.0)], draw: false, moving: None, since: vec![], window: 0.0, calm: 0.0, built: 0 };
         let (mut l, mut phys) = (LooseSkeletons::default(), PhysState::default());
         l.laid.extend([(1, laid(0.0)), (2, laid(30.0))]);
         l.take_up(&mut phys, 1);
