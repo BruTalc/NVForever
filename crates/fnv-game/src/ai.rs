@@ -1704,9 +1704,8 @@ impl<'a> Game<'a> {
 
     /// `actor`'s periodic choice comes at the next tick rather than at its turn: a
     /// conversation between actors it was in is over [observed: job p150a_random_package_beside_10408,
-    /// a random condition was drawn again when a conversation ended], or it has come up to
-    /// the one its package sent it to (#9336).
-    pub fn choose_package_next(&mut self, actor: FormId) {
+    /// a random condition was drawn again when a conversation ended].
+    pub(crate) fn choose_package_next(&mut self, actor: FormId) {
         if self.runs_packages() && self.extra.get(&actor).is_some_and(|e| e.current_package.is_some()) {
             self.set_package_due(actor, self.time);
         }

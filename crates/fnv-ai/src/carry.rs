@@ -5774,12 +5774,6 @@ impl Ai {
         }
         self.agents.get_mut(&actor).expect("listed").activity = Activity::There;
         reached(game, actor);
-        // Up to someone: what comes next is chosen now, not at its turn up to 20 s later,
-        // when they may have walked on [documented: GECK wiki, How Are Packages Evaluated,
-        // packages are evaluated again when one completes; design: only here so far, #9336].
-        if self.travel_target(game, actor).is_some() {
-            game.choose_package_next(actor);
-        }
         self.settle(game, Some(nav), actor);
     }
 

@@ -448,23 +448,24 @@ location, in cell (radius ignored), near reference; the radius is editable.
     reference") is where that actor is now, through doors too, not where it stood when the
     package began. The way is planned again when it has moved 64 units or a tenth of the
     distance left, if that is more, at most every 0.5 s [design]. Within the package's
-    radius the walker has arrived (the distance `GetDistance` gives), and it chooses its next
-    package at once [documented: re-evaluated "when a package completes", §3; design: built
-    for this case only, so that what follows is not up to 20 s late]. While the package is
+    radius the walker has arrived (the distance `GetDistance` gives); when it chooses its
+    next package is the same as after any Travel (Must Reach Location, §3). While the package is
     still the one chosen, it sets off again when that one is 64 units out of the radius
     [design]. Where there is no way to that one for the moment (a locked door between, off
-    the navmesh) it stands, keeps the package and looks again after 2 s, then 4, 8 and 16,
+    the navmesh; not for a creature that opens no doors with only a load door in the way:
+    its package is set aside at once) it stands, keeps the package and looks again after 2 s, then 4, 8 and 16,
     for 3 minutes, as a Follow package does (#7047) [design]. Still open: a package that begins
     with its walker already there measures flat, up to 256 units up or down, so one a floor
     above that person counts as arrived while `GetDistance` is still over the radius.
-  - **Led and following at once** (#9336) [design]: one that follows the actor whose Escort
-    package leads it (Harkness and Zimmer) comes up as near as the escort asks for, 64 units
-    inside the escort distance, and is the first of that actor's followers. Behind the
-    bodyguard it stood 160 units off for good, with the escort waiting for it from 150. What speaks for it: `MS08HarknessConfrontZimmerTravel` (TTW 0A063BEA) names `ZimmerRef`
+    What speaks for it: `MS08HarknessConfrontZimmerTravel` (TTW 0A063BEA) names `ZimmerRef`
     himself and holds while `GetDistance ZimmerRef` is over its own radius
     [observed: `fnvtool ai show --package`]; Zimmer walks between his cabin and the lab by
     his schedule, so a walk to where he had stood ended in an empty cabin and the scene
     never played.
+  - **Led and following at once** (#9336) [design]: one that follows the actor whose Escort
+    package leads it (Harkness and Zimmer) comes up as near as the escort asks for, 64 units
+    inside the escort distance, and is the first of that actor's followers. Behind the
+    bodyguard it stood 160 units off for good, with the escort waiting for it from 150.
   - **At an xMarkerHeading** (built 2026-11-08) [documented: GECK wiki, NPC population,
     level-design.md: the heading version "shows which way an actor standing there will
     face"]: an actor whose package location resolves to a placed xMarkerHeading (the
