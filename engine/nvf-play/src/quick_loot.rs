@@ -1368,7 +1368,7 @@ impl Plugin for QuickLootPlugin {
                 key: "quick-loot",
                 group,
                 label: "Enabled",
-                note: "A container, body or (sneaking) pocket you look at lists its items. Activate takes, Ready Item takes all, Wait opens the menu. Not shown while the Hide HUD key hides any part.",
+                note: "Look at a container, body or (sneaking) pocket to list its items. Activate takes, Ready Item takes all, Wait opens the menu. Off while Hide HUD hides a part.",
                 switches: "",
                 get: |_| ON.load(Ordering::Relaxed),
                 set: |_, on| ON.store(on, Ordering::Relaxed),
