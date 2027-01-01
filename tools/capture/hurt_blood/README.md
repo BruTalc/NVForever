@@ -33,12 +33,12 @@ otherwise. Difficulty Normal, level 1, nothing worn.
 | `stream` | 2 | `original-stream.txt` | case 0 has a wall in the view from about 10 s on: only its first pictures count |
 | `fresh` | 49 | `original-fresh-1.txt`, `original-fresh-2.txt` | two starts; the test that the first rule for the amount failed |
 | `fresh2` | 48 | `original-fresh2-1.txt`, `original-fresh2-2.txt`, `rule-fresh2.txt` | two starts (7:15 to 7:35 PM); the test that the rule with chance in it passed. A third finished run isn't used: another program was open in its last seconds |
-| `low` | 48 | none yet | written January 1, 2027, not run: losses under 6 Health, the least of the other jobs |
+| `low` | 48 | `original-low-1.txt`, `original-low-2.txt`, `rule-low.txt` | January 1, 2027, 12:28 and 1:13 AM, two starts: losses of 0.6 to 4.5 Health. The rule so far failed; a loss under 5 counting as 5 came from the first start and passed on the second |
 | `flare` | 24 | `original-red.txt` (`red.py`, with `amount` and `fresh2`) | 7:37 PM; TriggerScreenSplatter with size and opacity factors up to 2 |
 | `view`, `flare` in NVForever | 5, 24 | `nvforever.txt` | December 31, build 9033b2220, 1000x750 (`make_scripts.py` with `moveto`); the look up and the hidden HUD came from its own test aids |
 | `clock` | 4 | `original-clock-fade.txt` (`measure.py ... fade`) | |
 
-`rule.txt` is `rule.py`'s output for the jobs before `fresh2` and `model-darkening.txt` is `darkening.py`'s; they need no run of
+`rule.txt` is `rule.py`'s output for the jobs before `fresh2`, `rule-all.txt` the one for all jobs, and `model-darkening.txt` is `darkening.py`'s; they need no run of
 the game.
 
 Before these, two trial runs and the `view` job set up the place and the view; some starts of the

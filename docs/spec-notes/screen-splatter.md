@@ -88,10 +88,11 @@ iBloodSplatterMaxCount)` splats, a guess):
   in third person too [observed]; not DamageActorValue, not falls [observed]; not god mode
   (no Health lost) [design].
 - **How much**: `lost / 10` plus a random number from 1 to 3, the fraction of the sum dropped;
-  the maximum Health does not matter [observed for 6 Health lost and more, tested on fresh values, §6].
-  Under 6 nothing was measured. The same rule is used there, so even the smallest hit gives 1 to 3
-  splats, and a flamer or automatic fire can fill the screen to the cap with little Health lost
-  [hypothesis]. They are a call's with the factors 1 and the duration `fBloodSplatterDuration`.
+  the maximum Health does not matter. A loss under 5 counts as 5, so even the smallest hit gives 1 to 3
+  splats, 2 on average [observed from 0.6 Health lost up, tested on fresh hits, §6; that the line is
+  at 5 is fitted, 6 fits as well]. A flamer or automatic fire can so fill the screen to the cap with
+  little Health lost; whether hits that follow each other quickly each count in full was not
+  measured [hypothesis]. They are a call's with the factors 1 and the duration `fBloodSplatterDuration`.
 - **Cap**: hits add splats only while the screen holds fewer than `iBloodSplatterMaxCount`,
   up to it (25 measured) [observed]. The scripts' calls are not capped by it (§5); whether their
   splats count toward it is not known: here they do [design].
@@ -234,10 +235,26 @@ failed if a count was above the most the rule can give, or a mean off by more th
 | 50 | 5 to 7 | 6, 7 | 6.29 | 6.32 |
 | 90 | 9 to 11 | 10, 11 | 10.17 | 10.12 |
 
-The smallest loss in any job is 6, so the rule is [observed] from 6 up and [hypothesis] under it. The job
-`low` of `make_scripts.py` is written for losses of about 0.6 to 4.5; it has not been run.
-
 (The 5s and 9s, two each, are missed splats: the predicted shares had 5% and 15% of them.)
+
+**Small hits** [observed] (January 1, 2027, 12:28 and 1:13 AM US Eastern, job `low`, same place and
+setup). The smallest loss above is 6. For less, a gecko's bite at DT 29 was made smaller by Very Easy's
+factor on damage to the player, set by the script; the log gives the real losses. 48 hits in each of two
+starts, `counts/rule-low.txt`. The rule's predictions were fixed first, **and it failed**: the mean
+of all hits may be off by 0.2 and a row's by 0.4. After the first start a second rule was written
+down, a loss under 5 counts as 5, and the second start was its test. **It passed**: on those 48 hits its
+log-likelihood is -48.8, the first rule's -60.1 (a lead of 2 was asked for).
+
+| Health lost | 1 / 2 / 3 splats, both starts | Mean seen | In the second start | Without the least of 5 | With it |
+|---|---|---|---|---|---|
+| 0.6 | 5 / 12 / 7 | 2.08 | 2.17 | 1.55 | 1.98 |
+| 1.5 | 5 / 16 / 3 | 1.92 | 2.00 | 1.64 | 1.98 |
+| 3 | 6 / 9 / 9 | 2.12 | 2.25 | 1.79 | 1.98 |
+| 4.5 | 3 / 15 / 6 | 2.12 | 2.42 | 1.93 | 1.98 |
+| all | 19 / 52 / 25 | 2.06 | 2.21 | 1.73 | 1.98 |
+
+Where the line is, is not settled: with 6 instead of 5 the counts of all jobs fit as well (`counts/rule-all.txt`; log-likelihood
+-311.7 and -312.3), with 3 or 8 worse (-317.4 both).
 
 **Clearing** [observed, twice each in two starts]. ClearScreenSplatter 4 s after
 TriggerScreenSplatter 10 leaves none of the 10; after a radscorpion's blow it leaves all the blood.
@@ -336,7 +353,7 @@ game's speed, and NVForever's session clock runs at that speed too), so only the
 That darkness, red and fade are the same at night, indoors or over bright scenery is
 [hypothesis]; only the darkness at 16:9 has the older night pictures of §5 as a check (above).
 
-**Not measured**: losses under 6 Health, hits that follow each other quickly (a flamer, automatic
+**Not measured**: hits that follow each other quickly (a flamer, automatic
 fire), other resolutions of this build of the scripts (the 16:9 size rests on the
 table above), night or indoor backgrounds, brighter scenery, what
 the flare settings do, co-op (each player's own game draws its own screen).

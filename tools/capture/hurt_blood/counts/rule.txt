@@ -26,3 +26,7 @@ d/10 + 1 to 2, to the nearest             -196.1  10
 d/10 to the nearest, + 1 or 2             -147.8   2
 d/10 rounded up, + 1 or 2                 -138.9   0
 d/10 rounded down, + 1, 2 or 3            -139.4   0
+the same, a loss under 5 counts as 5      -123.5   0
+the same, a loss under 3 counts as 3      -123.5   0
+the same, a loss under 6 counts as 6      -123.5   0
+the same, a loss under 8 counts as 8      -124.3   0
