@@ -57,7 +57,7 @@ seconds.
 | Pull request | Version | How we know |
 |---|---|---|
 | #11159 | plain | the plugin's logs |
-| #11162, the original's street lamp and Strip pictures, December 30 and 31, 2026 | fast timer | the plugin's logs for the wall light run with fade 0 and for both Strip pictures; for the light with fade 0, fade 4 and blue inferred: no log of those runs was kept, and our runner's log shows the fast version put in on December 28 and no later change |
+| #11162, the original's street lamp and Strip pictures, December 30 and 31, 2026 | fast timer | the plugin's logs for the lamp with its light unchanged (`lamp-nofw`) and for both Strip pictures; for the lamp's light with fade 0, fade 4 and blue inferred: no log of those runs was kept, and our runner's log shows the fast version put in on December 28 and no later change |
 | #11162, the original's one Hoover Dam picture, December 28, 2026 | plain | inferred: no log was kept, and the fast version was built later that day |
 | #11178 | fast timer | the plugin's logs |
 
