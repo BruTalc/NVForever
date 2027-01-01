@@ -253,6 +253,17 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   length share a system and a material of their own (`AddonEmitter::puff`). Shots that raise
   dust on one spot faster than it settles lie deeper than that. Only impacts say how long
   they stay; muzzle flashes and explosions are blended as emitters that go on.
+  A model without an animation of its own (the Ripper's on flesh, 0.06 s) counts as well,
+  by the record's duration; until #10479 it was blended as an emitter that goes on.
+- **The splat of the blood impacts** (open; #10479). `mpsbloodsplat01.nif`, the blood of the
+  Ripper's impact, has three systems: `pBloodSpraySmall` (small drops), `pBloodMist` (the red
+  cloud) and `pBloodSplat01`, squares that grow to a radius of 22 in 0.17 s, blended ONE / ZERO
+  with an alpha test above 2 [observed: `fnvtool nif decode`]. Read literally the last is drawn
+  solid. Tried in NVForever, that gives flat, hard-edged shards as large as a head. The
+  original held against a person shows small round drops and the red cloud only, in 100
+  pictures at a tenth of the speed and in 60 from behind the player [observed: p164c]. So
+  something keeps the splat from being seen there, and what is not known. NVForever blends it
+  as an ordinary particle, which leaves it hardly visible.
 
 - **A held blade's effect** (#10479). The Ripper held against a person hits on every frame,
   but its blood and dust come in short bursts: new drops about once a second, and the dust
