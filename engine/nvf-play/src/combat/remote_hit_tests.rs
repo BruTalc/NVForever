@@ -1300,3 +1300,45 @@ fn a_blast_knocks_down_an_actor_a_script_made() {
         assert_eq!(a.world().resource::<CombatStats>().knockdowns, u32::from(falls));
     }
 }
+
+/// #11281: with every player in a menu the world stands still; a hit that comes then lands
+/// once when it runs again, and is gone after a loading screen or with the lobby.
+#[test]
+fn a_hit_that_comes_while_every_player_is_in_a_menu_lands_once_afterwards() {
+    use crate::coop_hold::CoopHold;
+    let stopped = CoopHold::of(&[true], true);
+    let health = |a: &mut App| {
+        let XVal::Num(h) = query(a, "ref target\nlet target := StringToRef \"00000B46\"\nSetFunctionValue (target.GetAV Health)") else { panic!("health") };
+        h
+    };
+    // What the pause ends with: the states passed through, the lobby then, and the hits that land.
+    for (states, hold, landed) in [
+        (vec![PlayState::Playing], CoopHold::of(&[true], false), 1.0),
+        (vec![PlayState::Menu], CoopHold::of(&[false], true), 1.0),
+        (vec![PlayState::Loading, PlayState::Playing], CoopHold::of(&[false], false), 0.0),
+        (vec![PlayState::Playing], CoopHold::default(), 0.0),
+    ] {
+        let mut a = app();
+        // `app` adds `remote_hits` without its condition: one that has no hit to read here.
+        a.insert_resource(State::new(PlayState::Menu)).insert_resource(stopped).init_resource::<HeldHits>();
+        a.add_systems(First, hold_remote_hits.run_if(not(remote_hits_land)));
+        let before = health(&mut a);
+        let hit = RelayedHit { target: TARGET, dealt: 10.0, weapon: None, location: -1, critical: false, power: false, limb: None, more: HitMore::default() };
+        a.world_mut().write_message(RemoteHit { from_guest: false, by: SHOOTER, hit });
+        a.world_mut().run_schedule(First);
+        assert_eq!(a.world().resource::<HeldHits>().0.len(), 1, "it waits");
+        assert!(a.world().resource::<Messages<RemoteHit>>().is_empty());
+        a.insert_resource(hold);
+        let last = states.len() - 1;
+        for (i, s) in states.into_iter().enumerate() {
+            a.insert_resource(State::new(s));
+            if i < last {
+                a.world_mut().run_schedule(First);
+            }
+        }
+        a.update();
+        a.update();
+        assert!((before - health(&mut a) - 10.0 * landed).abs() < 1e-3);
+        assert!(a.world().resource::<HeldHits>().0.is_empty());
+    }
+}
