@@ -1293,7 +1293,7 @@ getloadedsavesize	nvse_sup4	partial	Type 0 returns the engine-tracked loaded sav
 getloadedtype	nvse_jip3	partial	Fills the form list with every loaded form of the type code (optionally one plugin, interiors only for cells), but reference type codes 58-64 add nothing.
 getloadedtypearray	nvse_gaps	implemented	Returns forms of the requested type, optionally filtered by source index. Reference results depend on loaded cells.
 getloadorderchanged	nvse_jip12	review	Returns the flag set on load when save remapping found moved or missing plugins; save.rs::read_for_load leaves it false for PluginCheck::Appended (identity remap). Whether plugins only added after the save count in the original is a hypothesis.
-getloadscreentexture	script	implemented	Reads the load screen form's ICON texture path (empty string when absent), matching documented and observed loadscreen.texture probe. No NVForever behavior test covers this getter.
+getloadscreentexture	script	implemented	Reads the load screen form's ICON texture path (empty string when absent), matching documented and observed loadscreen.texture probe, or the path SetLoadScreenTexture stored.
 getloadscreentype	nvse_lutana	partial	Returns the WMI1 type and its setter stores the session copy, but the loading screen picker reads plugin records so the shown screen does not change.
 getloadscreentypetextrgb	nvse_lu3	implemented	Returns LSCT font 1 r/g/b as a stringmap from the record including session setter changes (raw f32, NaN preserved). Observed in the original and tested.
 getlocalgravity	script	partial	Selects a default per axis. Ignores the vector saved by SetLocalGravityVector.
@@ -2987,7 +2987,7 @@ setlinearvelocity	nvse_jip13	partial	Sets linear velocity in local or global axe
 setlinkedref	script	implemented	Overrides the linked reference or restores the original link when omitted.
 setlinkedreference	nvse_jip2	implemented	Overrides the linked reference or restores the original link when omitted.
 setliveeffectmagnitudemodifier	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-setloadscreentexture	nvse_lu3	partial	Stores the ICON override. The loading screen reads the record texture.
+setloadscreentexture	nvse_lu3	partial	Stores the ICON override for the session. Loading screens in play show it; the screen a run starts behind (a save loading) comes up before the scripts and shows the record's, as do the main menu and the credits.
 setloadscreentype	nvse_lutana	partial	Stores the load screen type for this session and for its getter, but the loading screen actually shown still uses the authored record type.
 setloadscreentypetextrgb	nvse_lu3	partial	Stores LSCT font 1 r/g/b raw f32 (no clamp, NaN preserved, observed and tested) so the getter reads it, but the drawn loading tip colour is decoded from the load-order LSCT record and does not change.
 setlocalgravityvector	nvse_jip13	intentional	Sets gravity for moving bodies only, in exteriors or the player's interior until it is left. Characters keep their own fall.
