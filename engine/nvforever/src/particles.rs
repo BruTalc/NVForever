@@ -944,7 +944,7 @@ pub struct NearDust(usize);
 
 pub const NEAR_DUST_KEY: &str = "near-dust";
 const NEAR_DUST_LABEL: &str = "Dust and smoke near the camera";
-const NEAR_DUST_NOTE: &str = "High: the game's. Medium and Low: puffs close to the camera are drawn smaller, so that they fill less of the picture. May help a slow graphics card; the gain is not measured.";
+const NEAR_DUST_NOTE: &str = "High: the game's. Medium and Low: dust and smoke close to the camera are drawn smaller, which may help a slow graphics card.";
 /// The row's choices and the largest half size of a puff per unit of distance. In a view 50
 /// degrees high one puff then covers at most about a third (0.35) or a ninth (0.2) of a
 /// 16:10 picture [design].

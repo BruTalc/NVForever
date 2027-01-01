@@ -1899,7 +1899,8 @@ suspected the processor, from one reading of the frame rate counter (processor 1
 [hypothesis] So what the two have in common is the pixels they cover, on a GPU with little
 to spare. Only a run on such a GPU shows it.
 
-**Measured** [observed: smoke `dust-whirlwind-cover`, 2026-12-28]: as the dust devil
+**Measured** [observed: smoke `dust-whirlwind-cover`, then 300 units south of
+it, 2026-12-28]: as the dust devil
 passes the camera, all the particle squares in view cover the picture 5.2 and 5.3 times over in
 the busiest two seconds of two runs, and 4 times or less in the others. `NVF_PLAY_TEST_PROFILE` prints it (`profile
 particle cover:`). Nothing here makes dust cheaper, and no frame times were taken.

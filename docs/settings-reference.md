@@ -1966,8 +1966,8 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 
 ### `near-dust`: Dust and smoke near the camera
 
-- On the page: High: the game's. Medium and Low: puffs close to the camera are drawn smaller, so that they
-  fill less of the picture. May help a slow graphics card; the gain is not measured.
+- On the page: High: the game's. Medium and Low: dust and smoke close to the camera are drawn
+  smaller, which may help a slow graphics card.
 - In full: [design, #9463] A list: High (default, the picture as it is without the row), Medium
   or Low. What a cloud of dust costs near the camera is the picture its puffs cover, one over
   another. At Medium a puff's half size is at most 0.35 of its distance from the camera and at
