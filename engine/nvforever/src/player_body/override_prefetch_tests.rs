@@ -22,3 +22,14 @@ fn only_the_latest_complete_override_set_reaches_the_rig() {
     assert!(Arc::ptr_eq(&view.active, &newest));
     assert!(view.pending.is_none());
 }
+
+#[test]
+fn files_are_read_ahead_a_few_a_frame_and_after_the_set_in_use() {
+    let mut ahead: std::collections::VecDeque<String> = (0..AHEAD_PER_FRAME + 3).map(|i| format!("{i}.kf")).collect();
+    assert!(ahead_this_frame(&mut ahead, true).is_empty());
+    assert_eq!(ahead.len(), AHEAD_PER_FRAME + 3);
+    let first = ahead_this_frame(&mut ahead, false);
+    assert_eq!((first.len(), first[0].as_str()), (AHEAD_PER_FRAME, "0.kf"));
+    assert_eq!(ahead_this_frame(&mut ahead, false).len(), 3);
+    assert!(ahead_this_frame(&mut ahead, false).is_empty());
+}
