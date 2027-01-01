@@ -10,7 +10,7 @@ from unittest import mock
 import zipfile
 
 import generate_index
-from generate_index import MAX_COMPONENT, generate, validate_catalog, version_requirement
+from generate_index import MAX_COMPONENT, generate, validate_catalog, validate_release, version_requirement
 
 REPO = "Community/CodeMods"
 STAMP = 1796112000
@@ -408,8 +408,11 @@ class GeneratorTests(unittest.TestCase):
         folder = self.mod()
         (folder / "config.toml").write_bytes(b"a" * (1024 * 64 + 1))
         index = self.index(self.generate("ok"))
-        # No artificial 32 MiB cap on size_bytes; only positive integers are required.
+        # No artificial 32 MiB cap on size_bytes, but > 32 MiB requires expanded_bytes.
         index["mods"][0]["size_bytes"] = 32 * 1024 * 1024 + 1
+        with self.assertRaisesRegex(ValueError, "expanded_bytes"):
+            validate_catalog(index, REPO)
+        index["mods"][0]["expanded_bytes"] = 32 * 1024 * 1024 + 1
         validate_catalog(index, REPO)
         index["mods"][0]["size_bytes"] = 0
         with self.assertRaisesRegex(ValueError, "asset size"):
@@ -816,6 +819,76 @@ class GeneratorTests(unittest.TestCase):
             pass
         else:
             self.refused("regular file")
+
+    def test_validate_release_enforces_parts_limits_and_duplicates(self):
+        repo = "Community/CodeMods"
+        digest = "a" * 64
+        def rel(**overrides):
+            r = {
+                "version": "1.0.0",
+                "name": "Big Mod",
+                "description": "d",
+                "authors": ["a"],
+                "license": "MIT",
+                "api": "0.1",
+                "function_prefix": "big",
+                "kind": "wasm",
+                "permissions": [],
+                "requires": [],
+                "after": [],
+                "plugins": [],
+                "tier": "visual",
+                "tag": "v1.0.0",
+                "download_url": f"https://github.com/{repo}/releases/download/v1.0.0/mod-part1.zip",
+                "sha256": digest,
+                "size_bytes": 1024,
+                "changelog": "",
+            }
+            r.update(overrides)
+            return r
+
+        with self.assertRaises(ValueError):
+            validate_release(rel(parts=[{"filename": ".zip", "sha256": digest, "size_bytes": 10}], expanded_bytes=20), repo)
+        with self.assertRaises(ValueError):
+            validate_release(rel(parts=[{"filename": "p2.zip", "sha256": digest, "size_bytes": 10}]), repo)
+        with self.assertRaises(ValueError):
+            validate_release(rel(size_bytes=33 * 1024 * 1024), repo)
+        with self.assertRaises(ValueError):
+            validate_release(
+                rel(
+                    expanded_bytes=2000,
+                    parts=[{"filename": f"p-{i}.zip", "sha256": digest, "size_bytes": 10} for i in range(129)],
+                ),
+                repo,
+            )
+        # Duplicate part filename across current & previous release in same tag
+        cat = {
+            "schema_version": 1,
+            "source_id": "community",
+            "name": "Community",
+            "repo": repo,
+            "homepage": f"https://github.com/{repo}",
+            "generated_at": "2026-12-31T00:00:00Z",
+            "mods": [
+                {
+                    "id": "big-mod",
+                    **rel(
+                        expanded_bytes=2048,
+                        parts=[{"filename": "shared.zip", "sha256": digest, "size_bytes": 10}],
+                        previous_versions=[
+                            rel(
+                                version="0.9.0",
+                                download_url=f"https://github.com/{repo}/releases/download/v1.0.0/old-p1.zip",
+                                expanded_bytes=2048,
+                                parts=[{"filename": "SHARED.zip", "sha256": digest, "size_bytes": 10}],
+                            )
+                        ],
+                    ),
+                }
+            ],
+        }
+        with self.assertRaises(ValueError):
+            validate_catalog(cat, repo)
 
 
 if __name__ == "__main__":

@@ -315,6 +315,7 @@
         "parts": {
           "type": "array",
           "minItems": 1,
+          "maxItems": 128,
           "description": "Additional independent .zip archive parts (Part 2..N) from this repository and release tag.",
           "items": {
             "type": "object",

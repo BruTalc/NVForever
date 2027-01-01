@@ -649,7 +649,7 @@ fn write_temp_zip(bytes: &[u8]) -> (Home, File) {
 
 fn check_central_directory(bytes: &[u8]) -> Result<(u64, usize), String> {
     let (_tmp, mut file) = write_temp_zip(bytes);
-    check_central_directory_file(&mut file)
+    check_central_directory_file(&mut file, MAX_LARGE_FILES)
 }
 
 fn unpack(bytes: &[u8], stage: &Path) -> Result<(), String> {
@@ -658,7 +658,16 @@ fn unpack(bytes: &[u8], stage: &Path) -> Result<(), String> {
     let mut total = 0u64;
     let cancel = AtomicBool::new(false);
     let progress = InstallProgress::new(1);
-    unpack_part(&mut file, stage, &mut names, &mut total, None, &cancel, &progress)
+    unpack_part(
+        &mut file,
+        bytes.len() as u64,
+        stage,
+        &mut names,
+        &mut total,
+        None,
+        &cancel,
+        &progress,
+    )
 }
 
 #[test]
@@ -671,7 +680,25 @@ fn zip_allows_many_files_and_rejects_ratio_bomb_above_floor() {
                 .unwrap();
         }
     });
-    unpack(&many, &home.0.root).unwrap();
+    // Legacy release without `expanded_bytes` still enforces the 1,024-file cap.
+    assert!(unpack(&many, &home.0.root).unwrap_err().contains("file count"));
+    // Release declaring `expanded_bytes` allows >1,024 files up to MAX_LARGE_FILES.
+    let (_tmp, mut file) = write_temp_zip(&many);
+    let mut names = BTreeMap::new();
+    let mut total = 0u64;
+    let cancel = AtomicBool::new(false);
+    let progress = InstallProgress::new(1);
+    unpack_part(
+        &mut file,
+        many.len() as u64,
+        &home.0.root,
+        &mut names,
+        &mut total,
+        Some(64 * 1024 * 1024),
+        &cancel,
+        &progress,
+    )
+    .unwrap();
     assert!(home.0.root.join("file-1029").is_file());
 
     // Declared uncompressed size > 4 KiB with > 100x ratio must be rejected before writing.
@@ -1042,7 +1069,8 @@ fn oversized_component_cannot_replace_the_installed_version() {
         }
         archive.write_all(&[0]).unwrap();
     });
-    let (release, sums) = fixture_release(&repo, &update, &bytes);
+    let (mut release, sums) = fixture_release(&repo, &update, &bytes);
+    release.expanded_bytes = Some(MAX_COMPONENT + 1 + update.len() as u64);
     let error = install_bytes(
         &home.0,
         &repo,
@@ -1421,6 +1449,7 @@ fn multipart_rejects_cross_part_collision_and_expanded_bytes_mismatch() {
     let part2_name = "test-mod-1.0.0.part2.zip";
     let p2_hash = sha256_hex(&part2_collision);
     let (mut release, mut sums) = fixture_release(&repo, &toml, &part1);
+    release.expanded_bytes = Some((toml.len() + 2 * WASM.len()) as u64);
     release.parts.push(Part {
         filename: part2_name.into(),
         sha256: p2_hash.clone(),
@@ -1552,13 +1581,15 @@ fn keep_downloads_preference_and_local_reuse_verification() {
     assert!(verify_local_file(&kept, payload.len() as u64, &expected_hash, &cancel, &mut |n| {
         counted += n;
     })
-    .unwrap());
+    .unwrap()
+    .is_some());
     assert_eq!(counted, payload.len() as u64);
 
-    // Corrupted local file returns Ok(false) so installer falls back to downloading.
+    // Corrupted local file returns Ok(None) so installer falls back to downloading.
     fs::write(&kept, b"corrupted-part-conten").unwrap();
-    assert!(!verify_local_file(&kept, payload.len() as u64, &expected_hash, &cancel, &mut |_| {})
-        .unwrap());
+    assert!(verify_local_file(&kept, payload.len() as u64, &expected_hash, &cancel, &mut |_| {})
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -1572,6 +1603,7 @@ fn cancel_flag_aborts_unpack_and_leaves_no_partial_install() {
     let progress = InstallProgress::new(1);
     let err = unpack_part(
         &mut file,
+        bytes.len() as u64,
         &home.0.root,
         &mut names,
         &mut total,
@@ -1682,6 +1714,7 @@ fn streaming_unpack_1gib_end_to_end_timing() {
     let start_unpack = Instant::now();
     unpack_part(
         &mut file,
+        total_size,
         &stage.0.root,
         &mut names,
         &mut unpacked_total,
@@ -1693,4 +1726,54 @@ fn streaming_unpack_1gib_end_to_end_timing() {
     let unpack_ms = start_unpack.elapsed().as_millis();
     assert_eq!(unpacked_total, total_size);
     eprintln!("1 GiB timing: build={build_ms} ms, stream_unpack={unpack_ms} ms");
+}
+
+#[test]
+fn central_directory_rejects_declared_count_above_limit() {
+    let bytes = zip(|archive| {
+        for i in 0..5 {
+            archive
+                .start_file(format!("f-{i}"), SimpleFileOptions::default())
+                .unwrap();
+        }
+    });
+    let (_tmp, mut file) = write_temp_zip(&bytes);
+    let err = check_central_directory_file(&mut file, 4).unwrap_err();
+    assert!(err.contains("file count"), "{err}");
+    assert_eq!(check_central_directory_file(&mut file, 5).unwrap().1, 5);
+}
+
+#[test]
+fn unpack_rejects_spoofed_compressed_size_exceeding_file_length() {
+    let home = Home::new();
+    let mut bytes = zip(|archive| {
+        archive
+            .start_file("a.txt", SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(b"hello").unwrap();
+    });
+    // Rewrite compressed_size in the local file header and central directory to exceed bytes.len().
+    let bogus = (bytes.len() as u32 + 10_000).to_le_bytes();
+    if let Some(pos) = bytes.windows(4).position(|w| w == b"PK\x03\x04") {
+        bytes[pos + 18..pos + 22].copy_from_slice(&bogus);
+    }
+    if let Some(pos) = bytes.windows(4).position(|w| w == b"PK\x01\x02") {
+        bytes[pos + 20..pos + 24].copy_from_slice(&bogus);
+    }
+    let err = unpack(&bytes, &home.0.root).unwrap_err();
+    assert!(!err.is_empty(), "spoofed compressed_size must be rejected");
+}
+
+#[cfg(unix)]
+#[test]
+fn move_file_refuses_symlink_destination() {
+    let home = Home::new();
+    let src = home.0.root.join("src.zip");
+    let target = home.0.root.join("target.zip");
+    let link = home.0.root.join("link.zip");
+    fs::write(&src, b"new").unwrap();
+    fs::write(&target, b"old").unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert!(move_file(&src, &link, None).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"old");
 }

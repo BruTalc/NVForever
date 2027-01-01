@@ -806,6 +806,9 @@ struct Release {
     changelog: String,
 }
 
+const LEGACY_MAX_DOWNLOAD: u64 = 32 * 1024 * 1024;
+const MAX_PARTS: usize = 128;
+
 impl Release {
     /// Visual or Gameplay, from the permissions alone, by the source template's rule
     /// (`release_notes` in templates/codemods-repo/scripts/generate_index.py): Visual when it
@@ -900,7 +903,11 @@ impl Release {
                 .any(|name| !install::safe_leaf(name) || !fnv_install::plugins::is_plugin(name))
             || !valid_hash(&self.sha256)
             || self.size_bytes == 0
+            || self.file().len() <= 4
             || self.expanded_bytes.is_some_and(|n| n == 0)
+            || self.parts.len() > MAX_PARTS
+            || ((!self.parts.is_empty() || self.size_bytes > LEGACY_MAX_DOWNLOAD)
+                && self.expanded_bytes.is_none())
         {
             return Err(format!("Invalid release metadata for {}.", info.name));
         }
@@ -909,6 +916,7 @@ impl Release {
         seen.insert(self.file().to_ascii_lowercase());
         for part in &self.parts {
             if !token(&part.filename, 180)
+                || part.filename.len() <= 4
                 || !part.filename.ends_with(".zip")
                 || !seen.insert(part.filename.to_ascii_lowercase())
                 || !valid_hash(&part.sha256)
@@ -1137,16 +1145,22 @@ fn read_entry(
     let mut all: Vec<(String, Option<Release>)> = Vec::new();
     for (fields, new) in releases {
         if new {
-            let (version, asset) = check_unread(&fields, repo)?;
-            if !assets.insert(asset) {
+            let (version, (tag, file)) = check_unread(&fields, repo)?;
+            if !assets.insert((tag, file.to_ascii_lowercase())) {
                 return Err(format!("Duplicate release in the index for {id}."));
             }
             all.push((version, None));
         } else {
+            // Reject explicit `"parts": []` (matches schema `minItems: 1`).
+            if matches!(fields.get("parts"), Some(serde_json::Value::Array(arr)) if arr.is_empty()) {
+                return Err(format!("Invalid release metadata for {id}: parts must not be empty."));
+            }
             let release: Release = serde_json::from_value(serde_json::Value::Object(fields)).map_err(invalid)?;
             release.validate(repo)?;
-            if !assets.insert((release.tag.clone(), release.file().to_string())) {
-                return Err(format!("Duplicate release in the index for {id}."));
+            for part in release.all_parts(repo) {
+                if !assets.insert((release.tag.clone(), part.filename.to_ascii_lowercase())) {
+                    return Err(format!("Duplicate release in the index for {id}."));
+                }
             }
             all.push((release.info.version.clone(), Some(release)));
         }
@@ -1309,6 +1323,26 @@ static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
         .tls_config(tls)
         .timeout_global(Some(std::time::Duration::from_secs(35)))
+        .https_only(true)
+        .max_redirects(0)
+        .user_agent(concat!("NVForever-Launcher/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+});
+
+/// Streaming download agent with per-phase/per-read timeouts and no global body cap,
+/// so multi-GiB parts can download without aborting while stalled sockets still unblock Cancel/Quit.
+static STREAM_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_connect(Some(std::time::Duration::from_secs(15)))
+        .timeout_send_request(Some(std::time::Duration::from_secs(15)))
+        .timeout_recv_response(Some(std::time::Duration::from_secs(30)))
+        .timeout_per_read(Some(std::time::Duration::from_secs(15)))
         .https_only(true)
         .max_redirects(0)
         .user_agent(concat!("NVForever-Launcher/", env!("CARGO_PKG_VERSION")))
@@ -1501,7 +1535,7 @@ fn fetch_to_file(
         if cancel.load(Ordering::Relaxed) {
             return Err(CANCELLED_ERR.into());
         }
-        let mut response = AGENT.get(&url).call().map_err(|e| match e {
+        let mut response = STREAM_AGENT.get(&url).call().map_err(|e| match e {
             ureq::Error::StatusCode(code) => {
                 format!("GitHub returned HTTP {code} for {} ({file}).", repo.0)
             }

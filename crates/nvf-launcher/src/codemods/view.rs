@@ -82,6 +82,8 @@ pub(crate) struct Browser {
     /// Screenshot aid: the mod whose details open once a source lists it.
     open_id: Option<String>,
     rollback: Option<String>,
+    /// Whether an ordinary mod install is currently running in the launcher (`app.rs`).
+    mod_install_running: bool,
     developer: developer::Options,
     developer_popup: Option<DeveloperPopup>,
 }
@@ -366,6 +368,10 @@ impl Browser {
         };
         self.finish_operation(result);
         true
+    }
+
+    pub(crate) fn set_mod_install_running(&mut self, busy: bool) {
+        self.mod_install_running = busy;
     }
 
     pub(crate) fn install_running(&self) -> bool {
@@ -1310,6 +1316,13 @@ impl Browser {
         action: Action,
         keep_downloads: bool,
     ) {
+        if self.operation.is_some() {
+            return;
+        }
+        if self.mod_install_running && matches!(action, Action::Install { .. }) {
+            self.note = Some(("Wait for the current mod install to finish before installing a Code Mod.".into(), true));
+            return;
+        }
         let ticked = self.developer.mode;
         // Checked when the change is made, not only when its button was drawn.
         if let Err(error) = toggle::unless_running(&self.running, self.developer_game(), ticked) {

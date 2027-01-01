@@ -363,13 +363,15 @@ def validate_release(release, repo):
     url = release["download_url"]
     name = url.rsplit("/", 1)[-1] if isinstance(url, str) else ""
     expect(
-        token(name, 180) and name.endswith(".zip")
+        token(name, 180) and len(name) > 4 and name.endswith(".zip")
         and url == f"https://github.com/{repo}/releases/download/{release['tag']}/{name}",
         "Asset must be a tagged HTTPS GitHub release ZIP from this repository",
     )
+    all_assets = [(release["tag"], name.lower())]
     if "parts" in release:
         parts = release["parts"]
-        expect(isinstance(parts, list) and len(parts) >= 1, "Invalid parts list")
+        expect(isinstance(parts, list) and 1 <= len(parts) <= 128, "Invalid parts list")
+        expect("expanded_bytes" in release, "Multi-part release must declare expanded_bytes")
         seen_names = {name.lower()}
         for part in parts:
             expect(
@@ -377,12 +379,15 @@ def validate_release(release, repo):
                 "Invalid part entry",
             )
             p_name = part["filename"]
-            expect(token(p_name, 180) and p_name.endswith(".zip"), f"Invalid part filename: {p_name}")
+            expect(token(p_name, 180) and len(p_name) > 4 and p_name.endswith(".zip"), f"Invalid part filename: {p_name}")
             expect(p_name.lower() not in seen_names, f"Duplicate part filename: {p_name}")
             seen_names.add(p_name.lower())
+            all_assets.append((release["tag"], p_name.lower()))
             expect(matches(re.compile("[a-f0-9]{64}"), part["sha256"]), "Invalid part SHA-256")
             expect(type(part["size_bytes"]) is int and part["size_bytes"] > 0, "Invalid part size")
-    return release["tag"], name
+    elif release["size_bytes"] > 32 * 1024 * 1024:
+        expect("expanded_bytes" in release, "Release over 32 MiB must declare expanded_bytes")
+    return all_assets
 
 
 def validate_catalog(catalog, repo):
@@ -407,9 +412,11 @@ def validate_catalog(catalog, repo):
         expect(isinstance(history, list), "Invalid version history")
         versions = set()
         for release in [current, *history]:
-            asset = validate_release(release, repo)
-            expect(asset not in assets and release["version"] not in versions, "Duplicate release")
-            assets.add(asset)
+            rel_assets = validate_release(release, repo)
+            expect(release["version"] not in versions, "Duplicate release")
+            for asset in rel_assets:
+                expect(asset not in assets, "Duplicate release")
+                assets.add(asset)
             versions.add(release["version"])
             expect(precedence(release["version"]) <= precedence(current["version"]), "Version history is newer than current release")
 

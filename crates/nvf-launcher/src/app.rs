@@ -2349,6 +2349,7 @@ impl eframe::App for App {
             }
             Page::Mods => self.mods_page(ui),
             Page::CodeMods => {
+                self.code_mods.set_mod_install_running(self.install_job.is_some());
                 self.code_mods.page(ui, self.home.as_ref(), &self.ini_text);
                 // Read again for its text only: `reload_ini` would drop unsaved settings.
                 if self.code_mods.take_ini_changed() {

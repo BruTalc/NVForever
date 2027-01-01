@@ -44,6 +44,9 @@ const MAX_SCRIPT_BYTES: u64 = 128 * 1024;
 const MAX_TOTAL_SCRIPT_BYTES: u64 = 512 * 1024;
 const MAX_ZIP_RATIO: u64 = 100;
 const MIN_RATIO_FLOOR: u64 = 4 * 1024;
+const LEGACY_MAX_EXPANDED: u64 = 64 * 1024 * 1024;
+const LEGACY_MAX_FILES: usize = 1024;
+const MAX_LARGE_FILES: usize = 100_000;
 const SPACE_HEADROOM: u64 = 64 * 1024 * 1024;
 pub(super) const LARGE_CONFIRM_BYTES: u64 = 256 * 1024 * 1024;
 const KEEP_PREF: &str = "keep-downloads.json";
@@ -90,8 +93,12 @@ impl InstallProgress {
     }
 
     fn set_stage(&self, part_index: usize, phase: InstallPhase, total: u64) {
+        self.set_stage_with_done(part_index, phase, 0, total);
+    }
+
+    fn set_stage_with_done(&self, part_index: usize, phase: InstallPhase, done: u64, total: u64) {
         self.part_index.store(part_index, Ordering::Relaxed);
-        self.bytes_done.store(0, Ordering::Relaxed);
+        self.bytes_done.store(done, Ordering::Relaxed);
         self.bytes_total.store(total, Ordering::Relaxed);
         if let Ok(mut guard) = self.phase.lock() {
             *guard = phase;
@@ -157,10 +164,10 @@ fn existing_ancestor(path: &Path) -> &Path {
     let mut cur = path;
     while !cur.exists() {
         let Some(parent) = cur.parent() else {
-            break;
+            return Path::new(".");
         };
         if parent.as_os_str().is_empty() {
-            break;
+            return Path::new(".");
         }
         cur = parent;
     }
@@ -224,8 +231,9 @@ pub(super) fn required_free_space(
             .into_iter()
             .filter_map(|part| {
                 let p = kept_part_path(home, id, &release.info.version, &part.filename);
-                fs::metadata(p)
+                metadata(&p)
                     .ok()
+                    .flatten()
                     .filter(|m| m.is_file() && m.len() == part.size_bytes)
                     .map(|m| m.len())
             })
@@ -268,15 +276,15 @@ fn verify_local_file(
     expected_sha256: &str,
     cancel: &AtomicBool,
     on_bytes: &mut dyn FnMut(u64),
-) -> Result<bool, String> {
-    let meta = match fs::metadata(path) {
-        Ok(m) if m.is_file() => m,
-        Ok(_) => return Ok(false),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+) -> Result<Option<File>, String> {
+    let meta = match metadata(path) {
+        Ok(Some(m)) if m.is_file() => m,
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
     if meta.len() != expected_size {
-        return Ok(false);
+        return Ok(None);
     }
     let mut file = File::open(path).map_err(string)?;
     let mut hasher = Sha256::new();
@@ -292,27 +300,50 @@ fn verify_local_file(
         }
         total = total.saturating_add(n as u64);
         if total > expected_size {
-            return Ok(false);
+            return Ok(None);
         }
         hasher.update(&buf[..n]);
         on_bytes(n as u64);
     }
-    if total != expected_size {
-        return Ok(false);
+    if total != expected_size || format!("{:x}", hasher.finalize()) != expected_sha256 {
+        return Ok(None);
     }
-    Ok(format!("{:x}", hasher.finalize()) == expected_sha256)
+    file.seek(SeekFrom::Start(0)).map_err(string)?;
+    Ok(Some(file))
 }
 
-fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+fn move_file(from: &Path, to: &Path, game: Option<&GameInstall>) -> io::Result<()> {
+    guard_write(to, game).map_err(io::Error::other)?;
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent)?;
+    }
+    // Refuse replacing a symlink/reparse point or directory at the destination.
+    if let Some(existing) = metadata(to)? {
+        if !existing.is_file() {
+            return Err(io::Error::other("Expected a regular file at cache destination."));
+        }
     }
     match fs::rename(from, to) {
         Ok(()) => Ok(()),
         Err(_) => {
-            fs::copy(from, to)?;
-            let _ = fs::remove_file(from);
-            Ok(())
+            let parent = to.parent().unwrap_or_else(|| Path::new("."));
+            let name = to.file_name().and_then(|n| n.to_str()).unwrap_or("part");
+            let tmp = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+            let copy_res = (|| -> io::Result<()> {
+                let mut src = File::open(from)?;
+                let mut dst = File::create_new(&tmp)?;
+                io::copy(&mut src, &mut dst)?;
+                dst.sync_all()?;
+                drop(dst);
+                fs::rename(&tmp, to)?;
+                Ok(())
+            })();
+            if copy_res.is_err() {
+                let _ = fs::remove_file(&tmp);
+            } else {
+                let _ = fs::remove_file(from);
+            }
+            copy_res
         }
     }
 }
@@ -990,7 +1021,6 @@ pub(super) fn install(
     may_change: &dyn Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     prepare(repo, id, release)?;
-    check_free_space(home, repo, id, release, keep_downloads)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(CANCELLED_ERR.into());
     }
@@ -999,7 +1029,10 @@ pub(super) fn install(
     check_sums(repo, release, &sums)?;
     let parts = release.all_parts(repo);
     progress.set_stage(1, InstallPhase::Checking, release.total_download_bytes());
-    let _lock = lock(home)?;
+    // Hold a dedicated codemod-install lock across staging/download/unpack so `lock(home)`
+    // (used for NVForever.ini / Settings saves and the game itself) is not blocked during
+    // multi-GiB downloads.
+    let _install_lock = lock_codemod_install(home)?;
     let ini = ini_text(home).map_err(string)?;
     let game = game_install(&ini);
     guard_write(&home.root, game.as_ref()).map_err(string)?;
@@ -1009,19 +1042,13 @@ pub(super) fn install(
     make_dir(&root).map_err(string)?;
     let target = root.join(id);
     let backup = state.join(format!("previous-{id}"));
-    recover_swap(&target, &backup)?;
-    verify_owner(&target, repo, previous)?;
-    if previous.is_some_and(|r| r.pinned) && !pin {
-        return Err("Unpin the installed version before updating.".into());
-    }
-    if previous.is_some_and(|r| r.changed(release)) {
-        return Err("The source changed this package without a new version.".into());
-    }
-
     let stage = state.join("staging");
     let part_tmp = state.join(PART_TMP);
+    // Clean stale staging/temp directories BEFORE checking free space so leftover files from
+    // a crashed prior install do not cause false out-of-space failures.
     remove_tree(&stage).map_err(string)?;
     remove_tree(&part_tmp).map_err(string)?;
+    check_free_space(home, repo, id, release, keep_downloads)?;
     make_dir(&stage).map_err(string)?;
     make_dir(&part_tmp).map_err(string)?;
     let result = (|| {
@@ -1035,12 +1062,12 @@ pub(super) fn install(
             let part_num = idx + 1;
             let kept = kept_part_path(home, id, &release.info.version, &part.filename);
             progress.set_stage(part_num, InstallPhase::Verifying, part.size_bytes);
-            let reused =
+            let verified =
                 verify_local_file(&kept, part.size_bytes, &part.sha256, cancel, &mut |n| {
                     progress.add_bytes(n);
                 })?;
-            let (part_path, is_temp) = if reused {
-                (kept, false)
+            let (mut file, temp_to_remove) = if let Some(handle) = verified {
+                (handle, None)
             } else {
                 progress.set_stage(part_num, InstallPhase::Downloading, part.size_bytes);
                 let tmp_file = part_tmp.join(&part.filename);
@@ -1055,18 +1082,24 @@ pub(super) fn install(
                     &mut |n| progress.add_bytes(n),
                 )?;
                 if keep_downloads {
-                    move_file(&tmp_file, &kept).map_err(string)?;
-                    (kept, false)
+                    move_file(&tmp_file, &kept, game.as_ref()).map_err(string)?;
+                    let handle = File::open(&kept).map_err(string)?;
+                    (handle, None)
                 } else {
-                    (tmp_file, true)
+                    let handle = File::open(&tmp_file).map_err(string)?;
+                    (handle, Some(tmp_file))
                 }
             };
             may_change()?;
-            let mut file = File::open(&part_path).map_err(string)?;
-            let part_unpacked_est = release.expanded_bytes.unwrap_or(part.size_bytes);
-            progress.set_stage(part_num, InstallPhase::Unpacking, part_unpacked_est);
+            let part_file_len = file.metadata().map_err(string)?.len();
+            if let Some(exp) = release.expanded_bytes {
+                progress.set_stage_with_done(part_num, InstallPhase::Unpacking, unpacked_total, exp);
+            } else {
+                progress.set_stage(part_num, InstallPhase::Unpacking, part.size_bytes);
+            }
             let unpack_res = unpack_part(
                 &mut file,
+                part_file_len,
                 &stage,
                 &mut names,
                 &mut unpacked_total,
@@ -1075,8 +1108,8 @@ pub(super) fn install(
                 progress,
             );
             drop(file);
-            if is_temp {
-                let _ = fs::remove_file(&part_path);
+            if let Some(tmp_path) = temp_to_remove {
+                let _ = fs::remove_file(&tmp_path);
             }
             unpack_res?;
         }
@@ -1086,9 +1119,23 @@ pub(super) fn install(
             return Err(CANCELLED_ERR.into());
         }
         may_change()?;
+        // Acquire the shared home lock only for the brief commit/swap phase.
+        let _home_lock = lock(home)?;
+        let ini_now = ini_text(home).map_err(string)?;
+        let game_now = game_install(&ini_now);
+        guard_write(&home.root, game_now.as_ref()).map_err(string)?;
+        refuse_data_collision(game_now.as_ref(), id)?;
+        recover_swap(&target, &backup)?;
+        verify_owner(&target, repo, previous)?;
+        if previous.is_some_and(|r| r.pinned) && !pin {
+            return Err("Unpin the installed version before updating.".into());
+        }
+        if previous.is_some_and(|r| r.changed(release)) {
+            return Err("The source changed this package without a new version.".into());
+        }
         finalize_install(
             home,
-            game.as_ref(),
+            game_now.as_ref(),
             repo,
             id,
             release,
@@ -1213,9 +1260,11 @@ fn install_parts_for_test(
             let tmp = part_tmp.join(&spec.filename);
             fs::write(&tmp, bytes).map_err(string)?;
             let mut file = File::open(&tmp).map_err(string)?;
+            let part_file_len = file.metadata().map_err(string)?.len();
             progress.set_stage(idx + 1, InstallPhase::Unpacking, spec.size_bytes);
             let res = unpack_part(
                 &mut file,
+                part_file_len,
                 &stage,
                 &mut names,
                 &mut unpacked_total,
@@ -1701,6 +1750,48 @@ fn take_lock_calls() -> usize {
 /// How long the launcher waits for the game to write its settings (`nvf_play::ini_file`).
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// Dedicated lock for concurrent Code Mod staging/downloads so `lock(home)` (`NVForever.ini`)
+/// remains free for launcher Settings saves and game writes during multi-GiB transfers.
+struct InstallLock(File);
+
+impl Drop for InstallLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_codemod_install(home: &EngineHome) -> Result<InstallLock, String> {
+    guard_write(&home.root, None).map_err(string)?;
+    let dir = home.root.join(BROWSER);
+    make_dir(&dir).map_err(string)?;
+    let path = dir.join("install.lock");
+    if metadata(&path).map_err(string)?.is_some_and(|m| !m.is_file()) {
+        return Err("Expected a regular file for the Code Mod install lock.".into());
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(string)?;
+    let start = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(InstallLock(file)),
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(format!("Could not lock the Code Mod installer: {e}"))
+            }
+            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() >= LOCK_WAIT => {
+                return Err("Another Code Mod install is already running. Try again when it finishes.".into())
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+}
+
 /// The home's lock, which the game takes too while it writes its settings (#10911).
 pub(crate) fn lock(home: &EngineHome) -> Result<HomeLock, String> {
     #[cfg(test)]
@@ -1907,7 +1998,7 @@ fn zip64_directory_file(
     Ok((offset, start, size, entries))
 }
 
-fn check_central_directory_file(file: &mut File) -> Result<(u64, usize), String> {
+fn check_central_directory_file(file: &mut File, max_entries: usize) -> Result<(u64, usize), String> {
     const FOOTER_BYTES: usize = 22;
     const HEADER_BYTES: usize = 46;
     let file_len = file.metadata().map_err(string)?.len();
@@ -1963,7 +2054,7 @@ fn check_central_directory_file(file: &mut File) -> Result<(u64, usize), String>
             )
         };
 
-    if declared == 0 {
+    if declared == 0 || declared > max_entries as u64 {
         return Err("Archive file count is outside the allowed range.".into());
     }
     if start.checked_add(size) != Some(end) {
@@ -2014,8 +2105,10 @@ fn check_zip_ratio(uncompressed: u64, compressed: u64) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn unpack_part(
     file: &mut File,
+    part_file_len: u64,
     stage: &Path,
     names: &mut BTreeMap<String, (String, bool, bool)>,
     unpacked_total: &mut u64,
@@ -2023,13 +2116,25 @@ fn unpack_part(
     cancel: &AtomicBool,
     progress: &InstallProgress,
 ) -> Result<(), String> {
-    // Duplicate names must fail before ZipArchive allocates its index.
-    let (directory_start, count) = check_central_directory_file(file)?;
+    let max_files = if expected_expanded.is_some() {
+        MAX_LARGE_FILES
+    } else {
+        LEGACY_MAX_FILES
+    };
+    let remaining_entries = max_files.saturating_sub(names.len());
+    if remaining_entries == 0 {
+        return Err("Archive file count is outside the allowed range.".into());
+    }
+    // Duplicate names and excessive entry counts must fail before ZipArchive allocates its index.
+    let (directory_start, count) = check_central_directory_file(file, remaining_entries)?;
     file.seek(SeekFrom::Start(0)).map_err(string)?;
     let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(string)?;
     if zip.central_directory_start() != directory_start || zip.len() != count {
         return Err("The ZIP index does not match its central directory.".into());
     }
+    let mut part_compressed_sum: u64 = 0;
+    let mut part_unpacked: u64 = 0;
+    let mut part_entries: u64 = 0;
     let mut buf = vec![0u8; STREAM_CHUNK_BYTES];
     for i in 0..zip.len() {
         if cancel.load(Ordering::Relaxed) {
@@ -2077,6 +2182,9 @@ fn unpack_part(
             is_directory = true;
             explicit = false;
         }
+        if names.len() > max_files {
+            return Err("Archive file count is outside the allowed range.".into());
+        }
         let out = stage.join(name);
         if is_dir {
             fs::create_dir_all(out).map_err(string)?;
@@ -2084,13 +2192,32 @@ fn unpack_part(
         }
         let size = entry.size();
         let compressed = entry.compressed_size();
+        // Bound spoofable ZIP header `compressed_size` against the real on-disk archive length.
+        part_compressed_sum = part_compressed_sum
+            .checked_add(compressed)
+            .ok_or("Archive compressed size overflowed.")?;
+        if compressed > part_file_len || part_compressed_sum > part_file_len {
+            return Err("Archive entry compressed size exceeds the archive size.".into());
+        }
         check_zip_ratio(size, compressed)?;
-        if let Some(exp) = expected_expanded {
-            if size > exp.saturating_sub(*unpacked_total) {
-                return Err(
-                    "Extracted archive size exceeds the declared expanded_bytes.".into(),
-                );
-            }
+        let cap = expected_expanded.unwrap_or(LEGACY_MAX_EXPANDED);
+        if size > cap.saturating_sub(*unpacked_total) {
+            let msg = if expected_expanded.is_some() {
+                "Extracted archive size exceeds the declared expanded_bytes."
+            } else {
+                "Extracted archive size exceeds the 64 MiB limit for releases without expanded_bytes."
+            };
+            return Err(msg.into());
+        }
+        part_entries = part_entries.saturating_add(1);
+        part_unpacked = part_unpacked
+            .checked_add(size)
+            .ok_or("Extracted archive size overflowed.")?;
+        let part_budget = part_file_len
+            .saturating_mul(MAX_ZIP_RATIO)
+            .saturating_add(part_entries.saturating_mul(MIN_RATIO_FLOOR));
+        if part_unpacked > part_budget {
+            return Err("Archive exceeds the maximum compression ratio.".into());
         }
         fs::create_dir_all(out.parent().ok_or("Invalid archive path.")?).map_err(string)?;
         let mut dst = File::create_new(out).map_err(string)?;
