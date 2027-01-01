@@ -217,19 +217,29 @@ numeric encoding.
   | then another round won, still at level 1 | not started, twice at each |
   | the winnings set to level 2, then rounds lost, then one won | started by the win, both |
 
+  Levels 1 and 2 are measured here and level 3 with YUP (job p403, below). That level 4 does
+  the same is [hypothesis], and so is that a level the quest was started for, lowered by a
+  script and then won again, starts nothing.
+
   NVForever does the same (`fnv_game::casino::add_earnings`), and saves the level it last
   started the quest for (`PlayerState::casino_comp_levels`). A round that gives back what was
   bet counts as not won, JohnnyGuitar's SetCasinoWinningsLevel and ITR's SetCasinoBan as no
   round, and a level won while the quest runs as started for [hypothesis: not measured].
 - A save from before that field counts the quest as started for the level the player has
   there, if the quest runs or its script has ever run; where it never ran, the next win
-  starts it [design]. Those builds started it after any round from level 1 up, and one start
-  more could give a reward twice: at Vikki & Vance the script marks level 1, the floor
+  starts it [design]. Builds from #7299 on (0.10) started it after any round from level 1 up, and
+  one start more could give a reward twice: at Vikki & Vance the script marks level 1, the floor
   manager sets off, the player wins up to level 2, and he gives the level 2 reward and stops
   the quest before the script has marked level 2 [observed: FalloutNV.esm, SCPT 0x00161E90,
-  INFO 0x00163183 to 0x00163185]. The cost: a level reached in such a save by other means than
-  a round gives no reward. The winnings, the levels and this field are the game's, not the
-  character's: a co-op guest's own save keeps its own (coop-save.md §1).
+  INFO 0x00163183 to 0x00163185]. The cost: a reward such a save still waits for does not
+  come, where the script has run:
+  - A level reached by other means than a round.
+  - A save from 0.9.2 or older, whose builds never started the quest: at The Tops, Gomorrah
+    and the Ultra-Luxe it runs from the start of the game, so level 1's reward was given and
+    stopped it, and level 2, reached after that, got none (#7219). It gets none now either;
+    level 3 does. Such a save looks the same as one in which a second start would pay twice.
+
+  The winnings, the levels and this field are the game's, not the character's: a co-op guest's own save keeps its own (coop-save.md §1).
 - With YUP (#10997) the tables of a casino can stay shut, in the original too. Its script for
   Vikki & Vance marks one level each time it runs, the lowest reached and not marked yet, and
   the tables there do nothing while the level the player has is not marked [observed: YUP -

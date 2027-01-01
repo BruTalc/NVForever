@@ -146,8 +146,9 @@ pub fn set_winnings_level(g: &mut Game, args: &[fnv_script::vm::XVal]) -> Result
 /// The casino's winnings quest (CSNO DATA `casino_winnings_quest`) is started by the first
 /// round won at each winnings level from 1 up ([`add_earnings`]). A lost round, no round, the
 /// scripts' setters and a second win at the same level start nothing [observed, #7219, #10997,
-/// jobs p395, p398 and p402: blackjack.md §4 "The winnings quest"]. Its script gives the comp
-/// of each level once (its own `smallfry`, `bigwinner`, `whale` and `banned` flags), and the
+/// jobs p395, p398, p402 and p403, levels 1 to 3: blackjack.md §4 "The winnings quest";
+/// hypothesis: level 4, and a level lowered by a script and won again starting nothing]. Its
+/// script gives the comp of each level once (its own `smallfry`, `bigwinner`, `whale` and `banned` flags), and the
 /// comp lines' end scripts stop it. Returns the quest started.
 fn start_winnings_quest(g: &mut Game, casino: FormId) -> Option<FormId> {
     let level = g.player.casino_levels.get(&casino).copied().unwrap_or(0);
@@ -173,10 +174,12 @@ pub fn note_level(g: &mut Game, casino: FormId) {
 
 /// A save from before `PlayerState::casino_comp_levels`: a casino's winnings quest counts as
 /// started for the level the player has there when its script has run or the quest runs, as
-/// those builds started it after any round from level 1 up. Started once more, it could give
-/// a reward twice: at Vikki & Vance the floor manager can hand over level 2 before the script
+/// builds from #7299 on started it after any round from level 1 up. Started once more, it could
+/// give a reward twice: at Vikki & Vance the floor manager can hand over level 2 before the script
 /// has marked it (blackjack.md §4). Where the script never ran it has given nothing, and the
-/// next win starts it [design].
+/// next win starts it. The cost: builds up to 0.9.2 never started it, so a save of theirs at
+/// level 2 of a casino whose quest runs from the start of the game (The Tops, Gomorrah, the
+/// Ultra-Luxe) may miss that level's reward; it looks the same as one that had it [design].
 pub(crate) fn read_older_save(g: &mut Game) {
     let older: Vec<(FormId, i32)> =
         g.player.casino_levels.iter().filter(|(c, _)| !g.player.casino_comp_levels.contains_key(c)).map(|(&c, &l)| (c, l)).collect();

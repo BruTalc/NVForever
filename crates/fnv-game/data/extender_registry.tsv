@@ -2739,7 +2739,7 @@ setcasinomaxwinnings	nvse_lutana	partial	Stores the limit for this session and r
 setcasinonumdecks	nvse_lutana	partial	Stores the deck count for this session and for its getter, but blackjack deals from the casino record count.
 setcasinoreelstops	nvse_lutana	partial	Stores one symbol stop count for this session and for its getter, but slots still spin using the casino record stops.
 setcasinoshufflepercent	nvse_lutana	partial	Stores the shuffle share for this session and for its getter, but blackjack builds its shoe from the casino record share.
-setcasinowinnings	nvse_jg3	implemented	Sets net player earnings (truncated, saturating) and recomputes winnings level and quest via casino::add_earnings, tested.
+setcasinowinnings	nvse_jg3	implemented	Sets net player earnings (truncated, saturating) and recomputes the winnings level via casino::add_earnings; starts no winnings quest (blackjack.md §4), tested.
 setcaughtpcpickpocketting	nvse_sup4	review	Sets and reads saved extra.caught_pickpocket on non-player subject (consumed by pickpocket refusal), tested on placed ref. Original probes returned 0,0,0 unresolved.
 setcellclimate	nvse_jip4	partial	CELL/CLMT-checked XCCM session override read back by GetCellClimate. Exterior climate/sky still uses authored XCCM. Omitted arg clears, explicit null/wrong type is a no-op [observed].
 setcellencounterzone	nvse_jg2	implemented	Sets or clears the cell's zone in the world session map and returns 1 (0 for a non-CELL cell or a non-zone argument). World::zone_of and level_at consume it, and set/read/clear was probed through GetCellEncounterZone.
