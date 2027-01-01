@@ -250,24 +250,44 @@ pub(super) fn required_free_space(
     }
 }
 
+pub(super) fn needs_large_confirm(release: &Release) -> bool {
+    let download = release.total_download_bytes();
+    let expanded = release.expanded_bytes.unwrap_or(download);
+    download > LARGE_CONFIRM_BYTES || expanded > LARGE_CONFIRM_BYTES
+}
+
+pub(super) fn check_free_space_with(
+    needed: u64,
+    avail: io::Result<u64>,
+    require_space_check: bool,
+) -> Result<(u64, Option<u64>), String> {
+    match avail {
+        Ok(avail) if avail < needed => Err(format!(
+            "Needs {} free, only {} available.",
+            format_bytes(needed),
+            format_bytes(avail)
+        )),
+        Ok(avail) => Ok((needed, Some(avail))),
+        Err(e) if require_space_check => {
+            Err(format!("Could not check available disk space: {e}"))
+        }
+        Err(_) => Ok((needed, None)),
+    }
+}
+
 pub(super) fn check_free_space(
     home: &EngineHome,
     repo: &Repo,
     id: &str,
     release: &Release,
     keep_downloads: bool,
-) -> Result<(u64, u64), String> {
+) -> Result<(u64, Option<u64>), String> {
     let needed = required_free_space(home, repo, id, release, keep_downloads);
-    let avail = available_space(&home.root)
-        .map_err(|e| format!("Could not check available disk space: {e}"))?;
-    if avail < needed {
-        return Err(format!(
-            "Needs {} free, only {} available.",
-            format_bytes(needed),
-            format_bytes(avail)
-        ));
-    }
-    Ok((needed, avail))
+    check_free_space_with(
+        needed,
+        available_space(&home.root),
+        needs_large_confirm(release),
+    )
 }
 
 fn verify_local_file(
@@ -1471,6 +1491,11 @@ pub(super) fn recover_pending(home: &EngineHome) -> Result<(), String> {
     if !directory_exists(&state).map_err(string)? {
         return Ok(());
     }
+    // Preserve lock order `install.lock` -> `home.lock` and skip cleanup when another launcher
+    // instance holds `install.lock` for an active download or unpack.
+    let Some(_install_lock) = try_lock_codemod_install(home)? else {
+        return Ok(());
+    };
     let _lock = lock(home)?;
     remove_tree(&state.join("staging")).map_err(string)?;
     remove_tree(&state.join(PART_TMP)).map_err(string)?;
@@ -1760,7 +1785,7 @@ impl Drop for InstallLock {
     }
 }
 
-fn lock_codemod_install(home: &EngineHome) -> Result<InstallLock, String> {
+fn open_codemod_install_lock(home: &EngineHome) -> Result<File, String> {
     guard_write(&home.root, None).map_err(string)?;
     let dir = home.root.join(BROWSER);
     make_dir(&dir).map_err(string)?;
@@ -1768,13 +1793,28 @@ fn lock_codemod_install(home: &EngineHome) -> Result<InstallLock, String> {
     if metadata(&path).map_err(string)?.is_some_and(|m| !m.is_file()) {
         return Err("Expected a regular file for the Code Mod install lock.".into());
     }
-    let file = fs::OpenOptions::new()
+    fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(path)
-        .map_err(string)?;
+        .map_err(string)
+}
+
+fn try_lock_codemod_install(home: &EngineHome) -> Result<Option<InstallLock>, String> {
+    let file = open_codemod_install_lock(home)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(InstallLock(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(format!("Could not lock the Code Mod installer: {e}"))
+        }
+    }
+}
+
+fn lock_codemod_install(home: &EngineHome) -> Result<InstallLock, String> {
+    let file = open_codemod_install_lock(home)?;
     let start = std::time::Instant::now();
     loop {
         match file.try_lock() {
@@ -2199,7 +2239,12 @@ fn unpack_part(
         if compressed > part_file_len || part_compressed_sum > part_file_len {
             return Err("Archive entry compressed size exceeds the archive size.".into());
         }
-        check_zip_ratio(size, compressed)?;
+        // Only apply compression-ratio guards when `expanded_bytes` is declared; legacy releases
+        // stay bounded by LEGACY_MAX_EXPANDED (64 MiB) and LEGACY_MAX_FILES (1,024) so already
+        // published deflated packages with highly compressible files still install.
+        if expected_expanded.is_some() {
+            check_zip_ratio(size, compressed)?;
+        }
         let cap = expected_expanded.unwrap_or(LEGACY_MAX_EXPANDED);
         if size > cap.saturating_sub(*unpacked_total) {
             let msg = if expected_expanded.is_some() {
@@ -2213,11 +2258,13 @@ fn unpack_part(
         part_unpacked = part_unpacked
             .checked_add(size)
             .ok_or("Extracted archive size overflowed.")?;
-        let part_budget = part_file_len
-            .saturating_mul(MAX_ZIP_RATIO)
-            .saturating_add(part_entries.saturating_mul(MIN_RATIO_FLOOR));
-        if part_unpacked > part_budget {
-            return Err("Archive exceeds the maximum compression ratio.".into());
+        if expected_expanded.is_some() {
+            let part_budget = part_file_len
+                .saturating_mul(MAX_ZIP_RATIO)
+                .saturating_add(part_entries.saturating_mul(MIN_RATIO_FLOOR));
+            if part_unpacked > part_budget {
+                return Err("Archive exceeds the maximum compression ratio.".into());
+            }
         }
         fs::create_dir_all(out.parent().ok_or("Invalid archive path.")?).map_err(string)?;
         let mut dst = File::create_new(out).map_err(string)?;

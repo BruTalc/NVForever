@@ -804,11 +804,7 @@ impl Browser {
                     installed,
                     pin,
                 } => {
-                    let download = release.total_download_bytes();
-                    let expanded = release.expanded_bytes.unwrap_or(download);
-                    if download > install::LARGE_CONFIRM_BYTES
-                        || expanded > install::LARGE_CONFIRM_BYTES
-                    {
+                    if install::needs_large_confirm(&release) {
                         let keep = self.keep_downloads;
                         let needed_bytes =
                             install::required_free_space(home, &repo, &id, &release, keep);

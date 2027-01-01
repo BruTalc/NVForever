@@ -890,6 +890,24 @@ class GeneratorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_catalog(cat, repo)
 
+    def test_warns_when_single_file_exceeds_engine_read_package_file_limit(self):
+        folder = self.mod("huge-file-mod", version="1.0.0")
+        assets = folder / "assets"
+        assets.mkdir()
+        huge = assets / "oversized.bin"
+        with huge.open("wb") as stream:
+            stream.seek(65 * 1024 * 1024 - 1)
+            stream.write(b"\0")
+        out = self.root / "huge-out"
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            generate(self.root, out, REPO, "v1.0.0", STAMP, part_size=80 * 1024 * 1024)
+        self.assertIn("assets/oversized.bin", stderr.getvalue())
+        self.assertIn("64 MiB read-package-file limit", stderr.getvalue())
+        index = self.index(out)
+        validate_catalog(index, REPO)
+        self.assertIn("parts", index["mods"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

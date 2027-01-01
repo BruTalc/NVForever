@@ -18,6 +18,8 @@ import zlib
 LEGACY_MAX_DOWNLOAD = 32 * 1024 * 1024
 MAX_COMPONENT = 32 * 1024 * 1024
 LEGACY_MAX_EXPANDED = 64 * 1024 * 1024
+# The game's per-file package read cap (crates/fnv-codemod/src/phase4a.rs::MAX_PACKAGE_FILE_BYTES).
+ENGINE_MAX_PACKAGE_FILE = 64 * 1024 * 1024
 MAX_METADATA = 1024 * 1024
 MAX_MANIFEST = 64 * 1024
 MAX_PICTURE = 512 * 1024
@@ -726,7 +728,13 @@ def package(folder, info, component, output_dir, stem, fnvtool, *, part_size=DEF
                 value = (path, i == len(parts))
                 expect(key not in names or names[key] == value, f"Archive path collision: {path}")
                 names[key] = value
-            expanded_bytes += source.stat().st_size
+            file_size = source.stat().st_size
+            if file_size > ENGINE_MAX_PACKAGE_FILE:
+                print(
+                    f"Warning: {name} is {file_size} bytes, which exceeds the engine's 64 MiB read-package-file limit.",
+                    file=sys.stderr,
+                )
+            expanded_bytes += file_size
             dest = staged / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)

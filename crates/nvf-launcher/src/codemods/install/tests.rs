@@ -652,7 +652,11 @@ fn check_central_directory(bytes: &[u8]) -> Result<(u64, usize), String> {
     check_central_directory_file(&mut file, MAX_LARGE_FILES)
 }
 
-fn unpack(bytes: &[u8], stage: &Path) -> Result<(), String> {
+fn unpack_with_expanded(
+    bytes: &[u8],
+    stage: &Path,
+    expected_expanded: Option<u64>,
+) -> Result<(), String> {
     let (_tmp, mut file) = write_temp_zip(bytes);
     let mut names = BTreeMap::new();
     let mut total = 0u64;
@@ -664,10 +668,14 @@ fn unpack(bytes: &[u8], stage: &Path) -> Result<(), String> {
         stage,
         &mut names,
         &mut total,
-        None,
+        expected_expanded,
         &cancel,
         &progress,
     )
+}
+
+fn unpack(bytes: &[u8], stage: &Path) -> Result<(), String> {
+    unpack_with_expanded(bytes, stage, None)
 }
 
 #[test]
@@ -715,7 +723,7 @@ fn zip_allows_many_files_and_rejects_ratio_bomb_above_floor() {
         .unwrap()
         + 24;
     oversized[offset..offset + 4].copy_from_slice(&(100_000u32).to_le_bytes());
-    assert!(unpack(&oversized, &bomb_stage.0.root)
+    assert!(unpack_with_expanded(&oversized, &bomb_stage.0.root, Some(100_000))
         .unwrap_err()
         .contains("compression ratio"));
     assert_eq!(fs::read_dir(&bomb_stage.0.root).unwrap().count(), 0);
@@ -1520,7 +1528,8 @@ fn zip_ratio_check_allows_small_entries_under_floor_and_rejects_large_bombs() {
     unpack(&small_ok, &home.0.root).unwrap();
     assert_eq!(fs::read(home.0.root.join("tiny.txt")).unwrap().len(), 4096);
 
-    // 1 MiB of zeros compresses > 100x and exceeds the 4 KiB floor -> rejected.
+    // 1 MiB of zeros compresses > 100x and exceeds the 4 KiB floor -> rejected when
+    // `expanded_bytes` is declared.
     let bomb = zip(|archive| {
         archive
             .start_file(
@@ -1530,8 +1539,15 @@ fn zip_ratio_check_allows_small_entries_under_floor_and_rejects_large_bombs() {
             .unwrap();
         archive.write_all(&vec![0u8; 1024 * 1024]).unwrap();
     });
-    let err = unpack(&bomb, &Home::new().0.root).unwrap_err();
+    let err = unpack_with_expanded(&bomb, &Home::new().0.root, Some(1024 * 1024)).unwrap_err();
     assert!(err.contains("compression ratio"), "{err}");
+    // Legacy packages without `expanded_bytes` keep the 64 MiB / 1,024-file bounds instead.
+    let legacy_ok = Home::new();
+    unpack(&bomb, &legacy_ok.0.root).unwrap();
+    assert_eq!(
+        fs::read(legacy_ok.0.root.join("bomb.bin")).unwrap().len(),
+        1024 * 1024
+    );
 }
 
 #[test]
@@ -1776,4 +1792,111 @@ fn move_file_refuses_symlink_destination() {
     std::os::unix::fs::symlink(&target, &link).unwrap();
     assert!(move_file(&src, &link, None).is_err());
     assert_eq!(fs::read(&target).unwrap(), b"old");
+}
+
+#[test]
+fn legacy_deflated_highly_compressible_package_installs_without_expanded_bytes() {
+    let home = Home::new();
+    let repo = Repo("Community/CodeMods".into());
+    let toml = fixture_toml("1.0.0");
+    let zeros = vec![0u8; 1024 * 1024];
+    let bytes = zip(|archive| {
+        archive
+            .start_file("codemod.toml", SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(toml.as_bytes()).unwrap();
+        archive
+            .start_file("mod.wasm", SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(WASM).unwrap();
+        archive
+            .start_file(
+                "assets/blank.dds",
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+            )
+            .unwrap();
+        archive.write_all(&zeros).unwrap();
+    });
+    let (release, sums) = fixture_release(&repo, &toml, &bytes);
+    assert_eq!(release.expanded_bytes, None);
+    install_bytes(
+        &home.0,
+        &repo,
+        "test-mod",
+        &release,
+        None,
+        false,
+        &[],
+        sums.as_bytes(),
+        &bytes,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(home.0.root.join("codemods/test-mod/assets/blank.dds")).unwrap(),
+        zeros
+    );
+
+    // Legacy packages exceeding 64 MiB expanded are still refused.
+    let too_big = zip(|archive| {
+        archive
+            .start_file(
+                "huge.bin",
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+            )
+            .unwrap();
+        let chunk = vec![0u8; 1024 * 1024];
+        for _ in 0..65 {
+            archive.write_all(&chunk).unwrap();
+        }
+    });
+    let err = unpack(&too_big, &Home::new().0.root).unwrap_err();
+    assert!(err.contains("64 MiB limit"), "{err}");
+}
+
+#[test]
+fn recover_pending_skips_cleanup_while_install_lock_is_held() {
+    let home = Home::new();
+    let state = home.0.root.join(BROWSER);
+    let stage = state.join("staging");
+    let part_tmp = state.join(PART_TMP);
+    fs::create_dir_all(&stage).unwrap();
+    fs::create_dir_all(&part_tmp).unwrap();
+    fs::write(stage.join("partial"), b"in-progress").unwrap();
+    fs::write(part_tmp.join("p1.zip"), b"downloading").unwrap();
+
+    let guard = lock_codemod_install(&home.0).unwrap();
+    recover_pending(&home.0).unwrap();
+    assert!(stage.join("partial").is_file());
+    assert!(part_tmp.join("p1.zip").is_file());
+
+    drop(guard);
+    recover_pending(&home.0).unwrap();
+    assert!(!stage.exists());
+    assert!(!part_tmp.exists());
+}
+
+#[test]
+fn unreadable_free_space_only_blocks_packages_over_confirm_threshold() {
+    let err_small = check_free_space_with(
+        1024,
+        Err(io::Error::new(io::ErrorKind::Unsupported, "nope")),
+        false,
+    );
+    assert_eq!(err_small.unwrap(), (1024, None));
+
+    let err_large = check_free_space_with(
+        LARGE_CONFIRM_BYTES + 1,
+        Err(io::Error::new(io::ErrorKind::Unsupported, "nope")),
+        true,
+    );
+    assert!(err_large
+        .unwrap_err()
+        .contains("Could not check available disk space"));
+
+    assert!(check_free_space_with(1024, Ok(512), false)
+        .unwrap_err()
+        .contains("Needs"));
+    assert!(check_free_space_with(LARGE_CONFIRM_BYTES + 1, Ok(512), true)
+        .unwrap_err()
+        .contains("Needs"));
 }
