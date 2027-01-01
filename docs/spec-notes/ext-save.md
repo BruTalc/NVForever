@@ -125,9 +125,30 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
 - So for a field that was handed over, a script run in which GetGameRestarted came true
   leaves the value from before that run; so do the Script Runner's restart files and the
   start menu's frames. Other fields take what the mod sets [design].
-- **Still lost at a load during play** (#11228): game settings changed by script, leveled lists, form lists, base
-  containers, effect lists, perks, packages, dialogue records, keywords. Many of these are
-  additions, which a mod would make a second time under GetGameRestarted.
+- **The session's other edits go the same way** (#11228, `fnv_game::run_edits`): game
+  settings; leveled item and actor lists with their flags; form lists; base containers and
+  container respawn flags; encounter zone edits; keywords; and the values scripts set on
+  placed references and terminals (required faction rank, radius, radiation, password
+  note). None of these functions is savebaked, so what they change lasts for the session
+  (§1) [documented: Category: Savebaked Functions]; each one over a load during play is
+  [hypothesis], not measured in the original.
+- **A list is handed over whole**, and the rule for fields above holds for each list: a run
+  in which GetGameRestarted came true leaves it as it was. So a mod that adds an entry there
+  has one entry after any number of loads, as in the original, where the block runs once
+  [hypothesis: follows from the same two rules, not measured]. An addition the mod makes
+  later than that run (a queued call, a later frame) is not covered and comes twice.
+- **Additions that are in the save stay the save's.** AddFormToFormList,
+  AddItemToLeveledList, AddNPCToLeveledList and AddCreatureToLeveledList are saved
+  (actor-list-additions.md for the last two); an edited list holds them too. The new
+  process takes out those of the save the list was edited in and puts in those of the save
+  that is loaded; one a script removed from the list stays out [design]. What the
+  original's list holds when an older save is loaded is not documented: observer check
+  11228-lists-and-settings-over-a-load.
+- A list that holds a form made while the game runs (TempCloneForm) is not handed over:
+  that form is gone, and the mod's block makes both again [design].
+- **Still lost at a load during play** (#11228): effect lists of magic items, perks,
+  packages, dialogue records and destruction data. Each is a whole changed record or a
+  table of its own; they are kept at a load within one process.
 
 ## 6. Open (to observe), collected
 
@@ -160,7 +181,8 @@ The peer's save-set and save-read sets, one save made and loaded in the original
   (`Session::keywords`) and are not in the save; a runtime clone's go [hypothesis, from how
   mods use it: Titans of the New West tags its armour once a run, in a MenuMode block under
   GetGameRestarted, and reads the tags all game]. Not observed in the original yet.
-- Session setters are not kept: SetSoundTraitNumeric, LU LeveledListAddForm and
+- Session setters are not in the save: SetSoundTraitNumeric, LU LeveledListAddForm and
   LeveledListRemoveForm, ShowOff RemoveFormFromLeveledList (though its page says
-  savebaked), LNSetName, SetBaseKarma. NVForever: a load builds a new game, so all are
-  reset.
+  savebaked), LNSetName, SetBaseKarma. The save was read in the next run of the game (see
+  above), so this shows nothing of a load within one run. NVForever: a game started afresh
+  has none of them; a load during play keeps them as §5 says.

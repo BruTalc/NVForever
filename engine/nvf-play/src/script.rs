@@ -368,9 +368,9 @@ pub struct PendingGame(pub Box<fnv_game::game::GameSnapshot>, pub PathBuf, pub c
 impl ScriptState {
     /// The form edits a new run is given: this run's, or those it was given itself while its
     /// own scripts have not started (the main menu).
-    pub fn edits_to_carry(&self) -> Option<crate::session_edits::SessionEdits> {
+    pub fn edits_to_carry(&self, world: &World<'_>) -> Option<crate::session_edits::SessionEdits> {
         match &self.rt {
-            Some(rt) => crate::session_edits::SessionEdits::of(&rt.game),
+            Some(rt) => crate::session_edits::SessionEdits::of(&rt.game, world),
             None => self.session_edits.clone(),
         }
     }
@@ -1345,8 +1345,8 @@ impl Runtime {
         // The world's session edits (game settings, leveled lists, base containers, zone
         // overrides changed by script) last for the run, not in the save
         // (`fnv_sim::world::WorldSession`). Empty here as the game's session is: a load
-        // while playing starts a new run (`crate::save` module notes), where
-        // GetGameRestarted is true again and scripts make their session edits anew; kept
+        // while playing starts a new run (`crate::save` module notes), which is given the
+        // old run's edits after this (`crate::session_edits`); kept
         // for a restore within a run, and from start-menu frames. Handed over once the
         // snapshot is taken and before the game's session: `put_session` pins the loaded
         // actors the save has no leveled pins for at the levels this world reads (zone

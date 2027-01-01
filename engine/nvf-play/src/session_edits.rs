@@ -1,5 +1,6 @@
-//! Scripts' edits of the plugins' forms go with a load into the process that loads the save,
-//! or to the main menu's (`fnv_game::form_edits`, docs/spec-notes/ext-save.md §5; #11202).
+//! Scripts' edits of the plugins' forms, game settings and lists go with a load into the
+//! process that loads the save, or to the main menu's (`fnv_game::form_edits`,
+//! docs/spec-notes/ext-save.md §5; #11202, #11228).
 //! The old run writes them to a file beside the handoff's and names it on the new run's
 //! command line ([`ARG`]); the new run reads the file at its start and deletes it, so nothing
 //! stays once the game is closed and no save holds them.
@@ -18,9 +19,9 @@ pub struct SessionEdits {
 }
 
 impl SessionEdits {
-    /// `game`'s edits; none when no script changed a form.
-    pub fn of(game: &fnv_game::Game<'_>) -> Option<SessionEdits> {
-        let edits = game.form_edits();
+    /// `game`'s edits, with `world` the played world; none when no script changed anything.
+    pub fn of(game: &fnv_game::Game<'_>, world: &fnv_sim::World<'_>) -> Option<SessionEdits> {
+        let edits = game.edits_for_new_process(world);
         (!edits.is_empty()).then(|| SessionEdits { plugins: game.data.load_order.clone(), edits })
     }
 

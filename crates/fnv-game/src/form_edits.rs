@@ -31,6 +31,10 @@ pub struct FormEdits {
     acbs_flags: BTreeMap<FormId, u32>,
     power_armor: BTreeMap<FormId, bool>,
     playable: BTreeMap<FormId, bool>,
+    /// What else scripts changed for the session (`crate::run_edits`); only between two
+    /// processes ([`Game::edits_for_new_process`]), as `Session` holds it within one.
+    #[serde(default)]
+    run: crate::run_edits::RunEdits,
 }
 
 impl FormEdits {
@@ -45,6 +49,7 @@ impl FormEdits {
             + self.acbs_flags.len()
             + self.power_armor.len()
             + self.playable.len()
+            + self.run.len()
     }
 
     /// Only the edits `of` has too, with the values here.
@@ -58,6 +63,7 @@ impl FormEdits {
         self.acbs_flags.retain(|id, _| of.acbs_flags.contains_key(id));
         self.power_armor.retain(|id, _| of.power_armor.contains_key(id));
         self.playable.retain(|id, _| of.playable.contains_key(id));
+        self.run = self.run.only(&of.run);
         self
     }
 }
@@ -85,6 +91,17 @@ impl Game<'_> {
         out
     }
 
+    /// All a new process is given: [`Game::form_edits`] and the session's other edits, with
+    /// `world` the played world (`crate::run_edits`).
+    pub fn edits_for_new_process(&self, world: &fnv_sim::World<'_>) -> FormEdits {
+        FormEdits { run: self.run_edits(world), ..self.form_edits() }
+    }
+
+    /// Those of them the process before this one left, as they stand now.
+    fn carried_now(&self) -> FormEdits {
+        self.edits_for_new_process(&self.world).only(&self.carried_edits)
+    }
+
     /// Make `edits` again, over what this game has.
     pub fn put_form_edits(&mut self, edits: FormEdits) {
         self.other.acbs_flags.extend(edits.acbs_flags);
@@ -102,6 +119,9 @@ impl Game<'_> {
             self.note_ammo_change(form);
             self.playable_overrides.insert(form, playable);
             self.world.mutate_item_override(form, |ov| ov.non_playable = Some(!playable));
+        }
+        if edits.run.len() > 0 {
+            self.put_run_edits(edits.run);
         }
     }
 
@@ -145,14 +165,14 @@ impl Game<'_> {
     /// stays ([`Game::put_back_carried`]).
     pub(crate) fn hold_carried(&mut self) {
         if !self.carried_edits.is_empty() && self.carried_before.is_none() {
-            self.carried_before = Some(self.form_edits().only(&self.carried_edits));
+            self.carried_before = Some(self.carried_now());
         }
     }
 
     /// That run is over.
     pub(crate) fn put_back_carried(&mut self) {
         if let Some(before) = self.carried_before.take() {
-            if self.form_edits().only(&before) != before {
+            if self.edits_for_new_process(&self.world).only(&before) != before {
                 self.put_form_edits(before);
             }
         }
@@ -161,7 +181,7 @@ impl Game<'_> {
     /// Run `f`, the setup a start of the game does, with the carried fields left as they
     /// are (module notes).
     pub(crate) fn keep_carried_edits<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let before = (!self.carried_edits.is_empty()).then(|| self.form_edits().only(&self.carried_edits));
+        let before = (!self.carried_edits.is_empty()).then(|| self.carried_now());
         let out = f(self);
         if let Some(before) = before {
             self.carried_before = Some(before);
