@@ -180,6 +180,9 @@ pub struct Grudge {
     pub since: f64,
 }
 
+/// A cell and a position in it.
+pub type At = (Option<FormId>, [f32; 3]);
+
 /// Why an actor fought a player who is down ([`Provocations::downed`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Waiting {
@@ -187,7 +190,7 @@ pub struct Waiting {
     /// A script ordered it (`StartCombat`).
     pub ordered: bool,
     /// Where the player was in the last round: its space and its feet.
-    pub at: Option<(Option<FormId>, [f32; 3])>,
+    pub at: Option<At>,
 }
 
 /// The game settings of friendly fire and yielding [documented: GECK wiki Friendly Fire
@@ -318,7 +321,7 @@ pub struct Provocations {
     /// player was in the last round and the `Game::time` until which it is looked after: a
     /// player put somewhere else in that time respawned there, and the order ends
     /// (`Game::settle_awareness`, #11299) [design]. Not saved.
-    pub resumed: BTreeMap<(FormId, FormId), (Option<(Option<FormId>, [f32; 3])>, f64)>,
+    pub resumed: BTreeMap<(FormId, FormId), (Option<At>, f64)>,
 }
 
 impl Provocations {
