@@ -2904,6 +2904,17 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 s.held = true;
             }
         }
+        // What scripts changed in the plugins' forms in the run before the load (#11202).
+        if let Some(file) = &args.session_edits {
+            // Not into a co-op host's world (`nvf_play::session_edits`).
+            let guest = app.world().get_resource::<coop::Coop>().is_some_and(coop::Coop::is_guest);
+            match (nvf_play::session_edits::SessionEdits::read(file), app.world_mut().get_resource_mut::<nvf_play::script::ScriptState>()) {
+                (Ok(_), _) if guest => info!("scripts: a co-op guest starts without the edits of forms of the run before"),
+                (Ok(edits), Some(mut s)) => s.session_edits = Some(edits),
+                (Err(e), _) => warn!("load: the scripts' edits of forms from the run before are not taken over: {e}"),
+                (Ok(_), None) => {}
+            }
+        }
         nvf_play::save::add_save_hook(&mut app, sky::SAVE_HOOK);
     }
     if args.window_maximized && args.handoff.is_none() {
@@ -4073,7 +4084,7 @@ End)"#, Default::default()).unwrap();
 
     #[test]
     fn a_restart_for_a_load_drops_what_the_save_decides() {
-        let a: Vec<String> = ["--data", "D", "--cell", "Goodsprings", "--play", "--menu", "--pos=-1,2,3", "--new-game", "--hour", "9", "--preview-weather=Rain", "--no-music", "--load", "old", "--load-refused=old: why", "--size", "1600x900", "--window-at=-8,0", "--window-maximized", "--handoff", "f", "--handoff-window=borderless,-1920,0,1920x1080", "--adaptive-quality-step=2", "--adaptive-quality-step", "1", "--console-toggles=tgm"].map(String::from).to_vec();
+        let a: Vec<String> = ["--data", "D", "--cell", "Goodsprings", "--play", "--menu", "--pos=-1,2,3", "--new-game", "--hour", "9", "--preview-weather=Rain", "--no-music", "--load", "old", "--load-refused=old: why", "--size", "1600x900", "--window-at=-8,0", "--window-maximized", "--handoff", "f", "--handoff-window=borderless,-1920,0,1920x1080", "--adaptive-quality-step=2", "--adaptive-quality-step", "1", "--session-edits=f.edits", "--console-toggles=tgm"].map(String::from).to_vec();
         assert_eq!(restart_args(&a), ["--data", "D", "--play", "--no-music"]);
     }
 
