@@ -10,4 +10,4 @@ run_seconds = 12
 expect = [
   { re = 'tiles: HUDMainMenu: the prompt.s key "E\)" and word "Open" drawn', label = "both texts are among the drawn pieces" },
 ]
-manual = "tiles_hud_prompt_words.png: \"E)\" and the action on one line above the name, in the HUD's colour, nothing on top of each other"
+manual = "tiles_hud_prompt_words.png: \"E)\" and the action on one line above the name, centred on it, in the HUD's colour, nothing on top of each other"
