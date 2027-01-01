@@ -644,7 +644,7 @@ fn session_edits_arg(script: Option<&nvf_play::script::ScriptState>, solo: Optio
 /// The old run's side (module notes, steps 1 and 3): loads asked for while playing
 /// (`LoadRequest`) and the pause menu's return to the main menu (`MainMenuRequest`).
 /// A save not yet on disk (its thumbnail, its writer thread) is waited for.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn leave<H: crate::seams::LeaveHold>(
     (mut asked, mut to_menu, mut refused): (MessageReader<LoadRequest>, MessageReader<nvf_play::pause::MainMenuRequest>, MessageReader<nvf_play::save::LoadRefused>),
     (writes, hold, run_time): (Res<SaveWrites>, Option<Res<H>>, Option<Res<RunTime>>),
