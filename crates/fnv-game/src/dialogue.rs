@@ -1159,7 +1159,7 @@ impl<'a> Game<'a> {
                 Some(s) => self.speech_bases(s),
                 None => (crate::functions::base_of(self, speaker), self.speaker_voice_base(speaker)),
             };
-            let own = match self.voice_override(base) {
+            let own = match self.spoken_voice(placed, base) {
                 Some(vt) => voice.response_path_in_voice(info, response, vt),
                 None => voice.response_path(info, response, base),
             };
