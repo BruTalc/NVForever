@@ -3193,8 +3193,8 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `quick-loot`: Enabled
 
-- On the page: On: a container, body or (sneaking) pocket under the crosshair lists its items
-  without pausing. Activate takes, Ready Item takes all, Wait opens the menu.
+- On the page: Look at a container, body or (sneaking) pocket to list its items. Activate takes,
+  Ready Item takes all, Wait opens the menu. Off while Hide HUD hides a part.
 - In full: a Fallout 4 style list beside the crosshair for whatever the crosshair is on that
   holds items. Activate (E by default) takes the selected stack, Ready Item (R) takes everything
   (not from a pocket), Wait (T) opens the usual container or pickpocket menu, the mouse wheel
