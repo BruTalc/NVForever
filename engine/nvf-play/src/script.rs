@@ -1539,6 +1539,22 @@ impl Runtime {
         }
     }
 
+    /// Co-op, the host's: load the cells the guests stand in (`Game::set_coop_cells`) in the
+    /// played world. The game's own is a stand-in between script runs, in which what an OnLoad
+    /// block places, unlocks or moves, and the reset of a cell, would be lost. The inventory
+    /// is looked at before and after, as around the frame's scripts: an item such a block gives
+    /// the player runs its OnAdd once.
+    pub fn load_coop_cells(&mut self, sim: &mut SimState, cells: BTreeSet<FormId>) {
+        if self.game.coop_cells == cells {
+            return;
+        }
+        with_world(self, sim, |rt| {
+            rt.observe_inventory();
+            rt.game.set_coop_cells(cells);
+            rt.snapshot_inventory();
+        });
+    }
+
     /// The player is in `cell` and `Game::player_entered` ran for it ([`Runtime::follow_player`],
     /// or a seamless door crossing's `Game::complete_door_crossing`, #5771): it is not
     /// entered again, and what the cell load changed is tidied and logged.
