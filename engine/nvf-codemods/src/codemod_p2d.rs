@@ -1058,8 +1058,9 @@ pub(crate) fn pre_physics_vehicles(
                 PhysVehicleJointTarget::Vehicle(b.phys_id)
             }
             VehicleJointTarget::WorldRef(raw) => {
-                // While the vehicle waits, the reference is not loaded either.
-                waits |= !spawned && phys.world.vehicle_held(a.phys_id);
+                // While the vehicle waits, the reference is not loaded either; whether a new
+                // body waits is only known once it has been here a frame (`hold_vehicles`).
+                waits |= !spawned && (phys.world.vehicle_held(a.phys_id) || new_bodies.contains(&spec.vehicle_a));
                 PhysVehicleJointTarget::WorldRef(p2c.as_deref().map(|b| b.resolve_world_ref(raw)).unwrap_or(raw))
             }
         };
@@ -2197,6 +2198,44 @@ mod tests {
         let on = bridge.lock().vehicles[&car].last_state.pos[1];
         assert!(made(&bridge) == Some(true) && on > y && (apart(&bridge) - 240.0).abs() < 15.0, "{on}, {}", apart(&bridge));
         assert!(bridge.lock().pending_joint_broken_events.is_empty());
+    }
+
+    /// A tow chain to an object in the world, attached as the vehicle is spawned, before the
+    /// cell of both is in: it waits for the object.
+    #[test]
+    fn a_tow_chain_to_an_object_waits_for_its_cell() {
+        const LOG: u32 = 0x950;
+        let own = owner("driver");
+        let [car, chain] = [1, 2].map(|t| HandleToken::new(t).unwrap());
+        let bridge = Phase2dBridge::new();
+        let mut world = waiting_world();
+        world.insert_resource(bridge.clone());
+        bridge.apply_actions(&[
+            Phase2dCommand::DefineVehicle { spec: rolling_spec() },
+            Phase2dCommand::SpawnVehicle { token: car, vehicle_key: "buggy".into(), pos: [2000.0, 1000.0, 40.0], rot: [0.0, 0.0, 0.0, 1.0] },
+            Phase2dCommand::AttachVehicleJoint {
+                token: chain,
+                spec: VehicleJointSpec {
+                    kind: VehicleJointKind::TowChain, vehicle_a: car, target: VehicleJointTarget::WorldRef(LOG),
+                    anchor_a: [0.0, -90.0, 0.0], anchor_b: [0.0; 3], rest_length: 200.0, break_force: 0.0, winch_speed: 0.0,
+                },
+            },
+        ].map(|command| Phase2dAction::Command { owner: own.clone(), command }));
+        let made = || bridge.lock().joints.get(&chain).map(|j| j.spawned_in_phys);
+        frames(&mut world, 1);
+        assert_eq!(made(), Some(false), "not tried with the body just made");
+        frames(&mut world, 10);
+        assert_eq!(made(), Some(false), "it waits with the vehicle");
+
+        let mut phys = world.resource_mut::<PhysState>();
+        floor(&mut phys);
+        let log = fnv_phys::primitive::Primitive { bounds: [20.0; 3], kind: fnv_phys::primitive::PrimitiveKind::Box, layer: Some(u32::from(fnv_phys::layers::CLUTTER)) };
+        let mut log = fnv_phys::primitive::primitive_object(&log, fnv_phys::primitive::BoundsMeaning::HalfExtents).unwrap();
+        (log.motion, log.mass) = (fnv_collide::Motion::Dynamic, 50.0);
+        let pose = fnv_phys::RefPose { form_id: LOG, position: [2000.0, 750.0, 25.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 };
+        phys.world.add_ref(&pose, &[log]);
+        frames(&mut world, 3);
+        assert_eq!(made(), Some(true));
     }
 
     #[test]
