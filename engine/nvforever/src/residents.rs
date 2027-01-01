@@ -7620,7 +7620,7 @@ pub(crate) mod tests {
                 settled: true, arrival: None, per_frame: 1, spawning: default(), dying: default(),
                 ahead: default(), hide: default(), interior: None, light_scale: 1.0, managed: default(),
                 manage_actors: false, stats: default(), buffer: default(), centre: None,
-                waiting: default(), model_overrides: default(), travels: 0, coop_areas: default(),
+                waiting: default(), model_overrides: default(), base_models: Default::default(), travels: 0, coop_areas: default(),
             }));
         let current_root = app.world_mut().spawn((WorldRoot, PlaceRoot { slot: Slot::C }, Transform::default())).id();
         let staged_root = app.world_mut().spawn((StagedRoot, PlaceRoot { slot: Slot::B }, Transform::default())).id();
@@ -7907,7 +7907,7 @@ pub(crate) mod tests {
             settled: true, arrival: None, per_frame: 1, spawning: default(), dying: default(),
             ahead: default(), hide: default(), interior: None, light_scale: 1.0, managed: default(),
             manage_actors: false, stats: default(), buffer: default(), centre: None,
-            waiting: default(), model_overrides: default(), travels: 0, coop_areas: default(),
+            waiting: default(), model_overrides: default(), base_models: Default::default(), travels: 0, coop_areas: default(),
         };
         streamer.loaded.insert((0, 0), Entity::PLACEHOLDER);
         // Off, the row's default: nothing behind the door is handed over.
@@ -7990,7 +7990,7 @@ pub(crate) mod tests {
             settled: true, arrival: None, per_frame: 1, spawning: default(), dying: default(),
             ahead: default(), hide: default(), interior: None, light_scale: 1.0, managed: default(),
             manage_actors: false, stats: default(), buffer: default(), centre: None,
-            waiting: default(), model_overrides: default(), travels: 0, coop_areas: default(),
+            waiting: default(), model_overrides: default(), base_models: Default::default(), travels: 0, coop_areas: default(),
         };
         streamer.loaded.insert((0, 0), Entity::PLACEHOLDER);
         streamer.buffer.note_doors(&refs, world.world, None, std::iter::once((0, 0)), &world.persistent_by_grid, true);
@@ -8049,7 +8049,7 @@ pub(crate) mod tests {
             settled: true, arrival: None, per_frame: 1, spawning: default(), dying: default(),
             ahead: default(), hide: default(), interior: Some(target.0), light_scale: 1.0, managed: default(),
             manage_actors: false, stats: default(), buffer: default(), centre: None,
-            waiting: default(), model_overrides: default(), travels: 0, coop_areas: default(),
+            waiting: default(), model_overrides: default(), base_models: Default::default(), travels: 0, coop_areas: default(),
         };
         let core = &mut residents.core;
         g.loaded_cells.insert(target);
@@ -8264,7 +8264,7 @@ pub(crate) mod tests {
             settled: true, arrival: None, per_frame: 1, spawning: default(), dying: default(),
             ahead: default(), hide: default(), interior: None, light_scale: 1.0, managed: default(),
             manage_actors: false, stats: default(), buffer: default(), centre: None,
-            waiting: default(), model_overrides: default(), travels: 0, coop_areas: default(),
+            waiting: default(), model_overrides: default(), base_models: Default::default(), travels: 0, coop_areas: default(),
         };
         streamer.loaded.insert(ext_grid, Entity::PLACEHOLDER);
         streamer.buffer.note_doors(refs, world.world, None, std::iter::once(ext_grid), &world.persistent_by_grid, true);
