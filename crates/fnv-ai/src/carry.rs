@@ -1410,6 +1410,10 @@ fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
+/// How far from the player the one who speaks to another of its group turns at most, in
+/// radians: a three-quarter view, so that its face is still seen [design] (dialogue.md §4.1).
+const SPEAKER_TURN_MAX: f32 = std::f32::consts::FRAC_PI_3;
+
 fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
     hdist(from, to) >= 1.0
 }
@@ -2972,7 +2976,15 @@ impl Ai {
         if had.map(|h| h.1) != back.map(|_| to) {
             self.log(game, who, AiEvent::TalkTurn { to });
         }
-        self.turn_to(game, who, target, dt)
+        // The one who speaks stays turned to the player far enough to be seen speaking.
+        let player = (to != FormId::PLAYER_REF && game.shown_speaker() == Some(who)).then(|| goal::place_of_ref(game, FormId::PLAYER_REF)).flatten();
+        let Some(player) = player.filter(|p| p.space == target.space && usable_bearing(feet, p.pos) && usable_bearing(feet, target.pos)) else {
+            return self.turn_to(game, who, target, dt);
+        };
+        let way = |p: [f32; 3]| heading_of([p[0] - feet[0], p[1] - feet[1]]);
+        let (seen, full) = (way(player.pos), way(target.pos));
+        let off = fnv_nav::follow::heading_delta(seen, full).clamp(-SPEAKER_TURN_MAX, SPEAKER_TURN_MAX);
+        self.turn_heading(game, who, seen + off, dt)
     }
 
     /// After a conversation whose group turned to each other ([`Game::talk_faces`]): each
@@ -3968,8 +3980,16 @@ impl Ai {
         if a.fixed || !usable_bearing(a.walker.feet, to.pos) {
             return false;
         }
-        let d = [to.pos[0] - a.walker.feet[0], to.pos[1] - a.walker.feet[1]];
-        let heading = heading_of(d);
+        let heading = heading_of([to.pos[0] - a.walker.feet[0], to.pos[1] - a.walker.feet[1]]);
+        self.turn_heading(game, actor, heading, dt)
+    }
+
+    /// Turn `actor` to `heading` on the spot, over time or (no `dt`) at once; whether it may.
+    fn turn_heading(&mut self, game: &mut Game, actor: FormId, heading: f32, dt: Option<f32>) -> bool {
+        let a = self.agents.get_mut(&actor).expect("listed");
+        if a.fixed {
+            return false;
+        }
         if let Some(dt) = dt {
             a.walker.face(heading, dt);
         } else {

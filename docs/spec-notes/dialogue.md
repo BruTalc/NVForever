@@ -900,6 +900,10 @@ was not measured.
 - *Who turns:* the speaker and the member spoken to, to each other. One who speaks to the
   player, or spoke last when the choices appear, faces the player. The conversation's actor
   faces the player unless it is one of the two. Nobody else moves.
+- *How far:* the one spoken to turns all the way. The speaker turns to them, but at most 60
+  degrees from the player (`SPEAKER_TURN_MAX`), so that the player still sees the face of who
+  speaks: turned all the way to one standing farther back, a member of the Think Tank showed
+  the backs of its screens for a whole line [observed: NVForever a70ba8b1d, 2027-01-01].
 - *How:* bodies only, where they stand, at the speed an actor turns to the player at
   (`Ai::update_held`); at once where the picture is frozen. Not one on furniture, rooted or dead.
 - *After the talk* each goes back to the heading it had (`Ai::turn_back`), the conversation's
