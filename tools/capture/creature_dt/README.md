@@ -158,7 +158,7 @@ blast takes 42.5 and a frag mine's 30, with DT first 52.5 and 40; at DR 50 and D
 
 In NVForever: `make_targets.py OUT blasts moveto`, then as in the next section, about 10 minutes.
 `counts/nvforever-7655952bbd-blasts.txt` is such a run, December 31, 3:00 to 3:10 PM: DR first in all three cases. With neither DR nor DT its
-blasts took less than the original's, the mine most of all (damage-armour.md §2). Its log was in
+blasts took less than the original's, the mine most of all: that build still had the falloff from before #11176 (damage-armour.md §2). Its log was in
 `<home>\overwrite\GameRoot`, no longer in `<home>\mods\GameRoot`.
 Two starts before it were stopped from outside, by a script that watched the PC, and are not used.
 

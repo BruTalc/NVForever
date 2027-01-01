@@ -141,10 +141,10 @@ fits a multiplier applied to the Health damage at the end.
   first would be 5.35). A blast's losses follow from §2's rule with `ammo` and `part` 1.
 
   NVForever at 7655952bbd with the same scripts takes DR first as well, and a fifth at DT 200
-  with or without DR. Its blasts with neither are weaker than the original's: 124 on the
-  trooper, 118.3 and 74.8 (the mine) on the player. [hypothesis] Its falloff, which is our own
-  (combat-rules.md §11), takes something off already where the player stands on the
-  explosion: its log has the mine's blast 64 units from the player. Open.
+  with or without DR. Its blasts with neither were weaker than the original's: 124 on the
+  trooper, 118.3 and 74.8 (the mine) on the player. That build still had the old falloff, which
+  took something off where the player stands on the explosion. Since #11176 the falloff is the
+  original's (combat-rules.md §11.1); the scripts have not been played again with it.
 
 - **DT first** in the first capture [observed 2026-11-21, JIP LN's patches not stated]:
   Hunting Rifle on DT 19, DR 30: (39 − 19) × 0.7 = 14. Anti-Materiel Rifle (82.5) on DT 17,
