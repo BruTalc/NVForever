@@ -272,14 +272,14 @@ fn hostile_player<'a>(f: &'a Fixture) -> Sim<'a> {
 }
 
 /// #6960: a hostile player who comes near sets a waiting ambusher off, outside the trigger and
-/// undetected [observed]; farther off, sneaking, or no enemy, they do not.
+/// undetected, sneaking or not [observed]; farther off, or no enemy, they do not.
 #[test]
 fn a_hostile_player_who_comes_near_sets_off_an_ambusher_outside_its_trigger() {
     use fnv_game::functions::senses::Motion;
     let (actor, player) = (FormId(R_AMBUSHER), FormId::PLAYER_REF);
-    let (near, far) = ([1000.0, 1300.0, 0.0], [700.0, 1100.0, 0.0]);
+    let (near, far) = ([1000.0, 1300.0, 0.0], [600.0, 1000.0, 0.0]);
     let f = for_any_enemy();
-    for (at, sneaking, springs) in [(near, false, true), (far, false, false), (near, true, false)] {
+    for (at, sneaking, springs) in [(near, false, true), (far, false, false), (near, true, true), (far, true, false)] {
         let mut s = hostile_player(&f);
         s.game.set_motion(player, Motion { sneaking, ..Motion::default() });
         s.put(player.0, at);
@@ -305,7 +305,6 @@ fn a_hostile_player_who_comes_near_sets_off_an_ambusher_outside_its_trigger() {
 /// attacks. One that does not lie in ambush is called to the same fight.
 #[test]
 fn nothing_far_off_ends_an_ambush_and_coming_near_does() {
-    use fnv_game::detection::{DetectionEvent, EventType};
     const BAND: u32 = 0xFA0;
     let (actor, mate, player) = (FormId(R_AMBUSHER), FormId(R_GUEST), FormId::PLAYER_REF);
     let (his, far) = ([1500.0, 1550.0, 0.0], [100.0, 100.0, 0.0]);

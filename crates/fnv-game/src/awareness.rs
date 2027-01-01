@@ -412,10 +412,12 @@ const SCRIPTED_TARGET_MAX: f64 = 15.0;
 const SCRIPTED_RUNAWAY_SECONDS: f64 = 0.1;
 
 /// How near the player comes before a waiting ambusher attacks without having detected them
-/// ([`Game::ambush_near`]), game units [hypothesis: the middle of what was measured (#6960): at
-/// 597 units it attacked within about 2 s, with three packages that differ in their flags, in
-/// hiding and in the target, a wall between, at 1,000 units and more it did not].
-pub const AMBUSH_NEAR: f32 = 800.0;
+/// ([`Game::ambush_near`]), game units [hypothesis: about the middle of what was measured (#6960):
+/// at 597 units it attacked within about 2 s, with three packages that differ in their flags, in
+/// hiding and in the target, a wall between; at 925 units it left its package after 7 s, in 2 of
+/// 2 runs; at 1,000 units and more it did not in 15 s. Not built: the 7 s at the edge, which are
+/// not explained].
+pub const AMBUSH_NEAR: f32 = 960.0;
 
 /// The detection value StartCombat gives its target, until it is measured
 /// ([`Game::start_combat`]) [engineering choice].
@@ -2990,11 +2992,11 @@ impl Game<'_> {
     }
 
     /// A waiting ambusher attacks the player `away` units off ([`AMBUSH_NEAR`]), wherever its
-    /// trigger is and though it has not detected them [observed: #6960]. Measured only for a
-    /// player it is hostile to and who was not sneaking; one who sneaks is found by detection,
-    /// as by anybody [design].
+    /// trigger is and though it has not detected them [observed: #6960]. A player who sneaks is
+    /// attacked as well [observed: one run, still and sneaking at 597 units, GetDetected 0: in
+    /// combat by 2 s]. Measured only for a player it is hostile to.
     pub fn ambush_near(&mut self, actor: FormId, player: FormId, away: f32) -> bool {
-        if away > AMBUSH_NEAR || !self.a_player(player) || self.is_sneaking(player) || self.ambush_spares(actor, player) || !self.would_attack(actor, player) {
+        if away > AMBUSH_NEAR || !self.a_player(player) || self.ambush_spares(actor, player) || !self.would_attack(actor, player) {
             return false;
         }
         let noticed = Detection { band: Band::Detected, value: STARTED_VALUE, ..Detection::default() };

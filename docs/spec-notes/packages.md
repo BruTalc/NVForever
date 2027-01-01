@@ -1102,18 +1102,20 @@ ambush location, then will drop out of combat and perform the normal package beh
 - **A hostile player near it sets it off wherever the trigger is, undetected** [observed:
   #6960, the boss 0x00168A39 at the Ivanpah pit stop, his trigger 2,760 units from the player:
   he attacked at 597 units, normally within 2 s, with GetDetected and GetLineOfSight 0 and a
-  wall between; never at 1,000 units and more]. The same with three packages,
-  0x00168A5E, 0x0011754B and 0x000A8733, so flags, hiding and target do not decide. Here
-  within 800 units (`AMBUSH_NEAR`, `Game::ambush_near`) [hypothesis: the middle between 597
-  and 1,000]; not for a player who sneaks and is not detected, one it would not attack by
-  itself, or an NPC [design: not measured].
+  wall between; at 925 units he left his package after 7 s and fought by 8 s, 2 of 2 runs;
+  never at 1,000 units and more, 15 s each]. The same with three packages,
+  0x00168A5E, 0x0011754B and 0x000A8733, so flags, hiding and target do not decide. Sneaking
+  does not help either [observed: one run, still and sneaking at 597 units, in combat by 2 s
+  with GetDetected 0]. Here within 960 units (`AMBUSH_NEAR`, `Game::ambush_near`) [hypothesis:
+  about the middle between 925 and 1,000], without the 7 s at the edge, which are not
+  explained; not for a player it would not attack by itself, or an NPC [design: not measured].
 - **Nothing else the player does far off ends the wait, but a hit on the ambusher itself**
   [observed: #6960, one loud rifle shot from 2,480 units, 8 runs of 60 s: the boss kept his
   package when the shot missed (3), when it wounded 0x00168A3A 145 units beside him, who fought
   (3), and when it killed him (2); GetDetected read 1 on the boss for 4 to 10 s in most runs].
   So neither noise, nor detecting the player outside the trigger, nor a comrade's fight or
-  death. Here a comrade's call is passed over while the foe is beyond the same 800 units
-  [design: nothing between 600 and 2,480 is measured].
+  death. Here a comrade's call is passed over while the foe is beyond the same 960 units
+  [design: nothing between 600 and 2,480 is measured for it].
 - **Hide While Ambushing** does not make it sneak [observed: §4, IsSneaking 0 in every
   sample of GoodspringsSettler04Ref waiting under GSSettlerAmbushPackage, which sets
   it]; what it does is not known, and here it is only reported.
