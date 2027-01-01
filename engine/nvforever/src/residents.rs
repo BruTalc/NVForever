@@ -3093,6 +3093,22 @@ impl Core {
         self.look_again(game, |r| cannot_walk(world, data, actors, r.base, r.actor.0));
     }
 
+    /// The birds not handed to the AI yet (no walk of their own, flagged Flies) that the data
+    /// places off the navmesh stand on it instead (`fnv_ai::arrive::bird_place`, #11290): a
+    /// raven north of Ivanpah Dry Lake hung 264 units over the ground. Only where the data put
+    /// them: one a script or a save has elsewhere stays there [design].
+    fn settle_birds(&mut self, game: &mut Game, nav: &NavGraph) {
+        for r in self.list.iter().filter(|r| !r.joined && r.perched && r.walkless == Some(true)) {
+            let Some(at) = fnv_ai::goal::place_of_ref(game, r.actor) else { continue };
+            if game.is_dead(r.actor) || game.world.placed.get(r.actor).is_none_or(|p| p.pos != at.pos) {
+                continue;
+            }
+            let Some(q) = fnv_ai::arrive::bird_place(nav, at) else { continue };
+            put_brought(game, r.actor, q);
+            info!("ai: {} {} is placed off the navmesh at ({:.0}, {:.0}, {:.0}): it stands at ({:.0}, {:.0}, {:.0})", r.label, r.actor, at.pos[0], at.pos[1], at.pos[2], q[0], q[1], q[2]);
+        }
+    }
+
     /// The creatures whose body was not known when they were looked up (their leveled list
     /// gave none at the time, #9863), looked up once more now that they are drawn: one
     /// that cannot walk is rooted then. Still not known: it walks [design].
@@ -5933,6 +5949,7 @@ pub fn drive(
                 res.core.take_cells(&world, &streamer, staged, game.world.placed);
             }
             res.core.check_rooted(game, &world, &models.data, actor_world.as_deref());
+            res.core.settle_birds(game, &nav.graph);
             res.core.take_moved(game, all, &nav.graph, None);
             if all {
                 res.core.take_other_placements(game);
@@ -5972,6 +5989,9 @@ pub fn drive(
                 core.take_moved(&mut rt.game, all, &nav.graph, phys.as_deref_mut());
                 drop(span);
                 let follow = follows_host(rt.game.world_logic_off, remote.is_some());
+                if !follow {
+                    core.settle_birds(&mut rt.game, &nav.graph);
+                }
                 if all {
                     if follow {
                         core.take_placed_elsewhere(&rt.game);

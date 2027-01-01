@@ -3399,6 +3399,21 @@ the player report of #9134) [observed].
   `appearance: N creature bases take a skeleton or model list from a script` when it
   changes). The changes are session state, not saved (as the game side's).
 
+### 10.8 Ravens placed off the navmesh (#11290)
+
+- A raven (`nvraven`: no movement clips, flagged Flies) whose place in the data is off the
+  navmesh stands on the centre of the navmesh triangle whose centre is nearest to that place,
+  straight through space, from the first reading after its cell loads; no fall [observed: the
+  original, GetPos against the NAVM records: 0x00161759, 0x0016177B, 0x0017B3FD (212 units over
+  the navmesh) and 0x00172B64, each within a unit]. 0x00161776, on the navmesh, stayed at its
+  data place [observed].
+- How far over or under the navmesh still counts as on it: 64 units here [hypothesis]. Of the
+  43 ravens FalloutNV.esm places, 33 have navmesh under or over them: one of them 36 units off,
+  29 nearer than that, three from 212 on, so none is near the limit.
+- Here: `fnv_ai::arrive::bird_place`, for creatures that cannot walk and are flagged Flies,
+  before the AI gets them, and only where the data put them [design]. Whether the original does
+  the same with other creatures is not measured.
+
 ## 11. Actors not enabled at the start
 
 A placed NPC or creature whose reference is not enabled at the start of a game
