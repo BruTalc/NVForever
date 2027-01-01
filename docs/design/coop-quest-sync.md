@@ -368,7 +368,12 @@ Off, the guest's conversation limits remain. Shared mechanisms below work in eit
    the Pip-Boy is closed for the host with its close event, so the arm lowers and the new menu
    takes input; a message box, tutorial or book waits over it as it does outside Party mode
    [design, #9274: closing is simpler than holding the guest's menu until the host leaves the
-   Pip-Boy, and the host can always leave the new menu]. Any other host menu (a container, barter, wait, message
+   Pip-Boy, and the host can always leave the new menu]. A message box that a line of the guest's
+   talk shows by script does not end that talk: the run sets it aside, says the rest (the line's end
+   script, its follow-up or its choices) and puts it back for the host to close
+   (`Game::party_run`) [design: a player alone closes the box and the talk goes on; known limit: the
+   box is on the host's screen, not the guest's, and the guest's next pick waits until it is
+   closed]. Any other host menu (a container, barter, wait, message
    box) or a loading screen holds the request: the host answers `HostBusy` (refusal code 8,
    declared as the required wire feature 8167 in `engine/nvf-coop/features/party-host-busy.wire`),
    which the guest shows as "The host is busy. Try again in a moment." and may ask again; a pick
