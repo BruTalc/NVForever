@@ -975,7 +975,7 @@ fn draw(
     (combat, hostile, bar, camera, time, dynamic, control): (Option<Res<crate::combat::Combat>>, Option<Res<crate::hud_target::AimHostile>>, Option<Res<crate::hud_target::HudTarget>>, Query<&Projection, With<crate::PlayerCamera>>, Res<Time>, Option<Res<DynamicCrosshair>>, Option<Res<crate::control::PlayerControl>>),
     (mut spread, mut tile_logged, mut info_logged): (Local<f32>, Local<Option<bool>>, Local<Option<bool>>),
     mut logged: Local<(bool, i32, bool, Option<String>, Option<bool>, Option<String>, Option<CrosshairStyle>, Option<bool>)>,
-    (locks, bindings, creator, sights, scope, driven, kill_cam, tweaks, vats, menus): (
+    (locks, bindings, creator, sights, scope, driven, kill_cam, tweaks, vats, consumed, menus): (
         Option<Res<ControlLocks>>,
         Option<Res<crate::bindings::Bindings>>,
         Option<Res<crate::creator::CreatorMenu>>,
@@ -985,19 +985,19 @@ fn draw(
         Option<Res<crate::camera_hooks::KillCamState>>,
         Option<Res<crate::tweaks::TweakSettings>>,
         Option<Res<crate::vats_mode::VatsMode>>,
+        Option<Res<crate::codemod_hooks::ControlConsumeState>>,
         Option<Res<crate::hud::MenuHidesHud>>,
     ),
     data: Option<Res<GameData>>,
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     mut kit: Local<Option<Kit>>,
-    (mut shown, mut mod_second, mut sweep, campfires, p2c, consumed, mut mod_prompt): (
+    (mut shown, mut mod_second, mut sweep, campfires, p2c, mut mod_prompt): (
         Local<Option<Prompt>>,
         Option<ResMut<crate::codemod_hooks::ShownSecond>>,
         Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>,
         Option<Res<crate::campfire::Campfires>>,
         Option<Res<crate::codemod_hooks::CodemodWorldHooks>>,
-        Option<Res<crate::codemod_hooks::ControlConsumeState>>,
         ResMut<ShownModPrompt>,
     ),
     mut root: Query<&mut Visibility, With<Root>>,
@@ -1173,11 +1173,15 @@ fn draw(
     let info_hide = hud_ui.and_then(hud_info_hide);
     let info_hidden = info_hide.is_some();
     let replacement = consumed.as_deref().and_then(|c| c.requested_prompt());
-    // Quick Loot's list stands for the prompt while it shows.
+    // One mod's hold hides the prompt and every replacement another mod asks for.
+    let hide_prompt = consumed.as_deref().is_some_and(|c| c.holds_prompt_off());
+    // Quick Loot's list stands for the prompt while it shows (`crate::quick_loot`).
+    // A HUD mod that hides or moves `HUDMainMenu/Info` (or `InfoWrap`) offscreen
+    // suppresses the hand-built prompt so no duplicate draws alongside its replacement.
     let (show_prompt, aimed) = prompt_visibility(
         target.0.as_ref(),
         bar.as_ref().and_then(|b| b.0.as_ref()).map(|b| b.form_id),
-        !info_hidden && !locks.rollover && !crate::quick_loot::holds_input(),
+        !hide_prompt && !info_hidden && !locks.rollover && !crate::quick_loot::holds_input(),
         replacement.is_some(),
     );
     // The prompt's hide as the crosshair's below: a player's log then says which trait took
@@ -1766,6 +1770,58 @@ mod tests {
     fn hidden_replacements_do_not_fill_the_crosshair() {
         assert_eq!(prompt_visibility(None, None, true, true), (true, true));
         assert_eq!(prompt_visibility(None, None, false, true), (false, false));
+    }
+
+    /// One mod hides the prompt while another replaces it: the hide wins, with and without
+    /// a target, and whichever mod asks first. The replacement shows once the hide ends.
+    #[test]
+    fn a_mod_that_hides_the_prompt_wins_over_one_that_replaces_it() {
+        use crate::codemod_hooks::ControlConsumeState;
+
+        let target = Targeted { form_id: 42, name: "Own".into(), action: Action::Activate, distance: 1.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
+        for target in [None, Some(target)] {
+            let aimed_alone = target.is_some();
+            let mut app = App::new();
+            app.add_plugins(bevy::state::app::StatesPlugin)
+                .insert_state(PlayState::Playing)
+                .init_resource::<Time>()
+                .init_resource::<Assets<Image>>()
+                .init_resource::<ShownModPrompt>()
+                .init_resource::<ControlConsumeState>()
+                .insert_resource(crate::sim::test_world::sim(vec![], vec![]))
+                .insert_resource(Target(target))
+                .add_systems(Update, draw);
+            // The first pass makes the crosshair's nodes.
+            app.update();
+            for (hide, replace, hide_first) in [
+                (false, true, false),
+                (true, true, false),
+                (false, true, false),
+                (true, true, true),
+                (true, false, false),
+                (false, false, false),
+            ] {
+                let mut controls = app.world_mut().resource_mut::<ControlConsumeState>();
+                controls.clear_frame();
+                if hide && hide_first {
+                    assert!(controls.consume_control("hider", "prompt"));
+                }
+                if replace {
+                    controls.request_prompt(0, "replacer".into(), Prompt { action: "Replace".into(), ..default() });
+                }
+                if hide && !hide_first {
+                    assert!(controls.consume_control("hider", "prompt"));
+                }
+                app.update();
+                let world = app.world_mut();
+                let why = format!("target={aimed_alone} hide={hide} replace={replace}");
+                assert_eq!(world.resource::<ShownModPrompt>().0, replace && !hide, "{why}");
+                let drawn = world.query_filtered::<Option<&Children>, With<Texts>>().single(world).unwrap().is_some_and(|c| !c.is_empty());
+                assert_eq!(drawn, !hide && (replace || aimed_alone), "{why}");
+                let filled = world.query::<(&Cross, &Visibility)>().iter(world).any(|(c, v)| c.filled && *v != Visibility::Hidden);
+                assert_eq!(filled, aimed_alone || (replace && !hide), "{why}");
+            }
+        }
     }
 
     #[test]

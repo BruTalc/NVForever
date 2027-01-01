@@ -344,6 +344,10 @@ pub(crate) enum PromptPart {
     Filled,
     Tile,
 }
+/// Whether a mod's prompt hold hides this tile slot (`super::draw`), so that
+/// [`hide_hand_built`] does not show it again.
+#[derive(Component)]
+pub(crate) struct PromptHeld(pub bool);
 /// The hand-built corner messages', quest lines' and subtitles' areas
 /// (`corner_messages.rs`, `quest_messages.rs`, `script_hud.rs`); their queues and clocks
 /// still run, only their nodes are hidden [design].
@@ -416,7 +420,7 @@ pub(crate) fn hide_hand_built(
     script: Res<crate::script::ScriptState>,
     replacement: Option<Res<crate::reticle::ShownModPrompt>>,
     mut told: Local<bool>,
-    mut prompts: Query<(&PromptPart, &mut Visibility), Without<SubtitlesArea>>,
+    mut prompts: Query<(&PromptPart, Option<&PromptHeld>, &mut Visibility), Without<SubtitlesArea>>,
     mut nodes: Query<&mut Visibility, (Or<(With<DrawnByTiles>, With<EnemyPiece>, With<WordsRoot>, With<LimbRoot>, With<MeterRoot>, With<MessagesArea>, With<QuestArea>, With<BreathRoot>)>, Without<SubtitlesArea>, Without<PromptPart>)>,
     mut subtitles: Query<&mut Visibility, With<SubtitlesArea>>,
 ) {
@@ -434,9 +438,9 @@ pub(crate) fn hide_hand_built(
         info!("tiles: HUDMainMenu uses the code mod's activation prompt");
         *told = true;
     }
-    for (part, mut v) in &mut prompts {
+    for (part, held, mut v) in &mut prompts {
         let hidden = match part {
-            PromptPart::Tile => replacing,
+            PromptPart::Tile => replacing || held.is_some_and(|h| h.0),
             // The reticle sets the filled cross's own visibility (movement lock, etc.).
             PromptPart::Filled if !hide.pieces || replacing => continue,
             PromptPart::Filled => true,

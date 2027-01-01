@@ -5,6 +5,8 @@
 [design] Only a binding on the active device supplies a hint. A missing
 binding shows `?)`. A replacement hidden by HUD Info, rollover locks,
 Quick Loot or the target's enemy bar leaves the crosshair unchanged.
+The same holds when any mod hides the prompt for the frame: hiding wins over
+replacing, whichever mod asks first.
 
 [design] API 0.4 stages requests in the calling instance’s transaction.
 An uncaught Luau error discards the callback’s pending prompt. The host
