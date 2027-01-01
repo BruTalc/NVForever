@@ -171,10 +171,10 @@ fits a multiplier applied to the Health damage at the end.
   first would be 5.35). A blast's losses follow from §2's rule with `ammo` and `part` 1.
 
   NVForever at 7655952bbd with the same scripts takes DR first as well, and a fifth at DT 200
-  with or without DR. Its blasts with neither are weaker than the original's: 124 on the
-  trooper, 118.3 and 74.8 (the mine) on the player. [hypothesis] Its falloff, which is our own
-  (combat-rules.md §11), takes something off already where the player stands on the
-  explosion: its log has the mine's blast 64 units from the player. Open.
+  with or without DR. Its blasts with neither were weaker than the original's: 124 on the
+  trooper, 118.3 and 74.8 (the mine) on the player. That build still had the old falloff, which
+  took something off where the player stands on the explosion. Since #11176 the falloff is the
+  original's (combat-rules.md §11.1); the scripts have not been played again with it.
 
 - **DT first** in the first capture [observed 2026-11-21, JIP LN's patches not stated]:
   Hunting Rifle on DT 19, DR 30: (39 − 19) × 0.7 = 14. Anti-Materiel Rifle (82.5) on DT 17,
@@ -228,7 +228,7 @@ weapon-data-fields.md §3; NVForever applies both.
   [design]: it takes the multiplier from this game's own records. NVForever at b8d262be91 with
   the fourth capture's scripts takes the original's figures in every case, to 0.01 [observed:
   `counts/nvforever-b8d262be91-ammo.txt`, `-targets.txt` and `-creature.txt`]. The ammunition's DT Mod and DR
-  Mod are not applied to a relayed shot, before or since.
+  Mod count on an NPC's relayed shot (#10386), not on another player's.
 - Open: creatures but the nightkin, robots, fire, blows with DR on other targets than the
   player, and the first capture's marked rows with JIP LN's patches known.
 - **Uncapped `GetAV` resistance stacking**: `GetAV` reports stacked resistance totals above 85 and 100 without clamping (`drHi=105,dt=100,rr=165,fr=142,el=120,emp=120`) — using `ModAV` on `DamageResist`, `DamageThreshold`, `ElectricResist`, and `EMPResist` (combined with `AddSpell`/`EquipItem` for `DamageResist` and `DamageThreshold`), and `AddSpell` + `EquipItem` (`RadX`, `AntNectar`, `AtomicCocktail`) for `RadResist` (`165`) and `FireResist` (`142`) — confirming combat caps apply during damage calculation rather than clamping the actor value itself [observed: 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730), 10 official base masters, read-only `PrintToConsole` probe `w6d12_40_resistance_stacking_and_caps_dr_dt_rad_fire_poison_emp` (`tools/capture/nvse/catalogs/wave6d12_magic_effects_explosions_proj.json`): `base(end=5,pr=20,rr=8,dr0=0)|cap(drS=75,drHi=105,dt=100,rr=165,fr=142,pr=20,el=120,emp=120)`; no DLL or source consulted].
