@@ -2681,18 +2681,19 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   (`rig_materials`). Two pictures in Ruby Hill Mine, before and after, are the same to the last
   pixel [observed]. What the original does there was not compared.
 
-  The street lamp beams that scripts switch on (`fxlightbeamnvstrip.nif`) do not change yet
-  either: they fade in, and the fade then gives them back the material they had before they took
-  their source's colour, so they are drawn white [observed: the Strip's gate at 22:00, the same
-  before and after; the cause is read from fade.rs]. In the original, from the same eye and
-  hour, no beam can be made out at the gate. One is there under the flickering lamp by the Tops:
-  between a picture with it lit and one with it dark, its cone adds (31, 32, 19), a yellow-green
-  and not white [observed, 2026-12-31: `cone.py` in tools/capture/emittance_fade].
+  The street lamp beams that scripts switch on (`fxlightbeamnvstrip.nif`) follow the rule only
+  since #11350: until then the fade they come in with gave them back the material they had before
+  they took their source's colour, and they were drawn white [observed: the Strip's gate at 22:00;
+  the cause is read from fade.rs]. The original's beams are yellow-green, at the gate too, where
+  one is too faint to make out by eye; what they add to the sky, switched off and on, is above.
+  Under the flickering lamp by the Tops, between a picture with it lit and one with it dark, the
+  cone adds (31, 32, 19) in another box of the picture [observed, 2026-12-31: `cone.py` in
+  tools/capture/emittance_fade].
 
   The rule's reach, base game and DLC [observed, 2026-12-31, `emittance_fade_survey`]: 3,969
   references name a light whose fade is not 1 and have such a shape, 3,352 of them with unlit
   shapes (66 models) and 617 with lit ones (19 models). 3,281 become dimmer, most of them glow
-  cards and light beams; 65 more are the beams scripts switch on, which do not change yet.
+  cards and light beams; 65 more are the beams scripts switch on, which change since #11350.
   623 become brighter: 400 vault lamps, 101 other lit lamps and shacks and 122 beams, glows and
   unlit lamps. No fade is 0 or below, so none goes from dark to lit. Another 2,107 references
   have shapes keyed by a clip (2,075 of them cave fungus) and 7 have lit shapes without light of
