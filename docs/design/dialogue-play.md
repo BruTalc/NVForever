@@ -908,31 +908,44 @@ there, which could leave the speaker out of the picture.
   raw mouse injection), `dialogue-zoom`, `dialogue-zoom-off`, `dialogue-zoom-no-look`,
   `dialogue-zoom-third`, `dialogue-zoom-frozen`, `dialogue-zoom-victor`, `dialogue-zoom-marcus`, `dialogue-zoom-house`, and `talking-activator-intercom` for the
   activator's line.
-- **Creatures and robots** (ACRE; `creature_framing`). Every actor's head here is a head
-  bone, `Bip01 Head`, on the securitron and the super mutant skeletons too, so a robot was
-  aimed at sensibly but framed as a human head: 52 units of view for a machine 187 tall.
-  From the original's shots, measured against the meshes in the data [observed, 2026-11-06]:
+- **Creatures and robots** (ACRE; `CREATURE_FRAMING`). The original gives all of them one
+  framing: the view is about 134 units tall at the head bone, `Bip01 Head`, whatever the
+  speaker's size, scale or distance, with that bone a little above the middle [observed,
+  2027-01-02, 800x600; `tools/capture/talk_camera`, its README.md for how]:
 
-  | Speaker | Drawn height | View's height | Head or face share | Point from the top |
-  |---|---|---|---|---|
-  | Human (Doc Mitchell, Chet) | about 128 | 51.7 | head 0.30 | 0.38 (bone + face offset) |
-  | Marcus (super mutant) | 173 | about 97 | head 0.25, face's centre 0.325 | bone about 0.31 |
-  | Victor (securitron) | 187 | about 125 | screen 0.22, its centre 0.44 | bone 0.457, antenna 0.055 |
-  | Mr. House (a screen) | 300 | about 150 (vertical 18.3° from about 466) | face well over half | bone about 0.55 |
+  | Speaker | Distances tried | View's height | Head bone from the top |
+  |---|---|---|---|
+  | Victor | 250, 400, 600 | 133 | 0.47 |
+  | Mr. House | 300, 450, 650 | 134 | 0.46 |
+  | Muggy | 100, 250 | 135 | 0.47 |
+  | Marcus | 300 | 130 to 133 | 0.42 to 0.44 |
+  | Lily | 300 | 131 to 133 | 0.41 |
 
-  The view is `51.7 + 7.5 sqrt(height - 128)`, which gives 102 (+5 %), 109 (-13 %) and 150,
-  with a creature's point at `0.9 * top above it / view`, held to 0.31 to 0.55: Marcus's at
-  0.31, Victor's 0.46, House's 0.55. One rule over three big speakers, no table and no
-  exception for House (his head bone is low on his machine, in front of the screen, and the
-  rule puts it low in the view), and a fit, not the original's: a proportion to height or a
-  power of it fits none of the three together. Height is the hit volume's, the union of the
-  drawn meshes' boxes (`crate::hitvol`); 173, 187 and 300 are worked out from the meshes in the
-  bind pose, the `in on` line logs what a run has. A creature no taller than a human
-  gets a human's view. Human-style actors (ACHR) keep the numbers above, whatever their hit
-  volume says, as a hat or a seat changes that and not their framing: in the original Raul,
-  a ghoul seated, shows a head about 0.24, not looked into. A creature with no head bone
-  aims at 0.9 of its hit volume's height (`face_point`), under the same rule; one with no
-  hit volume is not drawn and gets no zoom.
+  These five are matched between our pictures and the original's from the same spot. The field
+  of view alone gives Dr. Klein (250, 350, 500), Dr. Dala, Primm Slim, Rhonda, Yes Man and Festus
+  129 to 133 at the rest pose's head bone, and 135 to 136 for the speakers with more than
+  one distance when the head's distance is fitted too.
+  - **It doesn't follow size** [observed]: Victor with `SetScale` 0.5 and 1.5 gets the same
+    height, as he does with his skeleton's box twice as large. With his head bone 30 units
+    higher the view aims about 30 units higher and is as tall as before.
+  - **Near a creature the view doesn't narrow** [observed: Dr. Klein from 100 units]: 134 units
+    are more than the player's own view shows there, and the zoom never widens it.
+  - From third person, and at 1280x720, it is the same [observed: Dr. Klein; Victor].
+  - Of our choice [design]: the bone lands at 0.45 for all, about the five speakers' mean. Why the
+    two super mutants differ from the robots isn't known.
+  - Every other creature is a [hypothesis]. Rex, ED-E and Tabitha were tried, but started no talk
+    in the test room. A creature with no head bone aims at 0.9 of its hit volume's height
+    (`face_point`), in the same view; one that is not drawn gets no zoom.
+  - **Until this change** the view was `51.7 + 7.5 sqrt(height - 128)` units tall, with a
+    human's 52 for a creature no taller than one: a fit by eye to Marcus (97), Victor (125) and Mr.
+    House (150) from shots of 2026-11-06. The Think Tank, Mr. Handy robots and Muggy fell under
+    it and were shown as close as a human face. Mr. House's angle then, 18.3° from about 466 units,
+    agrees with 18.2° from 450 now; his bone is nearer than his reference, which makes it 134
+    and not 150. Marcus's 97 came from the width of his goggles, which stand in front of the bone, so
+    from close by they look larger [hypothesis]; from 300 units they give about 132.
+  - Human-style actors (ACHR) keep the numbers above, whatever their hit volume says.
+  - With "Show Who Is Speaking" (docs/spec-notes/dialogue.md §4.1) the close-up goes from one Think Tank
+    member to the next in the same view, since all of them are creatures.
 - Open: not compared with
   the shots yet: the times, the blur's strength and range (its picture is the fixed radius of
   image-modifiers.md §8.5, which may be too little for the far hall view).

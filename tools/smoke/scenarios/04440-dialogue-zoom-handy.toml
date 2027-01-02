@@ -8,7 +8,7 @@ env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST
 args = ["--cell", "RepconHQ01", "--play", "--hour", "20", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
 run_seconds = 30
 order = [[
-  { re = 'dialogue zoom: in on 0x000E7520 \(its head as drawn\)', label = "the view narrows on the robot's head" },
+  { re = 'dialogue zoom: in on 0x000E7520 \(its head as drawn\): .*; view (?P<n>\d+) units tall', range = [134, 134], label = "the view goes onto the robot's head, as tall as for every creature" },
   { re = 'dialogue: conversation with 0x000E7520 ended', label = "his warning ends" },
   { re = 'dialogue zoom: held while in: .* (?P<n>\d+) swings of 0\.5° or more', range = [0, 0], label = "the view never went back and forth while fully in (19.1° to 28.7° and back before #6093; settling once as it comes up is no swing)" },
 ]]

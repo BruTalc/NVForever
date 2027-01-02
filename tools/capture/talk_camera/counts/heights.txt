@@ -1,0 +1,34 @@
+dala350               350 units   25.04 deg   131.1 units tall
+festus600             600 units   12.87 deg   131.3 units tall
+house300              300 units   27.51 deg   130.8 units tall
+house450              450 units   18.24 deg   132.4 units tall
+house650              650 units   12.45 deg   132.9 units tall
+klein100              100 units   59.83 deg  the view does not narrow
+klein250              250 units   36.47 deg   128.8 units tall
+klein350              350 units   25.03 deg   131.0 units tall
+klein350b             350 units   25.03 deg   131.0 units tall
+klein350pc            350 units   25.04 deg   131.1 units tall
+klein500              500 units   16.92 deg   132.4 units tall
+lily300               300 units   27.29 deg   141.5 units tall
+marcus300             300 units   27.63 deg   142.8 units tall
+muggy100              100 units   52.31 deg   121.2 units tall
+muggy250              250 units   28.19 deg   129.9 units tall
+primmslim300          300 units   24.42 deg   131.0 units tall
+rhonda300             300 units   29.59 deg   130.3 units tall
+victor250             250 units   30.86 deg   129.9 units tall
+victor400-C0          400 units   19.46 deg   132.1 units tall
+victor400-C4          400 units   19.45 deg   132.1 units tall
+victor400-C6          400 units   19.36 deg   131.9 units tall
+victor400-CX          400 units   19.45 deg   132.1 units tall
+victor400-scale05     400 units   18.89 deg   132.1 units tall
+victor400-scale15     400 units   19.51 deg   132.0 units tall
+victor400-turn90      400 units   18.77 deg   132.2 units tall
+victor400-wide        400 units   19.45 deg   132.1 units tall
+victor400             400 units   19.45 deg   132.1 units tall
+victor600             600 units   12.97 deg   133.1 units tall
+yesman600             600 units   12.96 deg   133.0 units tall
+28 views, 121.2 to 142.8 units tall, middle 132.0
+house                3 views, fitted   134.7 units tall, the head +7.4 units further than in the rest pose, largest miss 0.1 %
+klein                5 views, fitted   135.4 units tall, the head +9.9 units further than in the rest pose, largest miss 0.0 %
+muggy                2 views, fitted   136.2 units tall, the head +11.9 units further than in the rest pose, largest miss 0.0 %
+victor               3 views, fitted   135.3 units tall, the head +9.8 units further than in the rest pose, largest miss 0.1 %

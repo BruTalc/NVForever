@@ -350,8 +350,8 @@ pub fn shares(necks: usize) -> Vec<f32> {
 /// The point of a head the view aims at ([`SpeakerFace`]), in the space `head` (the head
 /// bone's transform) maps into: for a human-style head, whose own forward and up axes are
 /// `axes`, [`FACE_FORWARD`] in front of the bone and [`FACE_UP`] above it; for a creature
-/// or a robot (`None`) the bone itself [design: `nvf_play::dialogue_zoom::creature_framing`
-/// was fitted to the bone, and their heads' axes are not looked at]. One rule for every
+/// or a robot (`None`) the bone itself [design: `nvf_play::dialogue_zoom::CREATURE_FRAMING`
+/// was measured at the bone, and their heads' axes are not looked at]. One rule for every
 /// path that says where the face is (turned or not, the turning switched off), so the
 /// view aims at the same point whatever the settings.
 pub fn face_point(head: Affine3A, axes: Option<(Vec3, Vec3)>) -> Vec3 {

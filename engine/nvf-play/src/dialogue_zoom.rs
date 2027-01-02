@@ -11,15 +11,14 @@
 //!   mouse [design: `DialogueZoom::step`]. A distance first taken from the hit volume (the
 //!   conversation's first frame, before the renderer has drawn the head) is replaced at
 //!   once by the drawn head's when that comes ([`DialogueZoom::follow_distance`]).
-//! - **Creatures and robots.** They are framed by how tall they are drawn, not by a human's
-//!   head ([`creature_framing`]): the view grows with it, and the point lands lower so most
-//!   of it shows, as with the original's Marcus, Victor and Mr. House [observed, 2026-11-06].
-//!   The framing is worked out when the zoom starts and held for the conversation: the
-//!   hit volume follows the drawn shape, which a hovering Mr. Handy's animation moves every
-//!   frame (123 and 128 units tall at the start of two greetings, about [`HUMAN_HEIGHT`],
-//!   where the view starts to grow), and the view swung from 19.1° to 28.7° with it at a
-//!   steady 139 units [observed: `dialogue-zoom-handy`, #6093]. Human-style actors (ACHR) keep the numbers above whatever their hit volume
-//!   says: a hat or a seat changes that, and not their framing.
+//! - **Creatures and robots.** One framing for all of them ([`CREATURE_FRAMING`]), whatever
+//!   their size or scale: a taller view than a human's, so more of the speaker shows, and the
+//!   head bone a little above its middle [observed: the original, 2027-01-02, eleven speakers;
+//!   `tools/capture/talk_camera`]. Near one, where that view is taller than the player's own,
+//!   the view does not narrow [observed: Dr. Klein from 100 units]. The framing is settled when
+//!   the zoom starts and held for the conversation (#6093). Human-style actors (ACHR) keep
+//!   the numbers above whatever their hit volume says: a hat or a seat changes that, and not
+//!   their framing.
 //! - **Framing.** The opening turn (`crate::dialogue_look`) aims [`face_drop`] under the
 //!   face, so the face lands at [`FACE_FROM_TOP`], worked out each frame for the field of
 //!   view the camera shows then, so the face keeps its place while the view narrows
@@ -83,8 +82,7 @@ use fnv_sim::FormId;
 /// The speaker's head, crown to chin, in game units [observed: our run of `dialogue-zoom`,
 /// 2026-11-06: Chet's head as drawn came out about 185 of 720 px from 394 units at 8.7°, in
 /// a view 59.9 units tall there, so about 15.4; one head measured by eye]. Creatures and
-/// robots get the same number: the rigs have bones, not the head mesh's size, so a head
-/// measured as drawn would need the skinned shape's bounds.
+/// robots don't go by a head ([`CREATURE_VIEW_HEIGHT`]).
 pub const HEAD_HEIGHT: f32 = 15.5;
 /// The head's share of the view's height [observed: about 215 of 720 px in the original,
 /// near and far].
@@ -97,30 +95,19 @@ pub const FACE_FROM_TOP: f32 = 0.38;
 /// How tall the view is where a human-style speaker stands, game units: the head at its
 /// share.
 pub const HUMAN_VIEW_HEIGHT: f32 = HEAD_HEIGHT / HEAD_SHARE;
-/// A creature this tall or less is framed in [`HUMAN_VIEW_HEIGHT`], game units [design: about
-/// a human's drawn height, `crate::hitvol`].
-pub const HUMAN_HEIGHT: f32 = 128.0;
-/// A taller creature's view grows by this times the square root of what it has over
-/// [`HUMAN_HEIGHT`]. Fitted to the original's three big speakers, their views measured
-/// against their meshes: Marcus's about 97 units (goggle lenses 48 px apart, 6.5 units in the
-/// mesh), his meshes 173 tall in the bind pose; Victor's about 125 (screen 210 px, 35.7 units;
-/// shoulders 785 px, 136 units), his 187; Mr. House's about 150 (magnified 3.58 from the
-/// default view by template match, so vertical 18.3° from about 466 units), his 300 [observed:
-/// shots of 2026-11-06, meshes in the data]. It gives 102 (+5 %), 109 (-13 %) and 150. A fit
-/// over three points, not the original's rule. Neither a proportion to height nor a power of
-/// it fits: Marcus is 1.35 times a human with a view 1.9 times, House 2.3 times with 2.9.
-pub const SIZE_GROWTH: f32 = 7.5;
-/// Where a creature's point lands, as [`FACE_FROM_TOP`] does for a human: its head bone lies
-/// nearer the middle of its head than a human's, and Marcus's lies about 0.31 from the top
-/// [observed: his head 145-323 px, the bone about 0.41 down the head in the mesh].
-pub const CREATURE_FROM_TOP: f32 = 0.31;
-/// A creature whose top stands far above its point keeps this share of that in the view,
-/// which puts the point lower: so most of it shows [fitted: gives Victor's bone 0.46, 0.457
-/// in the original, with his antenna (about 49 over the bone) in view].
-pub const TOP_SHARE: f32 = 0.9;
-/// A creature's point lands no lower than this, for one much taller than the view [observed:
-/// about 0.55 for Mr. House's bone, worked out from his eyes in the shots].
-pub const CREATURE_FROM_TOP_MAX: f32 = 0.55;
+/// How tall the view is where a creature or a robot stands, game units, at its head bone as
+/// drawn [observed: the original, 2027-01-02, eleven speakers. Matched against our pictures from
+/// the same spots: 133 for Victor, 134 for Mr. House, 135 for Muggy, 130 to 133 for Marcus and
+/// Lily. From the field of view alone Dr. Klein, Dr. Dala, Primm Slim, Rhonda, Yes Man and Festus
+/// fit the same height within 4 %. `SetScale` 0.5 and 1.5, a skeleton box twice the size, third
+/// person and a 16:9 picture leave it. `tools/capture/talk_camera`; hypothesis: every other
+/// creature].
+pub const CREATURE_VIEW_HEIGHT: f32 = 134.0;
+/// Where a creature's head bone lands, as [`FACE_FROM_TOP`] does for a human's face point: about
+/// the mean of five speakers [observed: 0.46 to 0.47 for Victor, Mr. House and Muggy, 0.43 for
+/// Marcus, 0.41 for Lily, matched between our pictures and the original's; what makes the two
+/// super mutants differ is not known].
+pub const CREATURE_FROM_TOP: f32 = 0.45;
 /// Seconds of the ease in [observed: fitted, rough; settled in about 0.6-1 s in the
 /// original at samples every 4 frames].
 pub const IN_SECONDS: f32 = 0.8;
@@ -137,6 +124,9 @@ pub const FOLLOW_SECONDS: f32 = 0.5;
 /// [design: the original's target view shows the whole target with room around it; no
 /// page gives a number].
 pub const VATS_TARGET_SHARE: f32 = 0.6;
+/// How tall a VATS target without a hit volume is taken to be, game units [design: about a
+/// human's drawn height, `crate::hitvol`].
+pub const HUMAN_HEIGHT: f32 = 128.0;
 /// Seconds of the ease onto a VATS target and of the ease back out after it, real time
 /// [design: quicker than a conversation's, the player is choosing; the fork owner
 /// 2026-11-10, "slow down the VATS zoom in/out animation by 50%, it is too fast now":
@@ -175,14 +165,8 @@ pub struct Framing {
 /// A human-style speaker.
 pub const HUMAN_FRAMING: Framing = Framing { view_height: HUMAN_VIEW_HEIGHT, from_top: FACE_FROM_TOP };
 
-/// A creature or a robot `height` tall as drawn, whose top is `top_above` over the point
-/// aimed at (its head bone, or a point of its hit volume without one). No smaller than a
-/// human's view, however small it is.
-pub fn creature_framing(height: f32, top_above: f32) -> Framing {
-    let view_height = HUMAN_VIEW_HEIGHT + SIZE_GROWTH * (height - HUMAN_HEIGHT).max(0.0).sqrt();
-    let from_top = (TOP_SHARE * top_above / view_height).clamp(CREATURE_FROM_TOP, CREATURE_FROM_TOP_MAX);
-    Framing { view_height, from_top }
-}
+/// A creature or a robot, whatever its size.
+pub const CREATURE_FRAMING: Framing = Framing { view_height: CREATURE_VIEW_HEIGHT, from_top: CREATURE_FROM_TOP };
 
 /// The vertical field of view (radians) in which the view is `view_height` tall at
 /// `distance`, no narrower than [`MIN_VFOV`]. The view is `2 d tan(v/2)` tall at distance
@@ -554,9 +538,9 @@ pub(crate) fn track(
         zoom.face = Some(point);
         // Human-style actors keep their numbers (the module notes); a reference the placed
         // list does not know was made by a script: as a human without a hit volume.
-        // A creature's framing is worked out once, when its zoom starts, and held (#6093):
-        // its hit volume is its drawn shape, which a hovering robot's animation moves every
-        // frame, and the view would breathe with it.
+        // The framing is worked out once, when the zoom starts, and held (#6093): a VATS
+        // target's hit volume is its drawn shape, which a hovering robot's animation moves
+        // every frame, and the view would breathe with it.
         let (framing, tall) = match zoom.framed.filter(|f| f.0 == actor) {
             Some((_, framing, tall)) => (framing, tall),
             None => {
@@ -564,7 +548,8 @@ pub(crate) fn track(
                 let drawn = phys.world.actor_volume(actor.0).filter(|_| creature || vats_target.is_some());
                 let framing = match (vats_target, drawn) {
                     (Some(_), v) => vats_framing(v.map_or(HUMAN_HEIGHT, |v| v.height)),
-                    (None, v) => v.map_or(HUMAN_FRAMING, |v| creature_framing(v.height, v.feet[2] + v.height - point[2])),
+                    (None, _) if creature => CREATURE_FRAMING,
+                    (None, _) => HUMAN_FRAMING,
                 };
                 zoom.framed = Some((actor, framing, drawn.map(|v| v.height)));
                 (framing, drawn.map(|v| v.height))
@@ -733,40 +718,27 @@ mod tests {
             assert!((framed_vfov(d, HUMAN_FRAMING.view_height) - before).abs() < 1e-5, "at {d}");
         }
         assert_eq!(HUMAN_FRAMING.from_top, FACE_FROM_TOP);
-        // A creature of a human's height sees the same view, and a small one no less.
-        for height in [HUMAN_HEIGHT, 90.0, 30.0] {
-            assert_eq!(creature_framing(height, 10.0).view_height, HUMAN_VIEW_HEIGHT);
+    }
+
+    #[test]
+    fn creatures_are_framed_as_the_original_frames_them() {
+        // The speaker, how far the eye is from the head bone as drawn in our run from the same
+        // spot, and the vertical angle measured in the original (tools/capture/talk_camera).
+        for (who, d, degrees) in [("Victor", 389.0, 19.46), ("Mr. House", 417.0, 18.24), ("Muggy", 267.0, 28.19), ("Marcus", 268.0, 27.63), ("Lily", 270.0, 27.29)] {
+            let ours = framed_vfov(d, CREATURE_FRAMING.view_height).to_degrees();
+            assert!((ours / degrees - 1.0).abs() < 0.025, "{who}: {ours} against {degrees}");
         }
     }
 
     #[test]
-    fn big_speakers_are_framed_as_the_original_frames_them() {
-        // Marcus: the view about 97 units tall, his head (about 24) about 0.25 of it, the
-        // bone where the original has it.
-        let marcus = creature_framing(173.0, 20.0);
-        assert!((marcus.view_height - 97.0).abs() < 8.0, "{marcus:?}");
-        assert!((24.0 / marcus.view_height - 0.25).abs() < 0.02, "{marcus:?}");
-        assert_eq!(marcus.from_top, CREATURE_FROM_TOP);
-        // Victor: the rule's largest miss, -13 % on a view about 125 units tall, his screen
-        // (26 units) 0.24 of it against 0.22. His meshes reach 56 over the bone, his antenna 49.
-        let victor = creature_framing(187.0, 56.0);
-        assert!((victor.view_height - 125.0).abs() < 17.0, "{victor:?}");
-        assert!((26.0 / victor.view_height - 0.22).abs() < 0.02, "{victor:?}");
-        assert!(victor.from_top > 49.0 / victor.view_height, "the antenna is in the view: {victor:?}");
-        assert!((victor.from_top - 0.457).abs() < 0.02, "the original's bone: {victor:?}");
-        // The clamps hold at his size too, from far off (the capture's was about 1000 units).
-        assert!(framed_vfov(1000.0, victor.view_height) > MIN_VFOV);
-        // Mr. House, 300 tall, the bone 139 under his top: vertical 18.3° from about 466 units,
-        // no exception for him.
-        let house = creature_framing(300.0, 139.0);
-        assert!((house.view_height - 150.0).abs() < 5.0, "{house:?}");
-        assert!((framed_vfov(466.0, house.view_height).to_degrees() - 18.3).abs() < 1.0, "{house:?}");
-        assert_eq!(house.from_top, CREATURE_FROM_TOP_MAX);
-    }
-
-    #[test]
-    fn a_very_tall_point_stays_clear_of_the_subtitle() {
-        assert_eq!(creature_framing(190.0, 400.0).from_top, CREATURE_FROM_TOP_MAX);
+    fn a_near_creature_does_not_narrow_the_view() {
+        // The original's Dr. Klein from 100 units: the view stays the player's own.
+        assert!(framed_vfov(100.0, CREATURE_VIEW_HEIGHT) > BASE);
+        let mut z = DialogueZoom::default();
+        let mut fov = BASE;
+        z.step(Some(framed_vfov(100.0, CREATURE_VIEW_HEIGHT).min(BASE)), 1.0, false);
+        frame(&mut z, &mut fov);
+        assert_eq!(fov, BASE);
     }
 
     #[test]
