@@ -952,6 +952,8 @@ pub struct Agent {
     /// A rooted actor that never turns either ([`Ai::fix_heading`]): nothing changes its
     /// heading, in or out of combat.
     pub fixed: bool,
+    /// In a vehicle's seat (`crate::rider`): `rooted` and `fixed` as they were before.
+    pub(crate) ride: Option<(bool, bool)>,
     /// The heading it is to stand facing where it arrived (an idle marker's, a sandbox
     /// spot's): turned to on the spot at the standing turn rate, not taken at once
     /// [design; owner's playtest 2026-10-11: actors turned half about in a frame].
@@ -1222,6 +1224,8 @@ pub struct Ai {
     /// Restrained actors, whose package begins again once they are released
     /// ([`Ai::begin_in_place`]).
     restrained: std::collections::BTreeSet<FormId>,
+    /// Who rides in a vehicle's seat (`crate::rider`).
+    pub(crate) riders: std::collections::BTreeSet<FormId>,
     /// Actors the player woke and who stay up (`Game::woken`).
     woken: std::collections::BTreeSet<FormId>,
     /// Actors put off the furniture their package gave them by a death, a knockout or a
@@ -1413,7 +1417,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), codemod_approach: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), mid_low: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), locked_facts: Default::default(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), unseen_for: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), codemod_approach: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), mid_low: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), locked_facts: Default::default(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), riders: Default::default(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), unseen_for: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -2051,7 +2055,7 @@ impl Ai {
         }
         walker.pace = self.paces.get(&actor).copied().unwrap_or(1.0);
         let was_in_combat = game.awareness.state(actor).in_combat();
-        self.agents.insert(actor, Agent { first_low: false, unstarted: true, walker, activity: Activity::None, package: None, goal: None, route_at: 0, route_back: false, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, short_of: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, follow_no_way: None, escort_no_way: None, reach_fails: None, was_in_combat, face_to: None, faced: None, following: None, rooted: false, fixed: false, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false, seat: None, linger: None, follow_doors: FollowDoors::default() });
+        self.agents.insert(actor, Agent { first_low: false, unstarted: true, walker, activity: Activity::None, package: None, goal: None, route_at: 0, route_back: false, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, short_of: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, follow_no_way: None, escort_no_way: None, reach_fails: None, was_in_combat, face_to: None, faced: None, following: None, rooted: false, fixed: false, ride: None, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false, seat: None, linger: None, follow_doors: FollowDoors::default() });
         Ok(())
     }
 
@@ -2070,6 +2074,21 @@ impl Ai {
             out.push((r, ours));
         }
         out
+    }
+
+    /// Something other than its walk put `actor` at `feet`, facing `heading`: a ragdoll it
+    /// got up over. Its walker stands there, and so does the game's reference, which the
+    /// walk alone would write: never for an actor that does not walk, as a restrained one
+    /// (#11282). What it is doing stays as it was ([`Ai::relocate`] starts that afresh).
+    /// `game` must hold the played world. `Ok(false)` for an actor the AI does not look
+    /// after; the error when the walker stands there and the game refused the place.
+    pub fn stand_at(&mut self, game: &mut Game, actor: FormId, feet: [f32; 3], heading: f32) -> Result<bool, String> {
+        let Some(a) = self.agents.get_mut(&actor) else { return Ok(false) };
+        let w = &mut a.walker;
+        (w.feet, w.heading, w.tri) = (feet, heading, fnv_nav::graph::NONE);
+        let place = Place { space: w.space, pos: feet };
+        let cell = goal::cell_of_place(game.world.placed, &place).or_else(|| game.cell_of(actor));
+        game.set_actor_place(actor, cell, feet, heading).map(|()| true)
     }
 
     /// `actor` was put somewhere by a script: its walker starts again where the game has
@@ -2457,6 +2476,7 @@ impl Ai {
     /// Actors out of the high process get their own, less frequent update
     /// ([`crate::process`]).
     pub fn update_moved(&mut self, game: &mut Game, nav: &NavGraph, dt: f32, open: &mut dyn Mover) {
+        self.carry_riders(game);
         self.step(game, nav, dt, open, false);
         self.update_low(game, nav, dt);
         self.report_eligibility(game);
@@ -6819,7 +6839,7 @@ mod tests {
                 faced: None,
                 following: None,
                 rooted: false,
-                fixed: false,
+                fixed: false, ride: None,
                 asked_door: None,
                 weapon_order: None,
                 errand: None,
@@ -6889,7 +6909,7 @@ mod tests {
                 faced: None,
                 following: None,
                 rooted: false,
-                fixed: false,
+                fixed: false, ride: None,
                 asked_door: None,
                 weapon_order: None,
                 errand: None,
@@ -6950,7 +6970,7 @@ mod tests {
                 faced: None,
                 following: None,
                 rooted,
-                fixed: false,
+                fixed: false, ride: None,
                 asked_door: None,
                 weapon_order: None,
                 errand: None,
