@@ -71,11 +71,11 @@ pub fn open_plugins(names: &[String], file_of: impl Fn(&str) -> PathBuf) -> Open
     let mut dropped = Vec::new();
     let mut left_out = Vec::new();
     let mut plugins = Vec::with_capacity(names.len());
-    for n in names {
-        // The file whatever its case on disk (a case-sensitive copy may hold
-        // `deadmoney.esm`; #995); the plugin keeps the name the load order gives it.
-        let path = file_of(n);
-        match EsmPlugin::open(path) {
+    // The file whatever its case on disk (a case-sensitive copy may hold `deadmoney.esm`;
+    // #995); the plugin keeps the name the load order gives it.
+    let paths: Vec<PathBuf> = names.iter().map(|n| file_of(n)).collect();
+    for (n, opened) in names.iter().zip(EsmPlugin::open_all(&paths)) {
+        match opened {
             Ok(mut p) => {
                 p.name = n.clone();
                 plugins.push(p)
