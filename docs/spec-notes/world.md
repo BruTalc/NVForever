@@ -152,15 +152,17 @@ Issue #2345. Code: `fnv_world::WorldIndex::take_parent_data`, `WorldIndex::lod_w
     `IsFormValid` gave 0 for them; the two without the flag were drawn from 10,700 units.
   - *On no list*: a persistent radio dish of Black Mountain, 0x0016D552, was not drawn from
     30,000 and 60,000 units.
-  - Not known: whether the original shows the flagged ones that are not persistent from near,
-    and whether the player's or the camera's place counts.
+  - *Flagged and not persistent, close by*: 0x00171400 from 3,200 units, 0x001730C2 from
+    6,000 and the sheet 0x0100CF43 from 10,700, each with its cell and its 3D loaded, were
+    not seen: Disable and Enable changed nothing in the picture, nor for the first two from
+    afar [observed, 2027-01-02].
+  - Not known: whether the player's or the camera's place counts.
   - Census of the base game and the add-ons [observed: every `RDID` against the flags and
     `XSRF` of what it names]: 317 listed references are flagged and persistent, 2 persistent
     without the flag (the clouds), 5 flagged and not persistent (the three sheets, 0x00171400
     and 0x001730C2), 3 neither (the other two sheets and 0x0010E8F6).
-  - Ours: a flagged reference is never drawn by its cell, so one that is not persistent is
-    drawn from the list while its cell is loaded [design: 0x00171400, a flat stand-in, stands
-    on the full building's walls, outside the regions that list it]. A persistent one without
+  - Ours: a flagged reference is never drawn by its cell, and one that is not persistent not
+    by the list either, so it is never drawn. A persistent one without
     the flag is an ordinary reference of its cell as well: the list draws it only while its
     cell is not loaded and no option draws it there, and leaves one that is visible when
     distant to the distant land's blocks [design].

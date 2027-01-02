@@ -6,9 +6,10 @@
 //! Imposter flag (XSRF) itself (#11287) [observed in the original, 2027-01-01: the two
 //! nuclear clouds after Lonesome Road, listed, persistent and not flagged, are drawn 68,000
 //! and 151,000 units away; five listed sheets of the Divide's sandstorm, not persistent,
-//! three of them flagged, are not]. What the flag still decides [design]: cells never draw a
-//! flagged reference (`world::load_cell`), so a persistent one comes from the list alone and
-//! one that is not persistent from the list while its own cell is loaded. One without the
+//! three of them flagged, are not]. What the flag still decides: cells never draw a flagged
+//! reference (`world::load_cell`), so a persistent one comes from the list alone, and one that
+//! is not persistent is never drawn, not with its own cell either [observed, 2027-01-02:
+//! 0x00171400, 0x001730C2 and a sheet of the sandstorm, loaded, close by]. One without the
 //! flag is an ordinary reference of its cell as well, so the list draws it only while nothing
 //! else does: not while its cell is loaded or drawn by the full-detail ring or the distant
 //! objects, and not when it is visible when distant, which the distant land's own blocks hold.
@@ -60,10 +61,8 @@ enum Listed {
     /// Persistent without the flag: at any distance while its grid square's own drawing does
     /// not show it.
     Far((i32, i32)),
-    /// Flagged, not persistent: only while its grid square is loaded.
-    Near((i32, i32)),
-    /// Never drawn from the list: off at the start, neither flagged nor persistent, or held
-    /// by the distant land's blocks.
+    /// Never drawn from the list: off at the start, not persistent, or held by the distant
+    /// land's blocks.
     Never,
 }
 
@@ -74,18 +73,16 @@ fn listed_kind(p: &fnv_world::Placement, enabled: bool, distant: bool) -> Listed
     match (p.imposter, persistent) {
         _ if !enabled => Listed::Never,
         (true, true) => Listed::Always,
-        (true, false) => Listed::Near(cell),
         (false, true) if !distant && p.draws_base_model() => Listed::Far(cell),
         _ => Listed::Never,
     }
 }
 
-/// Whether the list draws a reference whose drawing depends on its cell: `loaded`, the grid
-/// square is; `drawn`, its own drawing (a loaded cell or an option's) shows the reference.
-fn by_cell(kind: Listed, loaded: impl FnOnce((i32, i32)) -> bool, drawn: impl FnOnce((i32, i32)) -> bool) -> bool {
+/// Whether the list draws a reference whose drawing depends on its cell: `drawn`, its own
+/// drawing (a loaded cell or an option's) shows the reference.
+fn by_cell(kind: Listed, drawn: impl FnOnce((i32, i32)) -> bool) -> bool {
     match kind {
         Listed::Far(cell) => !drawn(cell),
-        Listed::Near(cell) => loaded(cell),
         Listed::Always | Listed::Never => false,
     }
 }
@@ -136,7 +133,7 @@ pub fn update(
     let now: Vec<u32> = state
         .listed
         .iter()
-        .filter(|(p, kind)| by_cell(*kind, loaded, |c| loaded(c) || ring.draws(c, p.form_id) || far.draws(c, p.form_id)))
+        .filter(|(p, kind)| by_cell(*kind, |c| loaded(c) || ring.draws(c, p.form_id) || far.draws(c, p.form_id)))
         .map(|(p, _)| p.form_id)
         .collect();
     if !moved && state.by_cell == now {
@@ -211,13 +208,10 @@ mod tests {
 
         let far = kind(false, true);
         assert_eq!(far, Listed::Far(cell));
-        assert!(by_cell(far, |_| false, |_| false), "its cell is not drawn: the list shows it");
-        assert!(!by_cell(far, |_| true, |c| c == cell), "drawn with its cell: not twice");
+        assert!(by_cell(far, |_| false), "its cell is not drawn: the list shows it");
+        assert!(!by_cell(far, |c| c == cell), "drawn with its cell: not twice");
 
-        let near = kind(true, false);
-        assert_eq!(near, Listed::Near(cell));
-        assert!(!by_cell(near, |_| false, |_| false), "flagged, not persistent: not from afar");
-        assert!(by_cell(near, |c| c == cell, |_| false), "its cell leaves it to the list");
+        assert_eq!(kind(true, false), Listed::Never, "flagged, not persistent: nowhere");
 
         assert_eq!(listed_kind(&at(false, true), true, true), Listed::Never, "the distant land's blocks hold it");
         assert_eq!(listed_kind(&at(true, true), true, true), Listed::Always);
