@@ -1747,6 +1747,76 @@ fn a_group_turns_to_each_other_in_a_held_talk_and_goes_back_after() {
     }
 }
 
+/// One of a group given another heading since it turned in the talk keeps the new one: a
+/// script moved it or turned it where it stands, or its package has it turn there
+/// (`Agent::face_to`).
+#[test]
+fn a_heading_given_since_the_talk_is_not_undone_by_the_way_back() {
+    let (actor, other) = (FormId(R_GREET), FormId(R_STAND));
+    const SPOT: [f32; 3] = [1100.0, 1100.0, 0.0];
+    let near = |a: f32, b: f32| fnv_nav::follow::heading_delta(a, b).abs() < 0.05;
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Given {
+        /// Moved by a script as the talk ends, or while it goes on.
+        Moved,
+        MovedInTheTalk,
+        /// Turned by a script, on the same spot.
+        Turned,
+        /// Got up elsewhere after a fall (`Ai::stand_at`).
+        GotUp,
+        Package,
+    }
+    for given in [Given::Moved, Given::MovedInTheTalk, Given::Turned, Given::GotUp, Given::Package] {
+        let mut f = fixture();
+        // Room around its place, so that its package leaves it where the script puts it.
+        f.data.package_defs.get_mut(&FormId(P_STAND)).unwrap().location.as_mut().unwrap().radius = 200;
+        let mut s = sim(&f, R_GREET, SPOT);
+        s.ai.add(&s.game, other).unwrap();
+        s.run(0.5);
+        let stood = s.agent(R_STAND).walker.feet;
+        let to_actor = fnv_nav::follow::heading_of([GREETER[0] - stood[0], GREETER[1] - stood[1]]);
+        let before = to_actor + 2.0;
+        let want = before - 1.0;
+        let a = s.ai.agents.get_mut(&other).unwrap();
+        assert_eq!(a.activity, Activity::There);
+        a.walker.heading = before;
+        if given == Given::Package {
+            // It has just arrived, and has not turned yet as the talk begins.
+            a.face_to = Some(want);
+        }
+        s.game.tweaks.show_line_speaker = true;
+        s.game.start_dialogue(actor, None).unwrap();
+        (s.game.line_speaker, s.game.line_to) = (Some(other), Some(actor));
+        let hold = |s: &mut Sim| (0..20).for_each(|_| s.ai.update_held(&mut s.game, 0.25));
+        hold(&mut s);
+        let turned = s.agent(R_STAND).walker.heading;
+        assert!(!near(turned, before), "{given:?}: it turned in the talk");
+
+        let aside = [stood[0] + 30.0, stood[1], stood[2]];
+        let place = |s: &mut Sim, feet: [f32; 3]| {
+            s.game.set_actor_place(other, Some(FormId(CELL)), feet, want).unwrap();
+            s.game.teleported.insert(other);
+            assert_eq!(s.ai.moved_by_scripts(&mut s.game), vec![(other, true)]);
+        };
+        if given == Given::MovedInTheTalk {
+            place(&mut s, aside);
+            hold(&mut s);
+            assert!(!near(s.agent(R_STAND).walker.heading, want), "it turns at the new place too");
+        }
+        assert!(s.game.end_dialogue());
+        match given {
+            Given::Moved => place(&mut s, aside),
+            Given::MovedInTheTalk | Given::Package => {}
+            Given::Turned => place(&mut s, stood),
+            Given::GotUp => assert_eq!(s.ai.stand_at(&mut s.game, other, aside, want), Ok(true)),
+        }
+        s.run_social(5.0);
+        let heading = s.agent(R_STAND).walker.heading;
+        assert!(near(heading, want), "{given:?}: {heading}, wanted {want}, had {before} before the talk");
+        assert!(near(s.game.world.peek(other).unwrap().rot[2], want), "{given:?}: the game knows");
+    }
+}
+
 /// A rooted actor (an Immobile creature such as Mr. House's screen, `Ai::root`) talked
 /// to does not turn: its heading stays as placed for the whole conversation (issue
 /// #1543).

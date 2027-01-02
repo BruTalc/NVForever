@@ -1112,9 +1112,8 @@ pub struct Ai {
     /// in on its own place on a ring of this radius around the target ([`ring_place`]).
     pub codemod_approach: BTreeMap<FormId, f32>,
     pub events: Vec<Logged>,
-    /// Who turned to another of its group in the player's conversation, with the heading to
-    /// go back to ([`Ai::turn_back`]) and whom it faces. Not saved.
-    turned_in_talk: BTreeMap<FormId, (f32, FormId)>,
+    /// Who turned to another of its group in the player's conversation. Not saved.
+    turned_in_talk: BTreeMap<FormId, TalkTurned>,
     /// Furniture kept for an actor or in use by it: the actor and the reference. One
     /// piece per actor; a piece may be several actors' where it has a seat for each
     /// (a bench, [`crate::furniture::Held`], #5544).
@@ -1417,6 +1416,17 @@ fn own_turning(w: &mut Walker, s: &ActorSpeeds) {
 
 fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// One who turned to another of its group in the player's conversation ([`Ai::turn_held`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TalkTurned {
+    /// The heading to go back to ([`Ai::turn_back`]), and where it stood with it: that
+    /// heading is for no other place.
+    heading: f32,
+    feet: [f32; 3],
+    /// Whom it faces.
+    to: FormId,
 }
 
 /// How far from the player two of a group who talk to each other turn at most, in radians
@@ -2138,6 +2148,8 @@ impl Ai {
                 *owed = owed.min(cap);
             }
         }
+        // The heading from before the talk is over too, also for one only turned (SetAngle).
+        self.turned_in_talk.remove(&actor);
         self.set_using(game, actor, None);
         let Some(a) = self.agents.get_mut(&actor) else { return };
         let w = &mut a.walker;
@@ -2989,9 +3001,9 @@ impl Ai {
         }
         let Some(target) = goal::place_of_ref(game, to).filter(|t| t.space == a.walker.space) else { return false };
         let (feet, heading) = (a.walker.feet, a.walker.heading);
-        let had = self.turned_in_talk.get(&who).copied();
+        let had = self.turned_in_talk.get(&who).copied().filter(|h| h.feet == feet);
         let back = if who != actor {
-            Some(had.map_or(heading, |h| h.0))
+            Some(had.map_or(heading, |h| h.heading))
         } else if to == FormId::PLAYER_REF {
             None
         } else {
@@ -2999,10 +3011,10 @@ impl Ai {
             goal::place_of_ref(game, FormId::PLAYER_REF).map(|p| heading_of([p.pos[0] - feet[0], p.pos[1] - feet[1]]))
         };
         match back {
-            Some(h) => self.turned_in_talk.insert(who, (h, to)),
+            Some(heading) => self.turned_in_talk.insert(who, TalkTurned { heading, feet, to }),
             None => self.turned_in_talk.remove(&who),
         };
-        if had.map(|h| h.1) != back.map(|_| to) {
+        if had.map(|h| h.to) != back.map(|_| to) {
             self.log(game, who, AiEvent::TalkTurn { to });
         }
         // Two who talk to each other both stay open to the player.
@@ -3018,23 +3030,28 @@ impl Ai {
 
     /// After a conversation whose group turned to each other ([`Game::talk_faces`]): each
     /// turns back to the heading it had, on the spot. One that has something else to do by
-    /// then (it walks, sits, fights, is dead or gone) is left to that.
+    /// then (it walks, sits, fights, is dead or gone) is left to that, and so is one that was
+    /// given another heading since: a script or a push moved it, or its package has it turn
+    /// where it stands ([`Agent::face_to`]).
     pub(crate) fn turn_back(&mut self, game: &mut Game, dt: f32) {
-        for (who, (heading, to)) in std::mem::take(&mut self.turned_in_talk) {
-            let busy = |a: &Agent| a.using.is_some() || a.rooted || a.fixed || a.activity == Activity::Travelling;
+        for (who, was) in std::mem::take(&mut self.turned_in_talk) {
+            let busy = |a: &Agent| {
+                let placed = a.walker.feet != was.feet || a.face_to.is_some();
+                a.using.is_some() || a.rooted || a.fixed || a.activity == Activity::Travelling || placed
+            };
             let gone = !game.present(who) || game.is_dead(who) || game.awareness.state(who).in_combat();
             if gone || self.agents.get(&who).is_none_or(busy) {
                 continue;
             }
             // A hello or a Look comes first: it goes back afterwards.
             if self.turned_to_someone(who) {
-                self.turned_in_talk.insert(who, (heading, to));
+                self.turned_in_talk.insert(who, was);
                 continue;
             }
             let a = self.agents.get_mut(&who).expect("listed");
-            let over = a.walker.face(heading, dt);
+            let over = a.walker.face(was.heading, dt);
             if !over {
-                self.turned_in_talk.insert(who, (heading, to));
+                self.turned_in_talk.insert(who, was);
             }
             let (feet, heading) = (Place { space: a.walker.space, pos: a.walker.feet }, a.walker.heading);
             let cell = goal::cell_of_place(game.world.placed, &feet);

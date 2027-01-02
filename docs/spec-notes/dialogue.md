@@ -915,10 +915,13 @@ was not measured.
   (`Ai::update_held`); at once where the picture is frozen. Not one on furniture, rooted or dead.
 - *After the talk* each goes back to the heading it had (`Ai::turn_back`), the conversation's
   actor to the player, as after any talk. One that walks off, sits down or fights is left to
-  that. Nothing is saved.
+  that, and so is one given another heading since: by a script or a push that moved it, or by
+  its package, which has it turn where it stands. Nothing is saved.
 - *What it reaches:* only an actor who says another's lines in the line's quest: Dr. Klein, and
   the bartender and food supplier of the Ultra-Luxe.
-- *Not covered:* co-op (a guest sees no turning); a person's head still looks at the player
+- *Not covered:* co-op. Bodies turn only while the conversation holds the game, and in co-op it
+  does not while another player is in play (`Game::time_held`), so then the host sees no
+  turning either; a guest never does. And a person's head still looks at the player
   while the body turns to another (the Ultra-Luxe pair; the Think Tank's members have no head
   tracking).
 
