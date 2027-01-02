@@ -725,6 +725,7 @@ for rejected requests. Malformed Luau arguments can raise a script error.
 - `list-files(rel-dir, recursive)`: list sorted, case-insensitively deduplicated
   forward-slash paths relative to `Data/config/` under `rel-dir` (`""` lists
   `Data/config/`), preserving loose-file casing where available and capped at 1024 entries.
+  Call `list_files` once at startup and cache the result; avoid per-frame VFS walks on the game thread.
 - Luau (global table, API `0.4+`):
   - `local text, err = vfs_config.read_text("ExampleMod/settings.ini")`
   - `local files, err = vfs_config.list_files("ExampleMod", true)` (`rel_dir` defaults
