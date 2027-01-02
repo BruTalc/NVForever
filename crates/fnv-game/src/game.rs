@@ -5043,6 +5043,14 @@ pub struct Handler {
     pub seq: u64,
 }
 
+impl Handler {
+    /// An empty form as SetEventHandler's filter is no filter; SetEventHandlerAlt's blocks
+    /// the handler [observed: #11308, docs/spec-notes/ext-events.md §3].
+    fn passes_all(&self, filter: &fnv_script::vm::XVal) -> bool {
+        !self.alt && matches!(filter, fnv_script::vm::XVal::Ref(0))
+    }
+}
+
 /// A user-defined function running: the value it set, the script that called it,
 /// and (for `Locals::Shared` lambda frames) the capture slot and local parameter
 /// indices bound by this frame.
@@ -8472,6 +8480,9 @@ impl<'a> Game<'a> {
 
     fn handler_matches(&self, h: &Handler, args: &[fnv_script::vm::XVal], on: Option<FormId>) -> bool {
         h.filters.iter().all(|(i, f)| {
+            if h.passes_all(f) {
+                return true;
+            }
             let v = match i {
                 0 => on.map(|r| fnv_script::vm::XVal::Ref(r.0)),
                 i => args.get(i - 1).cloned(),
@@ -8717,7 +8728,7 @@ impl<'a> Game<'a> {
         }
         let Some(name) = self.data.table.block_name(ev).map(canonical_event_name) else { return 0 };
         let args = [XVal::Ref(on.0), other.map_or(XVal::Num(0.0), |f| XVal::Ref(f.0))];
-        self.handlers.iter().filter(|h| h.event == name && h.filters.iter().any(|(i, _)| *i <= 1) && self.handler_matches(h, &args, Some(on))).count()
+        self.handlers.iter().filter(|h| h.event == name && h.filters.iter().any(|(i, f)| *i <= 1 && !h.passes_all(f)) && self.handler_matches(h, &args, Some(on))).count()
     }
 
     /// Returns how many handlers took it.
