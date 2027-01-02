@@ -201,6 +201,7 @@ pub mod save_words;
 pub mod seamless;
 pub mod screen_splatter;
 pub mod script;
+pub mod session_edits;
 pub mod script_error_log;
 pub mod script_input;
 pub mod script_switches;
