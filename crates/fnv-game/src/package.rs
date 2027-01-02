@@ -303,7 +303,7 @@ pub struct Location {
 }
 
 /// What a package acts on (PTDT, PTD2) [documented: xEdit PACK PTDT].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "form", rename_all = "snake_case")]
 pub enum TargetKind {
     /// A placed reference; `0x00000014` is the player [observed: 511 targets of the
@@ -317,7 +317,7 @@ pub enum TargetKind {
     Other(i64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Target {
     #[serde(flatten)]
     pub kind: TargetKind,
