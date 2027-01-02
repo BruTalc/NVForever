@@ -5004,6 +5004,9 @@ pub struct Session {
     perk_edits: std::collections::HashMap<FormId, crate::data::PerkDef>,
     /// Session-only `SetRadius` reference overrides (`LutanaState::ref_radius`).
     ref_radius: std::collections::HashMap<FormId, f32>,
+    /// The recipes scripts changed (`LutanaState::recipes`, `LutanaState::recipe_levels`).
+    recipes: std::collections::HashMap<FormId, crate::crafting::RecipeDef>,
+    recipe_levels: std::collections::HashMap<FormId, u32>,
     /// Session-only `SetRadiationExtraData` overrides (`ShowOffState::radiation`).
     radiation: std::collections::HashMap<FormId, f32>,
     /// Session-only `SetPasswordNote` overrides by `TERM` base (`Terminals::password_notes`).
@@ -8229,6 +8232,16 @@ impl<'a> Game<'a> {
             .cloned()
             .collect();
         let (jip_registrars, jip_seq) = self.jip.take_session_registrars(&jip_handlers, &main_loop);
+        // Changed recipes are kept at a load within one process [design]: a script that changes
+        // them once (GetGameRestarted, `restarted_seen`) does not run again there. A load during
+        // play starts a new process, which does not get them (`run_edits` has no recipes yet).
+        // One that names a form of the old game only (a runtime clone) goes with it.
+        let lasting = |id: &FormId| (id.0 >> 24) != 0xFF && !crate::ext_state::nvse_data::is_clone_alias(*id);
+        session.recipes = self.other.lutana.recipes.iter()
+            .filter(|(_, r)| r.ingredients.iter().chain(&r.outputs).all(|(i, _)| lasting(i)))
+            .map(|(&id, r)| (id, r.clone()))
+            .collect();
+        session.recipe_levels = self.other.lutana.recipe_levels.iter().filter(|(id, _)| session.recipes.contains_key(id)).map(|(&id, &l)| (id, l)).collect();
         let pp = self.pp_take_session();
         session.drivables_horses = std::mem::take(&mut self.other.drivables.horses);
         let sr_registered = self.sr.take_registered();
@@ -8358,6 +8371,8 @@ impl<'a> Game<'a> {
         self.other.jip6.destruction = s.destruction;
         self.lu3.perk_edits = s.perk_edits;
         self.other.lutana.ref_radius = s.ref_radius;
+        self.other.lutana.recipes = s.recipes;
+        self.other.lutana.recipe_levels = s.recipe_levels;
         self.showoff.radiation = s.radiation;
         self.terminals.password_notes = s.terminal_password_notes;
         self.other.drivables.encounters = s.drivables_encounters.for_world(&self.world);
