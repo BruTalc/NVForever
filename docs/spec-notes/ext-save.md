@@ -154,6 +154,13 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
   item list]; the actor lists go the same way [hypothesis]. Without a load it stays out.
 - A list that holds a form made while the game runs (TempCloneForm) is not handed over:
   that form is gone, and the mod's block makes both again [design].
+- **Perks, magic items' effects and packages** (#11228, `fnv_game::record_edits`): a perk's
+  level, flags and entry values (SetPerkLevel, SetPerkFlag, SetNthPerkEntryValue1 and 2), an
+  effect's values and base effect (SetNthEffectTraitNumeric, SetNthEffectBase), a package's
+  flags and target (SetPackageFlag, SetPackageTargetReference). Each record goes over whole,
+  by the same rule as a list. These are the functions of that kind the two scanned mod lists
+  use [observed: docs/handoff/modlist-function-counts.json]; that the original keeps them
+  over a load during play is [hypothesis: not savebaked, not measured].
 - **GetGameLoaded ends that** [design]. After a load it is true in the original too [documented:
   §1], and in the new process it comes true in the same run as GetGameRestarted. From there on
   the run sets fields and lists for good, as a mod does that sets a weapon's damage from a saved
@@ -180,9 +187,11 @@ the missing-plugins warning [documented: NVSE Event Handling]; ext-events.md §2
   closed, as in the original, which reads them at its start [hypothesis: not measured].
 - **A limit**: actors already loaded in the save that have no leveled pick in it pick during the
   restore, before the lists are handed over, so from the plugins' own lists [design].
-- **Still lost at a load during play** (#11228): effect lists of magic items, perks,
-  packages, dialogue records and destruction data. Each is a whole changed record or a
-  table of its own; they are kept at a load within one process.
+- **Still lost at a load during play** (#11228), none of it used in those two lists: entries
+  added to or taken from a perk or an effect list (a perk with one is left out whole), a
+  perk entry's form, function and text, a package's location, dialogue
+  records, destruction data. They are kept at a load within one
+  process.
 
 ## 6. Open (to observe), collected
 

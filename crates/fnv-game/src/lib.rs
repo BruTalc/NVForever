@@ -176,6 +176,7 @@ pub mod nav_ask;
 pub mod phys_ask;
 pub mod script_profile;
 mod run_edits;
+mod record_edits;
 pub mod script_runner;
 pub mod image_files;
 pub mod turret_death;

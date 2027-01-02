@@ -29,6 +29,8 @@ Report:
 - After step 5, is X back? (NVForever: yes, once.)
 - With a script that adds Y under `GetGameRestarted`: how many Y after two loads?
   (NVForever: one.)
+- Do `SetNthPerkEntryValue1`, `SetNthEffectTraitNumeric` and `SetPackageFlag`, made before
+  step 1, still read back after each load of step 4? (NVForever: yes [hypothesis].)
 - Does a keyword (`AssignKeyword`), `SetZoneMinLevel` and `SetContainerRespawns` last over
   the loads of step 4? (NVForever: yes [hypothesis].)
 
