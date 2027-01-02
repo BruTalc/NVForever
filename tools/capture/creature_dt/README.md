@@ -54,6 +54,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
 | `nvforever-b8d262be91-ammo`, `-targets`, `-creature` | our branch with the ammunition's multiplier last at b8d262be91 | not applicable | the same three | 4.2 min | December 31, see "Shots at a trooper and a nightkin" |
+| `nvforever-3b60a598b0-ammo`, `-targets`, `-creature` | the same branch with main merged in, at 3b60a598b0 | not applicable | the same three | 4.2 min | January 1, 2027, see "Shots at a trooper and a nightkin" |
 | `nvforever-7655952bbd-blasts` | our branch with blasts' DR before DT at 7655952bbd | not applicable | `blasts` | 9.2 min | December 31, see "Blasts" |
 | `nvforever-c6cd201ff1-blasts` | the same branch with main merged in, at c6cd201ff1 | not applicable | `blasts` | 9.5 min | January 1, 2027, see "Blasts" |
 | `nvforever-a5c59519ec-full`, `-guns` | our branch with DR before DT (#10893) at a5c59519ec | not applicable | `full`, `guns` | 7.0, 0.9 min | December 30, 12:14 to 12:22 AM, nobody at the PC |
@@ -105,6 +106,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | nvforever.exe, our build of 5fff421f6 | `0082b71973e4a54ffc7e99b07db0ceac43c86d8c490cadfabd8f9d4ced0b02bd` |
 | nvforever.exe, our build of 7655952bbd | `4ac1f26d0ba3f04a2bbf94806cffe5258ec071d5170657b8700e67d90898abb5` |
 | nvforever.exe, our build of b8d262be91 | `9865a5c4438151cbab41a33b4f1541c613717f3a774fcd8b1362fd20462b7310` |
+| nvforever.exe, our build of 3b60a598b0 | `3b8ed07bde736d48ca987afb36ab87370cd3133ec44fd6f92c98026800c30ec2` |
 | nvforever.exe, our build of c6cd201ff1 | `2c3ec6970d4eddce355daa2b282738264863a3906d850008e46b54d25bf5cba2` |
 | nvforever.exe, our build of a5c59519ec | `858bd3251e068a15adde14a484f9d343d08e6ae9609be65dc78f1c1a76bbb03e` |
 
@@ -197,6 +199,14 @@ In NVForever: `make_targets.py OUT ammo moveto` (then `targets`, `creature`), an
 `<home>\overwrite\GameRoot`. The three `counts/nvforever-b8d262be91-*` files are such runs, December 31: every
 case takes the original's figures, to 0.01. Fewer shots counted than in the original. The step with both DR and DT rests on one counted
 hit for Hollow Point, Armor Piercing and the nightkin. The hits left out on other body parts lost the same.
+
+The three `counts/nvforever-3b60a598b0-*` files are the same jobs on January 1, 2027, 7:30 to 7:41 PM, with main merged in. The
+trooper's six cases take the original's figures again. With both DR and DT they rest on one or two counted hits each.
+
+The nightkin's case was not valid in that run: only the first of 20 shots hit. That hit took 10.93, as in the original.
+The game's log shows the player lost Health before the first shot to a radscorpion's poison, from before the move to the runway; it ended during
+the case and is no armor matter. The shots go low, at its legs and arms. In the valid run the nightkin had its back to the player (179° off its front)
+at the first hit, and the three shots before that hit missed too. In this one it stood turned by 128°. That the shots passed beside its limbs is a [hypothesis].
 
 ## Repeating it in NVForever
 
