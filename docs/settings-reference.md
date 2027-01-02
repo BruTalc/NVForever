@@ -1931,6 +1931,18 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 - More: docs/design/graphics-enhanced.md §3.17
 - Registered in `engine/nvforever/src/platform_rows.rs`
 
+### `light-shadows-interior-only`: ALCS interior only
+
+- On the page: On: ALCS casts shadows from lamps, fires and spot lights only indoors,
+  skipping ALCS outdoors for higher frame rate. Off: ALCS casts indoors and outdoors.
+- In full: When ALCS (`light-shadows`) is set to Performance or Quality, turning this on
+  limits ALCS shadow casting, soft edges, contact shadows and caster-grid work to interior
+  cells (`sky::indoors`) and releases active ALCS shadow casters outdoors, saving frame time
+  in exteriors while keeping interior lamp shadows active. Off (the default) keeps ALCS
+  active both indoors and outdoors. Sun and flashlight shadows are unchanged. Greyed while
+  ALCS (experimental) is Off. No quality preset sets this row.
+- Registered in `engine/nvforever/src/platform_rows.rs`
+
 ## Graphics › Lighting and Effects
 
 ### `ambient-occlusion`: Ambient occlusion
