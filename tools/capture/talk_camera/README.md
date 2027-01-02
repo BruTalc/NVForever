@@ -12,6 +12,7 @@ speaker's size, scale and distance, and that bone a little above the middle. Wha
 | `match.py` | the same height another way, and where the head bone lands, from our picture and the original's of the same spot |
 | `counts/views.txt` | `view_change.py`'s lines for all 29 talks, the run's name in front |
 | `counts/heights.txt`, `counts/match.txt` | the other two scripts' output |
+| `counts/match-after.txt` | `match.py` again, with the changed NVForever |
 
 `view_change.py`, `heights.py` and `match.py` need numpy, scipy and opencv-python-headless.
 
@@ -34,6 +35,9 @@ The console lines are run by [`LuckDriver-plain.cpp`](../luck_driver/README.md),
   victor400=0.47:109 house450=0.55:150 muggy250=0.31:52 marcus300=0.31:98 lily300=0.31:85`, the numbers from the log's `dialogue zoom: in on` lines.
 
 The prediction was written before the pictures of five of the eleven were opened: Lily, Primm Slim, Rhonda, Yes Man and Festus. All five fit it, Lily only once her lean is allowed for (below).
+
+- **The change, checked the same way.** January 2, 2027, 4:26 to 4:33 AM, commit 8f570fbd35, the same places: `counts/match-after.txt`, with `=0.45:134` for
+  each. From that far off about half of what is matched around Muggy is the floor, so his head bone's place there counts for less than in `match.txt`.
 
 ## What the numbers say
 

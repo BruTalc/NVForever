@@ -1,12 +1,13 @@
 [[scenario]]
 name = "dialogue-zoom-klein"
 source = "docs/design/dialogue-play.md §8.8 (player report: talking to the Think Tank, the camera came uncomfortably close): Dr. Klein gets the view every creature gets in the original, not a human face's 52 units"
-note = "The same talk as line-speaker-off, left after his first lines. Shot klein_settled.png: all three of his screens in the picture, where before the change one filled most of it. From close by the view doesn't narrow at all, as in the original from 100 units"
+note = "The same talk as line-speaker-off, about 65 s of lines. It began at 23 s of the aids' clock in one run, so the shots come late: klein_settled.png and klein_later.png, all three of his screens in the picture, where before the change one filled most of it. From close by the view doesn't narrow at all, as in the original from 100 units"
 areas = ["dialogue", "camera", "creatures"]
 paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/dialogue_look.rs", "engine/nvforever/src/dialogue_look.rs"]
-env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "7:NVDLC03DoctorKleinREF.StartConversation player NVDLC03DialogueKleinNVDLC03DoctorDalaLVLTopic015;7.3:close", NVF_PLAY_TEST_TALK = "6:*=leave", NVF_PLAY_TEST_SHOTS = "10:klein_settled.png" }
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "7:NVDLC03DoctorKleinREF.StartConversation player NVDLC03DialogueKleinNVDLC03DoctorDalaLVLTopic015;7.3:close", NVF_PLAY_TEST_TALK = "6:*=leave", NVF_PLAY_TEST_SHOTS = "27:klein_settled.png,35:klein_later.png" }
 args = ["--cell", "NVDLC03ThinkTank", "--play", "--no-messages", "--size", "1280x720", "--fov", "75"]
-run_seconds = 30
-expect = [
+run_seconds = 45
+order = [[
   { re = 'dialogue zoom: in on NVDLC03DoctorKleinREF \(its head as drawn\): .*; view (?P<n>\d+) units tall', range = [134, 134], label = "Klein gets the creatures' view, on his head bone" },
-]
+  { re = 'test aid: screenshot .*klein_later\.png', label = "and a shot is taken after that, in the talk" },
+]]

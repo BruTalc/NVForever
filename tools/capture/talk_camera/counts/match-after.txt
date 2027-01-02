@@ -1,0 +1,5 @@
+victor400    4 pairs: view 133.4 to 134.2 units tall; head bone 0.461 to 0.466 from the top; 37 or more points
+house450     4 pairs: view 134.3 to 134.9 units tall; head bone 0.462 to 0.463 from the top; 32 or more points
+muggy250     4 pairs: view 133.8 to 134.4 units tall; head bone 0.503 to 0.507 from the top; 129 or more points
+marcus300    4 pairs: view 131.6 to 132.7 units tall; head bone 0.424 to 0.441 from the top; 67 or more points
+lily300      3 pairs: view 130.6 to 132.7 units tall; head bone 0.404 to 0.440 from the top; 17 or more points
