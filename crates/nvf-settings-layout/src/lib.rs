@@ -1488,11 +1488,11 @@ pub const NEEDS_CHOICE: &[(&str, &str, &[&str], &str)] = &[
     // (#7343: the terrain parallax rows are no longer greyed under Terrain anti-tiling; the
     // march runs over its taps, engine terrain.wesl `parallax_shift_taps`. #5135 greyed them
     // while no march ran there.)
+    ("light-shadows-interior-only", "light-shadows", &["Performance", "Quality"], "Needs ALCS (experimental)."),
     // The presenter cannot run with frame generation (its presenter owns the stand-ins) or
     // latency reduction (whose markers describe the render thread's own present);
     // deferred_present.rs keeps both off whatever the row says. "Off" here is the parent's
     // state that keeps the row usable: the row greys with either mode on.
-    ("light-shadows-interior-only", "light-shadows", &["Performance", "Quality"], "Needs ALCS (experimental)."),
     ("deferred-present", "frame-generation", &["Off"], "Not with frame generation."),
     ("deferred-present", "latency-reduction", &["Off"], "Not with Latency reduction."),
 ];
