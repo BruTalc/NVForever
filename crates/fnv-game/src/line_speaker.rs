@@ -109,6 +109,8 @@ impl Game<'_> {
     /// records do not say]:
     /// - the member its own text calls by name ([`calls`]);
     /// - else, when the same one goes on speaking, whoever it spoke to;
+    /// - else the player, when it says "you" ([`says_you`]) and the one before did not speak
+    ///   to this speaker: then it answers nobody of the group;
     /// - else whoever spoke just before, since the player last chose;
     /// - else the player.
     ///
@@ -126,7 +128,13 @@ impl Game<'_> {
             return Some(m);
         }
         let (last, to) = before?;
-        if last == speaker { to } else { Some(last).filter(|l| group.contains(l)) }
+        if last == speaker {
+            return to;
+        }
+        if to != Some(speaker) && def.responses.iter().any(|r| says_you(&r.text)) {
+            return None;
+        }
+        Some(last).filter(|l| group.contains(l))
     }
 
     /// The name an actor goes by, for telling two apart: a script's, else the record's that
@@ -173,9 +181,37 @@ impl Game<'_> {
     }
 }
 
+/// Whether `text` speaks to somebody as "you", leaving out the notes to the voice actor in
+/// braces. English only: in another language no line does, and the rest of the rule decides.
+fn says_you(text: &str) -> bool {
+    let mut depth = 0u32;
+    let said: String = text
+        .chars()
+        .filter(|&c| {
+            match c {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => return depth == 0,
+            }
+            false
+        })
+        .collect();
+    said.split(|c: char| !c.is_alphabetic()).any(|w| ["you", "your", "yours", "yourself"].iter().any(|y| w.eq_ignore_ascii_case(y)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::calls;
+    use super::{calls, says_you};
+
+    #[test]
+    fn you_is_a_word_of_its_own_outside_the_actors_notes() {
+        for text in ["Where is your hat?", "YOU!", "{Dry}As if you'd know.", "Suit yourself."] {
+            assert!(says_you(text), "{text}");
+        }
+        for text in ["{To you}Nobody is here.", "The young ones.", "Youth.", ""] {
+            assert!(!says_you(text), "{text}");
+        }
+    }
 
     #[test]
     fn a_name_between_punctuation_is_a_call() {

@@ -892,11 +892,13 @@ was not measured.
   FalloutNV.esm and Old World Blues, read on 2026-12-31].
 - *So a short rule names one* (`Game::line_addressee`), the first of these that holds: the
   member the line's own text calls by name; whoever the same speaker's line before was said to;
-  whoever spoke the line before, since the player last chose; the player. A name counts as a
-  call when the last word of the record's name stands alone between punctuation, so a
-  translation works as far as its texts use the records' names, and falls back on the other
-  three. The rule is a guess: where several members answer the player in turn without a name,
-  each faces the one before instead of the player.
+  the player, when the line says "you" and the one who spoke before was not speaking to this
+  speaker; whoever spoke the line before, since the player last chose; the player. A name
+  counts as a call when the last word of the record's name stands alone between punctuation,
+  so a translation works as far as its texts use the records' names. "You" is looked for in
+  English only; in another language that step never holds and the others decide. The rule is a
+  guess: a member who speaks to the player without "you" faces the one before instead, and one
+  who says "you" to a member who had not spoken to them faces the player.
 - *Who turns:* the speaker and the member spoken to, to each other. One who speaks to the
   player, or spoke last when the choices appear, faces the player. The conversation's actor
   faces the player unless it is one of the two. Nobody else moves.
