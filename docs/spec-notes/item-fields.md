@@ -84,8 +84,9 @@ weapon wheel. In this order:
   reads it.
 - The game layer copies the set paths and the player's sex to the world once a frame, only
   when they changed (`Game::sync_world_icons`), as it does the names SetName sets [design].
-- **Loads:** the set paths last for the session: a load in the same run keeps them, a save
-  file does not hold them, so a new run starts from the records (`Game::take_session`)
+- **Loads:** the set paths last until the game is closed: a load keeps them, a save file
+  does not hold them, so a game started afresh begins with the records (`Game::take_session`,
+  and ext-save.md §5 for a load during play, #11202)
   [hypothesis: the original keeps a base form's change until it exits; the same observer
   check]. Names set with SetName are lost at every load.
 - A perk's icon in STATS shows a `SetTexturePath` path too.
