@@ -758,6 +758,16 @@ impl PhotoMode {
         self.capturing()
     }
 
+    /// Override the screenshot capture state for cross-crate unit tests: `None` sets
+    /// `Shot::Idle`, `Some(false)` sets `Shot::Hiding`, and `Some(true)` sets `Shot::Capturing`.
+    pub fn set_shot_for_test(&mut self, capturing: Option<bool>) {
+        self.shot = match capturing {
+            None => Shot::Idle,
+            Some(false) => Shot::Hiding,
+            Some(true) => Shot::Capturing,
+        };
+    }
+
     fn tab(&self) -> Tab {
         Tab::ALL[self.tab.min(Tab::ALL.len() - 1)]
     }

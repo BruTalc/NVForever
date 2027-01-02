@@ -261,7 +261,7 @@ fn toggle_visual_preset(
         || gates.loading.as_deref().is_some_and(|l| l.active())
         || gates.egui_input.as_deref().is_some_and(|e| e.wants_keyboard_input())
         || gates.editor.as_deref().is_some_and(|e| e.open && e.modal == crate::preset_editor::Modal::Name)
-        || photo.as_deref().is_some_and(|p| p.on && p.choosing_folder())
+        || photo.as_deref().is_some_and(|p| p.on && (p.choosing_folder() || p.is_capturing()))
     {
         return;
     }
@@ -1410,6 +1410,26 @@ fog_density = 0.6
         press_f11(&mut app);
         assert!(app.world().resource::<TonePresets>().bypassed, "blocked by pause menu");
         app.world_mut().resource_mut::<nvf_play::pause::Paused>().0 = false;
+
+        // Mid-screenshot capture (`Shot::Hiding` / `Shot::Capturing`) blocks the toggle so
+        // the rendered preset cannot flip between hiding the UI and capturing the frame.
+        for waiting_for_picture in [false, true] {
+            let mut photo = app.world_mut().resource_mut::<nvf_play_photo::photo_mode::PhotoMode>();
+            photo.set_shot_for_test(Some(waiting_for_picture));
+            assert!(photo.is_capturing());
+            drop(photo);
+            press_f11(&mut app);
+            assert!(
+                app.world().resource::<TonePresets>().bypassed,
+                "blocked while PhotoMode::is_capturing() (waiting_for_picture={waiting_for_picture})"
+            );
+        }
+        // Returning to idle restores toggling inside Photo Mode.
+        app.world_mut().resource_mut::<nvf_play_photo::photo_mode::PhotoMode>().set_shot_for_test(None);
+        press_f11(&mut app);
+        assert!(!app.world().resource::<TonePresets>().bypassed, "allowed again once capture finishes");
+        press_f11(&mut app);
+        assert!(app.world().resource::<TonePresets>().bypassed);
 
         // Outside Photo Mode: PlayState::Menu is blocked; LiveTool open in PlayState::Playing
         // stays blocked; normal PlayState::Playing toggles and queues a CornerMessage.
