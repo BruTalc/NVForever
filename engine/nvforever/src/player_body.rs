@@ -3108,6 +3108,38 @@ impl PlayerBody {
     }
 }
 
+/// How a reload clip's start meets the pose before it with Animation Smoothing ([`round_step`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoundStep {
+    /// Everything eases: a reload begins from the held pose.
+    Ease,
+    /// The arms ease, the weapon's parts step: the first round after the opening clip.
+    EaseArms,
+    /// Nothing eases: a round after a round.
+    Cut,
+}
+
+/// How `next` meets what the reload layer still played, `before`: `round`, it starts for a
+/// round of a reload that loads round by round.
+///
+/// In the game's four such clips the arms at a round's `Hit` key are where the clip starts,
+/// within 0.03 units and 0.7°, so there is nothing to ease; a part is not, on purpose (the
+/// .357 revolver's cylinder 60° on, a shell 3.7 units off), and easing showed the cylinder
+/// turning back and, with replacement clips, shells sliding through the view (#11174). The
+/// opening clips leave the arms 0.9 to 4.7 units short of the first round's start and the
+/// parts at it [observed: `_1stperson\1hpreloadx.kf`, `2hrreloadx.kf`, `2hrreloady.kf`,
+/// `2hrreloadz.kf` and their `start` clips, sampled; animation.md §9.8].
+///
+/// A round's clip follows itself when the layer plays the same clip or another form of it,
+/// which a pack may choose at random for each round: the sequence's name is the same.
+fn round_step(round: bool, before: Option<&Clip>, next: &Clip) -> RoundStep {
+    match (round, before) {
+        (false, _) => RoundStep::Ease,
+        (true, Some(b)) if b.name.eq_ignore_ascii_case(&next.name) => RoundStep::Cut,
+        (true, _) => RoundStep::EaseArms,
+    }
+}
+
 /// Seconds the first-person arms take to ease onto a looping clip again after its seam
 /// (95%) [design: the owner's sixth playtest, 2026-11-14, the idle's
 /// hitch every 2.5 s].
@@ -5728,11 +5760,21 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             // fade back through the held pose [hypothesis: the clips are made to chain,
             // the opening's end and the round's `Hit` close to its start pose].
             let fade = if f.reload_round_now || first_inertia { 0.0 } else { c.fade() };
+            let after = rig.animator.layers.iter().find(|l| l.tag == TAG_RELOAD && !l.finished()).map(|l| l.clip.clone());
             let layer = rig.animator.restart(&c.clip, TAG_RELOAD, 1.0, Mode::Once, fade);
             // With movement inertia in first person the arms ease into the reload as across a
             // loop's seam: the clip plays whole from its start, the step to it dies away.
             if first_inertia {
-                rig.animator.smooth_jump();
+                let step = round_step(f.reload_round_now, after.as_deref(), &c.clip);
+                info!("player {:?} rig: {} meets the pose before it: {step:?}", rig.view, c.path);
+                match step {
+                    RoundStep::Ease => rig.animator.smooth_jump(),
+                    RoundStep::EaseArms => {
+                        rig.animator.smooth_jump();
+                        rig.animator.cut_parts();
+                    }
+                    RoundStep::Cut => rig.animator.cut_pose(),
+                }
             }
             // At the player's reload rate, as the cycle times it (Agility, Rapid Reload).
             rig.animator.layers[layer].rate = f.reload_rate;
@@ -8797,6 +8839,22 @@ fn can_use_true_sights(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #11174: which reload clip starts ease with Animation Smoothing on.
+    #[test]
+    fn only_the_start_of_a_round_by_round_reload_eases() {
+        let clip = |name: &str| Clip {
+            name: name.into(), start: 0.0, stop: 1.0, frequency: 1.0, cycle_type: 2, tracks: vec![], priorities: vec![], skipped: 0,
+            accum_root: None, text_keys: vec![], visibility: vec![], emitters: vec![], materials: vec![], free: vec![], head_track: None, free_visibility: vec![], lights: vec![],
+        };
+        let (open, round, other_form) = (clip("ReloadXStart"), clip("ReloadX"), clip("reloadx"));
+        assert_eq!(round_step(false, None, &open), RoundStep::Ease, "from the held pose");
+        assert_eq!(round_step(false, Some(&round), &round), RoundStep::Ease, "a reload begun anew over the last one's end");
+        assert_eq!(round_step(true, Some(&open), &round), RoundStep::EaseArms, "the first round");
+        assert_eq!(round_step(true, None, &round), RoundStep::EaseArms, "a round with no clip before it");
+        assert_eq!(round_step(true, Some(&round), &round), RoundStep::Cut);
+        assert_eq!(round_step(true, Some(&round), &other_form), RoundStep::Cut, "another form of the round's clip");
+    }
 
     /// The True Iron Sights key switches the row's state for the run: a change of another row
     /// does not write it.

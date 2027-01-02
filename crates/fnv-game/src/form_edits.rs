@@ -63,6 +63,11 @@ impl FormEdits {
             + self.run.len()
     }
 
+    /// What field `key` was set to, by form.
+    pub fn field<'a>(&'a self, key: &'a str) -> impl Iterator<Item = (FormId, &'a XVal)> {
+        self.fields.iter().filter_map(move |(&form, fields)| Some((form, fields.get(key)?)))
+    }
+
     /// Only the edits `of` has too, with the values here.
     fn only(mut self, of: &FormEdits) -> FormEdits {
         self.fields.retain(|form, fields| {
