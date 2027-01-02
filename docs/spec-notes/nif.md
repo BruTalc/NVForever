@@ -1824,7 +1824,9 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   normal-map alpha when the Specular flag is set (none when it is clear), and read
   glossiness as a Blinn-Phong exponent for the highlight size [hypothesis: the
   per-texture masks are authored while the colour is almost always black, so the colour
-  is presumably unused]. Reading glossiness 67 as a plain roughness of 0.33 and
+  is presumably unused]. For lamps on room models the original does use the mask and the
+  exponent this way [observed: 2026-12-30 to 2027-01-02, world.md §8, "The lamps'
+  highlight"]. Reading glossiness 67 as a plain roughness of 0.33 and
   ignoring the mask made the canyon rocks look wet (owner's screenshot, Goodsprings
   rain); with the mask they are matte. To confirm against in-game captures.
   **Normal maps without alpha** (2026-10-11): Doc Mitchell's bed

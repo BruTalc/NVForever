@@ -2870,10 +2870,10 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   (the sun's included) at F0 in world views; the GGX distribution and visibility still
   vary with the angle [design]. Highlights the original may show at low angles on glass
   or metal lose the rise too; no scene of the original with such a highlight has been
-  compared yet. Open: whether the original's highlight is Blinn-Phong as nif.md "Specular"
-  supposes, which needs a scene where the original does show highlights (the casino
-  floor's captures failed: the capture plugin took no shots indoors).
-- **The lamps' highlight** (2026-12-31 to 2027-01-02): the original adds a lamp's highlight
+  compared yet. For lamps on surfaces whose normal map holds a mask, the original's highlight
+  is Blinn-Phong, as nif.md "Specular" supposes: see the next item. The sidewalk's normal map
+  has no alpha, so it keeps the highlight described here.
+- **The lamps' highlight** (2026-12-30 to 2027-01-02): the original adds a lamp's highlight
   to a lit surface in display values, on top of texture × light and not multiplied by the
   texture. The formula that fits best in every view measured [observed: the five places
   below; hypothesis for everywhere else]:
