@@ -419,6 +419,14 @@ const RESPAWN_SECONDS: f64 = 10.0;
 /// ([`Game::combat_blocks`]) [observed: about 0.1 s, the Silver Rush intro's customer, #9901].
 const SCRIPTED_RUNAWAY_SECONDS: f64 = 0.1;
 
+/// How near the player comes before a waiting ambusher attacks without having detected them
+/// ([`Game::ambush_near`]), game units [hypothesis: about the middle of what was measured (#6960):
+/// at 597 units it attacked within about 2 s, with three packages that differ in their flags, in
+/// hiding and in the target, a wall between; at 925 units it left its package after 7 s, in 2 of
+/// 2 runs; at 1,000 units and more it did not in 15 s. Not built: the 7 s at the edge, which are
+/// not explained].
+pub const AMBUSH_NEAR: f32 = 960.0;
+
 /// The detection value StartCombat gives its target, until it is measured
 /// ([`Game::start_combat`]) [engineering choice].
 const STARTED_VALUE: f64 = 100.0;
@@ -1723,6 +1731,16 @@ impl Game<'_> {
         (radius as f32 * mult).max(min)
     }
 
+    /// Whether `actor` lies in ambush and `foe` at `at` is too far off for it ([`AMBUSH_NEAR`]):
+    /// a comrade's call about it does not end the wait [observed: #6960, one of two ambushers
+    /// 150 units apart was wounded or killed by the player from 2,480 units; the other kept its
+    /// package for the 60 s watched, in 5 of 5 runs, though it detected the player for some
+    /// seconds in most].
+    pub(crate) fn ambush_ignores_call(&self, actor: FormId, at: [f32; 3]) -> bool {
+        self.waiting_to_ambush(actor)
+            && self.world.peek(actor).is_some_and(|s| (0..3).map(|k| (s.pos[k] - at[k]).powi(2)).sum::<f32>().sqrt() > AMBUSH_NEAR)
+    }
+
     pub(crate) fn waiting_to_ambush(&self, actor: FormId) -> bool {
         matches!(self.awareness.state(actor), State::Normal | State::Alert)
             && self.extra.get(&actor).is_some_and(|e| {
@@ -2960,15 +2978,7 @@ impl Game<'_> {
         trigger_anchor: Option<FormId>,
         inside_trigger: impl FnOnce(&Self, FormId, [f32; 3]) -> bool,
     ) -> bool {
-        if (target == FormId::PLAYER_REF && (self.toggles.detection_off || !self.detection.measures_player))
-            || self.is_ghost(target)
-        {
-            return false;
-        }
-        // "This will not force an actor to attack a friend/ally" [documented: GECK wiki
-        // Ambush Package]: not sprung on one its factions count as an Ally or a Friend,
-        // unless either is Frenzied (who has no friends), as StartCombat (#7376).
-        if !self.is_frenzied(actor) && !self.is_frenzied(target) && matches!(faction_relation(self, actor, self.as_player(target)), 2 | 3) {
+        if self.ambush_spares(actor, target) {
             return false;
         }
         let Some(detection) = self.detection.get(actor, target).copied().filter(|d| d.band == Band::Detected) else { return false };
@@ -2980,6 +2990,28 @@ impl Game<'_> {
             return false;
         }
         inside_trigger(self, sighting.cell, sighting.at) && self.begin_combat(actor, target, Some(detection)) == CombatStart::Started
+    }
+
+    /// Whether no ambush is sprung on `target`: one that is not detected at all (the player with
+    /// detection off, a ghost), or a friend: "This will not force an actor to attack a
+    /// friend/ally" [documented: GECK wiki Ambush Package], so not one its factions count as an
+    /// Ally or a Friend, unless either is Frenzied (who has no friends), as StartCombat (#7376).
+    fn ambush_spares(&self, actor: FormId, target: FormId) -> bool {
+        (target == FormId::PLAYER_REF && (self.toggles.detection_off || !self.detection.measures_player))
+            || self.is_ghost(target)
+            || (!self.is_frenzied(actor) && !self.is_frenzied(target) && matches!(faction_relation(self, actor, self.as_player(target)), 2 | 3))
+    }
+
+    /// A waiting ambusher attacks the player `away` units off ([`AMBUSH_NEAR`]), wherever its
+    /// trigger is and though it has not detected them [observed: #6960]. A player who sneaks is
+    /// attacked as well [observed: one run, still and sneaking at 597 units, GetDetected 0: in
+    /// combat by 2 s]. Measured only for a player it is hostile to.
+    pub fn ambush_near(&mut self, actor: FormId, player: FormId, away: f32) -> bool {
+        if away > AMBUSH_NEAR || !self.a_player(player) || self.ambush_spares(actor, player) || !self.would_attack(actor, player) {
+            return false;
+        }
+        let noticed = Detection { band: Band::Detected, value: STARTED_VALUE, ..Detection::default() };
+        self.begin_combat(actor, player, Some(noticed)) == CombatStart::Started
     }
 
     fn begin_combat(&mut self, actor: FormId, target: FormId, ambush: Option<Detection>) -> CombatStart {
