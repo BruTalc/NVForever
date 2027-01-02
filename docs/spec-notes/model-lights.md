@@ -226,27 +226,26 @@ and the Divide's `nvdlc04_rockslidelightanim.nif` [observed: the files' controll
 and the compiled scripts].
 
 **Measured** (2027-01-02, whole picture, 0 to 255; NVForever: smoke scenario
-`silo-light-cone`, 1280×720; the original, 1.4.0.525: 512×288 pictures from the same place
-and heading, #11392) [observed]:
+`silo-light-cone`, 1280×720; the original, 1.4.0.525: a whole ride started at the lift's
+controls, 512×288 pictures from the same place and heading, #11392) [observed]:
 
 | | End light | Mean | Median | Plain white |
 |---|---|---|---|---|
-| Original | lit | 71.7 | 64 | |
-| Original, the ten shaft lamps disabled | lit | 66.3 | 60 | |
-| Original | disabled | 38.4 | 30 | |
-| Original, all eleven disabled | disabled | 35.6 | 29 | |
-| Original, the end light enabled before the lift's switches bring in the hall | enabled, not lighting the hall | 38.5 | 31 | |
-| NVForever before the rule | lit | 130 | 104 | 10.0 % |
-| NVForever with it | lit | 72 | 73 | 0 |
-| NVForever with it | disabled | 37 | 29 | |
+| Original, 71 s into the ride, still moving | off | 39.9 | 25 | |
+| Original, 78 s, 3 s after the light came on | on | 67.5 | 61 | |
+| Original, 89 s, settled | on | 60.9 | 54 | |
+| Original, the light then disabled by hand | off | 37.4 | 29 | |
+| Original, enabled again, 1 s later | on | 86.6 | 79 | |
+| NVForever before the rule | on | 130 | 104 | 10.0 % |
+| NVForever with it, 10 s after the light came on | on | 72 | 73 | 0 |
+| NVForever with it | off | 37 | 29 | |
 
-In NVForever, with the rule and the end light lit, light 03 off gives 66 / 67 and the two
-wall lamps off 63 / 64. The levels agree with
-the end light lighting the hall and with it off.
+In NVForever, with the rule and the end light on, light 03 off gives 66 / 67 and the two
+wall lamps off 63 / 64.
 
-**Open**: in the original the end light lights the hall only when it is enabled after the
-hall is there. Enabled first, it lights the shaft at once, and the hall the lift's other
-switches then bring in stays at the level without it [observed, #11392]. NVForever lights
-the hall either way. Which of the two a player sees at the end of a real ride is not
-measured yet, so the scenario's level stays known failing and no reach or falloff is
-changed.
+With the light off the two agree. With it on and settled NVForever is some 11 brighter in
+the mean than the original (72 against 60.9). The cause is not known: the light flickers,
+so single pictures differ, and its reach (`FLAME_REACH`) and unused falloff exponent
+(world.md §8) are guesses. Nothing was changed for it. Darker pictures of the original
+(about 40 / 30 with the light enabled) came from switching the lift's parts by hand right
+after the cell load, not from a ride.
