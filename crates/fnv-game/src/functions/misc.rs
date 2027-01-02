@@ -763,7 +763,8 @@ pub fn trigger_screen_splatter(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Val
 pub const SPLATTER_MAX_FACTOR: f64 = 10.0;
 
 /// `ClearScreenSplatter`: the splats leave the screen [documented: GECK wiki
-/// ClearScreenSplatter, "Clears the screen splatter"]; calls not yet drawn go too.
+/// ClearScreenSplatter, "Clears the screen splatter"]; calls not yet drawn go too. The
+/// blood of the player's hurts stays [observed: screen-splatter.md §6].
 pub fn clear_screen_splatter(g: &mut Game, _ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     g.ui.splatter.triggers.clear();
     g.ui.splatter.clears += 1;
@@ -773,7 +774,7 @@ pub fn clear_screen_splatter(g: &mut Game, _ctx: &Ctx, _a: &Args) -> Result<Valu
 /// `SetScreenSplatterFade start fade`: from `start` (a share of each splat's time) the
 /// splats fade out, when `fade` is not 0 [hypothesis: the page is empty; the only
 /// caller passes 0.5 and 1 before its triggers (`QUST 0x00102037` stages 36 and 50
-/// [observed]), the game setting fBloodSplatterFadeStart is 0.4, and the Ex variant's
+/// [observed]), there is a game setting fBloodSplatterFadeStart, and the Ex variant's
 /// last parameter is an int `fade`; screen-splatter.md §2]. The original game quit at
 /// this call, made as the first splatter call of a session from a capture job's function
 /// script, twice [observed 2026-10-18, screen-splatter.md §5]; here it only records the
