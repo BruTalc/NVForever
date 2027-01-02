@@ -2969,7 +2969,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   (docs/design/player-body.md §1.4a.4).
 - Command-line switches: `--sprint`, `--no-sprint`
 - INI-only `[Settings]` tuning keys in `NVForever.ini` (all default to the values above and survive Settings menu saves; `NVF_SPRINT_SPEED` and `NVF_SPRINT_AP_PER_SECOND` environment variables override when set):
-  - `sprint-speed`: base sprint speed multiplier (`1.0`–`3.0`, default `1.45`).
+  - `sprint-speed`: base sprint speed multiplier (`1.0`–`3.0`, default `1.45`; scaled by the in-game `sprint-speed-scale` slider under Tweaks › Movement and Jumping).
   - `sprint-agility-bonus`: percentage points added per Agility point above 5 and subtracted per point below 5 (`0`–`15`, default `0`; effective speed never drops below `1.0`).
   - `sprint-ap-cost`: Action Points spent per second (`0`–`1000`, default `10`; `0` for free sprinting).
   - `sprint-min-ap`: minimum Action Points required to start sprinting when AP drain applies (`0`–`500`, default `0`).
@@ -3278,6 +3278,14 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - On the page: Quick Loot lists each item's value divided by its weight.
 - Greyed while Quick Loot is off. Off by default.
 - Registered in `engine/nvf-play/src/quick_loot.rs`
+
+## Tweaks › Movement and Jumping
+
+### `sprint-speed-scale`: Sprint speed
+
+- On the page: Scales sprint speed from 70% (30% slower) to 100% (default 1.45x run speed); never slows sprint below run speed.
+- In full: Under the Gameplay group in Tweaks. A slider from 70% (30% slower, 1.015x run speed at default) to 100% (default 1.45x run speed) in steps of 1%; 100% by default. Scales the configured base sprint speed (`sprint-speed` INI key, default `1.45`) before Agility bonus and clamps the result to at least `1.0x` run speed. Greyed while Sprint or the Global Toggle is off.
+- Registered in `engine/nvf-play/src/sprint.rs`
 
 ## Tweaks › Prompts and Subtitles
 
