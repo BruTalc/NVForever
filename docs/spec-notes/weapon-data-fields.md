@@ -154,17 +154,15 @@ over the ten masters [observed: WEAP `DNAM`, `NNAM`].
   attack plays the override's clip (`fnv_combat::melee::MeleeInput::power_override`); the
   others keep their own; a folder without the clip falls back on `attackpower`. Damage and
   the attack group are unchanged.
-  - Not the standing one [observed: the original, #11367, 2027-01-01]: the switchblade and
-    the knife (Custom3, 281 units forward) and the super sledge (Custom2, 238) carried the
-    standing player 24, 24 and 9 units and back, which is what the plain `attackpower`
-    clips do (actors.md §8.13). Before #11367 NVForever played the override there, and ran
-    the player past whoever was close.
-  - The forward one [hypothesis, from the same measurements]: the switchblade's and the
-    knife's lunge came back 18 units at its end. In the first-person folder
-    `1hmattackcustom3power` does that (300, then 281), and `1hmattackforwardpower` does not
-    (it ends at its farthest, 281). The super sledge's two clips travel alike. Not measured:
-    Custom1, 4 and 5, and the one-handed Custom2 (lead pipe, tire iron, police baton: 570
-    units in 2.3 s).
+  - Forward plays the override, standing the plain one [observed: #11367, the group that
+    played; the original, 2027-01-01]. Standing, the switchblade and the knife (Custom3), the
+    super sledge (Custom2) and the fists (no override) all played animation group 92.
+    Forward, the switchblade and the knife played 99, the super sledge 98 and the fists 93.
+    The distances agree: 24, 24, 9 and 0 units and back standing, as the plain `attackpower`
+    clips go (actors.md §8.13). Before #11367 NVForever played the override standing, and
+    ran the player past whoever was close.
+  - The same rule for the others. Not measured: Custom1, 4 and 5, and how far the one-handed
+    Custom2 carries (lead pipe, tire iron, police baton: 570 units in 2.3 s in the clip).
   - NPCs (nvforever `attack_anims.rs`) still play it for their standing power attack
     [hypothesis; not measured].
 - **Embedded Weapon Node** (`NNAM`, 103 weapons: `ProjectileNode` 30,

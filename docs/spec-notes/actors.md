@@ -2556,6 +2556,16 @@ as their clips.
   swing's rate (the layer's), so a faster swing lunges faster. The movement keys wait
   while the clip carries the player, as an NPC's walk does (they were added on top before
   #11367) [design].
+- The player's standing power attack also moves them, by the small step of its plain
+  `attackpower` clip out and back (below). That clip's root gets less than the 100 units
+  that carry an actor (`anim_play::CARRY_MIN`, measured at its farthest, not at its end),
+  so it stepped in place. Now its travel is the player's as a lunge's is, for the player
+  only, and read from the first-person rig's clip in both views (`player_body::carry_from`):
+  `_male`'s clips go 0, 21 and 25 units, not what was measured [observed: #11367]. The pose
+  does not show the travel a second time: the player's rigs hold `Bip01` still. The movement
+  keys do not wait for the step; held, they walk and push as ever [design]. Sneaking plays
+  that stance's own clip (25 and 24 units) by the same rule [hypothesis; not measured], and
+  the sideways and backward power attacks do not step [design; not measured].
 - **Somebody in the player's way** [observed: the original, #11367, 2027-01-01, one
   restrained settler on flat ground straight ahead, 62 to 250 units away, each case three
   times; the camera was not noted, but the steps below are the first-person clips']:
@@ -2568,8 +2578,13 @@ as their clips.
   - A standing power attack carried the player 24 units and back to 0 with the switchblade
     and the knife, 9 and back with the super sledge, 0 with the fists. That is the peak of
     `_1stperson`'s plain `1hmattackpower`, `2hmattackpower` and `h2hattackpower` (24.6,
-    9.0 and no travel [observed: `fnvtool actor locomotion --attacks`]), so the weapon's
-    power attack override is not played standing (weapon-data-fields.md §7).
+    9.0 and no travel [observed: `fnvtool actor locomotion --attacks`]), and the group
+    that played was the plain one with all four (weapon-data-fields.md §7). 62 units away
+    the step ended at the settler too, and the way back left the player 4 to 11 units
+    behind where they began; once, when the blow did not move the settler, they stayed at
+    the settler (22 units) [not built]. Each blow landed near the step's peak. Standing, the
+    knife hit at 62 and 100 and missed at 150 and 250; the switchblade and the super sledge
+    hit at 62, 100 and 150 and missed at 250; the fists hit at 62 only.
   - Walking into the settler without attacking pushed them about 36 units and went round,
     as in NVForever.
 - **Rule for the player** (`blocking::clip_lunge`, `Lunge::after_stop`): a lunge goes
@@ -2579,8 +2594,15 @@ as their clips.
   Our bodies touch at about 44 units (two radii of 22, physics.md §6.8), not at 40.
   [design] The same for somebody a little off the line, for creatures (at their blocking
   width) and for another player's body in a co-op game; none of these was tried in the
-  original. Walls stop a lunge as they stop a walk. Not built: the standing attack's small
-  step; its clip steps in place.
+  original. Walls stop a lunge as they stop a walk. The standing attack's small step ends at
+  somebody in the way by the same rule.
+- **Reach with the step** [computed: `fCombatDistance` 107 × Reach, the player's radius 22
+  and the target's margin 24, less the step at the clip's `Hit` key, 23 units one-handed and
+  6.7 two-handed; not yet played]: the knife, the switchblade and the super sledge meet who
+  the original's meet, at all four distances. The fists do not: they reach 153 units by the
+  same sum (played before this change: a hit at 100, a miss at 150), where the original's
+  missed at 100, standing and with an ordinary blow alike. Their Reach is 0 in the data and
+  we take that as 1 (`damage::melee_reach`); left as it is.
   Legion Assault's lunge (perk-entry-points.md §11.4) is this rule now: its fixed 332
   units over 1.6 s (`combat::LUNGE`) went, as the clip gives the same.
 - Before: the clips' travel less its average stayed in the pose and the actor did not
@@ -2592,7 +2614,7 @@ as their clips.
   Goodsprings: the lunge clip carries it 523 units, and each carried blow ends forward);
   `perk-legion-lunge` (the player's Legion Assault); `power-attack-standing-person` and
   `power-attack-forward-person` (the player's power attacks at somebody 62 and 150 units
-  away).
+  away); `power-attack-standing-step` (the knife at 100 and the super sledge at 150).
 
 ### 8.14 Hit reactions that travel (#10463)
 

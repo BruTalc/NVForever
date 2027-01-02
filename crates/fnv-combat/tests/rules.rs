@@ -1443,6 +1443,25 @@ impl CombatWorld for Scorpion {
     }
 }
 
+/// #11367: who a standing power attack meets, straight ahead, when its small step has the
+/// player as far forward as the clip is at its `Hit` key (23 units one-handed, 6.7
+/// two-handed) or where the bodies touch (44). The original's knife hit at 62 and 100 and
+/// missed at 150 and 250; the switchblade and the super sledge hit up to 150 [observed].
+/// The player's reach is the weapon's and their radius of 22 (`player_melee_reach`).
+#[test]
+fn a_standing_power_attack_reaches_as_far_as_the_originals() {
+    let (t, rules) = (CombatTuning::default(), Rules::defaults());
+    for (name, weapon, step, farthest) in [("knife", 0.5, 23.0, 100.0), ("switchblade", 1.0, 23.0, 150.0), ("super sledge", 1.0, 6.7, 150.0)] {
+        let reach = damage::melee_reach(&rules, &WeaponStats { reach: weapon, ..gun(1) }, 1.0) + 22.0;
+        for away in [62.0f32, 100.0, 150.0, 250.0] {
+            let at = f32::min(step, away - 44.0);
+            let world = Toy { actors: vec![(7, [away, 0.0, 64.0], 22.0)], fence: false, wall: None };
+            let hit = !swing_reaching(&world, &t, [at, 0.0, 112.0], 0.0, [1.0, 0.0, 0.0], reach, 1).is_empty();
+            assert_eq!(hit, away <= farthest, "{name} at {away}");
+        }
+    }
+}
+
 #[test]
 fn a_swing_reaches_a_low_creature_whose_bounds_centre_is_in_the_air() {
     let t = CombatTuning::default();

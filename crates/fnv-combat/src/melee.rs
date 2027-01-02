@@ -231,10 +231,9 @@ pub struct MeleeInput<'a> {
     pub rolls: [f32; 2],
     /// The weapon's power attack override (WEAP DNAM, `attackcustom3power`;
     /// `fnv_combat::data::WeaponStats::power_attack_override`): the forward power attack
-    /// plays it instead of `attackforwardpower`. The standing one does not [observed: the
-    /// original's player steps as far as the plain `attackpower` clip goes, #11367,
-    /// docs/spec-notes/weapon-data-fields.md §7]. That the forward one does [hypothesis:
-    /// same measurements, its way back]; the other directions keep their own clips
+    /// plays it instead of `attackforwardpower`, and the standing one stays the plain
+    /// `attackpower` [observed: #11367, the group that played,
+    /// docs/spec-notes/weapon-data-fields.md §7]; the other directions keep their own clips
     /// [hypothesis].
     pub power_override: Option<&'a str>,
     /// Block is held: new swings do not start while blocking unless `instant_power` is

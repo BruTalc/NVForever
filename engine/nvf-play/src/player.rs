@@ -1292,6 +1292,9 @@ pub struct Lunge {
     pub owed: [f32; 2],
     /// An attack clip that carries the player plays now.
     pub carrying: bool,
+    /// That clip only steps out and back (the standing power attack's). The movement keys
+    /// do not wait for it: held, they walk as ever and the step comes on top [design].
+    pub step: bool,
     /// Somebody in the way ended this clip's travel forward: how far the clip has gone
     /// back since its farthest point (0 or less, units).
     stopped: Option<f32>,
@@ -2512,8 +2515,9 @@ fn step(
             // On the ground the velocity speeds up and slows down (`crate::inertia`); in
             // the air the controller's own rules take the keys' velocity.
             let [x, y] = if inertia.ground() && c.grounded { inertia.step(key, intent.walk && sprint.0 < crate::sprint::RUN_GAIT_FROM, dt) } else { key };
-            // An attack's clip carries the player (`Lunge`); the keys wait for it.
-            lunging = lunge.carrying || carry != [0.0; 2];
+            // An attack's clip carries the player (`Lunge`); the keys wait for a lunge.
+            let carried = lunge.carrying || carry != [0.0; 2];
+            lunging = carried && !(lunge.step && (intent.forward != 0.0 || intent.right != 0.0));
             let [x, y] = if lunging { [0.0; 2] } else { [x, y] };
             // A code mod's root motion on the ground (Code Mods 0.4 `movement-control`,
             // docs/design/code-mods-0.4-animation.md §6.3) replaces the keys' speed.
@@ -2521,7 +2525,7 @@ fn step(
             if lunge.carrying && lunge.from.is_none() {
                 lunge.from = Some(c.feet);
             }
-            let carry = if lunging { lunge.after_stop(carry, player.heading, dt) } else { carry };
+            let carry = if carried { lunge.after_stop(carry, player.heading, dt) } else { carry };
             [x + carry[0], y + carry[1], 0.0]
         };
         // A blow's knockback pushes the player back (`crate::combat::Knockback`), walking,
@@ -3821,6 +3825,60 @@ mod tests {
         }
         let (_, _, pushes) = go_at(Some([5.0, 60.0]), false);
         assert!(pushes > 0);
+    }
+
+    /// The player on a floor at the origin, facing north: a standing power attack's step 24
+    /// units out and back, with the forward key held or not, and `person` standing there
+    /// until the way back. How far north at the farthest and at the end.
+    fn step_at(person: Option<f32>, key: bool) -> (f32, f32) {
+        use crate::blocking::{ActorBlocks, Block};
+        let (mut phys, _) = phys_with_script_overrides();
+        phys.player_script_vel.clear();
+        phys.npcs.clear();
+        phys.space = crate::phys::cells::Space::Interior(7);
+        phys.cells.insert(crate::phys::cells::PhysCell::Interior(7), crate::phys::LoadedCell::default());
+        assert!(phys.world.add_static_box(0x900, [0.0, 0.0, -10.0], [2000.0, 2000.0, 10.0]));
+        let dt = phys.world.params.dt;
+        let mut app = step_app(PlayState::Playing, phys);
+        app.insert_resource(ActorBlocks::default());
+        let frame = |app: &mut App, travel: f32| {
+            let mut l = app.world_mut().resource_mut::<Lunge>();
+            (l.carrying, l.step) = (travel != 0.0, travel != 0.0);
+            l.owed[1] += travel;
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(dt * 1.001));
+            app.update();
+            assert!(app.world().resource::<ActorBlocks>().pushes.is_empty() || key, "a step pushes nobody");
+            app.world().resource::<PhysState>().player.as_ref().unwrap().feet[1]
+        };
+        for _ in 0..40 {
+            frame(&mut app, 0.0);
+        }
+        if let Some(y) = person {
+            app.world_mut().resource_mut::<ActorBlocks>().list.push(Block::character(7, [0.0, y, 0.0], 22.0, 128.0, true));
+        }
+        if key {
+            app.world_mut().resource_mut::<MoveIntent>().forward = 1.0;
+        }
+        let far = (0..8).map(|_| frame(&mut app, 3.0)).fold(0.0, f32::max);
+        app.world_mut().resource_mut::<ActorBlocks>().list.clear();
+        let end = (0..12).map(|_| frame(&mut app, -2.0)).last().unwrap();
+        (far, end)
+    }
+
+    /// #11367: the standing power attack's step goes out and back, ends at somebody close
+    /// by and keeps its way back (the original's player ended 4 to 11 units behind where
+    /// they began, 62 from a settler), and does not hold a walking player.
+    #[test]
+    fn a_standing_power_attack_steps_out_and_back() {
+        let (far, end) = step_at(None, false);
+        assert!((far - 24.0).abs() < 1.0 && end.abs() < 1.0, "{far} {end}");
+        let (far, end) = step_at(Some(100.0), false);
+        assert!((far - 24.0).abs() < 1.0 && end.abs() < 1.0, "100 away: {far} {end}");
+        let touch = 62.0 - 22.0 - fnv_phys::CharacterParams::default().radius;
+        let (far, end) = step_at(Some(62.0), false);
+        assert!((far - touch).abs() < 1.0 && (end - (touch - 24.0)).abs() < 1.5, "62 away: {far} {end}");
+        let (_, end) = step_at(None, true);
+        assert!(end > 20.0, "the forward key still walks: {end}");
     }
 
     /// #8370: while the player waits for the cell underfoot nothing steps, so a pending
