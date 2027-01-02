@@ -1708,9 +1708,9 @@ fn a_group_turns_to_each_other_in_a_held_talk_and_goes_back_after() {
         s.game.tweaks.show_line_speaker = true;
         hold(&mut s);
         assert!(near(s.ai.agents[&actor].walker.heading, way(here, there)), "the actor faces the one who speaks to it");
-        // The one who speaks turns no more than a three-quarter view from the player.
+        // The one who speaks turns no more than 30 degrees from the player.
         let spoken = |from: [f32; 3], to: [f32; 3]| {
-            let (seen, most) = (way(from, SPOT), std::f32::consts::FRAC_PI_3);
+            let (seen, most) = (way(from, SPOT), std::f32::consts::FRAC_PI_6);
             seen + fnv_nav::follow::heading_delta(seen, way(from, to)).clamp(-most, most)
         };
         assert!(near(s.ai.agents[&other].walker.heading, spoken(there, here)), "and is faced");

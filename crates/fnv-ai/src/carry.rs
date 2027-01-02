@@ -1411,8 +1411,8 @@ fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// How far from the player the one who speaks to another of its group turns at most, in
-/// radians: a three-quarter view, so that its face is still seen [design] (dialogue.md §4.1).
-const SPEAKER_TURN_MAX: f32 = std::f32::consts::FRAC_PI_3;
+/// radians, so that its face is still seen [design] (dialogue.md §4.1).
+const SPEAKER_TURN_MAX: f32 = std::f32::consts::FRAC_PI_6;
 
 fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
     hdist(from, to) >= 1.0

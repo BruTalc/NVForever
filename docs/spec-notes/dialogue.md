@@ -900,10 +900,15 @@ was not measured.
 - *Who turns:* the speaker and the member spoken to, to each other. One who speaks to the
   player, or spoke last when the choices appear, faces the player. The conversation's actor
   faces the player unless it is one of the two. Nobody else moves.
-- *How far:* the one spoken to turns all the way. The speaker turns to them, but at most 60
+- *How far:* the one spoken to turns all the way. The speaker turns to them, but at most 30
   degrees from the player (`SPEAKER_TURN_MAX`), so that the player still sees the face of who
-  speaks: turned all the way to one standing farther back, a member of the Think Tank showed
-  the backs of its screens for a whole line [observed: NVForever a70ba8b1d, 2027-01-01].
+  speaks. Tried in the Think Tank's talk of the smoke scenario `line-speaker-faces`
+  [observed: NVForever a70ba8b1d and bb42db02c, for 40, 30 and 20 with only the limit changed, FalloutNV.esm and its add-ons, no
+  mods, 2027-01-01]: turned all the way, Dala and 8 showed the backs of their screens and
+  Klein's were edge-on; at 60 degrees Klein's were still slivers, because he stands close; at
+  40 two of 8's three showed their backs for about a second, in a gesture that turns them
+  aside by itself; at 30 every line shows the face, 8's eyes narrow in that second; at 20 the
+  turn hardly reads as one.
 - *How:* bodies only, where they stand, at the speed an actor turns to the player at
   (`Ai::update_held`); at once where the picture is frozen. Not one on furniture, rooted or dead.
 - *After the talk* each goes back to the heading it had (`Ai::turn_back`), the conversation's
