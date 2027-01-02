@@ -470,6 +470,7 @@ pub const SECTIONS: &[Section] = &[
             "tweak-crippled-leg-jump",
             "tweak-strafe-pace",
             "tweak-breath-regain",
+            "sprint-speed-scale",
             "tweak-walk-angle",
             "tweak-wading-pace",
         ],
@@ -1261,11 +1262,13 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("seamless-door-transition", "seamless-doors", "Needs Seamless doors."),
     ("advanced-recoil", "camera-recoil", "Needs Camera Recoil (Gameplay)."),
     ("aim-slowdown", "aim-assist", "Needs Aim Assist."),
-    // Sprint's Hold or Toggle (#6634) and combat-only AP row: the Global Toggle first, then Sprint's own switch.
+    // Sprint's Hold or Toggle (#6634), combat-only AP row and speed slider: the Global Toggle first, then Sprint's own switch.
     ("sprint-mode", "advanced-movement", "Needs Global Toggle."),
     ("sprint-mode", "sprint", "Needs Sprint."),
     ("sprint-ap-combat-only", "advanced-movement", "Needs Global Toggle."),
     ("sprint-ap-combat-only", "sprint", "Needs Sprint."),
+    ("sprint-speed-scale", "advanced-movement", "Needs Global Toggle."),
+    ("sprint-speed-scale", "sprint", "Needs Sprint."),
     ("aim-lock", "aim-assist", "Needs Aim Assist."),
     ("shadow-filter", "sun-shadows", "Needs Sun Shadows."),
     ("shadow-distance", "sun-shadows", "Needs Sun Shadows."),
