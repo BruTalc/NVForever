@@ -106,9 +106,11 @@
 //! everything, or the first loading screen came down when there is no list, or at a normal
 //! exit): left there, the run before ended in that window, and the folder is emptied too, so
 //! a bad cache costs a player one crash, not every start. It holds its run's process id: the
-//! mark of the run that hands over to this one (a save loaded during play) is no crash
-//! ([`drop_old_runs_mark`]), and a run removes only its own ([`remove_own_mark`]). A file that cannot be removed then
-//! (another instance holding it) is read as it is that run, and the folder is left unstamped,
+//! mark of the run that hands over to this one (a save loaded during play) is no crash while
+//! that run was not seen to end ([`drop_old_runs_mark`]), and a run removes only its own
+//! ([`remove_own_mark`]). Where no run's end can be waited for (macOS, Linux), a crash of the
+//! old run during the hand-over thus goes unnoticed, and costs one more. A file that cannot be
+//! removed then (another instance holding it) is read as it is that run, and the folder is left unstamped,
 //! so the next start empties it again; the file's trailer shows its body is whole, not which
 //! build wrote it (#7549). ([`prepare_dir`].)
 //!
@@ -232,11 +234,12 @@ fn mark_owner(mark: &Path) -> Option<u32> {
     std::fs::read_to_string(mark).ok()?.trim().parse().ok()
 }
 
-/// Before [`prepare_dir`]: take away the mark of the run that hands over to this one. That run
-/// is alive and ends normally, but where this one cannot wait for its end (macOS, Linux:
-/// `handoff::before_gpu`) its mark may still be there, and would be taken for a crash. Only that
-/// very run's: whether some process with the mark's id lives says nothing, as ids are used
-/// again. Returns whether it was there.
+/// Before [`prepare_dir`]: take away the mark of the run that hands over to this one, if it was
+/// not seen to end (`handoff::before_gpu` cannot wait for it on macOS and Linux, and gives up
+/// on one that hangs on Windows): it may still be building, and its mark would be taken for a
+/// crash. A run seen to end is not given here, as a normal end removes the mark. Only that very
+/// run's: whether some process with the mark's id lives says nothing, as ids are used again.
+/// Returns whether it was there.
 fn drop_old_runs_mark(dir: &Path, old_run: Option<u32>) -> bool {
     let mark = dir.join(WARMING_FILE);
     old_run.is_some() && mark_owner(&mark) == old_run && std::fs::remove_file(&mark).is_ok()
@@ -438,7 +441,8 @@ fn start_cache_reads(dir: PathBuf, composed: bool, driver_key: Option<String>) -
 
 #[derive(Default)]
 pub struct PipelineDiskCachePlugin {
-    /// The process id of the run that hands over to this one (`--handoff`).
+    /// The process id of the run that hands over to this one (`--handoff`), unless it was seen
+    /// to end (`handoff::old_run_ended`).
     pub old_run: Option<u32>,
 }
 
