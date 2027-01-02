@@ -1789,7 +1789,7 @@ pub const LAMP_SHINE_DEF: &str = "NVF_LAMP_SHINE";
 /// they had [design: not measured]. Inside the shader it acts only where the normal map's alpha
 /// is the highlight mask (`nif_spawn::specular`).
 fn lamp_shine_applies(descriptor: &RenderPipelineDescriptor, key: &NifSurfaceKey, physical: bool) -> bool {
-    let has = |def: &str| descriptor.vertex.shader_defs.contains(&ShaderDefVal::from(def));
+    let has = |def: &'static str| descriptor.vertex.shader_defs.contains(&ShaderDefVal::from(def));
     !(physical
         || has("PREPASS_PIPELINE")
         || has("SKINNED")
