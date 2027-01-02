@@ -55,10 +55,11 @@ fn the_halfway_direction_is_worked_out_at_the_corners_where_the_device_can() {
         assert!(!has_function(&pixel, "nvf_shine_half") && !pixel.wgsl.contains("barycentric"), "{extra:?}: per pixel");
         let corner = display.compile(NIF, &with(&[DEF, CORNERS]));
         assert!(has_function(&corner, "nvf_shine_half") && corner.wgsl.contains("@builtin(barycentric)"), "{extra:?}: per corner");
+        assert!(has_function(&corner, "nvf_solve_shine_corners"), "{extra:?}: solved apart, for lit fragments only");
     }
 }
 
-/// `nvf_set_shine_corners` on the CPU, in f32: a pixel of a triangle seen in perspective and its
+/// `nvf_set_shine_corners` and `nvf_solve_shine_corners` on the CPU, in f32: a pixel of a triangle seen in perspective and its
 /// two neighbors give the three corners back, one of them behind the eye.
 #[test]
 fn the_corners_come_back_from_the_shares() {

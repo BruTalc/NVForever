@@ -2918,7 +2918,8 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   - How the pictures were taken, the script and what it printed: `tools/capture/lamp_shine`.
   - The renderer (`nvf_lamp_shine`, under `NVF_LAMP_SHINE`) draws the first line. The corners
     are found per fragment from the graphics card's barycentric coordinates
-    (`NVF_LAMP_SHINE_CORNERS`, `nvf_set_shine_corners`) [design]. A card without them, and a
+    (`NVF_LAMP_SHINE_CORNERS`, `nvf_set_shine_corners`) [design]. A lamp whose highlight
+    cannot reach a sixteenth of an 8-bit step at the fragment is left out [design]. A card without them, and a
     view with ray-traced lighting (#8437), takes H per pixel, the second
     line [design]: on large triangles close to a lamp that differs from the original.
   - It applies to point lights on unskinned world shapes whose normal map holds a mask

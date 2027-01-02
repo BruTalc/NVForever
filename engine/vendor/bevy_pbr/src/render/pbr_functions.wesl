@@ -457,19 +457,28 @@ fn nvf_point_display(light_id: u32, P: vec3<f32>, N: vec3<f32>) -> vec3<f32> {
 // nif_spawn.rs `gloss_roughness` makes of it.
 // The original works out the halfway direction H at the corners of each triangle and blends it
 // across (docs/spec-notes/world.md): with NVF_LAMP_SHINE_CORNERS `nvf_set_shine_corners` has
-// left the corners here; otherwise H is taken at the fragment.
+// left what leads to the corners; otherwise H is taken at the fragment.
+// The corners' equations at this fragment (`nvf_set_shine_corners`): the fragment's share of each
+// corner and its position from the eye (view axes), each with its two screen steps.
 @if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
-// The corners from the eye, on world axes, and the fragment's share of each.
-var<private> nvf_shine_corners: array<vec3<f32>, 3>;
+var<private> nvf_shine_share: mat3x3<f32>;
 @if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
-var<private> nvf_shine_share: vec3<f32>;
+var<private> nvf_shine_place: mat3x3<f32>;
+// What `nvf_solve_shine_corners` makes of them, once, when the first lamp asks: the corners from
+// the eye on world axes, and the directions from them to the eye.
+@if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
+var<private> nvf_shine_solved: bool = false;
+@if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
+var<private> nvf_shine_corners: mat3x3<f32>;
+@if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
+var<private> nvf_shine_eye: mat3x3<f32>;
 
-// Finds the triangle's corners from how the fragment's shares of them (`share`, the barycentric
-// built-in) change from pixel to pixel. With h the fragment taken back through the projection
+// How the fragment's shares of its triangle's corners (`share`, the barycentric built-in) and its
+// position change from pixel to pixel. With h the fragment taken back through the projection
 // before the division, h.w x share is linear on the screen, and so is h; at every pixel the
 // corners' positions times those shares add up to h.xyz. The pixel and its two steps give three
 // such equations for the three corners. Screen derivatives: to be called first in the fragment
-// stage. No large number enters: the positions are from the eye.
+// stage, for every fragment. No large number enters: the positions are from the eye.
 @if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
 fn nvf_set_shine_corners(frag_coord: vec4<f32>, share: vec3<f32>) {
     let uv = (frag_coord.xy - view_bindings::view.main_pass_viewport.xy) / view_bindings::view.main_pass_viewport.zw;
@@ -477,36 +486,38 @@ fn nvf_set_shine_corners(frag_coord: vec4<f32>, share: vec3<f32>) {
     let q = share * h.w;
     // Scaled by this pixel's own w, so that the determinant stays well inside f32.
     let scale = 1.0 / h.w;
-    let q0 = share;
-    let qx = dpdxFine(q) * scale;
-    let qy = dpdyFine(q) * scale;
-    let h0 = h.xyz * scale;
-    let hx = dpdxFine(h.xyz) * scale;
-    let hy = dpdyFine(h.xyz) * scale;
-    let a = cross(qx, qy);
-    let b = cross(qy, q0);
-    let c = cross(q0, qx);
-    let det = dot(q0, a);
-    nvf_shine_share = share;
-    for (var i = 0u; i < 3u; i++) {
-        // A triangle seen edge on has no such answer: its corners are taken where the fragment is.
-        var corner = h0;
-        if abs(det) > 1e-30 {
-            corner = (a[i] * h0 + b[i] * hx + c[i] * hy) / det;
-        }
-        nvf_shine_corners[i] = view_transformations::direction_view_to_world(corner);
+    nvf_shine_share = mat3x3(share, dpdxFine(q) * scale, dpdyFine(q) * scale);
+    nvf_shine_place = mat3x3(h.xyz * scale, dpdxFine(h.xyz) * scale, dpdyFine(h.xyz) * scale);
+}
+
+// Solves the three equations. Apart from them, so that a fragment without a highlight does not pay.
+@if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
+fn nvf_solve_shine_corners() {
+    let a = cross(nvf_shine_share[1], nvf_shine_share[2]);
+    let b = cross(nvf_shine_share[2], nvf_shine_share[0]);
+    let c = cross(nvf_shine_share[0], nvf_shine_share[1]);
+    let det = dot(nvf_shine_share[0], a);
+    // A triangle seen edge on has no such answer: its corners are taken where the fragment is.
+    var corners = mat3x3(nvf_shine_place[0], nvf_shine_place[0], nvf_shine_place[0]);
+    if abs(det) > 1e-30 {
+        corners = nvf_shine_place * transpose(mat3x3(a / det, b / det, c / det));
     }
+    let turn = view_bindings::view.world_from_view;
+    nvf_shine_corners = mat3x3(turn[0].xyz, turn[1].xyz, turn[2].xyz) * corners;
+    nvf_shine_eye = mat3x3(-normalize(nvf_shine_corners[0]), -normalize(nvf_shine_corners[1]), -normalize(nvf_shine_corners[2]));
+    nvf_shine_solved = true;
 }
 
 // H of the lamp at `lamp` from the eye: normalized at each corner, blended, normalized again.
 @if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
 fn nvf_shine_half(lamp: vec3<f32>) -> vec3<f32> {
-    var half = vec3(0.0);
-    for (var i = 0u; i < 3u; i++) {
-        let corner = nvf_shine_corners[i];
-        half += nvf_shine_share[i] * normalize(normalize(lamp - corner) - normalize(corner));
+    if !nvf_shine_solved {
+        nvf_solve_shine_corners();
     }
-    return normalize(half);
+    let share = nvf_shine_share[0];
+    return normalize(share.x * normalize(normalize(lamp - nvf_shine_corners[0]) + nvf_shine_eye[0])
+        + share.y * normalize(normalize(lamp - nvf_shine_corners[1]) + nvf_shine_eye[1])
+        + share.z * normalize(normalize(lamp - nvf_shine_corners[2]) + nvf_shine_eye[2]));
 }
 
 @if(NVF_LIGHTS_DISPLAY && NVF_LAMP_SHINE && !PREPASS_FRAGMENT)
@@ -519,6 +530,12 @@ fn nvf_lamp_shine(light_id: u32, P: vec3<f32>, N: vec3<f32>, face: vec3<f32>, V:
         return vec3(0.0);
     }
     let attenuation = lighting::getDistanceAttenuation(d2, (*light).color_inverse_square_range.w) * nvf_flashlight_near_diffuse(light_id, d2);
+    // The most the highlight can be here (N.H = 1). Under a sixteenth of an 8-bit step it is left
+    // out before its direction is worked out: no mask, or a lamp at the end of its range.
+    let most = (*light).color_inverse_square_range.rgb * mask * (attenuation * view_bindings::view.exposure / 3.14159265);
+    if max(most.r, max(most.g, most.b)) < 1.0 / 4096.0 {
+        return vec3(0.0);
+    }
     let r2 = perceptual_roughness * perceptual_roughness;
     let gloss = max(2.0 / max(r2 * r2, 0.0001) - 2.0, 0.0);
     @if(NVF_LAMP_SHINE_CORNERS)
@@ -526,7 +543,7 @@ fn nvf_lamp_shine(light_id: u32, P: vec3<f32>, N: vec3<f32>, face: vec3<f32>, V:
     @if(!NVF_LAMP_SHINE_CORNERS)
     let H = normalize(L + V);
     let n_dot_h = max(saturate(dot(N, H)), 0.0001);
-    return (*light).color_inverse_square_range.rgb * mask * (attenuation * pow(n_dot_h, gloss) * view_bindings::view.exposure / 3.14159265);
+    return most * pow(n_dot_h, gloss);
 }
 
 // The same for a spot light, with Bevy's cone falloff (bevy_pbr::lighting::spot_light).
@@ -885,11 +902,11 @@ fn nvf_apply_pbr_lighting(
         @if(NVF_LIGHTS_DISPLAY && NVF_LAMP_SHINE)
         if !nvf_shines {
             light_contrib = lighting::point_light(light_id, &lighting_input, enable_diffuse, true);
-        } else if nvf_lit {
+        } else if nvf_lit && shadow > 0.0 {
             var nvf_shine_ao = 1.0;
             @if(NVF_AMBIENT_OCCLUSION)
             nvf_shine_ao = mix(nvf_ao_spec, nvf_ao_spec_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u));
-            nvf_shine += nvf_lamp_shine(light_id, in.world_position.xyz, in.N, in.world_normal, in.V, reflectance, in.material.perceptual_roughness) * (max(shadow, 0.0) * nvf_shine_ao);
+            nvf_shine += nvf_lamp_shine(light_id, in.world_position.xyz, in.N, in.world_normal, in.V, reflectance, in.material.perceptual_roughness) * (shadow * nvf_shine_ao);
         }
         // NVForever subsurface scattering (nvforever sss.rs): skin, foliage, hair and cloth take
         // their own diffuse light from the lamp (under Physical lighting the flashlight's
