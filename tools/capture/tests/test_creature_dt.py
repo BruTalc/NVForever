@@ -366,6 +366,14 @@ class Runner(unittest.TestCase):
 class Blasts(unittest.TestCase):
     """make_targets.py's jobs and the reading of their logs."""
 
+    def test_the_aim_starts_where_each_games_shots_do(self):
+        """Aimed from 120 in NVForever, the nightkin's shots went under its torso, between its legs (January 1)."""
+        for first, height in (("", 120), ("moveto", 64)):
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+                make_targets.main(d, "creature", first)
+                aim = (Path(d) / "Data/NVSE/user_defined_functions/lk_aim.gek").read_text()
+            self.assertIn(f"- Player.GetPos Z - {height}\n", aim.replace("\r", ""))
+
     def test_loading_leaves_casino_lucks_modules_alone(self):
         """casino_luck's plain `import make_scripts` has to find its own, whichever test loads first."""
         mine = make_targets.ms, analyze_targets.mt

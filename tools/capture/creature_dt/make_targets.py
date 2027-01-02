@@ -64,6 +64,7 @@ FIRED = {"Trooper, thrown frag grenade": (700, -12), "Trooper, missile": (700, -
 JOBS = tuple(CASES)
 GAP, BLAST_GAP, BACK = 1.5, 6, 4   # seconds between shots, between blasts, and from a blast to putting everyone back
 EYE = 120   # the height a standing player's shots leave from
+CENTER = 64   # the same in NVForever, whose FireWeapon starts at the actor's middle (fnv_game::combat::Stand)
 SECONDS = dict(aim=200, targets=420, blasts=900, ammo=420, creature=420, **{"more-blasts": 600})
 
 
@@ -80,7 +81,7 @@ def chain(var, items):
     return out + ["endif"]
 
 
-def scripts(cases):
+def scripts(cases, eye=EYE):
     blast = [isinstance(c[2], str) for c in cases]
     slow = [x or c[0] in FIRED for c, x in zip(cases, blast)]   # blasts, placed or fired: a longer pause, and everyone put back
     away = [FIRED[c[0]][0] if c[0] in FIRED else 1000 if x else 300 for c, x in zip(cases, blast)]
@@ -116,7 +117,7 @@ def scripts(cases):
             'string_var sOut = sv_Construct "STEP|%.3f|%g|%g|%g|%g|%g|%g" t b k wr wt dr dt', log(), "sv_Destruct sOut"]
     aim = [b, targ, "float up = 0", *chain("b", [[f"let up := {FIRED[c[0]][1] if c[0] in FIRED else c[1][1] if c[1] else 0}"] for c in cases]),
            "float yaw1 = Player.GetAngle Z + Player.GetHeadingAngle rTar", "Player.SetAngle Z yaw1", "float far = Player.GetDistance rTar",
-           f"float rise = rTar.GetPos Z + up - Player.GetPos Z - {EYE}", "if far > 1", "  float tilt = 0 - rise / far * 57.3", "  Player.SetAngle X tilt", "endif"]
+           f"float rise = rTar.GetPos Z + up - Player.GetPos Z - {eye}", "if far > 1", "  float tilt = 0 - rise / far * 57.3", "  Player.SetAngle X tilt", "endif"]
     fire = [b, f"int k = {g('k')}", f"int sn = {g('sn')}", now, targ, "float far = rTar.GetDistance Player", "float tx = rTar.GetPos X", "float ty = rTar.GetPos Y", "float tz = rTar.GetPos Z",
             'string_var sOut = sv_Construct "SHOT|%.3f|%g|%g|%g|%.1f|%.1f|%.1f|%.1f" t b k sn far tx ty tz', log(), "sv_Destruct sOut", "ref rGun = Player",
             *chain("b", [[form("rGun", c[2] if x else c[2][0]), *(["rTar.PlaceAtMe rGun 1 0 0"] if x else ["Player.SetWeaponHealthPerc 100", "Player.FireWeapon rGun"])] for c, x in zip(cases, blast)])]
@@ -139,7 +140,7 @@ def main(outdir, job="targets", first="", cases=None):
     cases = cases or CASES[job]
     # make_scripts.py writes the way, the main loop and the case's start; its cases here only say: Normal, DR and DT 0, nothing worn.
     ms.main(outdir, "guns", first, [(c[0], NV, TROOPER[0], 0, 2, [0], 1, 1, 0, 100) for c in cases])
-    for name, lines in scripts(cases).items():
+    for name, lines in scripts(cases, CENTER if first == "moveto" else EYE).items():
         (Path(outdir) / f"Data/NVSE/user_defined_functions/{name}.gek").write_bytes(udf(*lines).replace("\n", "\r\n").encode("ascii"))
     (Path(outdir) / "run.json").write_text(json.dumps({"log": ms.NAME + ".log", "max_seconds": SECONDS[job], "fps_clamp": 0}))
 

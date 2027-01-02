@@ -246,7 +246,8 @@ weapon-data-fields.md §3; NVForever applies both.
   the multiplier came before DR and DT. A shot another player's game relays in co-op does the same
   [design]: it takes the multiplier from this game's own records. NVForever at b8d262be91 with
   the fourth capture's scripts takes the original's figures in every case, to 0.01 [observed:
-  `counts/nvforever-b8d262be91-ammo.txt`, `-targets.txt` and `-creature.txt`]. The ammunition's DT Mod and DR
+  `counts/nvforever-b8d262be91-ammo.txt`, `-targets.txt` and `-creature.txt`], and again at 3b60a598b0, with
+  main merged in [observed: `counts/nvforever-3b60a598b0-ammo.txt`, `-targets.txt` and `-creature.txt`]. The ammunition's DT Mod and DR
   Mod count on an NPC's relayed shot (#10386), not on another player's.
 - Open: creatures but the nightkin, robots, fire, blows with DR on other targets than the
   player, and the first capture's marked rows with JIP LN's patches known.
