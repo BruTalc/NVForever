@@ -203,10 +203,11 @@ hit for Hollow Point, Armor Piercing and the nightkin. The hits left out on othe
 The three `counts/nvforever-3b60a598b0-*` files are the same jobs on January 1, 2027, 7:30 to 7:41 PM, with main merged in. The
 trooper's six cases take the original's figures again. With both DR and DT they rest on one or two counted hits each.
 
-The nightkin's case was not valid in that run: only the first of 20 shots hit. That hit took 10.93, as in the original.
-The game's log shows the player lost Health before the first shot to a radscorpion's poison, from before the move to the runway; it ended during
-the case and is no armor matter. The shots go low, at its legs and arms. In the valid run the nightkin had its back to the player (179° off its front)
-at the first hit, and the three shots before that hit missed too. In this one it stood turned by 128°. That the shots passed beside its limbs is a [hypothesis].
+The nightkin's case was not valid in that run, nor in a repeat at 8:14 PM: 1 and 0 of 20 shots hit. The one hit took 10.93, as in the
+original. The script's aim was at fault, not armor: it reckoned with a shot that starts 120 units up, as in the original, but NVForever's `FireWeapon`
+starts at the middle of the body, 64 up. So each shot went 56 units too low, past the nightkin's legs and arms. In the two
+runs it had its front or its back to the player, and in the valid run its side. That the shots passed between its legs is a [hypothesis].
+Since then `moveto` aims from 64.
 
 ## Repeating it in NVForever
 
