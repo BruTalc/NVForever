@@ -188,6 +188,8 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MaterialPlugin, MeshPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType, CompareFunction, DepthBiasState, FragmentState,RenderPipelineDescriptor, SpecializedMeshPipelineError};
+use bevy::render::renderer::RenderDevice;
+use bevy::render::settings::WgpuFeatures;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 
 /// fade_prepass.wesl.
@@ -1728,6 +1730,9 @@ impl MaterialExtension for NifSurface {
         if lamp_shine_applies(descriptor, &key.bind_group_data, crate::authored::physical_pbr()) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(LAMP_SHINE_DEF));
+                if lamp_shine_corners(key.mesh_key, LAMP_SHINE_CORNERS.load(std::sync::atomic::Ordering::Relaxed)) {
+                    push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(LAMP_SHINE_CORNERS_DEF));
+                }
             }
         }
         let view_defs = crate::authored::view().shader_defs();
@@ -1782,6 +1787,23 @@ impl MaterialExtension for NifSurface {
 /// The def under which bevy_pbr's `pbr_functions.wesl` draws the lamps' highlight as the
 /// original does (`nvf_lamp_shine`; docs/spec-notes/world.md section 8, "The lamps' highlight").
 pub const LAMP_SHINE_DEF: &str = "NVF_LAMP_SHINE";
+
+/// Beside [`LAMP_SHINE_DEF`]: the highlight's halfway direction is worked out at the corners of
+/// each triangle and blended across, as the original does it, which needs the fragment's share of
+/// each corner from the graphics card ([`lamp_shine_corners`]).
+pub const LAMP_SHINE_CORNERS_DEF: &str = "NVF_LAMP_SHINE_CORNERS";
+
+/// Whether the device gives a fragment its shares of the triangle's corners
+/// (`SHADER_BARYCENTRICS`), set once the device is there ([`NifMaterialPlugin`]). Without it the
+/// halfway direction is taken per pixel, which differs on large triangles close to a lamp.
+static LAMP_SHINE_CORNERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a main pass that takes [`LAMP_SHINE_DEF`] takes [`LAMP_SHINE_CORNERS_DEF`] as well:
+/// where the `device` can, and not in a view with ray-traced lighting, whose shaders rebuild no
+/// position (#8437: a Radeon 780M lost the device with such a rebuild beside the ray queries).
+fn lamp_shine_corners(mesh_key: MeshPipelineKey, device: bool) -> bool {
+    device && !mesh_key.intersects(MeshPipelineKey::NVF_RT_EFFECTS | MeshPipelineKey::NVF_RTGI_VOLUME)
+}
 
 /// Whether a shape's main pass takes [`LAMP_SHINE_DEF`]: display-value lighting, on plain
 /// unskinned world shapes, the kind that was compared with the original. Skinned and
@@ -2300,6 +2322,12 @@ impl Plugin for NifMaterialPlugin {
         crate::pbr_field::install(app);
         crate::pbr_field::reflect::install(app);
     }
+
+    fn finish(&self, app: &mut App) {
+        let corners = app.world().get_resource::<RenderDevice>().is_some_and(|d| d.features().contains(WgpuFeatures::SHADER_BARYCENTRICS));
+        LAMP_SHINE_CORNERS.store(corners, std::sync::atomic::Ordering::Relaxed);
+        info!("lamp highlights: halfway direction per {}", if corners { "corner" } else { "pixel (the graphics card gives no barycentric coordinates)" });
+    }
 }
 
 /// The blended cut-outs' alpha-mode edits ([`BlendedCutouts`]), which change materials in
@@ -2641,6 +2669,15 @@ mod tests {
         ] {
             assert!(!lamp_shine_applies(&d, &key, false), "{key:?}");
         }
+    }
+
+    #[test]
+    fn the_highlights_corners_need_the_device_and_no_ray_traced_lighting() {
+        let opaque = MeshPipelineKey::BLEND_OPAQUE;
+        assert!(lamp_shine_corners(opaque, true));
+        assert!(!lamp_shine_corners(opaque, false));
+        assert!(!lamp_shine_corners(opaque | MeshPipelineKey::NVF_RT_EFFECTS, true));
+        assert!(!lamp_shine_corners(opaque | MeshPipelineKey::NVF_RTGI_VOLUME, true));
     }
 
     /// #3009 RT look: the RT effects' defs go to the fragment of a main-pass pipeline of a view

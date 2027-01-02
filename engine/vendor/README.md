@@ -1371,6 +1371,13 @@ lands goes into its hook here and into the frozen copy alike: the copy's `displa
 carries the flashlight's near ramp on the display sum (#5647, `nvf_flashlight_near_diffuse`
 in `NVF_LIGHTS_DISPLAY`).
 
+The lamps' highlight as the original draws it (`nvf_lamp_shine`, docs/spec-notes/world.md
+section 8) is in the same file under `NVF_LAMP_SHINE`, which nvf-assets nif_material.rs pushes
+for plain unskinned world shapes; `NVF_LAMP_SHINE_CORNERS` beside it, on a device with
+barycentric coordinates and without ray-traced lighting, works out the halfway direction at the
+triangle's corners (`nvf_set_shine_corners`, called first in nif_material.wesl's fragment).
+nvf-shader-tests `lamp_shine.rs` compiles both.
+
 Another change (shadow far fade, #8996), each part marked `NVForever shadow far fade`, for
 nvforever's `graphics.rs` `ShadowFarFade` (the moon's one cascade):
 

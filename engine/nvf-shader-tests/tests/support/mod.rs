@@ -170,6 +170,10 @@ impl Compiler {
                     capabilities |= naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY
                         | naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING;
                 }
+                // The lamps' highlight per corner (`NVF_LAMP_SHINE_CORNERS`), only on devices that have it.
+                if wgsl.contains("@builtin(barycentric)") {
+                    capabilities |= naga::valid::Capabilities::SHADER_BARYCENTRICS;
+                }
                 let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
                     .validate(&module)
                     .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));

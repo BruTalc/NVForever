@@ -2874,33 +2874,44 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   supposes, which needs a scene where the original does show highlights (the casino
   floor's captures failed: the capture plugin took no shots indoors).
 - **The lamps' highlight** (2026-12-31 to 2027-01-02): the original adds a lamp's highlight
-  to a lit wall in display values, on top of texture × light and not multiplied by the
-  texture [observed: two rooms, below]:
-  light colour × (1 − (d / r)²) × the normal map's alpha × max(0, N·H)^glossiness,
-  with N from the normal map, H halfway between the directions to the lamp and to the eye,
-  and no N·L.
-  - Measured in the Hoover Dam storage room (`HooverDamIntODeckStorage`, two views) and the
-    first stairs of Lonesome Road (`NVDLC04DivideStartBldg`), 12:00, with Steam's unedited
-    exe, no mods but private test plugins (bloom off, and in the storage room a lamp that
-    reaches farther) and copies of the wall meshes with one glossiness: 2, 10, 60 and 2000.
-    At 2000 the highlight is gone, so each picture minus that one is the highlight alone.
+  to a lit surface in display values, on top of texture × light and not multiplied by the
+  texture. The formula that fits best in every view measured [observed: the four places
+  below; hypothesis as a rule, see "Tests written beforehand"]:
+  light color × (1 − (d / r)²) × the normal map's alpha × max(0, N·H)^glossiness,
+  with N from the normal map, no N·L, and H halfway between the directions to the lamp and
+  to the eye: worked out at the corners of each triangle, blended across it, and normalized
+  again per pixel.
+  - Measured in the Hoover Dam storage room (`HooverDamIntODeckStorage`, two views), the first
+    stairs of Lonesome Road (`NVDLC04DivideStartBldg`), the checkpoint `HDCombatTest` (two
+    views) and the Great Khan hideout (`BCKhanHideout`), 12:00, with Steam's unedited exe, no
+    mods but private test plugins (bloom off; in the storage room a lamp that reaches farther;
+    in the hideout the storage room's image space and loose things hidden) and copies of the
+    room meshes with one glossiness: 2, 10, 60 and 2000. At 2000 the highlight is gone, so each
+    picture minus that one is the highlight alone.
   - Share of the highlight's variation that each formula explains, one strength per lamp for
     all three glossiness values:
 
-    | Formula | Stairs | Storage A | Storage B |
-    |---|---|---|---|
-    | H worked out at the triangle's corners, normalized again per pixel | 0.972 | 0.988 | 0.983 |
-    | H per pixel | 0.876 | 0.817 | 0.982 |
-    | the first, times N·L | 0.854 | 0.709 | 0.940 |
-    | the first, without the mask | 0.847 | 0.767 | 0.753 |
-    | reflected ray in place of H | 0.378 | 0.515 | 0.593 |
+    | Formula | Stairs | Storage A | Storage B | Checkpoint A | Checkpoint B | Hideout |
+    |---|---|---|---|---|---|---|
+    | H at the triangle's corners | 0.978 | 0.988 | 0.981 | 0.902 | 0.899 | 0.955 |
+    | H per pixel | 0.903 | 0.806 | 0.980 | 0.789 | 0.787 | 0.511 |
+    | the first, times N·L | 0.884 | 0.699 | 0.937 | 0.589 | 0.530 | 0.904 |
+    | the first, without the mask | 0.877 | 0.778 | 0.760 | 0.708 | 0.639 | 0.786 |
+    | the first, without the normal map | 0.962 | 0.934 | 0.839 | 0.712 | 0.756 | 0.944 |
+    | the first, H not normalized again | 0.887 | 0.573 | 0.896 | 0.650 | 0.647 | 0.369 |
+    | reflected ray in place of H | 0.500 | 0.519 | 0.571 | 0.687 | 0.722 | 0.363 |
 
-    The script was corrected after its first scores for the storage room (it compared meshes
-    whose glossiness does not change, dropped triangles that reach behind the eye, and did not
-    undo the original's darkening of one whole picture); the formulas were not.
-  - The renderer (`nvf_lamp_shine`, under `NVF_LAMP_SHINE`) draws the second line: H per
-    pixel, since the lamps of a cluster have no per-corner values here [design]. On large
-    triangles close to a lamp it differs from the original.
+  - Tests written beforehand: the table is not a blind test, since the script was repaired on
+    these pictures (never the formulas). Of the three tests with limits set before the
+    pictures were opened, which asked for 0.85, checkpoint A (0.763) and the hideout (0.799)
+    did not reach it and checkpoint B (0.904) did. The script's faults found afterward: one
+    texture sharpness per triangle, a camera a pixel off, and models in `Fallout - Misc.bsa`
+    it never read.
+  - The renderer (`nvf_lamp_shine`, under `NVF_LAMP_SHINE`) draws the first line. The corners
+    are found per fragment from the graphics card's barycentric coordinates
+    (`NVF_LAMP_SHINE_CORNERS`, `nvf_set_shine_corners`) [design]. A card without them, and a
+    view with ray-traced lighting (#8437), takes H per pixel, the second
+    line [design]: on large triangles close to a lamp that differs from the original.
   - It applies to point lights on unskinned world shapes whose normal map holds a mask
     (`nif_spawn::specular`), in display-value lighting. Not measured, and left as they were:
     the sun, spot lights, skinned and first-person shapes, land, and normal maps without

@@ -130,6 +130,7 @@ import bevy_pbr::{
 // in the skin pipelines that split their light (nif_material.rs `skin_split_applies`).
 @if(!PREPASS_PIPELINE && NVF_SKIN_SSS && NVF_SKIN_SPLIT) import nvforever::sss::{nvf_skin_split_post, nvf_skin_split_spec, nvf_skin_split_fogged};
 
+@if(NVF_LAMP_SHINE_CORNERS) import bevy_pbr::render::pbr_functions::nvf_set_shine_corners;
 import nvf_assets::nif_surface_bindings::{NifSurface, nif_surface, standard_material, holes_alpha, facegen_size, facegen_texel, base_color_texel, base_color_texel_level, base_color_size, normal_map_texel};
 @if(NVF_PBR_VIEW_OCCLUSION && !PREPASS_PIPELINE) import nvf_assets::nif_surface_bindings::occlusion_texel;
 @if(NVF_PBR_VIEW_OCCLUSION && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_OCCLUSION_TEXTURE_BIT;
@@ -1157,7 +1158,10 @@ fn fragment(
 fn fragment(
     in: VertexOutput,
     @builtin(front_facing) is_front: bool,
+    // The fragment's share of each corner of its triangle, for the lamps' highlight.
+    @if(NVF_LAMP_SHINE_CORNERS) @builtin(barycentric) share: vec3<f32>,
 ) -> FragmentOutput {
+    @if(NVF_LAMP_SHINE_CORNERS) nvf_set_shine_corners(in.position, share);
     return nif_fragment(in, is_front);
 }
 

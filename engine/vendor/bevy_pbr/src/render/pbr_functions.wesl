@@ -455,6 +455,60 @@ fn nvf_point_display(light_id: u32, P: vec3<f32>, N: vec3<f32>) -> vec3<f32> {
 // The mask is the normal map's alpha, which the material holds as its reflectance
 // (nif_spawn.rs `specular`); the glossiness is read back from the roughness that
 // nif_spawn.rs `gloss_roughness` makes of it.
+// The original works out the halfway direction H at the corners of each triangle and blends it
+// across (docs/spec-notes/world.md): with NVF_LAMP_SHINE_CORNERS `nvf_set_shine_corners` has
+// left the corners here; otherwise H is taken at the fragment.
+@if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
+// The corners from the eye, on world axes, and the fragment's share of each.
+var<private> nvf_shine_corners: array<vec3<f32>, 3>;
+@if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
+var<private> nvf_shine_share: vec3<f32>;
+
+// Finds the triangle's corners from how the fragment's shares of them (`share`, the barycentric
+// built-in) change from pixel to pixel. With h the fragment taken back through the projection
+// before the division, h.w x share is linear on the screen, and so is h; at every pixel the
+// corners' positions times those shares add up to h.xyz. The pixel and its two steps give three
+// such equations for the three corners. Screen derivatives: to be called first in the fragment
+// stage. No large number enters: the positions are from the eye.
+@if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
+fn nvf_set_shine_corners(frag_coord: vec4<f32>, share: vec3<f32>) {
+    let uv = (frag_coord.xy - view_bindings::view.main_pass_viewport.xy) / view_bindings::view.main_pass_viewport.zw;
+    let h = view_bindings::view.view_from_clip * vec4(view_transformations::uv_to_ndc(uv), frag_coord.z, 1.0);
+    let q = share * h.w;
+    // Scaled by this pixel's own w, so that the determinant stays well inside f32.
+    let scale = 1.0 / h.w;
+    let q0 = share;
+    let qx = dpdxFine(q) * scale;
+    let qy = dpdyFine(q) * scale;
+    let h0 = h.xyz * scale;
+    let hx = dpdxFine(h.xyz) * scale;
+    let hy = dpdyFine(h.xyz) * scale;
+    let a = cross(qx, qy);
+    let b = cross(qy, q0);
+    let c = cross(q0, qx);
+    let det = dot(q0, a);
+    nvf_shine_share = share;
+    for (var i = 0u; i < 3u; i++) {
+        // A triangle seen edge on has no such answer: its corners are taken where the fragment is.
+        var corner = h0;
+        if abs(det) > 1e-30 {
+            corner = (a[i] * h0 + b[i] * hx + c[i] * hy) / det;
+        }
+        nvf_shine_corners[i] = view_transformations::direction_view_to_world(corner);
+    }
+}
+
+// H of the lamp at `lamp` from the eye: normalized at each corner, blended, normalized again.
+@if(NVF_LAMP_SHINE_CORNERS && !PREPASS_FRAGMENT)
+fn nvf_shine_half(lamp: vec3<f32>) -> vec3<f32> {
+    var half = vec3(0.0);
+    for (var i = 0u; i < 3u; i++) {
+        let corner = nvf_shine_corners[i];
+        half += nvf_shine_share[i] * normalize(normalize(lamp - corner) - normalize(corner));
+    }
+    return normalize(half);
+}
+
 @if(NVF_LIGHTS_DISPLAY && NVF_LAMP_SHINE && !PREPASS_FRAGMENT)
 fn nvf_lamp_shine(light_id: u32, P: vec3<f32>, N: vec3<f32>, face: vec3<f32>, V: vec3<f32>, mask: vec3<f32>, perceptual_roughness: f32) -> vec3<f32> {
     let light = &view_bindings::clustered_lights.data[light_id];
@@ -467,7 +521,11 @@ fn nvf_lamp_shine(light_id: u32, P: vec3<f32>, N: vec3<f32>, face: vec3<f32>, V:
     let attenuation = lighting::getDistanceAttenuation(d2, (*light).color_inverse_square_range.w) * nvf_flashlight_near_diffuse(light_id, d2);
     let r2 = perceptual_roughness * perceptual_roughness;
     let gloss = max(2.0 / max(r2 * r2, 0.0001) - 2.0, 0.0);
-    let n_dot_h = max(saturate(dot(N, normalize(L + V))), 0.0001);
+    @if(NVF_LAMP_SHINE_CORNERS)
+    let H = nvf_shine_half((*light).position_radius.xyz - view_bindings::view.world_position);
+    @if(!NVF_LAMP_SHINE_CORNERS)
+    let H = normalize(L + V);
+    let n_dot_h = max(saturate(dot(N, H)), 0.0001);
     return (*light).color_inverse_square_range.rgb * mask * (attenuation * pow(n_dot_h, gloss) * view_bindings::view.exposure / 3.14159265);
 }
 
