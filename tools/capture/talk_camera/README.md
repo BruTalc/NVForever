@@ -31,7 +31,8 @@ The console lines are run by [`LuckDriver-plain.cpp`](../luck_driver/README.md),
   Rhonda talks as soon as she is brought, so her picture is compared with Primm Slim's from before; the third-person run `klein350pc` with `klein350`'s.
 - **Changed one at a time** (Victor from 400): `scale05` and `scale15` are `setscale 0.5` and `1.5`; `turn90` turns him a quarter away. C0 is his own skeleton as a loose
   file, C4 the same with its box twice as large, C6 with the head bone 30 units higher, CX no loose file again.
-- **Against NVForever.** 2:50 to 3:10 AM, main at 9cb4cd860c, `--fov 75`, 800x600, a new home, the same places: `python match.py OURS ORIGINAL
+- **Against NVForever.** 2:50 to 3:10 AM, main at 9cb4cd860c, `--fov 75`, 800x600, a new, empty home for each run, no mods, the same
+  places in the test room (Mr. House in the Lucky 38). Muggy's talk was started with `StartConversation`, the others with `NVF_PLAY_TEST_TALK`: `python match.py OURS ORIGINAL
   victor400=0.47:109 house450=0.55:150 muggy250=0.31:52 marcus300=0.31:98 lily300=0.31:85`, the numbers from the log's `dialogue zoom: in on` lines.
 
 The prediction was written before the pictures of five of the eleven were opened: Lily, Primm Slim, Rhonda, Yes Man and Festus. All five fit it, Lily only once her lean is allowed for (below).
