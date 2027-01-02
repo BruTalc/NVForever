@@ -842,8 +842,8 @@ fn sync_preset_point_lights(
     }
 }
 
-/// On a LIGH reference's light whose model has a sequence driving that light's colour or
-/// dimmer (docs/spec-notes/model-lights.md): the reference, the light in the model, and,
+/// On a LIGH reference's light whose model has a sequence driving that light's colour,
+/// dimmer or place (docs/spec-notes/model-lights.md): the reference, the light in the model, and,
 /// once the model's rig is drawn ([`LightRig`]), the rig root whose [`Playing`] clip it
 /// follows.
 ///

@@ -517,7 +517,9 @@ and Luau (`vehicles`) strictly when `api = "0.2"`:
     player branches — zero double-stepping) with dynamic CCD-enabled chassis bodies in the
     synthetic ID range `[0xFE7F_6000, 0xFE7F_7000)`.
   - Supports all four `drive-kind` modes: `wheeled` (`0..=8` wheel raycast suspension,
-    combined-traction tire solver, handbrake, anti-roll), `bike` (2-wheel suspension +
+    combined-traction tire solver, handbrake, anti-roll; a car that has come to rest, with the
+    handbrake on or no throttle, is held like static friction holds it, as far as its tyres
+    grip, #11352), `bike` (2-wheel suspension +
     speed-dependent lean-banking gyro), `hover-boat` (4-corner water buoyancy / hover cushion +
     thrust/rudder), and `vtol-aircraft` (collective lift, cyclic pitch/roll/yaw, aerodynamic drag).
   - Bounded `apply-force` / `apply-torque` (converted via `PhysParams::units_per_metre`) and

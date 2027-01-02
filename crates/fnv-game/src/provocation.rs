@@ -647,6 +647,11 @@ impl Game<'_> {
                     continue;
                 }
                 self.provocations.grudges.insert((m, FormId::PLAYER_REF), Grudge { why: Why::Assist { victim }, since: now });
+                // One that lies in ambush is their enemy from now on, but waits on while they are
+                // far off.
+                if self.ambush_ignores_call(m, player_at) {
+                    continue;
+                }
                 self.awareness.actors.entry(m).or_default().alarm(FormId::PLAYER_REF, player_at, 0.0, Cause::Ally, now, &t);
                 self.provocations.notes.push(Note::Alerted { actor: m, victim });
                 alerted += 1;
@@ -813,7 +818,7 @@ impl Game<'_> {
                 // the loaded space, as for the player's teammates.
                 let space = self.space_of(helper);
                 for &(attacker, at) in &foes {
-                    if attacker == helper || self.provocations.holds(helper, attacker) || !self.present_in_loaded_space(attacker, space) {
+                    if attacker == helper || self.provocations.holds(helper, attacker) || !self.present_in_loaded_space(attacker, space) || self.ambush_ignores_call(helper, at) {
                         continue;
                     }
                     // Narrowed to the #3459 HELIOS One cross-faction creature bridge:

@@ -635,6 +635,22 @@ impl PackageDef {
         self.type_flag(&[PackageType::Guard], type_flags::REMAIN_NEAR_REFERENCE)
     }
 
+    /// A Guard that names no location and guards the actor's linked reference: that is its post,
+    /// for an actor that has one. The Strip's gatekeeper
+    /// (VFSSecuritronStayAtEditorLocation, 0x0011CB3C), moved 2,000 units off by a script, walked
+    /// back in 10 to 15 s and stopped 12 units from the linked reference, 43 from its editor place
+    /// [observed: #11288]. So neither Must Reach Location nor a distance of 0 is needed: the
+    /// Strip station's Securitron 0x00112644 on DefaultGuardNPC (0x000AA7A4, no such flag,
+    /// distance 128), put 2,500 units off, was back within a few units of where it had stood in
+    /// 20 to 25 s [observed: #11288]; that this was for its linked reference, 8 units from its
+    /// editor place, is a [hypothesis]. A Guard of something else without a location, and an
+    /// actor without a linked reference, are not measured and stay where they are.
+    pub fn posted_at_linked_ref(&self) -> bool {
+        self.ty == PackageType::Guard
+            && self.location.is_none()
+            && self.target.is_some_and(|t| t.kind == TargetKind::LinkedReference)
+    }
+
     /// A Guard with type-specific bit 2 set ([`type_flags::GUARD_BIT_2`]).
     pub fn guard_bit_2(&self) -> bool {
         self.type_flag(&[PackageType::Guard], type_flags::GUARD_BIT_2)
