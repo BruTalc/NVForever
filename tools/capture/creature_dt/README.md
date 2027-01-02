@@ -54,7 +54,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
 | `nvforever-b8d262be91-ammo`, `-targets`, `-creature` | our branch with the ammunition's multiplier last at b8d262be91 | not applicable | the same three | 4.2 min | December 31, see "Shots at a trooper and a nightkin" |
-| `nvforever-3b60a598b0-ammo`, `-targets`, `-creature` | the same branch with main merged in, at 3b60a598b0 | not applicable | the same three | 4.2 min | January 1, 2027, see "Shots at a trooper and a nightkin" |
+| `nvforever-3b60a598b0-ammo`, `-targets`, `-creature`, `-creature-low-aim` | the same branch with main merged in, at 3b60a598b0 | not applicable | the same three | 4.2 min | January 1, 2027, see "Shots at a trooper and a nightkin" |
 | `nvforever-7655952bbd-blasts` | our branch with blasts' DR before DT at 7655952bbd | not applicable | `blasts` | 9.2 min | December 31, see "Blasts" |
 | `nvforever-c6cd201ff1-blasts` | the same branch with main merged in, at c6cd201ff1 | not applicable | `blasts` | 9.5 min | January 1, 2027, see "Blasts" |
 | `nvforever-a5c59519ec-full`, `-guns` | our branch with DR before DT (#10893) at a5c59519ec | not applicable | `full`, `guns` | 7.0, 0.9 min | December 30, 12:14 to 12:22 AM, nobody at the PC |
@@ -200,14 +200,14 @@ In NVForever: `make_targets.py OUT ammo moveto` (then `targets`, `creature`), an
 case takes the original's figures, to 0.01. Fewer shots counted than in the original. The step with both DR and DT rests on one counted
 hit for Hollow Point, Armor Piercing and the nightkin. The hits left out on other body parts lost the same.
 
-The three `counts/nvforever-3b60a598b0-*` files are the same jobs on January 1, 2027, 7:30 to 7:41 PM, with main merged in. The
-trooper's six cases take the original's figures again. With both DR and DT they rest on one or two counted hits each.
+`counts/nvforever-3b60a598b0-ammo.txt`, `-targets.txt` and `-creature.txt` are the same jobs on January 1, 2027, 8:42 to 8:53 PM,
+with main merged in. All 116 shots hit and every case takes the original's figures, to 0.01.
 
-The nightkin's case was not valid in that run, nor in a repeat at 8:14 PM: 1 and 0 of 20 shots hit. The one hit took 10.93, as in the
-original. The script's aim was at fault, not armor: it reckoned with a shot that starts 120 units up, as in the original, but NVForever's `FireWeapon`
-starts at the middle of the body, 64 up. So each shot went 56 units too low, past the nightkin's legs and arms. In the two
-runs it had its front or its back to the player, and in the valid run its side. That the shots passed between its legs is a [hypothesis].
-Since then `moveto` aims from 64.
+That run has a corrected aim. The script used to reckon with a shot that starts 120 units up, as in the original, but NVForever's
+`FireWeapon` starts at the middle of the body, 64 up, so each shot went 56 units too low. At b8d262be91 that cost the hits
+named above. At 3b60a598b0 two runs of `creature` were not valid, 7:40 and 8:14 PM: 1 and 0 of 20 shots hit the nightkin
+(`counts/nvforever-3b60a598b0-creature-low-aim.txt` is the first; its one hit took 10.93 too). It had its front or its back to the player there, and
+its side in the valid run at b8d262be91. That the shots passed between its legs is a [hypothesis]. Since then `moveto` aims from 64.
 
 ## Repeating it in NVForever
 
