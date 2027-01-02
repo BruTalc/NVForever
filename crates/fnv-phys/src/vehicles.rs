@@ -35,6 +35,10 @@ pub const MAX_JOINT_EVENTS_PER_WORLD: usize = 64;
 const STAND_BELOW_MPS: f32 = 0.1;
 const STAND_UNTIL_MPS: f32 = 0.2;
 const STAND_PER_S2: f32 = 900.0;
+/// Below this speed over the ground (m/s) a tyre's force against its speed allows for how far
+/// the force also turns and tips the car ([`stopping_share`]) [design]. Without it a light,
+/// narrow car rocks from side to side at every step and never comes to rest (#11352).
+const STAND_EASED_MPS: f32 = 1.0;
 /// Farther from its place than this (m) the vehicle was put elsewhere: it stands there.
 const STAND_MOVED_M: f32 = 0.5;
 
@@ -367,6 +371,13 @@ fn sanitize_quat(q: [f32; 4]) -> Option<Rotation> {
     }
     let inv = s_len.recip();
     Some(Rotation::from_xyzw(s[0] * inv, s[1] * inv, s[2] * inv, s[3] * inv))
+}
+
+/// The part of `mass` that a force along `dir` on a tyre has to stop there, when it also
+/// gives the car `turn` (rad/s for each N s) and the ground is at `arm` from the centre of
+/// mass: 1 for a force through that centre.
+fn stopping_share(mass: f32, turn: Vector, arm: Vector, dir: Vector) -> f32 {
+    1.0 / (1.0 + mass * turn.cross(arm).dot(dir).max(0.0))
 }
 
 fn clamp_vec3(v: Vector, max_len: f32) -> Vector {
@@ -1129,8 +1140,8 @@ impl PhysWorld {
                 continue;
             };
 
-            let Some((pose, com_m, linvel, angvel)) = self.w.bodies.get(body_h).map(|b| {
-                (*b.position(), b.center_of_mass(), b.linvel(), b.angvel())
+            let Some((pose, com_m, linvel, angvel, inv_inertia)) = self.w.bodies.get(body_h).map(|b| {
+                (*b.position(), b.center_of_mass(), b.linvel(), b.angvel(), b.mass_properties().effective_world_inv_inertia)
             }) else {
                 continue;
             };
@@ -1413,7 +1424,17 @@ impl PhysWorld {
 
                 // Lateral friction.
                 let denom = (grounded_count.max(1) as f32) * dt;
-                let raw_lat = (-v_lat * mass / denom) * 0.7;
+                let speed = v_long.hypot(v_lat);
+                // The tyre's force acts nearer to the height of the centre of mass than the
+                // ground, so high-grip cornering does not flip cars.
+                let tire_arm = Vector::new(r_arm.x, r_arm.y, r_arm.z * 0.35);
+                let share_along = |dir: Vector| if may_stand && speed < STAND_EASED_MPS {
+                    stopping_share(mass, inv_inertia * tire_arm.cross(dir), r_arm, dir)
+                } else {
+                    1.0
+                };
+                let (ease_lat, ease_long) = (share_along(wheel_right), share_along(wheel_fwd));
+                let raw_lat = (-v_lat * mass / denom) * 0.7 * ease_lat;
                 let mut f_lat = raw_lat.clamp(-max_tire_f, max_tire_f);
 
                 // Longitudinal drive, brake & rolling resistance.
@@ -1434,7 +1455,7 @@ impl PhysWorld {
                 let brake_eff = if controls.handbrake { 1.0 } else { controls.brake };
                 if brake_eff > 1e-3 {
                     let brake_cap = (tuning.brake_force / (wheels.len().max(1) as f32)) * brake_eff;
-                    let stop_f = (-v_long * mass / denom).clamp(-brake_cap, brake_cap);
+                    let stop_f = (-v_long * mass / denom * ease_long).clamp(-brake_cap, brake_cap);
                     f_long += stop_f;
                 } else {
                     // Gentle rolling resistance when coasting.
@@ -1451,7 +1472,7 @@ impl PhysWorld {
                     let off = clamp_vec3(off - hit_n * off.dot(hit_n), max_tire_f / (share * STAND_PER_S2));
                     stands_at[idx] = Some(contact_m - off);
                     f_lat = raw_lat - off.dot(wheel_right) * share * STAND_PER_S2;
-                    f_long = (-v_long * 0.7 / dt - off.dot(wheel_fwd) * STAND_PER_S2) * share;
+                    f_long = (-v_long * 0.7 * ease_long / dt - off.dot(wheel_fwd) * STAND_PER_S2) * share;
                 } else {
                     stands_at[idx] = None;
                 }
@@ -1469,8 +1490,6 @@ impl PhysWorld {
                 }
 
                 let tire_imp = (wheel_fwd * f_long + wheel_right * f_lat) * dt;
-                // Apply slightly closer to COM height to keep high-grip cornering from flipping cars.
-                let tire_arm = Vector::new(r_arm.x, r_arm.y, r_arm.z * 0.35);
                 total_impulse += tire_imp;
                 total_torque_impulse += tire_arm.cross(tire_imp);
 
@@ -2682,6 +2701,53 @@ mod tests {
                 let (units, _) = moved(&before, &after);
                 assert_eq!(units > 100.0, slides, "slope {deg}, heading {heading}: {units} units");
                 assert!(!slides || after.pos[2] < before.pos[2], "down the slope");
+            }
+        }
+    }
+
+    /// #11352: so does a light, narrow car, which rocked from side to side at every step and so
+    /// was never slow enough to stand, and a light trailer behind it.
+    #[test]
+    fn a_light_narrow_car_comes_to_rest_too() {
+        let (light, cart) = (CAR + 5, CAR + 6);
+        for deg in [0.0f32, 0.3, 8.0, 20.0] {
+            for heading in [0.0f32, 60.0, 90.0] {
+                for (controls, trailer) in [(PARKED, false), (COASTING, false), (PARKED, true), (COASTING, true)] {
+                    let mut w = on_a_slope(deg, 0.0, 1.6, false);
+                    let rot = Rotation::from_axis_angle(Vector::Y, deg.to_radians()) * Rotation::from_axis_angle(Vector::Z, heading.to_radians());
+                    let beside = Rotation::from_axis_angle(Vector::Y, deg.to_radians()) * Vector::new(600.0, 0.0, 60.0);
+                    let wheel = |x: f32, y: f32, steerable: bool| WheelSpec {
+                        mount: [x, y, -18.0], radius: 22.0, travel: 26.0, stiffness: 38_000.0, damping: 4_200.0, steerable, driven: true, max_steer_rad: 0.55, grip: 2.2,
+                    };
+                    let mut add = |id, mass, wheels: Vec<WheelSpec>, back: f32| {
+                        let p = beside + rot * Vector::new(0.0, -back, 0.0);
+                        w.add_vehicle(id, VehicleSpawnSpec {
+                            drive_kind: DriveKind::Wheeled, mass, half_extents: [42.0, 84.0, 14.0], com_offset: [0.0, 0.0, -10.0], wheels,
+                            tuning: VehicleTuning { anti_roll: 5_200.0, ..VehicleTuning::default() },
+                            position: [p.x, p.y, p.z], rotation: [rot.x, rot.y, rot.z, rot.w],
+                        }).unwrap();
+                    };
+                    add(light, 920.0, vec![wheel(-46.0, 72.0, true), wheel(46.0, 72.0, true), wheel(-46.0, -68.0, false), wheel(46.0, -68.0, false)], 0.0);
+                    let mut ids = vec![light];
+                    if trailer {
+                        add(cart, 420.0, vec![wheel(-46.0, -10.0, false), wheel(46.0, -10.0, false)], 200.0);
+                        ids.push(cart);
+                        w.add_vehicle_joint(1, VehicleJointSpec {
+                            kind: VehicleJointKind::Hitch, vehicle_a: light, target: VehicleJointTarget::Vehicle(cart),
+                            anchor_a: [0.0, -104.0, -4.0], anchor_b: [0.0, 96.0, -2.0], rest_length: 0.0, break_force: 0.0, winch_speed: 0.0,
+                        }).unwrap();
+                    }
+                    w.set_vehicle_controls(light, PARKED);
+                    steps(&mut w, 3.0);
+                    w.set_vehicle_controls(light, controls);
+                    steps(&mut w, 1.0);
+                    let before: Vec<_> = ids.iter().map(|&id| w.vehicle_state(id).unwrap()).collect();
+                    steps(&mut w, 60.0);
+                    for (id, before) in ids.into_iter().zip(before) {
+                        let (units, degrees) = moved(&before, &w.vehicle_state(id).unwrap());
+                        assert!(units < 1.0 && degrees < 1.0, "slope {deg}, heading {heading}, handbrake {}, trailer {trailer}, {id:x}: {units} units, {degrees} degrees", controls.handbrake);
+                    }
+                }
             }
         }
     }
