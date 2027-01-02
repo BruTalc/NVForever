@@ -3540,12 +3540,20 @@ Rumble=1"), "{text}");
         assert!(!c.just_pressed(Control::Forward));
 
         // Mouse button press in Photo Mode passes too.
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release_all();
+            keys.clear();
+        }
         app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Middle);
         assert!(sys.get(app.world()).unwrap().just_pressed(Control::ToggleVisualPreset));
 
         // Controller press in Photo Mode passes too.
-        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
+        {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.release_all();
+            mouse.clear();
+        }
         app.world_mut().resource_mut::<Bindings>().device = InputDevice::Controller;
         app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(GamepadButton::Select);
         assert!(sys.get(app.world()).unwrap().just_pressed(Control::ToggleVisualPreset));

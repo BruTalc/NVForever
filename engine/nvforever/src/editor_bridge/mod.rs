@@ -867,7 +867,10 @@ mod tests {
         app.insert_resource(sky);
         // Solo Photo Mode holds the world via PlayState::Menu.
         app.insert_resource(State::new(PlayState::Menu));
-        app.insert_resource(nvf_play_photo::photo_mode::PhotoMode { on: true, active: true, ..Default::default() });
+        let mut photo = nvf_play_photo::photo_mode::PhotoMode::default();
+        photo.on = true;
+        photo.active = true;
+        app.insert_resource(photo);
 
         press(&mut app, KeyCode::F10);
         assert!(open(&app), "editor opens over solo Photo Mode");
@@ -934,7 +937,10 @@ mod tests {
         assert!(!open(&app));
 
         // Photo Mode + pause menu, console, or combat stays blocked.
-        app.insert_resource(nvf_play_photo::photo_mode::PhotoMode { on: true, active: true, ..Default::default() });
+        let mut photo = nvf_play_photo::photo_mode::PhotoMode::default();
+        photo.on = true;
+        photo.active = true;
+        app.insert_resource(photo);
         app.insert_resource(nvf_play::pause::Paused(true));
         press(&mut app, KeyCode::F10);
         assert!(!open(&app), "pause menu still blocks over Photo Mode");
@@ -947,7 +953,11 @@ mod tests {
         // Co-op Photo Mode allows opening the editor and editing presets, while ignoring
         // Preview Hour because co-op Photo Mode freezes the sky view.
         app.insert_resource(State::new(PlayState::Playing));
-        app.insert_resource(nvf_play_photo::photo_mode::PhotoMode { on: true, active: true, coop: true, ..Default::default() });
+        let mut photo = nvf_play_photo::photo_mode::PhotoMode::default();
+        photo.on = true;
+        photo.active = true;
+        photo.coop = true;
+        app.insert_resource(photo);
         press(&mut app, KeyCode::F10);
         assert!(open(&app), "editor opens over co-op Photo Mode");
         ask(&mut app, Intent::PreviewHour { hour: 20.0, log: true });

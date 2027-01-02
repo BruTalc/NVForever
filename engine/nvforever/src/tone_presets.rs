@@ -1325,6 +1325,9 @@ fog_density = 0.6
         b.set(Control::ToggleVisualPreset, Binding { key: Some(KeyCode::F11), mouse: None });
         let mut presets = TonePresets::default();
         assert!(presets.pick(MOJAVE_FILMIC_NAME));
+        let mut photo = nvf_play_photo::photo_mode::PhotoMode::default();
+        photo.on = true;
+        photo.active = true;
         app.insert_resource(b)
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
@@ -1339,7 +1342,7 @@ fog_density = 0.6
             .init_resource::<EguiWantsInput>()
             .insert_resource(presets)
             .insert_resource(State::new(nvf_play::PlayState::Menu))
-            .insert_resource(nvf_play_photo::photo_mode::PhotoMode { on: true, active: true, ..Default::default() })
+            .insert_resource(photo)
             .insert_resource(nvf_play::camera_hooks::PhotoModeState { on: true, active: true, coop: false })
             .add_systems(Update, toggle_visual_preset);
 
