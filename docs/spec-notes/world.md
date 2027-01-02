@@ -2875,38 +2875,47 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   floor's captures failed: the capture plugin took no shots indoors).
 - **The lamps' highlight** (2026-12-31 to 2027-01-02): the original adds a lamp's highlight
   to a lit surface in display values, on top of texture × light and not multiplied by the
-  texture. The formula that fits best in every view measured [observed: the four places
-  below; hypothesis as a rule, see "Tests written beforehand"]:
+  texture. The formula that fits best in every view measured [observed: the five places
+  below; hypothesis for everywhere else]:
   light color × (1 − (d / r)²) × the normal map's alpha × max(0, N·H)^glossiness,
   with N from the normal map, no N·L, and H halfway between the directions to the lamp and
   to the eye: worked out at the corners of each triangle, blended across it, and normalized
   again per pixel.
   - Measured in the Hoover Dam storage room (`HooverDamIntODeckStorage`, two views), the first
     stairs of Lonesome Road (`NVDLC04DivideStartBldg`), the checkpoint `HDCombatTest` (two
-    views) and the Great Khan hideout (`BCKhanHideout`), 12:00, with Steam's unedited exe, no
-    mods but private test plugins (bloom off; in the storage room a lamp that reaches farther;
-    in the hideout the storage room's image space and loose things hidden) and copies of the
+    views), the Great Khan hideout (`BCKhanHideout`) and the West Pump Station
+    (`1EWestPumpStation`), 12:00, with Steam's unedited exe, no mods but private test plugins
+    (bloom off; in the storage room a lamp that reaches farther; in the last two rooms the
+    storage room's image space and loose things hidden) and copies of the
     room meshes with one glossiness: 2, 10, 60 and 2000. At 2000 the highlight is gone, so each
     picture minus that one is the highlight alone.
   - Share of the highlight's variation that each formula explains, one strength per lamp for
     all three glossiness values:
 
-    | Formula | Stairs | Storage A | Storage B | Checkpoint A | Checkpoint B | Hideout |
-    |---|---|---|---|---|---|---|
-    | H at the triangle's corners | 0.978 | 0.988 | 0.981 | 0.902 | 0.899 | 0.955 |
-    | H per pixel | 0.903 | 0.806 | 0.980 | 0.789 | 0.787 | 0.511 |
-    | the first, times N·L | 0.884 | 0.699 | 0.937 | 0.589 | 0.530 | 0.904 |
-    | the first, without the mask | 0.877 | 0.778 | 0.760 | 0.708 | 0.639 | 0.786 |
-    | the first, without the normal map | 0.962 | 0.934 | 0.839 | 0.712 | 0.756 | 0.944 |
-    | the first, H not normalized again | 0.887 | 0.573 | 0.896 | 0.650 | 0.647 | 0.369 |
-    | reflected ray in place of H | 0.500 | 0.519 | 0.571 | 0.687 | 0.722 | 0.363 |
+    | Formula | Stairs | Storage A | Storage B | Checkpoint A | Checkpoint B | Hideout | Pump station |
+    |---|---|---|---|---|---|---|---|
+    | H at the triangle's corners | 0.978 | 0.988 | 0.981 | 0.902 | 0.899 | 0.955 | 0.978 |
+    | H per pixel | 0.903 | 0.806 | 0.980 | 0.789 | 0.787 | 0.511 | 0.709 |
+    | the first, times N·L | 0.884 | 0.699 | 0.937 | 0.589 | 0.530 | 0.904 | 0.949 |
+    | the first, without the mask | 0.877 | 0.778 | 0.760 | 0.708 | 0.639 | 0.786 | 0.805 |
+    | the first, without the normal map | 0.962 | 0.934 | 0.839 | 0.712 | 0.756 | 0.944 | 0.962 |
+    | the first, H not normalized again | 0.887 | 0.573 | 0.896 | 0.650 | 0.647 | 0.369 | 0.658 |
+    | reflected ray in place of H | 0.500 | 0.519 | 0.571 | 0.687 | 0.722 | 0.363 | 0.415 |
 
-  - Tests written beforehand: the table is not a blind test, since the script was repaired on
-    these pictures (never the formulas). Of the three tests with limits set before the
-    pictures were opened, which asked for 0.85, checkpoint A (0.763) and the hideout (0.799)
-    did not reach it and checkpoint B (0.904) did. The script's faults found afterward: one
-    texture sharpness per triangle, a camera a pixel off, and models in `Fallout - Misc.bsa`
-    it never read.
+  - Tests written beforehand: four of the views were judged by limits set before their
+    pictures were opened, and asked for 0.85. Checkpoint A (0.763) and the hideout (0.799) did
+    not reach it. Checkpoint B (0.904) and the pump station (0.978) did. The script
+    had faults, repaired after checkpoint A (one texture sharpness per triangle, a camera a
+    pixel off) and after the hideout (models in `Fallout - Misc.bsa` it never read); the
+    formulas never changed. So only the pump station's column is a blind test of the script
+    as it is now.
+  - What the pump station cannot tell: the lines "times N·L" and "without the normal map" come
+    close to the first there. Only the earlier rooms tell them apart: the checkpoint (both) and
+    the storage room (N·L in view A, the normal map in view B).
+  - How strong the highlight is beside the lamp's plain light is not settled: its fitted
+    strength is 0.76 to 1.46 times the plain light's. The renderer gives both the same
+    strength [hypothesis].
+  - How the pictures were taken, the script and what it printed: `tools/capture/lamp_shine`.
   - The renderer (`nvf_lamp_shine`, under `NVF_LAMP_SHINE`) draws the first line. The corners
     are found per fragment from the graphics card's barycentric coordinates
     (`NVF_LAMP_SHINE_CORNERS`, `nvf_set_shine_corners`) [design]. A card without them, and a
@@ -2917,6 +2926,8 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
     the sun, spot lights, skinned and first-person shapes, land, and normal maps without
     alpha. On one wall clearing the Specular flag did not take the highlight away [observed];
     shapes without the flag still get none here.
+  - Reach: at most 35,097 shapes in 11,470 model files of the base game and its DLC
+    [observed: the mesh archives, `tools/capture/lamp_shine/count_shapes.py`].
 
 ## 9. Open questions
 

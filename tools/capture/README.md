@@ -965,3 +965,9 @@ used.
 
 Whether DR or DT comes off first on a guest the host's NPC hits, checked in NVForever with two games
 on one PC: [coop_dr_dt/README.md](coop_dr_dt/README.md).
+
+## The lamps' highlight (`lamp_shine/`)
+
+Which formula gives the highlight the original puts on a shiny surface near a lamp
+(docs/spec-notes/world.md §8, "The lamps' highlight"), from pictures of seven views, and how many
+shapes it reaches: [lamp_shine/README.md](lamp_shine/README.md).

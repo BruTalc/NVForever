@@ -1,0 +1,8 @@
+20542 model files, 26 of them not readable here
+Specular flag, normal map with alpha, unskinned, not hair (gets the highlight)  35097 shapes  11470 files
+  of them with the environment map flag                                      5487 shapes   2063 files
+the same, but hair (left alone)                                               159 shapes     92 files
+the same, but skinned (left alone)                                           4941 shapes    988 files
+no Specular flag, normal map with alpha, unskinned (left alone)              5409 shapes   1792 files
+Specular flag, normal map without alpha, unskinned (left alone)              2528 shapes   1625 files
+Specular flag, unskinned, normal map in no archive                            835 shapes    438 files
