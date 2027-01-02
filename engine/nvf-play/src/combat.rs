@@ -3337,6 +3337,8 @@ impl Plugin for CombatPlugin {
             // dropped, so nobody could kill an NPC the host was talking to. Its death ends
             // the conversation (`fnv_game::Game::update_dialogue`). Without co-op no
             // [`RemoteHit`] is ever written, so this does nothing [design].
+            .init_resource::<HeldHits>()
+            .add_systems(Update, hold_remote_hits.in_set(CombatSteps).run_if(not(remote_hits_land)))
             .add_systems(Update, remote_impacts.in_set(CombatSteps).after(fly).after(fly_remote).before(remote_hits).run_if(remote_hits_land))
             .add_systems(Update, remote_hits.in_set(CombatSteps).after(fly).after(fly_remote).before(crate::dismember::resolve).run_if(remote_hits_land).run_if(resource_exists::<Combat>))
             .add_systems(Update, apply_codemod_melee_strikes.in_set(CombatSteps).after(fly).after(fly_remote).after(remote_hits).before(crate::dismember::resolve).run_if(crate::coop_hold::world_steps).run_if(crate::seamless::world_runs).run_if(crate::codemod_hooks::host_active_or_ending).run_if(resource_exists::<Combat>))
@@ -3546,12 +3548,8 @@ fn scribe_counter(script: Option<&mut ScriptState>, sim: &mut SimState) -> Optio
 fn knock_down(script: Option<&mut ScriptState>, sim: &mut SimState, by: FormId, target: FormId, dir: V3, why: &str) -> bool {
     let shove = [dir[0] * BLAST_KNOCKDOWN_SPEED, dir[1] * BLAST_KNOCKDOWN_SPEED, BLAST_KNOCKDOWN_SPEED * fnv_game::unconscious::PUSH_LIFT];
     let down = script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
-        if rt.game.is_coop_actor(by) {
-            // The host needs the live base and flags for a guest's hit on a spawned actor.
-            with_world(rt, sim, |rt| rt.game.knock_down(target, Some(by), shove))
-        } else {
-            rt.game.knock_down(target, Some(by), shove)
-        }
+        // Only the live world holds an actor a script made, with its base and its flags (#11279).
+        with_world(rt, sim, |rt| rt.game.knock_down(target, Some(by), shove))
     });
     if down {
         info!("combat: {why} knocks {target} down");
@@ -6881,20 +6879,58 @@ fn remote_hits_land(state: Res<State<PlayState>>, hold: Option<Res<crate::coop_h
     matches!(state.get(), PlayState::Playing | PlayState::Dialogue) || crate::coop_hold::world_goes_on(*state.get(), hold.as_deref().copied().unwrap_or_default())
 }
 
-type RemoteHitContext<'w> = (Option<ResMut<'w, Combat>>, Option<ResMut<'w, PhysState>>, MessageWriter<'w, ActorPush>, Guard<'w>, Option<ResMut<'w, ActorParts>>, MessageWriter<'w, WeaponBroken>);
+/// Hits from another game that came while every player was in a menu ([`hold_remote_hits`]).
+#[derive(Resource, Default)]
+struct HeldHits(Vec<RemoteHit>);
+
+/// The most [`HeldHits`] keeps [design: a pause takes what was already under way, no more].
+const HELD_HITS_MAX: usize = 64;
+
+/// While [`remote_hits`] does not run: a hit that comes as every player is in a menu waits
+/// for the world to run again (#11281). Nothing waits over a loading screen or past the
+/// end of the lobby [design].
+fn hold_remote_hits(mut remote: ResMut<Messages<RemoteHit>>, mut held: ResMut<HeldHits>, state: Res<State<PlayState>>, hold: Option<Res<crate::coop_hold::CoopHold>>) {
+    let waits = *state.get() == PlayState::Menu && hold.is_some_and(|h| h.active);
+    if !waits {
+        held.0.clear();
+    }
+    if remote.is_empty() {
+        return;
+    }
+    // Taken out of the queue, so that `remote_hits` does not meet them a second time there.
+    for hit in remote.drain().filter(|_| waits) {
+        if held.0.len() < HELD_HITS_MAX {
+            info!("combat: {}'s hit (another game's) on {} waits: every player is in a menu", hit.by, hit.hit.target);
+            held.0.push(hit);
+        }
+    }
+}
+
+type RemoteHitContext<'w> = (Option<ResMut<'w, Combat>>, Option<ResMut<'w, PhysState>>, MessageWriter<'w, ActorPush>, Guard<'w>, Option<ResMut<'w, ActorParts>>, MessageWriter<'w, WeaponBroken>, Option<ResMut<'w, HeldHits>>, Option<Res<'w, crate::coop_hold::CoopHold>>);
 
 /// Hits from another game ([`RemoteHit`]: a co-op guest's on this host's actors), applied
 /// as this game's own are. Only co-op writes a [`RemoteHit`].
 fn remote_hits(
-    mut remote: MessageReader<RemoteHit>,
+    mut remote: ResMut<Messages<RemoteHit>>,
     mut sim: ResMut<SimState>,
     mut stats: ResMut<CombatStats>,
     mut script: Option<ResMut<ScriptState>>,
     mut feedback: ResMut<HitFeedback>,
     mut messages: MessageWriter<ActorHit>,
-    (mut combat, mut phys, mut pushes, guard, mut parts, mut broken): RemoteHitContext,
+    (mut combat, mut phys, mut pushes, guard, mut parts, mut broken, held, hold): RemoteHitContext,
 ) {
-    for RemoteHit { by, mut hit, from_guest } in remote.read().copied() {
+    if held.as_ref().is_none_or(|h| h.0.is_empty()) && remote.is_empty() {
+        return;
+    }
+    // Taken out of the queue: one that has landed must not be there for [`hold_remote_hits`]
+    // when a pause begins a frame later, or it lands again.
+    let taken: Vec<RemoteHit> = remote.drain().collect();
+    // Those that waited first ([`hold_remote_hits`]); none once the lobby is gone.
+    let mut waited = held.filter(|h| !h.0.is_empty()).map(|mut h| std::mem::take(&mut h.0)).unwrap_or_default();
+    if !hold.is_some_and(|h| h.active) {
+        waited.clear();
+    }
+    for RemoteHit { by, mut hit, from_guest } in waited.into_iter().chain(taken) {
         // A guest's hit on the weapon an NPC holds: this world's weapon takes it, as a shot of
         // this game's own does (#11002).
         if hit.location == WEAPON_LOCATION {
@@ -7395,7 +7431,7 @@ fn blast_knockdown(
     // The rules lay it down (unconscious.md §5); refused for actors flagged
     // No Knockdowns and for the player seated or talking.
     let shove = [push[0] * BLAST_KNOCKDOWN_SPEED, push[1] * BLAST_KNOCKDOWN_SPEED, push[2].max(0.0) * BLAST_KNOCKDOWN_SPEED + BLAST_KNOCKDOWN_SPEED * fnv_game::unconscious::PUSH_LIFT];
-    if !script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| rt.game.knock_down(target, by, shove)) {
+    if !script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, sim, |rt| rt.game.knock_down(target, by, shove))) {
         return BlastFall::Refused;
     }
     stats.knockdowns += 1;
