@@ -2599,10 +2599,9 @@ as their clips.
 - **Reach with the step** [computed: `fCombatDistance` 107 × Reach, the player's radius 22
   and the target's margin 24, less the step at the clip's `Hit` key, 23 units one-handed and
   6.7 two-handed; not yet played]: the knife, the switchblade and the super sledge meet who
-  the original's meet, at all four distances. The fists do not: they reach 153 units by the
-  same sum (played before this change: a hit at 100, a miss at 150), where the original's
-  missed at 100, standing and with an ordinary blow alike. Their Reach is 0 in the data and
-  we take that as 1 (`damage::melee_reach`); left as it is.
+  the original's meet, at all four distances. The fists carry nobody and
+  hit at 62 only, as the original's, since their Reach of 0 counts as 0.5
+  (combat-rules.md §10, #11386).
   Legion Assault's lunge (perk-entry-points.md §11.4) is this rule now: its fixed 332
   units over 1.6 s (`combat::LUNGE`) went, as the clip gives the same.
 - Before: the clips' travel less its average stayed in the pose and the actor did not

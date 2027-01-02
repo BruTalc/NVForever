@@ -1126,7 +1126,11 @@ Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 
 - **Reach** (`damage::melee_reach`) = `fCombatDistance` × scale × the WEAP Reach
   [documented formula]. The masters lack `fCombatDistance`; ours is **107**, fitted to
   the measurement below (until #1334 a placeholder of 150) [hypothesis, tunable]. A
-  Reach of 0 (the Fists) counts as 1 [hypothesis]. The reach is counted from the
+  Reach of 0 (the Fists) counts as 0.5 (`damage::NO_REACH`; 1 before #11386): in the
+  original the player's fists and a knife (Reach 0.5) both hit a settler straight ahead at
+  62 to 98 units, every 4 units, and both miss at 102, two ordinary blows each [observed:
+  the original, 2027-01-02, p523]. That NPCs' fists, other weapons with a Reach of 0 and
+  V.A.T.S. do the same is [hypothesis]. The reach is counted from the
   attacker's body [hypothesis: the reading of the 45 below]: an NPC strikes within its
   reach plus the two bodies' radii centre to centre (`npc_combat::melee_spacing`; two
   people, 22 + 22: knife 97.5, sledgehammer 124, super sledge 151, bumper sword 172,

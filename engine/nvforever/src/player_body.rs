@@ -10345,7 +10345,7 @@ mod tests {
     /// attack carries by the third-person one, and only when it is a lunge.
     #[test]
     fn only_the_standing_power_attack_steps_by_the_first_person_clip() {
-        assert!(carry_from(View::First, "AttackPower").is_some_and(|least| 8.98 > least && 24.55 > least && 0.0 < least));
+        assert!(carry_from(View::First, "AttackPower").is_some_and(|least| (0.1..8.98).contains(&least)));
         for other in ["AttackLeft_a", "AttackForwardPower", "AttackCustom3Power", "AttackLeftPower"] {
             assert_eq!(carry_from(View::First, other), None, "{other}");
         }

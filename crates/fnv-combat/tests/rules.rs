@@ -1462,6 +1462,21 @@ fn a_standing_power_attack_reaches_as_far_as_the_originals() {
     }
 }
 
+/// #11386: the player's ordinary blows with the Fists and with a knife hit somebody 62 to 98
+/// units straight ahead and miss at 102 [observed: the original, every 4 units, twice each].
+#[test]
+fn the_fists_reach_as_far_as_a_knife() {
+    let (t, rules) = (CombatTuning::default(), Rules::defaults());
+    for weapon in [0.0, 0.5] {
+        let reach = damage::melee_reach(&rules, &WeaponStats { reach: weapon, ..gun(1) }, 1.0) + 22.0;
+        for away in (62..=102).step_by(4) {
+            let world = Toy { actors: vec![(7, [away as f32, 0.0, 64.0], 22.0)], fence: false, wall: None };
+            let hit = !swing_reaching(&world, &t, [0.0, 0.0, 112.0], 0.0, [1.0, 0.0, 0.0], reach, 1).is_empty();
+            assert_eq!(hit, away < 102, "Reach {weapon} at {away}");
+        }
+    }
+}
+
 #[test]
 fn a_swing_reaches_a_low_creature_whose_bounds_centre_is_in_the_air() {
     let t = CombatTuning::default();
@@ -2265,20 +2280,20 @@ fn melee_reach_power_and_block() {
     let knife = WeaponStats { anim_type: Some("Melee (1 Hand)".into()), reach: 0.5, ..gun(10) };
     let fists = WeaponStats { anim_type: Some("Hand to Hand".into()), reach: 0.0, ..gun(0) };
     assert!(close(damage::melee_reach(&r, &knife, 1.0), 0.5 * r.combat_distance));
-    // A reach of 0 (the Fists) counts as 1.
-    assert!(close(damage::melee_reach(&r, &fists, 1.0), r.combat_distance));
+    // The Fists, a reach of 0, reach as far as a knife [observed: #11386].
+    assert!(close(damage::melee_reach(&r, &fists, 1.0), damage::melee_reach(&r, &knife, 1.0)));
     // V.A.T.S. (issue #2656): the swing's reach doubled, at most 300 [documented: GECK wiki
     // "VATS Settings", fVATSMeleeReachMult 2, fVATSMeleeMaxDistance 300].
     assert!(close(r.vats_melee_reach_mult, 2.0) && close(r.vats_melee_max_distance, 300.0));
     assert!(close(damage::vats_melee_reach(&r, &knife, 1.0), 107.0));
-    assert!(close(damage::vats_melee_reach(&r, &fists, 1.0), 214.0));
+    assert!(close(damage::vats_melee_reach(&r, &fists, 1.0), 107.0));
     let pipe = WeaponStats { anim_type: Some("Melee (2 Hand)".into()), reach: 1.25, ..gun(10) };
     assert!(close(damage::vats_melee_reach(&r, &pipe, 1.0), 267.5));
     let long = WeaponStats { reach: 1.5, ..pipe.clone() };
     assert!(close(damage::vats_melee_reach(&r, &long, 1.0), 300.0), "capped");
     let mut far = Rules::defaults();
     (far.vats_melee_reach_mult, far.vats_melee_max_distance) = (6.0, 1000.0);
-    assert!(close(damage::vats_melee_reach(&far, &fists, 1.0), 642.0), "the settings are read");
+    assert!(close(damage::vats_melee_reach(&far, &fists, 1.0), 321.0), "the settings are read");
     // A power attack multiplies the base before armour, by its direction's setting.
     let a = Attacker { strength: 10.0, ..skilled() };
     let power = fnv_combat::melee::PowerDir::Stand.damage(&r);
