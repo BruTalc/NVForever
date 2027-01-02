@@ -1725,6 +1725,11 @@ impl MaterialExtension for NifSurface {
         } else {
             &[]
         };
+        if lamp_shine_applies(descriptor, &key.bind_group_data, crate::authored::physical_pbr()) {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(LAMP_SHINE_DEF));
+            }
+        }
         let view_defs = crate::authored::view().shader_defs();
         if !(view_defs.is_empty() && metallic_def.is_empty() && mask_def.is_empty() && reflect_def.is_empty() && metal_def.is_empty() && physical_def.is_empty() && sss_def.is_empty() && outfit_def.is_empty() && terrain_macro_def.is_empty()) && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
@@ -1772,6 +1777,32 @@ impl MaterialExtension for NifSurface {
         }
         Ok(())
     }
+}
+
+/// The def under which bevy_pbr's `pbr_functions.wesl` draws the lamps' highlight as the
+/// original does (`nvf_lamp_shine`; docs/spec-notes/world.md section 8, "The lamps' highlight").
+pub const LAMP_SHINE_DEF: &str = "NVF_LAMP_SHINE";
+
+/// Whether a shape's main pass takes [`LAMP_SHINE_DEF`]: display-value lighting, on plain
+/// unskinned world shapes, the kind that was compared with the original. Skinned and
+/// first-person shapes, faces, eyes, hair, foliage, land and the Pip-Boy keep the highlight
+/// they had [design: not measured]. Inside the shader it acts only where the normal map's alpha
+/// is the highlight mask (`nif_spawn::specular`).
+fn lamp_shine_applies(descriptor: &RenderPipelineDescriptor, key: &NifSurfaceKey, physical: bool) -> bool {
+    let has = |def: &str| descriptor.vertex.shader_defs.contains(&ShaderDefVal::from(def));
+    !(physical
+        || has("PREPASS_PIPELINE")
+        || has("SKINNED")
+        || key.first_person
+        || key.refract
+        || key.shade_light
+        || key.skin
+        || key.eye
+        || key.hair
+        || key.foliage
+        || key.terrain_layer
+        || key.lod_terrain
+        || key.pipboy_screen)
 }
 
 /// Whether a shape reads the copy of the frame taken after the water and the other readers
@@ -2584,6 +2615,33 @@ mod tests {
 
     const UPSTREAM_DEPTH: (Option<bool>, Option<CompareFunction>) = (Some(true), Some(CompareFunction::GreaterEqual));
     const EQUAL_DEPTH: (Option<bool>, Option<CompareFunction>) = (Some(false), Some(CompareFunction::Equal));
+
+    #[test]
+    fn the_lamps_highlight_is_for_plain_unskinned_world_shapes() {
+        let plain = NifSurfaceKey::with_hdr(&NifSurface::default(), false);
+        let d = RenderPipelineDescriptor::default();
+        assert!(lamp_shine_applies(&d, &plain, false));
+        assert!(!lamp_shine_applies(&d, &plain, true), "Physical lighting");
+        for def in ["SKINNED", "PREPASS_PIPELINE"] {
+            let mut d = RenderPipelineDescriptor::default();
+            d.vertex.shader_defs.push(def.into());
+            assert!(!lamp_shine_applies(&d, &plain, false), "{def}");
+        }
+        for key in [
+            NifSurfaceKey { first_person: true, ..plain },
+            NifSurfaceKey { refract: true, ..plain },
+            NifSurfaceKey { shade_light: true, ..plain },
+            NifSurfaceKey { skin: true, ..plain },
+            NifSurfaceKey { eye: true, ..plain },
+            NifSurfaceKey { hair: true, ..plain },
+            NifSurfaceKey { foliage: true, ..plain },
+            NifSurfaceKey { terrain_layer: true, ..plain },
+            NifSurfaceKey { lod_terrain: true, ..plain },
+            NifSurfaceKey { pipboy_screen: true, ..plain },
+        ] {
+            assert!(!lamp_shine_applies(&d, &key, false), "{key:?}");
+        }
+    }
 
     /// #3009 RT look: the RT effects' defs go to the fragment of a main-pass pipeline of a view
     /// with their bindings, on the surfaces that trace, the spike's before the shadows'; the

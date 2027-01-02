@@ -448,6 +448,29 @@ fn nvf_point_display(light_id: u32, P: vec3<f32>, N: vec3<f32>) -> vec3<f32> {
     return (*light).color_inverse_square_range.rgb * (attenuation * n_dot_l * nvf_first_person_diffuse(light_id) * view_bindings::view.exposure / 3.14159265);
 }
 
+// NVF_LAMP_SHINE (nvf-assets nif_material.rs `lamp_shine_applies`): a point light's highlight
+// as the original draws it, in display values, added to the lit colour and not multiplied by
+// the texture: colour x fade x attenuation x mask x (N.H)^glossiness, without N.L, where the
+// surface itself faces the lamp (docs/spec-notes/world.md section 8, "The lamps' highlight").
+// The mask is the normal map's alpha, which the material holds as its reflectance
+// (nif_spawn.rs `specular`); the glossiness is read back from the roughness that
+// nif_spawn.rs `gloss_roughness` makes of it.
+@if(NVF_LIGHTS_DISPLAY && NVF_LAMP_SHINE && !PREPASS_FRAGMENT)
+fn nvf_lamp_shine(light_id: u32, P: vec3<f32>, N: vec3<f32>, face: vec3<f32>, V: vec3<f32>, mask: vec3<f32>, perceptual_roughness: f32) -> vec3<f32> {
+    let light = &view_bindings::clustered_lights.data[light_id];
+    let to_light = (*light).position_radius.xyz - P;
+    let d2 = dot(to_light, to_light);
+    let L = to_light * inverseSqrt(max(d2, 0.0001));
+    if dot(face, L) <= 0.0 {
+        return vec3(0.0);
+    }
+    let attenuation = lighting::getDistanceAttenuation(d2, (*light).color_inverse_square_range.w) * nvf_flashlight_near_diffuse(light_id, d2);
+    let r2 = perceptual_roughness * perceptual_roughness;
+    let gloss = max(2.0 / max(r2 * r2, 0.0001) - 2.0, 0.0);
+    let n_dot_h = max(saturate(dot(N, normalize(L + V))), 0.0001);
+    return (*light).color_inverse_square_range.rgb * mask * (attenuation * pow(n_dot_h, gloss) * view_bindings::view.exposure / 3.14159265);
+}
+
 // The same for a spot light, with Bevy's cone falloff (bevy_pbr::lighting::spot_light).
 @if(NVF_LIGHTS_DISPLAY && !PREPASS_FRAGMENT)
 fn nvf_spot_display(light_id: u32, P: vec3<f32>, N: vec3<f32>) -> vec3<f32> {
@@ -581,6 +604,14 @@ fn nvf_apply_pbr_lighting(
     let nvf_display = nvf_display_lighting();
     @if(NVF_LIGHTS_DISPLAY)
     var nvf_direct = vec3(0.0);
+    // NVF_LAMP_SHINE: the lamps' highlight in display values, in place of Bevy's, on a shape
+    // whose normal map holds a highlight mask.
+    @if(NVF_LIGHTS_DISPLAY && NVF_LAMP_SHINE)
+    let nvf_shines = nvf_display && (in.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT) != 0u;
+    @if(!NVF_LIGHTS_DISPLAY && NVF_LAMP_SHINE)
+    let nvf_shines = false;
+    @if(NVF_LIGHTS_DISPLAY && NVF_LAMP_SHINE)
+    var nvf_shine = vec3(0.0);
     @if(NVF_LIGHTS_DISPLAY)
     lighting_input.diffuse_color = select(diffuse_color, vec3(0.0), nvf_display);
     @if(!NVF_LIGHTS_DISPLAY && !NVF_LIGHTS_SSS)
@@ -748,6 +779,10 @@ fn nvf_apply_pbr_lighting(
         @elif(NVF_SKIN_SSS || NVF_HAIR)
         let nvf_lit = dot(nvf_to_light, nvf_to_light) * view_bindings::clustered_lights.data[light_id].color_inverse_square_range.w < 1.0
             && (dot(in.world_normal, nvf_to_light) > -0.5 * length(nvf_to_light) || view_bindings::clustered_lights.data[light_id].position_radius.w > 0.0);
+        // NVF_LAMP_SHINE: the highlight has no N.L, so a bump tipped away from the lamp keeps it.
+        @elif(NVF_LAMP_SHINE)
+        let nvf_lit = dot(nvf_to_light, nvf_to_light) * view_bindings::clustered_lights.data[light_id].color_inverse_square_range.w < 1.0
+            && (dot(in.N, nvf_to_light) > 0.0 || (nvf_shines && dot(in.world_normal, nvf_to_light) > 0.0) || view_bindings::clustered_lights.data[light_id].position_radius.w > 0.0);
         @else
         let nvf_lit = dot(nvf_to_light, nvf_to_light) * view_bindings::clustered_lights.data[light_id].color_inverse_square_range.w < 1.0
             && (dot(in.N, nvf_to_light) > 0.0 || view_bindings::clustered_lights.data[light_id].position_radius.w > 0.0);
@@ -785,7 +820,19 @@ fn nvf_apply_pbr_lighting(
             shadow = mix(shadows::nvf_shadow_floor(light_id), shadow, calculate_contact_shadow(in.world_position.xyz, in.frag_coord.xy, L, contact_shadow_steps));
         }
 
+        @if(!NVF_LIGHTS_DISPLAY || !NVF_LAMP_SHINE)
         let light_contrib = lighting::point_light(light_id, &lighting_input, enable_diffuse, true);
+        @if(NVF_LIGHTS_DISPLAY && NVF_LAMP_SHINE)
+        var light_contrib = vec3(0.0);
+        @if(NVF_LIGHTS_DISPLAY && NVF_LAMP_SHINE)
+        if !nvf_shines {
+            light_contrib = lighting::point_light(light_id, &lighting_input, enable_diffuse, true);
+        } else if nvf_lit {
+            var nvf_shine_ao = 1.0;
+            @if(NVF_AMBIENT_OCCLUSION)
+            nvf_shine_ao = mix(nvf_ao_spec, nvf_ao_spec_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u));
+            nvf_shine += nvf_lamp_shine(light_id, in.world_position.xyz, in.N, in.world_normal, in.V, reflectance, in.material.perceptual_roughness) * (max(shadow, 0.0) * nvf_shine_ao);
+        }
         // NVForever subsurface scattering (nvforever sss.rs): skin, foliage, hair and cloth take
         // their own diffuse light from the lamp (under Physical lighting the flashlight's
         // first-person share too, #5133), each with the lamps' ambient occlusion factor.
@@ -1716,9 +1763,14 @@ fn nvf_apply_pbr_lighting(
         @if(NVF_AMBIENT_OCCLUSION)
         let nvf_ambient = view_bindings::lights.ambient_color.rgb * view_bindings::view.exposure * diffuse_occlusion * nvf_ao_multibounce_display(nvf_ao_ambient, diffuse_color);
         let nvf_sum = max(nvf_weights.x * nvf_ambient + nvf_weights.y * nvf_direct, vec3(0.0));
+        // NVF_LAMP_SHINE: the lamps' highlight, added to the textured light before the clip.
+        @if(NVF_LAMP_SHINE)
+        let nvf_added = nvf_weights.y * nvf_shine;
         // Held to 1 per channel, as the original's lit colour is (lights.rs GAME_CLIP).
-        @if(!NVF_RTGI_VOLUME)
+        @if(!NVF_RTGI_VOLUME && !NVF_LAMP_SHINE)
         direct_light += nvf_display_to_linear(min(nvf_linear_to_display(diffuse_color) * nvf_sum, vec3(1.0))) / view_bindings::view.exposure;
+        @if(!NVF_RTGI_VOLUME && NVF_LAMP_SHINE)
+        direct_light += nvf_display_to_linear(min(nvf_linear_to_display(diffuse_color) * nvf_sum + nvf_added, vec3(1.0))) / view_bindings::view.exposure;
         // NVForever RTGI volume (nvforever rtgi_volume.rs): the light with the volume's bounce.
         @if(NVF_RTGI_VOLUME && !NVF_AMBIENT_OCCLUSION)
         let nvf_rtgi_occlusion = diffuse_occlusion;
@@ -1728,8 +1780,10 @@ fn nvf_apply_pbr_lighting(
             nvf_contact_albedo = diffuse_color;
             nvf_contact_material_ao = diffuse_occlusion;
         }
-        @if(NVF_RTGI_VOLUME)
+        @if(NVF_RTGI_VOLUME && !NVF_LAMP_SHINE)
         direct_light += nvf_display_to_linear(min(nvf_linear_to_display(diffuse_color) * pow(max(nvf_rtgi_light(nvf_weights.x * nvf_ambient, nvf_sum, nvf_rtgi_occlusion, in.world_position.xyz, in.N, in.V), vec3(0.0)), vec3(1.0 / 2.2)), vec3(1.0))) / view_bindings::view.exposure;
+        @if(NVF_RTGI_VOLUME && NVF_LAMP_SHINE)
+        direct_light += nvf_display_to_linear(min(nvf_linear_to_display(diffuse_color) * pow(max(nvf_rtgi_light(nvf_weights.x * nvf_ambient, nvf_sum, nvf_rtgi_occlusion, in.world_position.xyz, in.N, in.V), vec3(0.0)), vec3(1.0 / 2.2)) + nvf_added, vec3(1.0))) / view_bindings::view.exposure;
     }
 
     // NVForever subsurface scattering (nvforever sss.rs), Physical lighting: before the display

@@ -2873,6 +2873,39 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   compared yet. Open: whether the original's highlight is Blinn-Phong as nif.md "Specular"
   supposes, which needs a scene where the original does show highlights (the casino
   floor's captures failed: the capture plugin took no shots indoors).
+- **The lamps' highlight** (2026-12-31 to 2027-01-02): the original adds a lamp's highlight
+  to a lit wall in display values, on top of texture × light and not multiplied by the
+  texture [observed: two rooms, below]:
+  light colour × (1 − (d / r)²) × the normal map's alpha × max(0, N·H)^glossiness,
+  with N from the normal map, H halfway between the directions to the lamp and to the eye,
+  and no N·L.
+  - Measured in the Hoover Dam storage room (`HooverDamIntODeckStorage`, two views) and the
+    first stairs of Lonesome Road (`NVDLC04DivideStartBldg`), 12:00, with Steam's unedited
+    exe, no mods but private test plugins (bloom off, and in the storage room a lamp that
+    reaches farther) and copies of the wall meshes with one glossiness: 2, 10, 60 and 2000.
+    At 2000 the highlight is gone, so each picture minus that one is the highlight alone.
+  - Share of the highlight's variation that each formula explains, one strength per lamp for
+    all three glossiness values:
+
+    | Formula | Stairs | Storage A | Storage B |
+    |---|---|---|---|
+    | H worked out at the triangle's corners, normalized again per pixel | 0.972 | 0.988 | 0.983 |
+    | H per pixel | 0.876 | 0.817 | 0.982 |
+    | the first, times N·L | 0.854 | 0.709 | 0.940 |
+    | the first, without the mask | 0.847 | 0.767 | 0.753 |
+    | reflected ray in place of H | 0.378 | 0.515 | 0.593 |
+
+    The script was corrected after its first scores for the storage room (it compared meshes
+    whose glossiness does not change, dropped triangles that reach behind the eye, and did not
+    undo the original's darkening of one whole picture); the formulas were not.
+  - The renderer (`nvf_lamp_shine`, under `NVF_LAMP_SHINE`) draws the second line: H per
+    pixel, since the lamps of a cluster have no per-corner values here [design]. On large
+    triangles close to a lamp it differs from the original.
+  - It applies to point lights on unskinned world shapes whose normal map holds a mask
+    (`nif_spawn::specular`), in display-value lighting. Not measured, and left as they were:
+    the sun, spot lights, skinned and first-person shapes, land, and normal maps without
+    alpha. On one wall clearing the Specular flag did not take the highlight away [observed];
+    shapes without the flag still get none here.
 
 ## 9. Open questions
 
