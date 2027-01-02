@@ -215,9 +215,15 @@ meant for the hall are the end light `NVDLC04SiloElevatorLightsEndREF` (radius 4
 **Rule** [hypothesis, as for the klaxon's turning light of §1; the original's dim hall
 agrees with it]: a light whose own node, or a node above it, is moved by one of the
 model's sequences follows the model too (`nvf_assets::model` `moves_light`). Its colour
-stays the record's. Of the light models placed in the interiors of `FalloutNV.esm` and the
-four add-ons and in WastelandNV, only these ten are newly bound by it: the others that
-move their light colour it as well [observed: the files' controlled blocks].
+stays the record's. Of the light models placed in the interiors and worldspaces of
+`FalloutNV.esm` and the four add-ons, it newly reaches these ten and one more: the
+floodlight of Freeside's south gate (`VFSSouthGateFloodlightREF`, 0011A1F9,
+`fxwashelvtrshaftlight01.nif`), whose sequences sink it 7,471 units; no script plays them,
+the gate's script only switches it on at 19:00 and off at 7:00. The others that move
+their light colour it as well, so they followed before: the klaxons, the electric arcs,
+`nukacolavendlightblink.nif`, `nvdlc04shackhanginglight.nif`, `nvdlc04_rocketsilo-light.nif`
+and the Divide's `nvdlc04_rockslidelightanim.nif` [observed: the files' controlled blocks
+and the compiled scripts].
 
 **Measured** (smoke scenario `silo-light-cone`, 1280×720, 2027-01-02, whole picture, 0 to
 255) [observed: NVForever; the original, Fallout: New Vegas 1.4.0.525, from #11392]:
@@ -233,8 +239,8 @@ move their light colour it as well [observed: the files' controlled blocks].
 | With it, all four off (the cell's ambient and directional light alone) | 33 | 26 | |
 
 **Open** [hypothesis]: what is left over the original is the end light, without which ours
-measures as the original does. Either the original has it off or barely lit at that point,
-or its light falls off faster there: it flickers, so NVForever gives it `FLAME_REACH`
-(600 units for a radius of 400), which was fitted to fire barrels, and its falloff exponent
-of 3 is not used (world.md §8). A frame of the original with the end light disabled decides
-between the two.
+measures as the original does. It starts disabled, and the lift's script enables it at the
+end of the ride; the original was measured with it enabled. So its light may reach less
+far there than ours: it flickers, and NVForever gives it `FLAME_REACH` (600 units for a
+radius of 400), which was fitted to fire barrels, and does not use its falloff exponent of
+3 (world.md §8). Pictures of the original with it on and off decide.
