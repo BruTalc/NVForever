@@ -284,6 +284,18 @@ mod tests {
         }
     }
 
+    /// `sim` with the time globals: without them the Wait menu has no date to write.
+    fn with_clock(sim: crate::sim::SimState) -> crate::sim::SimState {
+        let mut forms = fnv_sim::FormStore::default();
+        forms.bases.clone_from(&sim.forms.bases);
+        for (id, (name, value)) in (0xA00..).zip([("gameyear", 2281.0), ("gamemonth", 9.0), ("gameday", 1.0), ("gamehour", 8.0), ("gamedayspassed", 0.0)]) {
+            forms.edids.insert(name.to_string(), fnv_sim::FormId(id));
+            forms.globals.insert(fnv_sim::FormId(id), value);
+        }
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::new(forms));
+        crate::sim::SimState { forms, refs: sim.refs, world: fnv_sim::World::new(forms, sim.refs, Default::default()) }
+    }
+
     /// #11277: the Wait, quantity and tutorial menus through their own write systems, open and at
     /// rest. A change of the device alone writes the keys anew, connected controller or not, each
     /// shown once; a script's own text on a button stays over every change.
@@ -342,7 +354,7 @@ mod tests {
             let globals = game.ui_tree.globals();
             game.ui_tree.set_trait(globals, HAS_CONTROLLER, Value::Num(0.0));
             app.insert_resource(switch)
-                .insert_resource(crate::sim::test_world::sim(vec![], vec![]))
+                .insert_resource(with_clock(crate::sim::test_world::sim(vec![], vec![])))
                 .insert_resource(script)
                 .insert_resource(State::new(crate::PlayState::Playing))
                 .init_resource::<crate::tutorial_menu::TutorialView>();
