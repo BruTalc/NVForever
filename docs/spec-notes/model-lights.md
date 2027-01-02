@@ -235,11 +235,18 @@ and heading, #11392) [observed]:
 | Original, the ten shaft lamps disabled | lit | 66.3 | 60 | |
 | Original | disabled | 38.4 | 30 | |
 | Original, all eleven disabled | disabled | 35.6 | 29 | |
+| Original, the end light enabled before the lift's switches bring in the hall | enabled, not lighting the hall | 38.5 | 31 | |
 | NVForever before the rule | lit | 130 | 104 | 10.0 % |
 | NVForever with it | lit | 72 | 73 | 0 |
 | NVForever with it | disabled | 37 | 29 | |
 
 In NVForever, with the rule and the end light lit, light 03 off gives 66 / 67 and the two
-wall lamps off 63 / 64. The levels agree with the end light lit and with it off, so its
-reach and falloff stay as they are. #11392's first figures for the original (40 / 30) were
-taken with the end light enabled by the console once and not showing; why is not known.
+wall lamps off 63 / 64. The levels agree with
+the end light lighting the hall and with it off.
+
+**Open**: in the original the end light lights the hall only when it is enabled after the
+hall is there. Enabled first, it lights the shaft at once, and the hall the lift's other
+switches then bring in stays at the level without it [observed, #11392]. NVForever lights
+the hall either way. Which of the two a player sees at the end of a real ride is not
+measured yet, so the scenario's level stays known failing and no reach or falloff is
+changed.
