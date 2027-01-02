@@ -190,6 +190,41 @@ pub fn register(app: &mut App) {
         );
         nvf_play::settings::set_older_key(app, "camera-motion", "head-bob");
         nvf_play::settings::set_older_split(app, "head-bob", |v| vec![("camera-motion", v.to_string())]);
+        // First-person walking/running and sprinting head bob strength sliders [design]:
+        // placed in Gameplay › Camera (nvf_settings_layout::SECTIONS), greyed while Camera
+        // Motion (or Sprint, for sprinting) is off (NEEDS).
+        add_setting(
+            app,
+            Setting::slider(
+                "head-bob-walk",
+                GROUP_MENUS,
+                "Walking head bob",
+                "Strength of first-person head bobbing while walking or running (0% off, 100% default, up to 200%). Needs Camera Motion.",
+                Slider {
+                    get: |w| crate::head_bob::HeadBobStrength::part(w.resource::<PlayerBody>().head_bob_strength.walk),
+                    set: |w, v| w.resource_mut::<PlayerBody>().head_bob_strength.walk = crate::head_bob::HeadBobStrength::from_part(v),
+                    min: 0.0,
+                    step: 0.05,
+                    shown: Some(|v| format!("{:.0}%", v * 200.0)),
+                },
+            ),
+        );
+        add_setting(
+            app,
+            Setting::slider(
+                "head-bob-sprint",
+                GROUP_MENUS,
+                "Sprinting head bob",
+                "Strength of first-person head bobbing while sprinting (0% off, 100% default, up to 200%). Needs Camera Motion and Sprint.",
+                Slider {
+                    get: |w| crate::head_bob::HeadBobStrength::part(w.resource::<PlayerBody>().head_bob_strength.sprint),
+                    set: |w, v| w.resource_mut::<PlayerBody>().head_bob_strength.sprint = crate::head_bob::HeadBobStrength::from_part(v),
+                    min: 0.0,
+                    step: 0.05,
+                    shown: Some(|v| format!("{:.0}%", v * 200.0)),
+                },
+            ),
+        );
         register_third_motion(app);
         add_setting(
             app,

@@ -443,6 +443,23 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   Scale Explosion Shake sizes that shake).
 - Registered in `engine/nvf-play/src/shake.rs`
 
+### `head-bob-walk`: Walking head bob
+
+- On the page: Strength of first-person head bobbing while walking or running (0% off, 100%
+  default, up to 200%). Needs Camera Motion.
+- A slider: 0% to 200% in steps of 10%; 100% by default. Greyed while Global Toggle or
+  Camera Motion (NVF Features) is off.
+- Registered in `engine/nvforever/src/platform_rows.rs`
+
+### `head-bob-sprint`: Sprinting head bob
+
+- On the page: Strength of first-person head bobbing while sprinting (0% off, 100% default,
+  up to 200%). Needs Camera Motion and Sprint.
+- A slider: 0% to 200% in steps of 10%; 100% by default. Scales both the sprinting stride bob
+  and sprinting side camera roll. Greyed while Global Toggle, Camera Motion or Sprint (NVF
+  Features) is off.
+- Registered in `engine/nvforever/src/platform_rows.rs`
+
 ## Gameplay › Dialogue
 
 ### `dialogue-zoom`: Close In on the Speaker
