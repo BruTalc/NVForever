@@ -197,6 +197,10 @@ the device was locked. Now, on a guest:
 - Otherwise the host's value counts, 0 too: the guest plays the host's world, so a device only its own
   save had unlocked is locked there.
 
+**Texture swaps** (`StoryEntry::Swap`, and those of a held scene) travel for every reference but the
+player [design]: that reference is each game's own player, whose scripts swap it there too, such as a
+mod's readouts on the Pip-Boy. A guest ignores one that an older host sends.
+
 A guest gets the use of what the host has installed; installing is the host's for now, and the
 holotapes are not handed out to guests.
 
