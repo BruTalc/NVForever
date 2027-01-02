@@ -311,9 +311,15 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   (BSShaderPPLightingProperty and the classes under it), a NiMaterialProperty of alpha 0 with
   no controller, and no NiAlphaProperty is not drawn** [observed in the original, 2027-01-02,
   Fallout: New Vegas 1.4.0.525: `nvdlc02\clutter\nvdlc02xanderroot.nif`, which no record uses,
-  put on open ground beside an ordinary Xander root: loaded, its two shapes answer by name
-  with their vertices, and neither is in the picture; the ordinary root is]. One model, so for
-  every other it is [hypothesis].
+  put on open ground beside an ordinary Xander root: loaded, its lit `XanderRootNew:0` answers
+  by name with its 128 vertices and is not in the picture; the ordinary root is]. One shape of
+  one model, so for every other it is [hypothesis].
+  - [observed, decoded] Three add-ons ship that file, and the copies differ. In those of Honest
+    Hearts and Old World Blues the material of the lit `XanderRootNew:0` and
+    `XanderPlantRootNewRoot:0` has alpha 0 and no controller; Lonesome Road's, which wins with
+    every add-on active, has alpha 1 and is drawn. The run above had one of the first two: it
+    answered to `XanderRoot_A:0` (16 vertices, unlit, with an alpha property), a name Lonesome
+    Road's copy does not have.
   - [observed, `crates/fnv-nif/examples/zero_alpha_survey.rs`] In the base game's archives
     that model has the only such shapes. Mods use them as helpers: the black sheets under the
     motorcycles of Lived-In New Vegas are its static `LivedInNavCut`, and some replaced
