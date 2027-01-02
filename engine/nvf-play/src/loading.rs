@@ -94,6 +94,33 @@ const _: () = assert!(SETTLE_FRAMES >= 2);
 /// the limit down to about nine frames a second; a screen must never hang on them].
 pub const CLOUDS_HOLD_SECS: f64 = 1.0;
 
+/// Real seconds a loading screen takes to come up out of black with the Loading screen
+/// fade-in row on ([`FadeIn`]) [design]. The original cuts to it at full light [observed
+/// 2027-01-01, 28 loads on Windows recorded at 60 pictures a second], so the row is off by
+/// default. A cut from a dark view straight to the full picture is blinding with HDR output [observed 2026-12-09, macOS,
+/// paper white 200: night views averaged 0.03-0.2 of SDR white, the screens' pictures
+/// 0.17-0.74 from their first frame, with up to a fifth of the picture above SDR white]; SDR
+/// has the same jump at a lower level. The travel does not wait for the fade.
+pub const SCREEN_FADE_IN: f32 = 0.6;
+
+/// The Loading screen fade-in row (`loading-screen-fade`), off by default, as the original.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct FadeIn(pub bool);
+
+/// The Loading screen brightness row: the part of its light a loading screen keeps (picture,
+/// tip and emblem), as f32 bits; 1 (the default) as the original.
+static SCREEN_LEVEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+/// The lowest the row goes [design: the picture still readable].
+pub const SCREEN_LEVEL_MIN: f32 = 0.1;
+
+/// The Loading screen brightness row's value (0.1 to 1).
+pub fn screen_level() -> f32 {
+    f32::from_bits(SCREEN_LEVEL.load(std::sync::atomic::Ordering::Relaxed)).clamp(SCREEN_LEVEL_MIN, 1.0)
+}
+fn set_screen_level(v: f32) {
+    SCREEN_LEVEL.store(v.clamp(SCREEN_LEVEL_MIN, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Real seconds after which the screen of a loaded save or a travel outside changes to its second
 /// picture and tip, once [observed 2027-01-01: after 0.22-0.40 s on travels, 0.10 and 0.68 s on
 /// two saves, loading-screens.md §4b; the one number within that is ours].
@@ -288,6 +315,7 @@ impl Plugin for LoadingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Loading>()
             .init_resource::<LocationLoadScreens>()
+            .init_resource::<FadeIn>()
             .init_resource::<Look>()
             .add_message::<TravelRequest>()
             .add_message::<CoverRequest>()
@@ -297,7 +325,7 @@ impl Plugin for LoadingPlugin {
                 PreUpdate,
                 hold_input.after(bevy::input::InputSystems).after(crate::pad::menu_keys).after(crate::test_aid::real_presses).before(bevy::ui::UiSystems::Focus),
             )
-            .add_systems(Update, (send.in_set(PlaySet::Input), (sync_location_load_screens, begin_start, begin, hold, change_picture, black_fade, look::fit_tip, look::turn_emblem).chain().in_set(PlaySet::Sync)))
+            .add_systems(Update, (send.in_set(PlaySet::Input), (sync_location_load_screens, begin_start, begin, hold, change_picture, black_fade, screen_fade, look::fit_tip, look::turn_emblem).chain().in_set(PlaySet::Sync)))
             .add_systems(Last, (end_arrival, finish).chain().in_set(LoadingFinish));
         crate::settings::add_setting(
             app,
@@ -310,6 +338,32 @@ impl Plugin for LoadingPlugin {
                 get: |w| w.resource::<LocationLoadScreens>().0,
                 set: |w, on| w.resource_mut::<LocationLoadScreens>().0 = on,
                 slider: None,
+            },
+        );
+        crate::settings::add_setting(
+            app,
+            crate::settings::Setting {
+                key: "loading-screen-fade",
+                group: "Interface",
+                label: "Loading screen fade-in",
+                note: "On: loading screens come up out of black over 0.6 s, easier on the eyes after a dark place (most of all with HDR). Off: at once, as in the original.",
+                switches: "",
+                get: |w| w.resource::<FadeIn>().0,
+                set: |w, on| w.resource_mut::<FadeIn>().0 = on,
+                slider: None,
+            },
+        );
+        crate::settings::add_setting(
+            app,
+            crate::settings::Setting {
+                key: "loading-screen-brightness",
+                group: "Interface",
+                label: "Loading screen brightness",
+                note: "How bright loading screens are: 100% as the original. Lower dims them, for pictures much brighter than the dark place you came from (most of all with HDR).",
+                switches: "",
+                get: |_| false,
+                set: |_, _| {},
+                slider: Some(crate::settings::Slider { get: |_| screen_level(), set: |_, v| set_screen_level(v), min: SCREEN_LEVEL_MIN, step: 0.05, shown: None }),
             },
         );
     }
@@ -380,6 +434,7 @@ struct Art<'w> {
     images: Option<ResMut<'w, Assets<Image>>>,
     formats: Option<Res<'w, CompressedImageFormatSupport>>,
     prefer_location: Option<Res<'w, LocationLoadScreens>>,
+    fade_in: Option<Res<'w, FadeIn>>,
     /// Absent, or with no runtime yet, under the start's screen: the records' pictures then.
     script: Option<Res<'w, crate::script::ScriptState>>,
     look: ResMut<'w, Look>,
@@ -663,6 +718,63 @@ fn spawn_screen(commands: &mut Commands, loading: &mut Loading, art: &mut Art, t
     if let (Some(data), Some(images)) = (art.data.as_deref(), art.images.as_mut()) {
         look::spawn_emblem(commands, root, &mut art.look, data, images, bc_supported(art.formats.as_deref()));
     }
+    // Over the picture, tip and emblem: black down to what the Loading screen brightness row
+    // leaves, with the fade-in row on clearing to it over `SCREEN_FADE_IN` (`screen_fade`).
+    // Under the loading shot test aid (a shot of the screen as it looks) it starts cleared.
+    let fade = art.fade_in.as_deref().is_some_and(|f| f.0) && std::env::var_os("NVF_PLAY_TEST_LOADING_SHOT").is_none();
+    if fade || screen_level() < 1.0 {
+        let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
+        let since = (!fade).then_some(f64::NEG_INFINITY);
+        commands.spawn((ScreenFade { since, done: !fade }, full, BackgroundColor(Color::BLACK.with_alpha(cover_alpha(if fade { 1.0 } else { 0.0 }, screen_level()))), ZIndex(1), ChildOf(root)));
+    }
+}
+
+/// The cover's alpha for `left` of the fade still to go and the row's `level`: the picture
+/// keeps `level` of its light once the fade is over.
+fn cover_alpha(left: f32, level: f32) -> f32 {
+    1.0 - level * (1.0 - left)
+}
+
+/// The black a loading screen comes up out of, and since when (real seconds).
+#[derive(Component)]
+struct ScreenFade {
+    since: Option<f64>,
+    /// The black has cleared (logged).
+    done: bool,
+}
+
+/// How much of the black is left `t` real seconds into a screen: none from
+/// [`SCREEN_FADE_IN`]. The picture's light rises with the square of the time (it is linear
+/// light under the black), so its brightness rises about evenly to the eye [design].
+fn fade_left(t: f32) -> f32 {
+    let x = (t / SCREEN_FADE_IN).clamp(0.0, 1.0);
+    1.0 - x * x
+}
+
+/// A loading screen's black clearing: from its first frame, in real time, so long frames
+/// under the screen step it on and never hold it; it stays at what the Loading screen
+/// brightness row leaves (gone at 100%). Behind a window still hidden ([`Loading::unseen`]: a
+/// run that takes over from another, whose screen is the one seen) it is cleared at once: the
+/// window would come up in the middle of the fade, a dip to dark in a screen that stays up.
+fn screen_fade(mut commands: Commands, loading: Res<Loading>, real: Res<Time<Real>>, mut fades: Query<(Entity, &mut BackgroundColor, &mut ScreenFade)>) {
+    let now = real.elapsed_secs_f64();
+    for (e, mut bg, mut fade) in &mut fades {
+        if loading.unseen && !fade.done {
+            (fade.since, fade.done) = (Some(f64::NEG_INFINITY), true);
+        }
+        let since = *fade.since.get_or_insert(now);
+        let left = fade_left((now - since) as f32);
+        let level = screen_level();
+        if left <= 0.0 && !fade.done {
+            fade.done = true;
+            info!("loading screen: up out of black after {:.2} s, {:.0}% of its light", now - since, level * 100.0);
+        }
+        if left <= 0.0 && level >= 1.0 {
+            commands.entity(e).despawn();
+            continue;
+        }
+        bg.0.set_alpha(cover_alpha(left, level));
+    }
 }
 
 /// A screen's record for the log.
@@ -698,11 +810,13 @@ fn spawn_face(commands: &mut Commands, root: Entity, screen: &LoadScreen, image:
 /// [`CHANGE_SECS`] after the first picture of such a load ([`Up::changes`]) came up, the second and
 /// its tip take its place in one frame, as a hard cut [observed: loading-screens.md §4b]. Under
 /// the start's screen the count begins once the window shows it (`Loading::world_held`). A load
-/// over by then shows one picture: it is not held for the other.
-fn change_picture(mut commands: Commands, loading: Res<Loading>, real: Res<Time<Real>>, mut roots: Query<(Entity, &mut ChangeDue), With<LoadingRoot>>, mut faces: Query<(Entity, &Showing, &mut Visibility)>) {
+/// over by then shows one picture: it is not held for the other. With the Loading screen fade-in
+/// row on the count begins once the black has cleared ([`ScreenFade`]) [design: 0.3 s in, the
+/// first picture has a quarter of its light and would hardly be seen].
+fn change_picture(mut commands: Commands, loading: Res<Loading>, real: Res<Time<Real>>, mut roots: Query<(Entity, &mut ChangeDue), With<LoadingRoot>>, fades: Query<(&ScreenFade, &ChildOf)>, mut faces: Query<(Entity, &Showing, &mut Visibility)>) {
     let now = real.elapsed_secs_f64();
     for (root, mut due) in &mut roots {
-        if loading.world_held() {
+        if loading.world_held() || fades.iter().any(|(f, of)| of.parent() == root && !f.done) {
             continue;
         }
         let since = *due.since.get_or_insert(now);
@@ -1488,6 +1602,56 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_comes_up_out_of_black_and_the_black_goes() {
+        assert_eq!(fade_left(0.0), 1.0);
+        assert_eq!(fade_left(SCREEN_FADE_IN), 0.0);
+        assert_eq!(fade_left(10.0), 0.0, "a long frame ends it");
+        let mut last = 1.0;
+        for i in 1..=60 {
+            let left = fade_left(SCREEN_FADE_IN * i as f32 / 60.0);
+            assert!(left < last, "{i}: {left} not below {last}");
+            last = left;
+        }
+        // Half way through, a quarter of the picture's light.
+        assert!((fade_left(SCREEN_FADE_IN / 2.0) - 0.75).abs() < 1e-6);
+    }
+
+    /// The cover's alpha over a travel's screen in its first frames (`None`: no cover).
+    fn cover_in_first_frames(fade_in: bool, unseen: bool) -> Vec<Option<f32>> {
+        let mut app = app();
+        app.world_mut().resource_mut::<FadeIn>().0 = fade_in;
+        app.world_mut().resource_mut::<Loading>().unseen = unseen;
+        app.update();
+        let t = Travel { world: None, interior: Some(0x106185), feet: [1.0, 2.0, 3.0], heading_deg: 0.0, pitch_deg: None };
+        app.world_mut().write_message(TravelRequest(t));
+        (0..2)
+            .map(|_| {
+                app.update();
+                app.world_mut().query_filtered::<&BackgroundColor, With<ScreenFade>>().iter(app.world()).next().map(|c| c.0.alpha())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_screen_fades_in_only_with_the_row_on_and_never_in_a_run_that_takes_over() {
+        assert!(!FadeIn::default().0, "off by default, as the original");
+        assert_eq!(cover_in_first_frames(false, false), [None, None], "off: the full picture from the first frame");
+        let on = cover_in_first_frames(true, false);
+        assert!(on.iter().all(|a| a.is_some_and(|a| a > 0.9)), "on: still near black: {on:?}");
+        assert_eq!(cover_in_first_frames(true, true).last(), Some(&None), "window still hidden: no fade to come up in");
+    }
+
+    #[test]
+    fn the_row_leaves_its_part_of_the_light_once_the_fade_is_over() {
+        assert_eq!(cover_alpha(1.0, 0.4), 1.0, "black at the start whatever the row");
+        assert!((cover_alpha(0.0, 0.4) - 0.6).abs() < 1e-6, "40% of the light kept");
+        assert_eq!(cover_alpha(0.0, 1.0), 0.0, "at 100% the picture as the original");
+        set_screen_level(0.0);
+        assert_eq!(screen_level(), SCREEN_LEVEL_MIN);
+        set_screen_level(1.0);
+    }
+
+    #[test]
     fn the_picture_covers_the_window() {
         let picture = Vec2::new(1024.0, 512.0);
         // A window less wide than the picture: full height, cropped left and right.
@@ -1624,6 +1788,30 @@ mod tests {
             app.update();
             assert_eq!(tips(&mut app), [(second, true)], "once");
         }
+    }
+
+    /// With the fade-in row on, [`CHANGE_SECS`] count from the black's end: the first picture is
+    /// seen at its full light for as long as without the fade.
+    #[test]
+    fn with_the_fade_in_on_the_picture_changes_only_once_the_black_has_cleared() {
+        let mut app = app();
+        app.insert_resource(some_screens());
+        app.world_mut().resource_mut::<FadeIn>().0 = true;
+        app.world_mut().resource_mut::<Loading>().render_busy = true;
+        app.world_mut().write_message(TravelRequest(OUTSIDE));
+        app.update();
+        let (t0, mut cleared) = (std::time::Instant::now(), None);
+        while tips(&mut app).len() == 2 {
+            assert!(t0.elapsed().as_secs_f64() < 10.0, "never changed");
+            app.update();
+            if cleared.is_none() && app.world_mut().query::<&ScreenFade>().iter(app.world()).all(|f| f.done) {
+                cleared = Some(t0.elapsed().as_secs_f64());
+                assert_eq!(tips(&mut app).len(), 2, "not while it clears");
+            }
+        }
+        let cleared = cleared.expect("the black cleared first");
+        assert!(cleared > f64::from(SCREEN_FADE_IN) * 0.8, "{cleared}");
+        assert!(t0.elapsed().as_secs_f64() - cleared > CHANGE_SECS * 0.8, "the whole time after it");
     }
 
     /// The run that takes over while a save loads goes on with the old one's screen, unchanged;

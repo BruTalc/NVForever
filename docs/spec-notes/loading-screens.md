@@ -189,7 +189,8 @@ Not built, though the original has them:
   `UILoadScreenInitial` and `UILoadScreenMicroFiche01` in its text keys). No such motion was
   seen: the picture stands still and is there at full brightness in one frame, with no
   coming in over time (§4b) [observed 2027-01-01]. What plays the file's sequences is not
-  known.
+  known. The Loading screen fade-in row (off by default) brings the screen up out of black
+  over 0.6 s instead [design, `docs/design/loading-screen.md`].
 - `tile_slide` and `tip_text_01/02` in the menu file; the one change of tip there is, is a
   hard cut (§4b).
 - The objective, stats and level bar, and with them LSCT's other types, its font 2 and
