@@ -175,3 +175,66 @@ interiors are brighter overall (lit floors), and the owner prefers ours (2026-10
 Smoke scenario `fire-barrel-light`. The capture plugin's screenshots failed three times
 that day (`StretchBlt failed`, even with the game in front); the owner took the frames
 by hand.
+
+## 5. Lights a sequence moves without colouring them (the silo lift, #11392)
+
+Lonesome Road's second silo lift (`NVDLC04Silo2Elevator`, 010031BE) places ten LIGH
+references, `NVDLC04SiloElevatorLights01REF` to `06REF` with `02b` to `05b`, all at the one
+point (0, 2560, 1792), each with a model of its own
+(`nvdlc04\dungeons\silo\silo_elevator\nvdlc04_silo-elevator-shaft_lights*.nif`)
+[observed: `fnvtool world refs`]. Each model holds one `NiPointLight` below the nodes
+`LightHelper` and, under it, an `Omni…` node. Its sequences (`Forward`, `Backward`, `Left`,
+`Right`) move those nodes by `NiTransformController` tracks, thousands of units along the
+shaft, and have no light colour and no dimmer track [observed: `fnvtool nif decode`]. The
+lift's script plays them as the ride goes on.
+
+NVForever tied a light to its model only when a sequence drove its colour or dimmer, so
+these ten stayed at the references' point, 986 units from a player at the end of the ride.
+What each added there, as display values (colour × fade × (1 − (d / reach)²), reach with
+`FLAME_REACH` for the flickering ones, surfaces facing the light), against its place when
+`Right` has ended [computed from the files]:
+
+| Light | Radius (reach) | Added, left at the reference | Added, at its `Right` place |
+|---|---|---|---|
+| 01 | 512 (768) | 0 | 0 |
+| 02 | 1024 | 0.07 | 0 |
+| 02b | 1024 (1536) | 0.59 | 0 |
+| 03 | 1536 (2304) | 0.82 | 0.10 |
+| 03b | 1536 (2304) | 0.82 | 0 |
+| 04 | 1024 | 0.07 | 0 |
+| 04b | 1024 (1536) | 0.59 | 0 |
+| 05 | 1536 (2304) | 0.82 | 0 |
+| 05b | 1536 | 0.59 | 0 |
+| 06 | 600 (900) | 0 | disabled by the script |
+
+Together 4.4 times what shows as white, where the animated places leave 0.1. The lights
+meant for the hall are the end light `NVDLC04SiloElevatorLightsEndREF` (radius 400, colour
+(90, 83, 58), fade 2.5) and the two lamps on its walls (`BasementLightKickerWarm`,
+`BasementLightFillWarm`, radius 200).
+
+**Rule** [hypothesis, as for the klaxon's turning light of §1; the original's dim hall
+agrees with it]: a light whose own node, or a node above it, is moved by one of the
+model's sequences follows the model too (`nvf_assets::model` `moves_light`). Its colour
+stays the record's. Of the light models placed in the interiors of `FalloutNV.esm` and the
+four add-ons and in WastelandNV, only these ten are newly bound by it: the others that
+move their light colour it as well [observed: the files' controlled blocks].
+
+**Measured** (smoke scenario `silo-light-cone`, 1280×720, 2027-01-02, whole picture, 0 to
+255) [observed: NVForever; the original, Fallout: New Vegas 1.4.0.525, from #11392]:
+
+| | Mean | Median | Plain white |
+|---|---|---|---|
+| Original | 40 | 30 | 0.01 % |
+| Before the rule | 130 | 104 | 10.0 % |
+| With it | 72 | 73 | 0 |
+| With it, light 03 off | 66 | 67 | |
+| With it, the two wall lamps off | 63 | 64 | |
+| With it, the end light off | 37 | 29 | |
+| With it, all four off (the cell's ambient and directional light alone) | 33 | 26 | |
+
+**Open** [hypothesis]: what is left over the original is the end light, without which ours
+measures as the original does. Either the original has it off or barely lit at that point,
+or its light falls off faster there: it flickers, so NVForever gives it `FLAME_REACH`
+(600 units for a radius of 400), which was fitted to fire barrels, and its falloff exponent
+of 3 is not used (world.md §8). A frame of the original with the end light disabled decides
+between the two.
