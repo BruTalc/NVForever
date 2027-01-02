@@ -51,8 +51,10 @@ use bevy::tasks::{block_on, futures::check_ready, Task};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod head_radius;
 mod skin_attachment;
 pub use skin_attachment::{LiveBone, LiveSkeleton, PreparedSkinNode, attach_held_nodes};
+pub use head_radius::head_radius;
 use skin_attachment::SkinAttachment;
 
 #[cfg(test)]

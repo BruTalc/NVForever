@@ -1,11 +1,14 @@
 //! The view narrows onto the speaker in a conversation (docs/design/dialogue-play.md
 //! §8.8): the same conversations `crate::dialogue_look` turns the view for
 //! (`Game::dialogue`). In the original the speaker's head comes out the same size from any
-//! distance, about [`HEAD_SHARE`] of the view's height with the face's centre about
-//! [`FACE_FROM_TOP`] of it from the top, so it is a framing and not a fixed zoom [observed:
-//! the original, 2026-11-06, Doc Mitchell from about 90 and about 300 units].
+//! distance, so it is a framing and not a fixed zoom [observed: the original, 2026-11-06, Doc
+//! Mitchell from about 90 and about 300 units; 2027-01-02, Chet from 100, 200 and 300].
 //!
-//! - **Field of view.** Worked out from the distance to the face and an assumed head
+//! - **People.** The view is as tall as the person's bare head is large ([`human_framing`]),
+//!   so a child is shown from closer and a tall man from further off than a woman [observed:
+//!   the original, 2027-01-02, ten people; `tools/capture/talk_camera`]. Hats and helmets
+//!   change nothing.
+//! - **Field of view.** Worked out from the distance to the head and that height
 //!   ([`framed_vfov`]); never wider than the view the player has, never narrower than
 //!   [`MIN_VFOV`]. It follows the speaker's distance slowly ([`FOLLOW_SECONDS`]), not the
 //!   mouse [design: `DialogueZoom::step`]. A distance first taken from the hit volume (the
@@ -16,11 +19,11 @@
 //!   head bone a little above its middle [observed: the original, 2027-01-02, eleven speakers;
 //!   `tools/capture/talk_camera`]. Near one, where that view is taller than the player's own,
 //!   the view does not narrow [observed: Dr. Klein from 100 units]. The framing is settled when
-//!   the zoom starts and held for the conversation (#6093). Human-style actors (ACHR) keep
-//!   the numbers above whatever their hit volume says: a hat or a seat changes that, and not
-//!   their framing.
+//!   the zoom starts and held for the conversation (#6093). Human-style actors (ACHR) go by
+//!   their head whatever their hit volume says: a hat or a seat changes that, and not their
+//!   framing.
 //! - **Framing.** The opening turn (`crate::dialogue_look`) aims [`face_drop`] under the
-//!   face, so the face lands at [`FACE_FROM_TOP`], worked out each frame for the field of
+//!   face, so the face lands at [`Framing::from_top`], worked out each frame for the field of
 //!   view the camera shows then, so the face keeps its place while the view narrows
 //!   ([`DialogueZoom::face_drop`]), and the zoom locks the view: it follows
 //!   the face for the whole conversation and the mouse moves only the cursor [owner
@@ -67,7 +70,7 @@
 
 use crate::combat::is_dead;
 use crate::control::PlayerControl;
-use crate::dialogue_look::{smooth, FaceFrom, SpeakerFace};
+use crate::dialogue_look::{smooth, FaceFrom, SpeakerFace, SpeakerHead};
 use crate::free_cam::FreeCam;
 use crate::pause::{MenuPause, Paused};
 use crate::phys::PhysState;
@@ -79,22 +82,24 @@ use bevy::prelude::*;
 use fnv_game::game::menus;
 use fnv_sim::FormId;
 
-/// The speaker's head, crown to chin, in game units [observed: our run of `dialogue-zoom`,
-/// 2026-11-06: Chet's head as drawn came out about 185 of 720 px from 394 units at 8.7°, in
-/// a view 59.9 units tall there, so about 15.4; one head measured by eye]. Creatures and
-/// robots don't go by a head ([`CREATURE_VIEW_HEIGHT`]).
-pub const HEAD_HEIGHT: f32 = 15.5;
-/// The head's share of the view's height [observed: about 215 of 720 px in the original,
-/// near and far].
-pub const HEAD_SHARE: f32 = 0.30;
-/// Where the point the view aims at (`SpeakerFace`, the head bone as drawn) lands, as a share
-/// of the view's height from the top. The original has the face's centre at about 0.32
-/// [observed: captures of 2026-11-06]; the bone lies about 0.06 of the view under that centre
-/// at this framing [observed: Chet at 0.32 showed the face's centre at 0.26], hence 0.38.
-pub const FACE_FROM_TOP: f32 = 0.38;
-/// How tall the view is where a human-style speaker stands, game units: the head at its
-/// share.
-pub const HUMAN_VIEW_HEIGHT: f32 = HEAD_HEIGHT / HEAD_SHARE;
+/// How tall the view is where a person stands, as a multiple of their bare head's radius
+/// ([`SpeakerHead`]) [observed: the original, 2027-01-02: one number fits ten people, men,
+/// women and children, within 2 %, one leaning boy aside (5 %), and Chet with one of the
+/// spheres in his head model made half as large again. Of 26 talks with Chet two came out 16 %
+/// taller and two 2.5 % lower, why is not known; `tools/capture/talk_camera`; hypothesis:
+/// everyone else].
+pub const VIEW_PER_HEAD_RADIUS: f32 = 4.29;
+/// How tall the view is for a person whose head model doesn't say how large it is: a grown
+/// man's of no special height [observed: the original, 2027-01-02, Chet: 57.5 to 57.7 in most
+/// talks].
+pub const HUMAN_VIEW_HEIGHT: f32 = 57.6;
+/// How far under a person's face point (`SpeakerFace`) the view aims, game units, whoever it is
+/// [observed: Chet's head matched between our pictures and the original's: 8.3 to 9.1 at 100
+/// and 300 units; Veronica's 12.7; design: one number for all].
+pub const AIM_UNDER_FACE: f32 = 8.8;
+/// How far the head lies behind that face point, game units: the view is measured at the head
+/// (nvforever `dialogue_look::FACE_FORWARD`).
+pub const HEAD_BEHIND_FACE: f32 = 5.0;
 /// How tall the view is where a creature or a robot stands, game units, at its head bone as
 /// drawn [observed: the original, 2027-01-02, eleven speakers. Matched against our pictures from
 /// the same spots: 133 for Victor, 134 for Mr. House, 135 for Muggy, 130 to 133 for Marcus and
@@ -103,8 +108,8 @@ pub const HUMAN_VIEW_HEIGHT: f32 = HEAD_HEIGHT / HEAD_SHARE;
 /// person and a 16:9 picture leave it. `tools/capture/talk_camera`; hypothesis: every other
 /// creature].
 pub const CREATURE_VIEW_HEIGHT: f32 = 134.0;
-/// Where a creature's head bone lands, as [`FACE_FROM_TOP`] does for a human's face point: about
-/// the mean of five speakers [observed: 0.46 to 0.47 for Victor, Mr. House and Muggy, 0.43 for
+/// Where a creature's head bone lands, as a share of the view's height from the top: about the
+/// mean of five speakers [observed: 0.46 to 0.47 for Victor, Mr. House and Muggy, 0.43 for
 /// Marcus, 0.41 for Lily, matched between our pictures and the original's; what makes the two
 /// super mutants differ is not known].
 pub const CREATURE_FROM_TOP: f32 = 0.45;
@@ -138,7 +143,7 @@ pub const VATS_OUT_SECONDS: f32 = 0.5;
 /// How a VATS target `height` tall as drawn is framed: all of it, at
 /// [`VATS_TARGET_SHARE`] of the view, the point aimed at in the middle.
 pub fn vats_framing(height: f32) -> Framing {
-    Framing { view_height: height.max(1.0) / VATS_TARGET_SHARE, from_top: 0.5 }
+    Framing { view_height: height.max(1.0) / VATS_TARGET_SHARE, from_top: 0.5, behind: 0.0 }
 }
 
 /// Whether a conversation zooms (`nvforever --no-dialogue-zoom` switches it off).
@@ -160,13 +165,20 @@ pub struct Framing {
     pub view_height: f32,
     /// Where the point aimed at lands, as a share of the view's height from the top.
     pub from_top: f32,
+    /// How far behind that point the speaker stands, for `view_height`, game units.
+    pub behind: f32,
 }
 
-/// A human-style speaker.
-pub const HUMAN_FRAMING: Framing = Framing { view_height: HUMAN_VIEW_HEIGHT, from_top: FACE_FROM_TOP };
+/// A human-style speaker whose bare head has this radius as drawn ([`SpeakerHead`]); without
+/// one, a grown man.
+pub fn human_framing(head: Option<f32>) -> Framing {
+    let view_height = head.filter(|r| r.is_finite() && *r > 0.0).map_or(HUMAN_VIEW_HEIGHT, |r| r * VIEW_PER_HEAD_RADIUS);
+    // A very small speaker's face stays in the picture [design].
+    Framing { view_height, from_top: (0.5 - AIM_UNDER_FACE / view_height).max(0.1), behind: HEAD_BEHIND_FACE }
+}
 
 /// A creature or a robot, whatever its size.
-pub const CREATURE_FRAMING: Framing = Framing { view_height: CREATURE_VIEW_HEIGHT, from_top: CREATURE_FROM_TOP };
+pub const CREATURE_FRAMING: Framing = Framing { view_height: CREATURE_VIEW_HEIGHT, from_top: CREATURE_FROM_TOP, behind: 0.0 };
 
 /// The vertical field of view (radians) in which the view is `view_height` tall at
 /// `distance`, no narrower than [`MIN_VFOV`]. The view is `2 d tan(v/2)` tall at distance
@@ -229,6 +241,9 @@ pub struct DialogueZoom {
     /// The speaker's framing and drawn height, worked out when its zoom started and held
     /// while it is wanted (#6093).
     framed: Option<(FormId, Framing, Option<f32>)>,
+    /// The head's size that framing went by ([`SpeakerHead`]). One that comes later settles the
+    /// framing again: the renderer may say it a frame after the conversation starts.
+    framed_head: Option<f32>,
     /// The close-up goes over to another speaker of the conversation (the tweak Show Who Is
     /// Speaking): the field of view it had for the last one, and for how many seconds it has
     /// been going over.
@@ -463,7 +478,7 @@ pub(crate) fn track(
     (settings, vats, kill_cam): (Res<ZoomSettings>, Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::camera_hooks::KillCamState>>),
     (mode, paused): (Res<MenuPause>, Res<Paused>),
     script: Option<Res<ScriptState>>,
-    face: Res<SpeakerFace>,
+    (face, head): (Res<SpeakerFace>, Option<Res<SpeakerHead>>),
     (phys, sim): (Res<PhysState>, Res<SimState>),
     free: Option<Res<FreeCam>>,
     player: Option<ResMut<Player>>,
@@ -536,12 +551,13 @@ pub(crate) fn track(
         // From the start of a zoom the distance is taken as it is, then followed.
         let followed = zoom.follow_distance(d, from, dt, instant);
         zoom.face = Some(point);
-        // Human-style actors keep their numbers (the module notes); a reference the placed
+        // Human-style actors go by their head (the module notes); a reference the placed
         // list does not know was made by a script: as a human without a hit volume.
         // The framing is worked out once, when the zoom starts, and held (#6093): a VATS
         // target's hit volume is its drawn shape, which a hovering robot's animation moves
         // every frame, and the view would breathe with it.
-        let (framing, tall) = match zoom.framed.filter(|f| f.0 == actor) {
+        let head = head.as_deref().and_then(|h| h.0).filter(|h| h.0 == actor.0 && vats_target.is_none()).map(|h| h.1);
+        let (framing, tall) = match zoom.framed.filter(|f| f.0 == actor && (head.is_none() || zoom.framed_head.is_some())) {
             Some((_, framing, tall)) => (framing, tall),
             None => {
                 let creature = sim.refs.get(actor).is_some_and(|p| &p.sig == b"ACRE");
@@ -549,15 +565,16 @@ pub(crate) fn track(
                 let framing = match (vats_target, drawn) {
                     (Some(_), v) => vats_framing(v.map_or(HUMAN_HEIGHT, |v| v.height)),
                     (None, _) if creature => CREATURE_FRAMING,
-                    (None, _) => HUMAN_FRAMING,
+                    (None, _) => human_framing(head),
                 };
+                zoom.framed_head = head;
                 zoom.framed = Some((actor, framing, drawn.map(|v| v.height)));
                 (framing, drawn.map(|v| v.height))
             }
         };
         zoom.from_top = framing.from_top;
         said = Some((actor, from, framing, tall));
-        let own = framed_vfov(followed, framing.view_height).min(base);
+        let own = framed_vfov(followed + framing.behind, framing.view_height).min(base);
         zoom.gone_over(own, dt, instant)
     });
     if want.is_none() {
@@ -664,10 +681,8 @@ mod tests {
         assert!((h.fov.1 - h.fov.0 - deg(9.6)).abs() < 0.01);
     }
 
-    /// The share of the view's height a head at `distance` fills in a view `vfov` tall.
-    fn share(distance: f32, vfov: f32) -> f32 {
-        HEAD_HEIGHT / (2.0 * distance * (vfov * 0.5).tan())
-    }
+    /// A grown man's place for the face point, a share of the view's height from the top.
+    const FACE_FROM_TOP: f32 = 0.5 - AIM_UNDER_FACE / HUMAN_VIEW_HEIGHT;
 
     const BASE: f32 = 1.044; // About 59.8°: `vertical_fov(75)`.
 
@@ -704,20 +719,62 @@ mod tests {
     }
 
     #[test]
-    fn the_head_comes_out_the_same_size_from_any_distance() {
-        for d in [60.0, 90.0, 150.0, 300.0] {
-            assert!((share(d, framed_vfov(d, HUMAN_VIEW_HEIGHT)) - HEAD_SHARE).abs() < 1e-4, "at {d}");
+    fn a_grown_man_is_framed_as_the_original_frames_chet() {
+        // How far the eye is from his face point in our run from the same spot, and the vertical
+        // angle measured in the original (tools/capture/talk_camera).
+        for (d, degrees) in [(94.0, 31.77), (294.0, 10.94)] {
+            let f = human_framing(None);
+            let ours = framed_vfov(d + f.behind, f.view_height).to_degrees();
+            assert!((ours / degrees - 1.0).abs() < 0.025, "{d}: {ours} against {degrees}");
+            assert!((f.from_top - 0.35).abs() < 0.01, "{}", f.from_top);
         }
     }
 
     #[test]
-    fn a_human_is_framed_as_before_whatever_its_size() {
-        // What the numbers came to before creatures had a rule of their own.
-        for d in [60.0f32, 90.0, 300.0, 394.0] {
-            let before = (2.0 * (HEAD_HEIGHT / (2.0 * HEAD_SHARE * d)).atan()).max(MIN_VFOV);
-            assert!((framed_vfov(d, HUMAN_FRAMING.view_height) - before).abs() < 1e-5, "at {d}");
+    fn a_person_is_framed_by_the_size_of_their_head() {
+        // Made-up sizes: the view follows the head, and the aim stays as far under the face.
+        for r in [8.0f32, 10.0, 15.0] {
+            let f = human_framing(Some(r));
+            assert!((f.view_height - VIEW_PER_HEAD_RADIUS * r).abs() < 1e-4);
+            assert!(((0.5 - f.from_top) * f.view_height - AIM_UNDER_FACE).abs() < 1e-3);
         }
-        assert_eq!(HUMAN_FRAMING.from_top, FACE_FROM_TOP);
+        // A model that says nothing, or nonsense: a grown man's.
+        for r in [None, Some(0.0), Some(f32::NAN)] {
+            assert_eq!(human_framing(r), human_framing(None));
+        }
+        assert!(human_framing(Some(0.01)).from_top >= 0.1, "a tiny one's face stays in the picture");
+    }
+
+    #[test]
+    fn a_head_size_that_comes_a_frame_later_settles_the_framing_and_then_holds() {
+        const WHO: u32 = 0x1234;
+        let eye = crate::coop_listen::Eye { speaker: 2, actor: FormId(WHO), through: false, eye: [0.0, 0.0, 112.0] };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(50)))
+            .init_resource::<ZoomSettings>()
+            .insert_resource(MenuPause::Living)
+            .insert_resource(Paused(false))
+            .insert_resource(SpeakerFace(Some((WHO, [0.0, 300.0, 112.0]))))
+            .init_resource::<SpeakerHead>()
+            .init_resource::<PhysState>()
+            .insert_resource(SimState::over_placed([]))
+            .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .insert_resource(crate::coop_listen::ListenCamera { now: Some(eye), last: None })
+            .init_resource::<PlayerControl>()
+            .init_resource::<DialogueZoom>()
+            .add_systems(Update, (track, apply).chain());
+        app.world_mut().spawn((PlayerCamera, Projection::Perspective(PerspectiveProjection { fov: BASE, ..default() })));
+        let mut framed = |head: Option<(u32, f32)>| {
+            app.world_mut().resource_mut::<SpeakerHead>().0 = head;
+            app.update();
+            app.world().resource::<DialogueZoom>().framed.expect("a zoom").1
+        };
+        assert_eq!(framed(None), human_framing(None));
+        assert_eq!(framed(Some((WHO + 1, 9.0))), human_framing(None), "someone else's head");
+        assert_eq!(framed(Some((WHO, 10.0))), human_framing(Some(10.0)));
+        assert_eq!(framed(Some((WHO, 12.0))), human_framing(Some(10.0)), "held for the conversation");
+        assert_eq!(framed(None), human_framing(Some(10.0)));
     }
 
     #[test]

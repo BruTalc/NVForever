@@ -652,7 +652,7 @@ From the owner's GECK wiki export unless tagged otherwise; nothing here was capt
   - The head comes out the same size from any distance, so it is a framing and not a
     fixed zoom: from about 90 units and from about 300 (Doc Mitchell), crown to chin is
     about 0.30 of the view's height, the face's centre about 0.32 of it from the top,
-    centred across.
+    centred across. Measured more closely on 2027-01-02, it follows the size of the head (§8.8).
   - From third person it ends in the same close-up with no player body, the camera having
     travelled from behind the player, and returns on closing.
   - The far background is strongly blurred when it is far behind the speaker, a little
@@ -810,21 +810,50 @@ the face is, `nvforever` `dialogue_look.rs`) [design, #6134]. Until
 then the view narrowed wherever the player happened to look and the zoom's lock kept it
 there, which could leave the speaker out of the picture.
 
-- **Field of view.** The vertical angle in which a head of `HEAD_HEIGHT`, 15.5 units, at
-  the distance to the face fills 0.30 of the view's height: `2 atan(15.5 / (0.6 d))`, so the
-  aspect ratio does not enter [observed: 0.30 in the original; 15.5 from Chet's head as
-  drawn in our run, about 185 of 720 px from 394 units at 8.7°]. About 32° from 90 units,
-  10° from 300. Never wider than the view the player has (nearer than about 45 units at the
-  default, the view stays), never narrower than 6° [design]. It follows a speaker walking
+- **Field of view.** The vertical angle in which the view is so many units tall at the head:
+  `2 atan(height / (2 d))`, so the aspect ratio does not enter [observed: five picture shapes].
+  Never wider than the view the player has (nearer than about 50 units to a grown man at
+  the default, the view stays), never narrower than 6° [design]. It follows a speaker walking
   up over 0.5 s, not the mouse. On a conversation's first frame the renderer has not
   drawn the head yet and the distance comes from the hit volume's point; when the drawn
   head comes (the next frame) its distance is taken at once instead of being followed
   over 0.5 s from the volume's, which a seated or hatted speaker has far off its face
   [design, #6134].
+- **People** (`human_framing`). The height is 4.29 times the radius of the person's bare
+  head as drawn: the spheres its model's skin data stores for its bones, placed on the
+  skeleton at rest and merged (`nvf_assets::actor::head_radius`), times the placed or script
+  scale and the person's own height (`nvforever` `head_size.rs`) [observed, 2027-01-02, ten
+  people; `tools/capture/talk_camera`, its README.md for how and for the prediction made before
+  six of them were opened]:
+
+  | Person | View's height in the original | Off the rule |
+  |---|---|---|
+  | Chet | 57.3 to 58.1 in 22 of 26 talks | under 1 % |
+  | Raul | 57.5 | under 1 % |
+  | Easy Pete | 56.4 | 1.6 % |
+  | Ranger Hanrahan | 63.4 | under 1 % |
+  | Beatrix | 56.4 | under 1 % |
+  | Trudy | 54.4 | under 1 % |
+  | Veronica | 53.4 and 53.6 | 1.8 and 1.4 % |
+  | Sunny Smiles | 51.4 | under 1 % |
+  | Max, a boy | 54.5 | 4.7 %; he crouches forward |
+  | Lindsay, a girl | 46.4 | under 1 % |
+
+  - **The radius is the cause** [observed]: one of Chet's spheres made half as large again made
+    the view as much taller as the rule says. Helmets and hats change nothing, so it goes by
+    the head of the race and sex even when a helmet replaces it.
+  - **Four of Chet's 26 talks differ** [observed]: two were 66.6 units tall and two 56.3. Twelve
+    repeats didn't show why, and NVForever doesn't copy it [design].
+  - A head model that can't be read or stores no such spheres gets a grown man's 57.6 [design].
+  - Everyone else, mod races too, is a [hypothesis].
+  - **Until this change** everyone had 51.7 units: a head of 15.5 units (Chet's as drawn) at 0.30
+    of the picture's height, by eye from shots of 2026-11-06. That is 10 % too close for a grown
+    man and 11 % too far for Lindsay.
 - **Times.** In 0.8 s, out 0.3 s [observed: fitted, rough]; smoothstep.
-- **Framing.** The opening turn (and `--dialogue-recentre`'s) aims under the face so that
-  the head bone sits 0.38 of the height from the top, which puts the face's centre at
-  about 0.32: `atan(0.24 tan(v/2))` below it [design: `dialogue_zoom::face_drop`], `v`
+- **Framing.** The opening turn (and `--dialogue-recentre`'s) aims 8.8 units under the face
+  point, whoever it is [observed: Chet, 8.3 to 9.1 at 100 and 300 units; Veronica's 12.7; design:
+  one number], so that it sits about 0.35 of the height from the top for a grown man (it was
+  0.38 for everyone): `dialogue_zoom::face_drop` below it, `v`
   being the field of view the camera shows that frame. Until 2026-11-30 `v` was the
   field of view the zoom eases to, so while the view still narrowed (0.8 s, longer than
   the aim's 0.4 s) the face sat lower than its place and slid up into it. After
@@ -906,7 +935,7 @@ there, which could leave the speaker out of the picture.
 - Smoke [design: `tools/smoke/scenarios/`]: `dialogue-zoom-lock-hold`,
   `dialogue-zoom-lock-motion` (the look test aid obeys the same lock as the mouse; not
   raw mouse injection), `dialogue-zoom`, `dialogue-zoom-off`, `dialogue-zoom-no-look`,
-  `dialogue-zoom-third`, `dialogue-zoom-frozen`, `dialogue-zoom-victor`, `dialogue-zoom-marcus`, `dialogue-zoom-house`, and `talking-activator-intercom` for the
+  `dialogue-zoom-third`, `dialogue-zoom-frozen`, `dialogue-zoom-victor`, `dialogue-zoom-marcus`, `dialogue-zoom-house`, `dialogue-zoom-klein`, `dialogue-zoom-child`, and `talking-activator-intercom` for the
   activator's line.
 - **Creatures and robots** (ACRE; `CREATURE_FRAMING`). The original gives all of them one
   framing: the view is about 134 units tall at the head bone, `Bip01 Head`, whatever the
@@ -943,7 +972,7 @@ there, which could leave the speaker out of the picture.
     agrees with 18.2° from 450 now; his bone is nearer than his reference, which makes it 134
     and not 150. Marcus's 97 came from the width of his goggles, which stand in front of the bone, so
     from close by they look larger [hypothesis]; from 300 units they give about 132.
-  - Human-style actors (ACHR) keep the numbers above, whatever their hit volume says.
+  - Human-style actors (ACHR) go by their head, whatever their hit volume says.
   - With "Show Who Is Speaking" (docs/spec-notes/dialogue.md §4.1) the close-up goes from one Think Tank
     member to the next in the same view, since all of them are creatures.
 - Open: not compared with

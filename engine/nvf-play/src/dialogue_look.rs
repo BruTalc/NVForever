@@ -118,6 +118,13 @@ pub fn view_turns(settings: &LookSettings, zoom: &DialogueZoom) -> bool {
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct SpeakerFace(pub Option<(u32, [f32; 3])>);
 
+/// How large the head of the person spoken to is: the reference, and the radius of their bare
+/// head's model at the scale they are drawn at, game units. Written by the renderer, which
+/// reads the model; `None` for a creature, or when the model doesn't say
+/// (`crate::dialogue_zoom::human_framing`).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpeakerHead(pub Option<(u32, f32)>);
+
 /// An angle brought into (−π, π].
 pub fn wrap(a: f32) -> f32 {
     let w = (a + PI).rem_euclid(TAU) - PI;
@@ -286,6 +293,7 @@ impl Plugin for DialogueLookPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LookSettings>()
             .init_resource::<SpeakerFace>()
+            .init_resource::<SpeakerHead>()
             .init_resource::<ViewLook>()
             .init_resource::<ZoomSettings>()
             .init_resource::<DialogueZoom>()

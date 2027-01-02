@@ -1,8 +1,11 @@
-# How close does the talk camera come to a creature or a robot?
+# How close does the talk camera come to the speaker?
 
-The original gives every creature and robot tried the same view: about 134 units tall at the head bone, `Bip01 Head`, whatever the
+**Creatures and robots.** The original gives every creature and robot tried the same view: about 134 units tall at the head bone, `Bip01 Head`, whatever the
 speaker's size, scale and distance, and that bone a little above the middle. What NVForever does with it:
-[dialogue-play.md](../../../docs/design/dialogue-play.md) §8.8. People are another rule, not settled here.
+[dialogue-play.md](../../../docs/design/dialogue-play.md) §8.8.
+
+**People.** The view is 4.29 times as tall as the radius of the person's bare head, so a child is shown from closer than a man:
+[below](#people).
 
 | File | What it is |
 |---|---|
@@ -12,6 +15,8 @@ speaker's size, scale and distance, and that bone a little above the middle. Wha
 | `match.py` | the same height another way, and where the head bone lands, from our picture and the original's of the same spot |
 | `counts/views.txt` | `view_change.py`'s lines for all 29 talks, the run's name in front |
 | `counts/heights.txt`, `counts/match.txt` | the other two scripts' output |
+| `people.py` | the height for people, against the size of their head model |
+| `counts/views-people.txt`, `counts/people.txt` | the angles of 38 talks with people, and what `people.py` says to them |
 | `counts/match-after.txt` | `match.py` again, with the changed NVForever |
 
 `view_change.py`, `heights.py` and `match.py` need numpy, scipy and opencv-python-headless.
@@ -49,6 +54,26 @@ The prediction was written before the pictures of five of the eleven were opened
   units further away than in the rest pose. Why is not known. NVForever uses one number, 134, to the head as drawn; against the five matched speakers
   its angle is within 2.5 %.
 - Klein from 100 units: no narrowing.
+
+## People
+
+January 2, 2027, 1:20 to 5:22 AM, the same game, room and steps. `python people.py counts/views-people.txt PEOPLE.json RUNS.jsonl...`;
+PEOPLE.json holds the game's numbers and is not here, and the script prints only how far each view is from the rule.
+
+- **The rule.** A head model's skin data stores one sphere for each bone. Placed on the skeleton at rest and merged into one, its radius
+  times the scale the person is drawn at (placed or `setscale`, times their own height) times 4.29 is the height of the view.
+- **It was written down before the pictures of six people were opened** (Trudy, Hanrahan, Beatrix, Easy Pete, Lindsay and Max; 4.29 came from
+  Chet, Raul, Sunny and Veronica). Five were within 1.6 % (for Beatrix two numbers were written down, with and without her own height; the one with it holds). Max, a boy who crouches forward, is 4.7 % off; his head is nearer than his position.
+- **The cause was tested**: Chet's head bone sphere made half as large again, one number in a loose copy of his head model (`H4a`), made
+  the view 19 % taller, as the rule says. The same for the head's own stored sphere (`H4b`) changed nothing, and without the loose
+  file (`H4X`) the view was as before.
+- **What changes nothing**: a helmet, a hat, the picture's size and shape (five tried), `fov 90`.
+- **Where it aims.** At a fixed point for the whole talk. Matched against our picture of the same spot, 8.3 to 9.1 units under our face point for
+  Chet at 100 and 300 units, and 12.7 for Veronica.
+- **What is not explained.** Of 26 talks with Chet, 22 gave 57.3 to 58.1 units. Two gave 66.6 (`wide`, `1280x800`) and two 56.3, aimed 4 units lower
+  (`I1-4`, `I2-5`). Twelve repeats in a row (`I1`, `I2`), at two picture sizes and with a longer wait in three, showed no cause, and the 66.6 did
+  not come again. Veronica and Easy Pete are 1.4 to 1.8 % low and aimed about 4 units lower too, so they may be in that second state [hypothesis].
+- Chet at `setscale 0.5` has too few background points for `view_change.py` and is left out.
 
 ## Not covered
 

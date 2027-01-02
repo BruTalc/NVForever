@@ -205,6 +205,7 @@ mod grass;
 mod grass_fire_fx;
 mod ground_dust;
 mod head_look;
+mod head_size;
 mod rigid_head_probe;
 mod idles;
 mod light_shadow_casters;
@@ -2526,7 +2527,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             // Add-on nodes', projectiles' and actors' weapons' sounds (own_sounds.rs).
             app.add_plugins(own_sounds::OwnSoundsPlugin);
             // The conversation's actor turns to the player (dialogue_look.rs).
-            app.add_plugins(dialogue_look::DialogueLookPlugin);
+            app.add_plugins((dialogue_look::DialogueLookPlugin, head_size::HeadSizePlugin));
             // AttachUIComponent's rects over their model nodes (ui_attach.rs, #1835).
             app.add_plugins(ui_attach::UiAttachPlugin);
             // ProjectUITile's off-screen textures bound onto target model surfaces (ui_project.rs, #2418).

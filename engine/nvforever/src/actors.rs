@@ -869,6 +869,11 @@ pub fn spawn_body(
         // What it wears and holds follows its inventory (`outfits.rs`).
         crate::outfits::Dressed::new(world, &a, &part_index, &spawned),
     ));
+    // The bare head of its race and sex, which the close-up of a conversation goes by.
+    let bare = world.actors.races.get(&a.race).and_then(|r| r.head[usize::from(a.female)].iter().find(|p| p.index == 0)?.model.as_deref());
+    if let Some(model) = bare {
+        commands.entity(spawned.root).insert(crate::head_size::HeadModel(fnv_actor::resolve::mesh_path(model)));
+    }
     if world.actors.races.get(&a.race).is_some_and(|r| r.child) {
         commands.entity(spawned.root).insert(crate::furniture::ChildSize(a.height as f32));
     }
