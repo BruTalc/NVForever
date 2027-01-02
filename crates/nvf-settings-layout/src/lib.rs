@@ -401,7 +401,7 @@ pub const SECTIONS: &[Section] = &[
     section("Graphics", Some("Quality"), &["quality"]),
     // Shadow resolution sizes the flashlight's maps too, so it needs no Sun shadows (no NEEDS
     // line) (#2843).
-    section("Graphics", Some("Shadows"), &["sun-shadows", "shadow-filter", "shadow-resolution", "shadow-distance", "fine-shadows", "no-interior-sun-shadows", "cloud-shadows", "terrain-shadows", "light-shadows"]),
+    section("Graphics", Some("Shadows"), &["sun-shadows", "shadow-filter", "shadow-resolution", "shadow-distance", "fine-shadows", "no-interior-sun-shadows", "cloud-shadows", "terrain-shadows", "light-shadows", "light-shadows-interior-only"]),
     section("Graphics", Some("Lighting and Effects"), &["ambient-occlusion", "volumetric-clouds", "cloud-height", "near-dust", "light-shafts", "heat-haze", "desert-haze", "volumetric-light", "volumetric-light-strength", "interior-beams", "aerial-perspective", "night-sky-detail", "physical-pbr", "subsurface-scattering", "ssgi", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "tonemap-preset", "bloom", "grade", "glow", "eye-adaptation", "neon-glow"]),
     section("Graphics", Some("Water"), &["water-reflections", "water-mirror", "water-effects"]),
     section("Graphics", Some("Detail and Distance"), &["distant-lod", "full-detail", "distant-objects", "grass", "texture-size", "texture-streaming", "anisotropic", "authored-materials", "authored-reflections", "screen-space-reflections", "screen-space-reflections-reach", "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "terrain-parallax-depth", "terrain-parallax-contrast", "mesh-terrain-blend", "occlusion-culling", "smooth-terrain", "decal-limit", "object-distance", "actor-distance", "item-distance", "grass-distance", "tree-distance", "distant-lights"]),
@@ -1498,6 +1498,7 @@ pub const NEEDS_CHOICE: &[(&str, &str, &[&str], &str)] = &[
     // (#7343: the terrain parallax rows are no longer greyed under Terrain anti-tiling; the
     // march runs over its taps, engine terrain.wesl `parallax_shift_taps`. #5135 greyed them
     // while no march ran there.)
+    ("light-shadows-interior-only", "light-shadows", &["Performance", "Quality"], "Needs ALCS (experimental)."),
     // The presenter cannot run with frame generation (its presenter owns the stand-ins) or
     // latency reduction (whose markers describe the render thread's own present);
     // deferred_present.rs keeps both off whatever the row says. "Off" here is the parent's

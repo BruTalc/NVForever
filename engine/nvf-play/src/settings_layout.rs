@@ -564,6 +564,7 @@ mod shared_table_tests {
         ("cloud-shadows", "Graphics"),
         ("terrain-shadows", "Graphics"),
         ("light-shadows", "Graphics"),
+        ("light-shadows-interior-only", "Graphics"),
         ("bloom", "Graphics"),
         ("glow", "Graphics"),
         ("eye-adaptation", "Graphics"),
@@ -1041,6 +1042,12 @@ mod shared_table_tests {
         assert_eq!(at("cloud-shadows"), "Graphics > Shadows", "after Longer sun shadows (#2670)");
         assert_eq!(at("terrain-shadows"), "Graphics > Shadows", "after Cloud shadows (#2671)");
         assert_eq!(at("light-shadows"), "Graphics > Shadows", "after Terrain shadows (light_shadows.rs)");
+        assert_eq!(at("light-shadows-interior-only"), "Graphics > Shadows", "right after ALCS (experimental)");
+        assert_eq!(after("light-shadows"), "light-shadows-interior-only", "right after ALCS (experimental)");
+        assert_eq!(
+            needs("light-shadows-interior-only"),
+            vec![Rule { parent: "light-shadows", choices: &["Performance", "Quality"], why: "Needs ALCS (experimental)." }]
+        );
         assert_eq!(at("sound-cover"), "Gameplay > Rules", "#2688");
         assert_eq!(at("poker-tables"), "NVF Features > Gameplay");
         assert_eq!(at("caravan-tips"), "Display > Interface");
