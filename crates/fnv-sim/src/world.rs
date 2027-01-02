@@ -751,6 +751,58 @@ impl OpenIndex {
     }
 }
 
+/// Lazy incremental set of the created references that are actors and not deleted
+/// ([`World::created_actors`]), so that a frame does not look through every item a
+/// playthrough dropped and every shot it fired [design].
+#[derive(Default)]
+struct CreatedActorIndex {
+    built: bool,
+    /// The [`FormStore::sig_revision`] the set was made at.
+    sigs: u64,
+    actors: BTreeSet<FormId>,
+    dirty: Vec<FormId>,
+}
+
+impl CreatedActorIndex {
+    /// As [`OpenIndex::mark_dirty`], for created references alone.
+    #[inline]
+    fn mark_dirty(&mut self, id: FormId, held: usize) {
+        if !self.built || !id.is_dynamic() || self.dirty.last() == Some(&id) {
+            return;
+        }
+        if self.dirty.len() >= held {
+            self.built = false;
+            self.dirty.clear();
+            return;
+        }
+        self.dirty.push(id);
+    }
+
+    fn sync(&mut self, refs: &FormMap<RefState>, sorted: &BTreeSet<FormId>, forms: &FormStore) {
+        let listed = |id: &FormId| refs.get(id).is_some_and(|s| !s.deleted && forms.sig(s.base).is_some_and(|sig| actor_sig(&sig)));
+        let sigs = forms.sig_revision();
+        if !self.built || self.sigs != sigs {
+            self.dirty.clear();
+            self.actors = sorted.range(FormId::FIRST_DYNAMIC..).copied().filter(listed).collect();
+            (self.built, self.sigs) = (true, sigs);
+            return;
+        }
+        for id in self.dirty.drain(..) {
+            if listed(&id) {
+                self.actors.insert(id);
+            } else {
+                self.actors.remove(&id);
+            }
+        }
+    }
+}
+
+/// Whether a base of this signature stands for an actor: an NPC, a creature, or a leveled
+/// list of them.
+fn actor_sig(sig: &[u8; 4]) -> bool {
+    matches!(sig, b"NPC_" | b"CREA" | b"LVLN" | b"LVLC")
+}
+
 pub struct World<'a> {
     pub forms: &'a FormStore,
     pub placed: &'a RefTable,
@@ -767,6 +819,8 @@ pub struct World<'a> {
     cell_index: std::sync::Mutex<ChangedCellIndex>,
     /// Lazy incremental set of the open materialised refs synced on demand [design].
     open_index: std::sync::Mutex<OpenIndex>,
+    /// Lazy incremental set of the created actors synced on demand [design].
+    created_actor_index: std::sync::Mutex<CreatedActorIndex>,
     temporary_scene_bases: BTreeMap<FormId, TemporarySceneBase>,
     /// The model each placed reference of a temporary scene base was placed with:
     /// SetModelPath on a placed clone changes what
@@ -950,6 +1004,7 @@ impl<'a> World<'a> {
             sorted_refs: std::collections::BTreeSet::new(),
             cell_index: std::sync::Mutex::new(ChangedCellIndex::default()),
             open_index: std::sync::Mutex::new(OpenIndex::default()),
+            created_actor_index: std::sync::Mutex::new(CreatedActorIndex::default()),
             temporary_scene_bases: BTreeMap::new(),
             temporary_scene_ref_models: BTreeMap::new(),
             globals: BTreeMap::new(),
@@ -1104,7 +1159,7 @@ impl<'a> World<'a> {
 
     #[inline]
     fn is_actor_sig(&self, base: FormId) -> bool {
-        self.forms.sig(base).is_some_and(|s| matches!(&s, b"NPC_" | b"CREA" | b"LVLN" | b"LVLC"))
+        self.forms.sig(base).is_some_and(|s| actor_sig(&s))
     }
 
     #[inline]
@@ -1235,6 +1290,7 @@ impl<'a> World<'a> {
     fn mark_dirty(&mut self, id: FormId) {
         self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
         self.open_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id, self.refs.len());
+        self.created_actor_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id, self.refs.len());
     }
 
     /// A door that opens in its place (no teleport) and stands open.
@@ -3788,6 +3844,15 @@ impl<'a> World<'a> {
     /// (`RefState::deleted`).
     pub fn created(&self) -> impl Iterator<Item = (FormId, &RefState)> {
         self.sorted_refs.range(FormId::FIRST_DYNAMIC..).map(|&k| (k, &self.refs[&k]))
+    }
+
+    /// The created references that are actors (their base an NPC, a creature or a leveled
+    /// list of them) and not deleted, in FormID order: those of [`World::created`], without
+    /// looking through all of it [design].
+    pub fn created_actors(&self) -> Vec<FormId> {
+        let mut idx = self.created_actor_index.lock().unwrap_or_else(|e| e.into_inner());
+        idx.sync(&self.refs, &self.sorted_refs, self.forms);
+        idx.actors.iter().copied().collect()
     }
 
     /// Highest dynamic reference FormID currently in `self.refs`, in O(log N) via

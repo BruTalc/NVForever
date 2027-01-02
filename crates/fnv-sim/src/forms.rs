@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Deref;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use crate::extract::{self, first, global, has_flag, int, local_fid, num, text, Decoded, Issues};
@@ -596,6 +596,8 @@ pub struct FormStore {
     /// Fast-path guard: `false` when no Code Mods 0.2 runtime forms/patches/injections exist.
     has_runtime_overlay: AtomicBool,
     runtime_overlay: RwLock<RuntimeFormOverlay>,
+    /// [`FormStore::sig_revision`].
+    sig_revision: AtomicU64,
 }
 
 impl FormStore {
@@ -832,6 +834,12 @@ impl FormStore {
         self.sigs.get(&id).copied()
     }
 
+    /// Counts the changes of what [`FormStore::sig`] answers while the game runs (a form
+    /// defined or taken away): a list made from signatures holds while this stays [design].
+    pub fn sig_revision(&self) -> u64 {
+        self.sig_revision.load(Ordering::Acquire)
+    }
+
     /// Register or update a runtime-defined or layered-patched `BaseForm` in the overlay.
     pub fn upsert_runtime_base(&self, form: BaseForm) {
         let id = form.id;
@@ -842,7 +850,9 @@ impl FormStore {
                 return;
             }
             ov.bases.insert(id, Arc::new(form));
-            ov.sigs.insert(id, sig);
+            if ov.sigs.insert(id, sig) != Some(sig) {
+                self.sig_revision.fetch_add(1, Ordering::Release);
+            }
             if let Some(e) = edid {
                 ov.edids.insert(e, id);
             }
@@ -855,7 +865,9 @@ impl FormStore {
     pub fn remove_runtime_base(&self, id: FormId) {
         if let Ok(mut ov) = self.runtime_overlay.write() {
             ov.bases.remove(&id);
-            ov.sigs.remove(&id);
+            if ov.sigs.remove(&id).is_some() {
+                self.sig_revision.fetch_add(1, Ordering::Release);
+            }
             ov.edids.retain(|_, v| *v != id);
             let active = !ov.bases.is_empty()
                 || !ov.sigs.is_empty()
