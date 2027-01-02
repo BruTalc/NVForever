@@ -8335,7 +8335,7 @@ fn melee(
     // Both legs crippled: no directional power attacks outside VATS mode (crippled-limbs.md
     // §4): the swing takes the standing one.
     let (forward, right) = if limbs.both_legs() { (0.0, 0.0) } else { (intent.forward, intent.right) };
-    // The weapon's power attack override plays for the standing power attack.
+    // The weapon's power attack override plays for the forward power attack.
     // Holding Block suppresses starting a melee/unarmed swing unless Power Attack From a
     // Block is enabled (`instant_power`, docs/design/tweaks.md; #3753).
     let blocking = control.aiming && !vats_tap;

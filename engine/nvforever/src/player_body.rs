@@ -1516,7 +1516,8 @@ struct Rig {
     ejected: bool,
     /// How far its melee attack clip's root travelled in the last pose (x, y in the
     /// body's axes, unscaled), while one whose root travels plays: the player is carried
-    /// that far (`nvf_play::player::Lunge`, docs/spec-notes/actors.md §8.13).
+    /// that far (`nvf_play::player::Lunge`, docs/spec-notes/actors.md §8.13;
+    /// [`carry_from`] says which clips).
     carry: Option<Vec2>,
 }
 
@@ -5475,6 +5476,21 @@ fn stance_under_idle(a: &mut Animator, special: &IdleSlot<Arc<Clip>>, dt: f32) -
     a.give_way(dt, |l| covered && shown(l.tag))
 }
 
+/// How far the root of a melee attack clip with this sequence name has to get for the clip
+/// to carry the player; `None`: it never does. The third-person body's lunges do, past the
+/// same length as an actor's. The first-person rig's only for the plain standing power
+/// attack, whose small step the original's player makes: 24 units and back one-handed, 9
+/// two-handed, which is that folder's clips and not `_male`'s [observed: #11367, actors.md
+/// §8.13]. Ordinary swings move nobody there.
+fn carry_from(view: View, sequence: &str) -> Option<f32> {
+    /// Less than this is a clip that stays where it is (the fists') [design].
+    const STEP_MIN: f32 = 1.0;
+    match view {
+        View::Third => Some(nvf_assets::anim_play::CARRY_MIN),
+        View::First => sequence.split('_').next().is_some_and(|n| n.eq_ignore_ascii_case("attackpower")).then_some(STEP_MIN),
+    }
+}
+
 /// Pose `rig` for the frame, apply the weapon events, place it at its root; returns the
 /// eye (game space): the camera node in first person, between the eyes in third. With
 /// it, in first person while an idle drives the camera node, the node's rotation (game
@@ -6052,7 +6068,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     // A melee attack clip whose root travels, and where it was (its travel carries the
     // player, actors.md §8.13; shots and reloads do not carry [design]).
     let carried = if matches!(f.prefix, "h2h" | "1hm" | "2hm") { a.layers.iter().rev().find(|l| l.tag == TAG_ATTACK && !l.finished()).map(|l| (l.clip.clone(), l.time)) } else { None };
-    let carried = carried.filter(|(c, _)| c.root_reach() > nvf_assets::anim_play::CARRY_MIN);
+    let carried = carried.filter(|(c, _)| carry_from(rig.view, &c.name).is_some_and(|least| c.root_reach() > least));
     set_script_frequencies(a, &rig.script.frequencies, &rig.clip_info_by_path, &rig.clips);
     a.advance(f.dt, rate);
     // Marking in VATS mode the aim's cross-overs run on the real clock (`Frame::aim_dt`).
@@ -8173,17 +8189,8 @@ fn drive_body(
     if third_view && aim_cut {
         vats_aim::log_start(frame.pitch, stance, &body.third.animator.layers);
     }
-    // The third-person body's melee attack clip carries the player by its root's travel
-    // (actors.md §8.13), turned by the heading and scaled with the body.
-    if let Some(d) = body.third.carry.filter(|_| dt > 0.0) {
-        let (s, c) = player.heading.sin_cos();
-        let k = body.scale * script_scale;
-        lunge.owed[0] += (d.x * c + d.y * s) * k;
-        lunge.owed[1] += (-d.x * s + d.y * c) * k;
-        if !was_carrying {
-            info!("player: the body's attack clip carries the player");
-        }
-        lunge.carrying = true;
+    if attack_now {
+        lunge.begin();
     }
     let (held, pitch, mut at) = idles.held.map_or((player.heading, player.pitch, [feet[0], feet[1], feet[2] - ground_lift]), |h| (h.heading, player.pitch - h.pitch, h.feet));
     if let Some(h) = idles.held {
@@ -8473,6 +8480,21 @@ fn drive_body(
         f.animator.smooth_seams(smooth.then_some(SEAM_SECONDS));
     }
     let first = body.first.as_mut().and_then(|f| pose_rig(f, &frame, &events, first, &mut ctx, (&mut transforms, &parents, &script_edited)));
+    // The third-person body's melee attack clip carries the player by its root's travel, and
+    // the first-person rig's by the standing power attack's small step (actors.md §8.13),
+    // turned by the heading and scaled with the body.
+    let step = body.first.as_ref().and_then(|f| f.carry).filter(|_| body.third.carry.is_none());
+    if let Some(d) = body.third.carry.or(step).filter(|_| dt > 0.0) {
+        let (s, c) = player.heading.sin_cos();
+        let k = body.scale * script_scale;
+        lunge.owed[0] += (d.x * c + d.y * s) * k;
+        lunge.owed[1] += (-d.x * s + d.y * c) * k;
+        if !was_carrying {
+            info!("player: {}", if step.is_some() { "the standing power attack's small step" } else { "the body's attack clip carries the player" });
+        }
+        lunge.carrying = true;
+        lunge.step = step.is_some();
+    }
     // The weapon clip that started, in the rig in view.
     let (third_began, first_began) = (body.third.began.take(), body.first.as_mut().and_then(|f| f.began.take()));
     if let Some(group) = if third_view { third_began } else { first_began.or(third_began) } {
@@ -10375,6 +10397,18 @@ mod tests {
         // No Hit key (or one outside the clip): the original's share of the clip.
         assert!((pipboy_time_in(0.0, stop, None, HOLD_SECONDS) - stop * HOLD_SECONDS / CLIP_SECONDS).abs() < 1e-6);
         assert!((pipboy_time_in(0.0, stop, Some(5.0), HOLD_SECONDS) - stop * HOLD_SECONDS / CLIP_SECONDS).abs() < 1e-6);
+    }
+
+    /// #11367: the plain standing power attack steps by the first-person clip, every other
+    /// attack carries by the third-person one, and only when it is a lunge.
+    #[test]
+    fn only_the_standing_power_attack_steps_by_the_first_person_clip() {
+        assert!(carry_from(View::First, "AttackPower").is_some_and(|least| (0.1..8.98).contains(&least)));
+        for other in ["AttackLeft_a", "AttackForwardPower", "AttackCustom3Power", "AttackLeftPower"] {
+            assert_eq!(carry_from(View::First, other), None, "{other}");
+        }
+        // `_male`'s plain two-handed clip and the fists' sway by 21 and 25: no lunge.
+        assert!(carry_from(View::Third, "AttackPower").is_some_and(|least| 24.9 < least && 238.0 > least));
     }
 
     #[test]
