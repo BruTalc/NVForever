@@ -1417,10 +1417,11 @@ fog_density = 0.6
         // Mid-screenshot capture (`Shot::Hiding` / `Shot::Capturing`) blocks the toggle so
         // the rendered preset cannot flip between hiding the UI and capturing the frame.
         for waiting_for_picture in [false, true] {
-            let mut photo = app.world_mut().resource_mut::<nvf_play_photo::photo_mode::PhotoMode>();
-            photo.set_shot_for_test(Some(waiting_for_picture));
-            assert!(photo.is_capturing());
-            drop(photo);
+            {
+                let mut photo = app.world_mut().resource_mut::<nvf_play_photo::photo_mode::PhotoMode>();
+                photo.set_shot_for_test(Some(waiting_for_picture));
+                assert!(photo.is_capturing());
+            }
             press_f11(&mut app);
             assert!(
                 app.world().resource::<TonePresets>().bypassed,
