@@ -225,22 +225,21 @@ their light colour it as well, so they followed before: the klaxons, the electri
 and the Divide's `nvdlc04_rockslidelightanim.nif` [observed: the files' controlled blocks
 and the compiled scripts].
 
-**Measured** (smoke scenario `silo-light-cone`, 1280×720, 2027-01-02, whole picture, 0 to
-255) [observed: NVForever; the original, Fallout: New Vegas 1.4.0.525, from #11392]:
+**Measured** (2027-01-02, whole picture, 0 to 255; NVForever: smoke scenario
+`silo-light-cone`, 1280×720; the original, 1.4.0.525: 512×288 pictures from the same place
+and heading, #11392) [observed]:
 
-| | Mean | Median | Plain white |
-|---|---|---|---|
-| Original | 40 | 30 | 0.01 % |
-| Before the rule | 130 | 104 | 10.0 % |
-| With it | 72 | 73 | 0 |
-| With it, light 03 off | 66 | 67 | |
-| With it, the two wall lamps off | 63 | 64 | |
-| With it, the end light off | 37 | 29 | |
-| With it, all four off (the cell's ambient and directional light alone) | 33 | 26 | |
+| | End light | Mean | Median | Plain white |
+|---|---|---|---|---|
+| Original | lit | 71.7 | 64 | |
+| Original, the ten shaft lamps disabled | lit | 66.3 | 60 | |
+| Original | disabled | 38.4 | 30 | |
+| Original, all eleven disabled | disabled | 35.6 | 29 | |
+| NVForever before the rule | lit | 130 | 104 | 10.0 % |
+| NVForever with it | lit | 72 | 73 | 0 |
+| NVForever with it | disabled | 37 | 29 | |
 
-**Open** [hypothesis]: what is left over the original is the end light, without which ours
-measures as the original does. It starts disabled, and the lift's script enables it at the
-end of the ride; the original was measured with it enabled. So its light may reach less
-far there than ours: it flickers, and NVForever gives it `FLAME_REACH` (600 units for a
-radius of 400), which was fitted to fire barrels, and does not use its falloff exponent of
-3 (world.md §8). Pictures of the original with it on and off decide.
+In NVForever, with the rule and the end light lit, light 03 off gives 66 / 67 and the two
+wall lamps off 63 / 64. The levels agree with the end light lit and with it off, so its
+reach and falloff stay as they are. #11392's first figures for the original (40 / 30) were
+taken with the end light enabled by the console once and not showing; why is not known.
