@@ -695,6 +695,12 @@ impl CellState {
 }
 
 impl DistantState {
+    /// Whether reference `r` of cell `c` is drawn here (imposters.rs: a region's listed
+    /// reference is not drawn a second time).
+    pub(crate) fn draws(&self, c: Grid, r: u32) -> bool {
+        self.cells.get(&c).is_some_and(|cell| !cell.leaving && cell.plan.get(&r).is_some_and(|k| k.drawn()))
+    }
+
     /// Whether reference `form_id` in cell `grid` is currently drawn as a full model by
     /// distant objects (`Choice::Full` and visible past half fade), so distant lights do not
     /// stack a synthetic glow on top of the real glowing model.
