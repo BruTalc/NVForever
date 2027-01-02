@@ -1707,20 +1707,20 @@ fn a_group_turns_to_each_other_in_a_held_talk_and_goes_back_after() {
 
         s.game.tweaks.show_line_speaker = true;
         hold(&mut s);
-        assert!(near(s.ai.agents[&actor].walker.heading, way(here, there)), "the actor faces the one who speaks to it");
-        // The one who speaks turns no more than 30 degrees from the player.
-        let spoken = |from: [f32; 3], to: [f32; 3]| {
-            let (seen, most) = (way(from, SPOT), std::f32::consts::FRAC_PI_6);
+        // Neither turns more than 20 degrees from the player.
+        let open = |from: [f32; 3], to: [f32; 3]| {
+            let (seen, most) = (way(from, SPOT), std::f32::consts::PI / 9.0);
             seen + fnv_nav::follow::heading_delta(seen, way(from, to)).clamp(-most, most)
         };
-        assert!(near(s.ai.agents[&other].walker.heading, spoken(there, here)), "and is faced");
-        assert!(near(s.game.world.peek(other).unwrap().rot[2], spoken(there, here)), "the game knows");
+        assert!(near(s.ai.agents[&actor].walker.heading, open(here, there)), "the actor turns to the one who speaks to it");
+        assert!(near(s.ai.agents[&other].walker.heading, open(there, here)), "and is turned to");
+        assert!(near(s.game.world.peek(other).unwrap().rot[2], open(there, here)), "the game knows");
 
         // The other way round.
         (s.game.line_speaker, s.game.line_to) = (Some(actor), Some(other));
         hold(&mut s);
-        assert!(near(s.ai.agents[&actor].walker.heading, spoken(here, there)));
-        assert!(near(s.ai.agents[&other].walker.heading, way(there, here)), "who is spoken to turns all the way");
+        assert!(near(s.ai.agents[&actor].walker.heading, open(here, there)));
+        assert!(near(s.ai.agents[&other].walker.heading, open(there, here)), "who is spoken to stays open too");
         (s.game.line_speaker, s.game.line_to) = (Some(other), Some(actor));
         hold(&mut s);
 

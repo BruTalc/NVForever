@@ -1419,9 +1419,10 @@ fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// How far from the player the one who speaks to another of its group turns at most, in
-/// radians, so that its face is still seen [design] (dialogue.md §4.1).
-const SPEAKER_TURN_MAX: f32 = std::f32::consts::FRAC_PI_6;
+/// How far from the player two of a group who talk to each other turn at most, in radians
+/// (20 degrees): like actors on a stage they stay open to the one who watches and only angle
+/// towards each other [design] (dialogue.md §4.1).
+const TALK_TURN_MAX: f32 = std::f32::consts::PI / 9.0;
 
 fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
     hdist(from, to) >= 1.0
@@ -3004,14 +3005,14 @@ impl Ai {
         if had.map(|h| h.1) != back.map(|_| to) {
             self.log(game, who, AiEvent::TalkTurn { to });
         }
-        // The one who speaks stays turned to the player far enough to be seen speaking.
-        let player = (to != FormId::PLAYER_REF && game.shown_speaker() == Some(who)).then(|| goal::place_of_ref(game, FormId::PLAYER_REF)).flatten();
+        // Two who talk to each other both stay open to the player.
+        let player = (to != FormId::PLAYER_REF).then(|| goal::place_of_ref(game, FormId::PLAYER_REF)).flatten();
         let Some(player) = player.filter(|p| p.space == target.space && usable_bearing(feet, p.pos) && usable_bearing(feet, target.pos)) else {
             return self.turn_to(game, who, target, dt);
         };
         let way = |p: [f32; 3]| heading_of([p[0] - feet[0], p[1] - feet[1]]);
         let (seen, full) = (way(player.pos), way(target.pos));
-        let off = fnv_nav::follow::heading_delta(seen, full).clamp(-SPEAKER_TURN_MAX, SPEAKER_TURN_MAX);
+        let off = fnv_nav::follow::heading_delta(seen, full).clamp(-TALK_TURN_MAX, TALK_TURN_MAX);
         self.turn_heading(game, who, seen + off, dt)
     }
 
