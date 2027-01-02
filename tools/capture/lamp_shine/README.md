@@ -6,6 +6,7 @@ The numbers behind "The lamps' highlight" in
 | File | What it is |
 |---|---|
 | `shine.py` | draws a room from the game's files and compares eight formulas with the highlight in the pictures; `printed/shine.txt` is what it printed for all seven views |
+| `compare_build.py` | compares NVForever's pictures before and after with the original's; `printed/compare_build.txt` is what it printed |
 | `test_files.py` | makes the altered meshes and the plugin for the pictures |
 | `count_shapes.py` | counts the shapes the highlight can reach; `printed/count_shapes.txt` is what it printed for the base game and its DLC |
 
@@ -40,6 +41,27 @@ meshes load.
 The test plugin takes the bloom out everywhere. In the storage room it makes the lamp reach
 farther. In the hideout and the pump station it also gives the cell the storage room's image space
 and hides what is not fixed furniture.
+
+## The pictures of NVForever
+
+`compare_build.py` reads, from one folder: `orig-`, `before-` and `after-` with `stairs`, `storage`,
+`khan` and `pump`; `W8-S0` (the original's `stairs` without its bloom, from the test plugin);
+`R5-G10` and `R5-G2000` (the original's `pump` at those glossiness values, from above); and
+`before-pump-G10`, `before-pump-G2000`, `after-pump-G10` and `after-pump-G2000`.
+
+Taken on 2027-01-02. Before is f518e2a76a, after is fc4a0333fa, but `after-khan` is 3043934430.
+That commit has the same formula and a slower shader: in `stairs`, `pump` and both glossiness
+pictures no pixel differs by more than 2 of 255. Views as above (`storage` is `storage-b`), a new
+empty settings folder for each start, 2560x1440, no HUD:
+
+```
+nvforever --data <Data> --play --cell <cell> --hour 12 --no-voice --no-messages --size 2560x1440
+```
+
+with `tgm`, `tcl`, `tfc`, `tm`, `set timescale to 1`, `tcai`, `settfcpos` and `settfcangle` in the
+console. In `storage` the player is moved behind the camera first, and in `khan` and `pump` the
+three people are disabled. The four glossiness pictures use the test plugin and the altered meshes,
+with `--graphics-only no-eye-adaptation,no-glow`.
 
 ## Reading the scores
 
@@ -78,5 +100,6 @@ Needs Python with NumPy and Pillow, 4 GB of memory and 1 to 2 minutes a view.
 ```
 python tools/capture/lamp_shine/test_files.py <Data dir> <output folder> pump
 python tools/capture/lamp_shine/shine.py <Data dir> <folder with the pictures> pump
+python tools/capture/lamp_shine/compare_build.py <folder with all the pictures>
 python tools/capture/lamp_shine/count_shapes.py <Data dir>
 ```

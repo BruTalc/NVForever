@@ -1417,6 +1417,14 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   left as they were: there an image space modifier (NVCaveEnteringISFX) slows the
   adaptation on purpose. Whether the carried exposure was the whole of the 10 s is not
   measured: the fix has not been run with game data yet.
+  **The original also darkens bright rooms** (2027-01-02) [observed: the West Pump Station,
+  `1EWestPumpStation`, 12:00]: with bloom off and only the glossiness of the walls and floor
+  changed, things whose glossiness stayed the same are 0.98, 0.88 and 0.77 times as bright
+  at glossiness 60, 10 and 2 as at 2000 (`tools/capture/lamp_shine/printed/shine.txt`). The
+  brighter the picture, the darker everything in it. With nothing altered, things there
+  that our lamps' highlight does not touch are 0.65 times as bright as ours
+  (`printed/compare_build.txt`). [hypothesis: this is the adaptation, which ours only uses
+  to brighten.] The rule is not worked out, and nothing is changed for it.
 - **Emissive mult** (2026-10-23). "Emissive Mult: (non-imagespace) Multiplier applied to
   the emittance of an object" [documented: GECK wiki ImageSpace, HDR tab]. Values
   [observed]: NVDefaultExterior 1.5 (the Mojave's adapters leave it), interiors 1.0-1.3;
@@ -2915,13 +2923,26 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   - How strong the highlight is beside the lamp's plain light is not settled: its fitted
     strength is 0.76 to 1.46 times the plain light's. The renderer gives both the same
     strength [hypothesis].
-  - How the pictures were taken, the script and what it printed: `tools/capture/lamp_shine`.
+  - NVForever's own highlight against the original's [observed: default settings, commits
+    f518e2a76a before and fc4a0333fa after; the hideout after at 3043934430, which draws the
+    same picture to 2 of 255 in the four views taken with both]: in the pump station,
+    glossiness 10 minus 2000, both without eye adaptation and glow here, with the original's
+    overall darkening undone, it correlates 0.96 and is 1.09 times as strong (before: 0.15 and
+    0.07). On the stairs, beside the original without its bloom, the
+    lit wall is 63 of 255 in the original, 44 before and 60 after. With nothing altered the
+    pump station ends up further from the original than before (40 of 255 off instead of 23),
+    because the original darkens that room as a whole and ours does not (§6, "Eye
+    adaptation"); at the same overall brightness it is closer (9 instead of 15). In the storage
+    room, where it touches 3% of the picture, nothing is gained or lost (5 of 255 off both
+    times).
+  - How the pictures were taken, the scripts and what they printed: `tools/capture/lamp_shine`.
   - The renderer (`nvf_lamp_shine`, under `NVF_LAMP_SHINE`) draws the first line. The corners
     are found per fragment from the graphics card's barycentric coordinates
     (`NVF_LAMP_SHINE_CORNERS`, `nvf_set_shine_corners`) [design]. A lamp whose highlight
-    cannot reach a sixteenth of an 8-bit step at the fragment is left out [design]. A card without them, and a
-    view with ray-traced lighting (#8437), takes H per pixel, the second
-    line [design]: on large triangles close to a lamp that differs from the original.
+    cannot reach a sixteenth of an 8-bit step at the fragment is left out [design]. A card without
+    barycentric coordinates, and a view with ray-traced lighting (#8437), takes H per pixel,
+    the second line [design]: on large triangles close to a lamp that differs from the
+    original.
   - It applies to point lights on unskinned world shapes whose normal map holds a mask
     (`nif_spawn::specular`), in display-value lighting. Not measured, and left as they were:
     the sun, spot lights, skinned and first-person shapes, land, and normal maps without

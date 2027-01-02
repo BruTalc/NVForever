@@ -1,0 +1,37 @@
+
+stairs, nothing altered: laid over by 164 of 177 tiles, median 0.35 pixels off
+  untouched things, 59% of the picture: the original is 0.99 times ours (middle half 0.85 to 1.05)
+  where the highlight adds more than 4, 13% of the picture: original 92.9, before 43.6, after 60.1
+  before  off by  10.0 on average;  10.1 with ours at the original's level (-49.8 on the shiny part)
+  after   off by   8.0 on average;   8.0 with ours at the original's level (-33.7 on the shiny part)
+
+storage, nothing altered: laid over by 234 of 261 tiles, median 0.77 pixels off
+  untouched things, 60% of the picture: the original is 1.01 times ours (middle half 0.94 to 1.20)
+  where the highlight adds more than 4, 3% of the picture: original 66.4, before 63.5, after 70.8
+  before  off by   5.0 on average;   5.0 with ours at the original's level (-2.5 on the shiny part)
+  after   off by   5.1 on average;   5.1 with ours at the original's level (+4.8 on the shiny part)
+
+khan, nothing altered: laid over by 157 of 188 tiles, median 1.33 pixels off
+  untouched things, 51% of the picture: the original is 0.83 times ours (middle half 0.60 to 1.30)
+  where the highlight adds more than 4, 19% of the picture: original 71.5, before 36.2, after 49.2
+  before  off by  14.6 on average;  15.5 with ours at the original's level (-41.6 on the shiny part)
+  after   off by  12.5 on average;  13.3 with ours at the original's level (-30.9 on the shiny part)
+
+pump, nothing altered: laid over by 189 of 230 tiles, median 1.13 pixels off
+  untouched things, 18% of the picture: the original is 0.65 times ours (middle half 0.54 to 0.69)
+  where the highlight adds more than 4, 67% of the picture: original 86.4, before 106.3, after 132.4
+  before  off by  23.3 on average;  15.4 with ours at the original's level (-17.3 on the shiny part)
+  after   off by  39.6 on average;   8.6 with ours at the original's level (-0.3 on the shiny part)
+
+stairs, the original without its bloom (test plugin): laid over by 164 of 177 tiles, median 0.35 pixels off
+  untouched things, 59% of the picture: the original is 0.98 times ours (middle half 0.85 to 1.04)
+  where the highlight adds more than 4, 13% of the picture: original 63.2, before 43.6, after 60.1
+  before  off by   5.9 on average;   5.9 with ours at the original's level (-20.3 on the shiny part)
+  after   off by   4.0 on average;   4.0 with ours at the original's level (-4.2 on the shiny part)
+
+pump, the highlight alone (glossiness 10 minus 2000): laid over by 182 of 232 tiles, median 0.92 pixels off
+  untouched things: the original's picture at 10 is 0.862 times as bright as the one at 2000, so it is undone first
+  as they are: before  correlation 0.16, ours is 0.11 times the original's, mean 1.3 and 3.9
+  as they are: after   correlation 0.95, ours is 1.59 times the original's, mean 19.1 and 3.9
+  that undone: before  correlation 0.15, ours is 0.07 times the original's, mean 1.3 and 17.3
+  that undone: after   correlation 0.96, ours is 1.09 times the original's, mean 19.1 and 17.3
