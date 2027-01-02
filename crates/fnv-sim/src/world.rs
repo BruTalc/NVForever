@@ -529,18 +529,20 @@ pub struct Snapshot {
 /// `base_edits`].
 ///
 /// "The session" is one run of the program. The runner's SaveLoad and any restore within
-/// a run keep them; the engine's load while playing starts NVForever again with `--load`
-/// [design, owner 2026-10-16: nothing of the run before carries over], so there they
-/// start empty, as the scripts' session does (GetGameRestarted is true again in the new
-/// run, so a mod that makes such edits on GetGameRestarted makes them again; saving the
-/// edits as well would make it add its leveled-list entries twice) [decision].
+/// a run keep them. The engine's load while playing starts NVForever again with `--load`
+/// [design, owner 2026-10-16]; the old run hands them to the new one
+/// (`crate::session_edits`, `fnv_game::run_edits`, #11228). None of them is saved.
+/// GetGameRestarted is true again in the new run, and a mod that makes its edits there
+/// makes them again: the game layer leaves what was handed over as it was before such a
+/// script run, so no entry is added twice [design].
+///
 /// Session-only encounter-zone level/flag overrides (`SetZoneMinLevel`, `SetZoneFlag`
 /// bit 2 "Match PC Below Minimum Level") and zone assignment overrides
 /// (`SetRefEncounterZone`, `SetCellEncounterZone`, `SetWorldspaceEncounterZone`).
 /// Carried across same-run loads in [`WorldSession`], not saved in [`Snapshot`].
 /// Public so a cache of levels can tell whether any override changed
 /// ([`World::zone_overrides`]); its fields stay private to the crate.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ZoneSession {
     pub(crate) min_levels: BTreeMap<FormId, i8>,
     pub(crate) match_levels: BTreeMap<FormId, bool>,
@@ -567,11 +569,11 @@ fn next_settings_generation() -> u64 {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WorldSession {
-    setting_changes: BTreeMap<String, crate::settings::Setting>,
-    leveled_edits: BTreeMap<FormId, crate::forms::LeveledList>,
-    base_edits: BTreeMap<FormId, Vec<crate::forms::Entry>>,
-    container_respawns: BTreeMap<FormId, bool>,
-    zone_session: ZoneSession,
+    pub(crate) setting_changes: BTreeMap<String, crate::settings::Setting>,
+    pub(crate) leveled_edits: BTreeMap<FormId, crate::forms::LeveledList>,
+    pub(crate) base_edits: BTreeMap<FormId, Vec<crate::forms::Entry>>,
+    pub(crate) container_respawns: BTreeMap<FormId, bool>,
+    pub(crate) zone_session: ZoneSession,
 }
 
 impl WorldSession {
@@ -2180,6 +2182,11 @@ impl<'a> World<'a> {
             self.check_item(entry.item)?;
         }
         self.leveled_added.entry(list).or_default().push(entry);
+        // A list with a session edit is read from the edit, so it takes the entry too, as
+        // the edited actor and form lists do (#11228).
+        if let Some(l) = self.leveled_edits.get_mut(&list) {
+            l.entries.push(entry);
+        }
         Ok(())
     }
 
@@ -4136,6 +4143,35 @@ impl<'a> World<'a> {
         self.base_edits = s.base_edits;
         self.container_respawns = s.container_respawns;
         self.zone_session = s.zone_session;
+    }
+
+    /// A copy of what lasts for the session ([`World::take_session`]), for the process a
+    /// load during play starts (`crate::session_edits`).
+    pub fn session_copy(&self) -> WorldSession {
+        WorldSession {
+            setting_changes: self.setting_changes.clone(),
+            leveled_edits: self.leveled_edits.clone(),
+            base_edits: self.base_edits.clone(),
+            container_respawns: self.container_respawns.clone(),
+            zone_session: self.zone_session.clone(),
+        }
+    }
+
+    /// Make the edits in `s` again, over what this world has.
+    pub fn add_session(&mut self, s: WorldSession) {
+        if !s.setting_changes.is_empty() {
+            self.setting_changes.extend(s.setting_changes);
+            self.settings_generation = next_settings_generation();
+        }
+        self.leveled_edits.extend(s.leveled_edits);
+        self.base_edits.extend(s.base_edits);
+        self.container_respawns.extend(s.container_respawns);
+        let (to, z) = (&mut self.zone_session, s.zone_session);
+        to.min_levels.extend(z.min_levels);
+        to.match_levels.extend(z.match_levels);
+        to.ref_zones.extend(z.ref_zones);
+        to.cell_zones.extend(z.cell_zones);
+        to.world_zones.extend(z.world_zones);
     }
 
     pub fn restore(forms: &'a FormStore, placed: &'a RefTable, s: &Snapshot) -> Result<World<'a>, String> {

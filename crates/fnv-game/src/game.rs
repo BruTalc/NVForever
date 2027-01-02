@@ -2976,7 +2976,7 @@ pub struct Game<'a> {
     pub(crate) itr_death_callbacks: Vec<FormId>,
     /// The scripts that saw GetGameLoaded / GetGameRestarted true (by unit key).
     loaded_seen: BTreeSet<String>,
-    restarted_seen: BTreeSet<String>,
+    pub(crate) restarted_seen: BTreeSet<String>,
     /// The console's world toggles (`functions::toggles`).
     pub toggles: crate::functions::toggles::Toggles,
     /// The menus' tile tree (`fnv_ui`, docs/design/ui-tile-tree.md; `ui` above is the requests to the engine's own menus): the engine loads
@@ -4142,6 +4142,9 @@ pub struct Game<'a> {
     /// fields held before the open run asked GetGameRestarted (`crate::form_edits`).
     pub(crate) carried_edits: crate::form_edits::FormEdits,
     pub(crate) carried_before: Option<crate::form_edits::FormEdits>,
+    /// The scripts GetGameRestarted was true for in the processes before this one, by the
+    /// keys of `restarted_seen`.
+    pub(crate) restarted_before: BTreeSet<String>,
     /// The statement of the open run ([`Game::run_steps`]) whose GetGameLoaded came true.
     pub(crate) loaded_at: Option<u64>,
     /// Depth of active menu/page-script scopes (`Game::page_tick`, `Game::page_menu_event`,
@@ -4946,6 +4949,7 @@ pub struct Session {
     /// process left (`crate::form_edits`).
     form_edits: crate::form_edits::FormEdits,
     carried_edits: crate::form_edits::FormEdits,
+    restarted_before: BTreeSet<String>,
     climate_refresh_gen: u64,
     optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
@@ -5832,6 +5836,7 @@ impl<'a> Game<'a> {
             init_run: false,
             carried_edits: Default::default(),
             carried_before: None,
+            restarted_before: Default::default(),
             loaded_at: None,
             menu_budget_depth: 0,
             stack_base: 0,
@@ -8164,6 +8169,7 @@ impl<'a> Game<'a> {
         let mut session = Session {
             form_edits: self.form_edits(),
             carried_edits: std::mem::take(&mut self.carried_edits),
+            restarted_before: std::mem::take(&mut self.restarted_before),
             climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
             optional_patches: std::mem::take(&mut self.gaps.optional_patches),
             ..Session::default()
@@ -8360,6 +8366,7 @@ impl<'a> Game<'a> {
         self.put_effect_edits(s.effect_edits);
         self.put_form_edits(s.form_edits);
         self.carried_edits = s.carried_edits;
+        self.restarted_before = s.restarted_before;
         self.jippp.nodes = s.jippp_nodes;
         self.jippp.lists_replaced();
         self.other.lev_actors = s.lev_actors;
@@ -15273,7 +15280,8 @@ impl Host for Exec<'_, '_> {
         let first = !seen.contains(key) && seen.insert(key.to_string());
         self.game.init_run |= first;
         if first {
-            self.game.note_game_loaded(restarted);
+            let again = self.game.restarted_before.contains(key);
+            self.game.note_game_loaded(restarted, again);
         }
         first
     }

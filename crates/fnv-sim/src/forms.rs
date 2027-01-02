@@ -322,17 +322,17 @@ pub enum ArmorClass {
 /// The name `schemas/fnv` gives the quest-item bit in `header_flags`.
 pub const QUEST_ITEM_FLAG: &str = "Quest Item";
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 pub struct Entry {
     pub item: FormId,
     pub count: i32,
     /// COED that follows the CNTO: condition and owner of these items.
-    #[serde(skip_serializing_if = "Extra::is_plain")]
+    #[serde(default, skip_serializing_if = "Extra::is_plain")]
     pub extra: Extra,
     /// A code mod's own item for an actor it defined, not one of the record's: the actor
     /// carries it whichever base its other items come from (a template's Inventory source,
     /// [`crate::World::give_items_of`]) (#11013) [design].
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub added: bool,
 }
 
@@ -380,7 +380,7 @@ pub struct LeveledEntry {
     pub condition: Option<f32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct LeveledList {
     pub chance_none: u8,
     /// Flag "Calculate from all levels <= player's level".

@@ -1,5 +1,6 @@
-//! Scripts' edits of the plugins' forms go with a load into the process that loads the save,
-//! or to the main menu's (`fnv_game::form_edits`, docs/spec-notes/ext-save.md §5; #11202).
+//! Scripts' edits of the plugins' forms, game settings and lists go with a load into the
+//! process that loads the save, or to the main menu's (`fnv_game::form_edits`,
+//! docs/spec-notes/ext-save.md §5; #11202, #11228).
 //! The old run writes them to a file beside the handoff's and names it on the new run's
 //! command line ([`ARG`]); the new run reads the file at its start and deletes it, so nothing
 //! stays once the game is closed and no save holds them.
@@ -23,9 +24,9 @@ pub struct SessionEdits {
 }
 
 impl SessionEdits {
-    /// `game`'s edits; none when no script changed a form.
-    pub fn of(game: &fnv_game::Game<'_>) -> Option<SessionEdits> {
-        let edits = game.form_edits();
+    /// `game`'s edits, with `world` the played world; none when no script changed anything.
+    pub fn of(game: &fnv_game::Game<'_>, world: &fnv_sim::World<'_>) -> Option<SessionEdits> {
+        let edits = game.edits_for_new_process(world);
         (!edits.is_empty()).then(|| SessionEdits { plugins: game.data.load_order.clone(), edits })
     }
 
@@ -79,10 +80,12 @@ mod tests {
     #[test]
     fn a_guest_in_a_hosts_world_hands_no_edits_over() {
         let mut s = ScriptState::over_no_plugins();
+        let (forms, refs) = (fnv_sim::FormStore::default(), fnv_sim::RefTable::default());
+        let world = fnv_sim::World::new(&forms, &refs, Default::default());
         s.rt = None;
         s.session_edits = Some(SessionEdits { plugins: Vec::new(), edits: FormEdits::default() });
-        assert!(s.edits_to_carry(false).is_some());
-        assert!(s.edits_to_carry(true).is_none());
+        assert!(s.edits_to_carry(&world, false).is_some());
+        assert!(s.edits_to_carry(&world, true).is_none());
     }
 
     /// The models a run before the load set are known before the scripts run, and are what
@@ -95,7 +98,9 @@ mod tests {
         let mut old = ScriptState::over_plugins(play.lo.plugins);
         let game = &mut old.rt.as_mut().unwrap().game;
         game.run_query("Begin Function {}\nSetModelPath \"lit.nif\" TestLamp\nEnd", Default::default()).unwrap();
-        let edits = SessionEdits::of(game).expect("the model is an edit");
+        let (forms, refs) = (fnv_sim::FormStore::default(), fnv_sim::RefTable::default());
+        let world = fnv_sim::World::new(&forms, &refs, Default::default());
+        let edits = SessionEdits::of(game, &world).expect("the model is an edit");
 
         let mut models = edits.models(names());
         assert_eq!(models.get(0x100), Some("lit.nif"));

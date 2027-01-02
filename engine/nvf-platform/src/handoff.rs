@@ -1,8 +1,8 @@
 //! Loading a save, or going back to the main menu, while playing, without the window
 //! closing and another opening (docs/design/save-load.md, "Loading while playing").
 //! NVForever still starts again, so a save always lands in a world built fresh from the
-//! plugins and nothing of the run before carries over but what scripts changed in the
-//! plugins' forms (`nvf_play::session_edits`, #11202); the change of program is hidden
+//! plugins and nothing of the run before carries over but what scripts changed for the
+//! session (`nvf_play::session_edits`, #11202, #11228); the change of program is hidden
 //! behind a loading screen [design, owner 2026-10-16]. The two runs overlap only for the
 //! new run's first moments, not for its whole load [owner 2026-11-01, #1357: the old run
 //! held its whole game, about 3.7 GB, while the new one loaded]:
@@ -651,14 +651,14 @@ fn ready_file() -> PathBuf {
 
 /// The scripts' edits of forms for the new run (`nvf_play::session_edits`, #11202); none
 /// from a co-op guest in the host's world (`solo`: its own game is kept beside it).
-fn session_edits_arg(script: Option<&nvf_play::script::ScriptState>, solo: Option<&nvf_play::save::SoloBase>, ready: &Path) -> Option<String> {
-    let edits = script?.edits_to_carry(solo.is_some())?;
+fn session_edits_arg(script: Option<&nvf_play::script::ScriptState>, sim: Option<&nvf_play::sim::SimState>, solo: Option<&nvf_play::save::SoloBase>, ready: &Path) -> Option<String> {
+    let edits = script?.edits_to_carry(&sim?.world, solo.is_some())?;
     edits.write(&nvf_play::session_edits::file(ready)).inspect_err(|e| warn!("load: the scripts' edits of forms are not handed over: {e}")).ok()
 }
 
 /// What goes on in the new run: adaptive quality's step, and the console toggles in force
 /// and those still waiting for a game, and the scripts' edits of forms ([`session_edits_arg`]).
-type GoesOn<'w> = (Option<Res<'w, crate::quality_governor::Governor>>, Option<Res<'w, nvf_play::console_carry::Switched>>, Option<Res<'w, nvf_play::console_carry::Carried>>, Option<Res<'w, nvf_play::script::ScriptState>>, Option<Res<'w, nvf_play::save::SoloBase>>);
+type GoesOn<'w> = (Option<Res<'w, crate::quality_governor::Governor>>, Option<Res<'w, nvf_play::console_carry::Switched>>, Option<Res<'w, nvf_play::console_carry::Carried>>, Option<Res<'w, nvf_play::script::ScriptState>>, Option<Res<'w, nvf_play::sim::SimState>>, Option<Res<'w, nvf_play::save::SoloBase>>);
 
 /// The old run's side (module notes, steps 1 and 3): loads asked for while playing
 /// (`LoadRequest`) and the pause menu's return to the main menu (`MainMenuRequest`).
@@ -667,7 +667,7 @@ type GoesOn<'w> = (Option<Res<'w, crate::quality_governor::Governor>>, Option<Re
 pub fn leave<H: crate::seams::LeaveHold>(
     (mut asked, mut to_menu, mut refused): (MessageReader<LoadRequest>, MessageReader<nvf_play::pause::MainMenuRequest>, MessageReader<nvf_play::save::LoadRefused>),
     (writes, hold, run_time): (Res<SaveWrites>, Option<Res<H>>, Option<Res<RunTime>>),
-    (governor, toggles, waiting, script, solo): GoesOn,
+    (governor, toggles, waiting, script, sim, solo): GoesOn,
     mut handoff: ResMut<Handoff>,
     (mut cover, mut uncover): (MessageWriter<CoverRequest>, MessageWriter<Uncover>),
     #[cfg(not(target_os = "android"))]
@@ -740,7 +740,7 @@ pub fn leave<H: crate::seams::LeaveHold>(
                 args.truncate(args.len() - 2);
                 args.extend(handoff.1.iter().map(|why| format!("--load-refused={why}")));
                 args.extend(crate::quality_governor::carry_args(governor.as_deref()));
-                args.extend(session_edits_arg(script.as_deref(), solo.as_deref(), &file));
+                args.extend(session_edits_arg(script.as_deref(), sim.as_deref(), solo.as_deref(), &file));
                 args.extend(toggles.as_deref().map(|t| t.args(waiting.as_deref())).unwrap_or_default());
                 match crate::android::restart(&args) {
                     Ok(()) => { *h = Leaving::HandedOver(None); }
@@ -756,7 +756,7 @@ pub fn leave<H: crate::seams::LeaveHold>(
                 args.extend(handoff.1.iter().map(|why| format!("--load-refused={why}")));
                 // Adaptive quality's step goes on in the new run (quality_governor.rs, #8572).
                 args.extend(crate::quality_governor::carry_args(governor.as_deref()));
-                args.extend(session_edits_arg(script.as_deref(), solo.as_deref(), &file));
+                args.extend(session_edits_arg(script.as_deref(), sim.as_deref(), solo.as_deref(), &file));
                 args.extend(toggles.as_deref().map(|t| t.args(waiting.as_deref())).unwrap_or_default());
                 std::env::current_exe()
                     .map_err(|e| format!("cannot find this program to start it again: {e}"))
