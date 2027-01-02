@@ -307,6 +307,26 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   of `clutter\junk\anvil01.nif` (under a node `FurnitureMarker`); by BSXFlags bit 5, it
   misses the chair. The chair's collision (bhk blocks) and furniture entry points are
   not touched.
+- **Lit shapes stored with alpha 0** (#8838). Rule: **a shape with a lit shader
+  (BSShaderPPLightingProperty and the classes under it), a NiMaterialProperty of alpha 0 with
+  no controller, and no NiAlphaProperty is not drawn** [observed in the original, 2027-01-02,
+  Fallout: New Vegas 1.4.0.525: `nvdlc02\clutter\nvdlc02xanderroot.nif`, which no record uses,
+  put on open ground beside an ordinary Xander root: loaded, its two shapes answer by name
+  with their vertices, and neither is in the picture; the ordinary root is]. One model, so for
+  every other it is [hypothesis].
+  - [observed, `crates/fnv-nif/examples/zero_alpha_survey.rs`] In the base game's archives
+    that model has the only such shapes. Mods use them as helpers: the black sheets under the
+    motorcycles of Lived-In New Vegas are its static `LivedInNavCut`, and some replaced
+    outfits hold tiny four-cornered ones.
+  - Left as they were drawn before, because nobody measured them: distant models
+    (`_lod.nif`, `_lod_<n>.nif`, landscape LOD; 77 shapes in the mods surveyed); a shape whose
+    alpha a clip of the model drives (explosion-effects.md's smoke); body skin (shader type 14:
+    one mod's shirt stores the wearer's bare arms this way); unlit shapes.
+  - [design] The shape is loaded and hidden, not left out: its name, place, bounds and the
+    model's collision stay, as the original's answer by name; it casts no shadow, no surface is
+    drawn over it, and a body does not stand on it (`phys/drawn.rs`). A script that raises the
+    material's alpha (JIP's SetMaterialPropertyValue) shows it [hypothesis]. The loader logs
+    `<model>: N lit shape(s) stored with alpha 0 and no alpha property, not drawn: …`.
 - **Animated statics** [observed, same survey]: 164 meshes embed a controller sequence
   named `Idle` (others: `Forward` 226, `Open`/`Close` ~149, `SpecialIdle` 159, ...).
   Flags (`clutter\flags\*.nif`) are skinned cloth: e.g. `nv_nevadaflag.nif` has two
