@@ -1,11 +1,11 @@
 [[scenario]]
 name = "dialogue-zoom-child"
 source = "docs/design/dialogue-play.md §8.8: people are framed by the size of their bare head, so a child is shown from closer than a grown man (dialogue-zoom's Chet, 58 units)"
-note = "Lindsay (0x00104A39) in her barracks at Nellis. The original gives her 46.4 units (tools/capture/talk_camera, lindsay200). Shot child_settled.png"
+note = "Lindsay (0x00104A39) in her barracks at Nellis. The original gives her 46.4 units (tools/capture/talk_camera, lindsay200). --no-npc-packages keeps her there: on her schedule she leaves for the outside as the game starts at noon, and the talk found her not drawn [observed: 2027-01-02]. Shot child_settled.png"
 areas = ["dialogue", "camera"]
 paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvforever/src/head_size.rs", "engine/nvf-assets/src/actor/head_radius.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_FACE = "9:00104A39", NVF_PLAY_TEST_TALK = "11:0x00104A39=", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_SHOTS = "14:child_settled.png" }
-args = ["--cell", "NellisBarracks04", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
+args = ["--cell", "NellisBarracks04", "--play", "--no-npc-packages", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
 run_seconds = 40
 order = [[
   { re = 'dialogue zoom: in on \S+ \(its head as drawn\): .*; view (?P<n>\d+) units tall \(a human-style actor\), the point 0\.31 from its top', range = [46, 47], label = "a girl is framed by the size of her own head" },
