@@ -2897,12 +2897,13 @@ fn brought_places<'a>(nav: &'a NavGraph, space: Space, beside: Beside, heading: 
     })
 }
 
-/// Put actor `id` at `q`, in the cell there.
+/// Put actor `id` at `q`, in the cell there. One nothing has changed yet (no state, `peek`
+/// finds none) is in the cell it was placed in: without that it ended in no cell at all, and
+/// was neither drawn nor handed to the AI.
 fn put_brought(game: &mut Game, id: FormId, q: [f32; 3]) {
-    let cell = game.world.peek(id).and_then(|s| s.cell);
-    let cell = cell.map(|c| game.world.placed.exterior_cell_at(c, q).unwrap_or(c));
+    let refs = game.world.placed;
     if let Ok(s) = game.world.get(id) {
-        (s.cell, s.pos) = (cell, q);
+        (s.cell, s.pos) = (s.cell.map(|c| refs.exterior_cell_at(c, q).unwrap_or(c)), q);
     }
 }
 
@@ -7874,6 +7875,30 @@ pub(crate) mod tests {
         // Taken again on a later frame (`take_created` runs on every full pass): still not.
         residents.core.take_created(&g);
         assert_eq!(residents.core.list.len(), 1);
+    }
+
+    /// A placed actor nothing has changed yet keeps its cell when it is put somewhere (#11290:
+    /// a raven settled on the navmesh ended in no cell, and was neither drawn nor an AI actor).
+    #[test]
+    fn a_placed_actor_put_elsewhere_keeps_its_cell() {
+        use crate::outfits::tests::{actor_forms, game, OTHER};
+        let (raven, room) = (FormId(0x900), FormId(0x500));
+        let mut table = fnv_sim::RefTable::default();
+        table.refs.insert(raven, fnv_sim::refs::PlacedRef {
+            id: raven, sig: *b"ACRE", edid: None, base: OTHER, cell: Some(room), stored_in: None, plugin: 0, flags: 0,
+            in_persistent_group: false, pos: [0.0, 0.0, 264.0], rot: [0.0; 3], scale: None, count: None, ammo: None,
+            health: None, owner: None, lock: None, teleport: None, enable_parent: None, linked: None,
+            patrol_idle: None, patrol_topic: None, merchant_container: None, marker_reputation: None,
+            open_by_default: false, primitive: None, activate_parents: Vec::new(), parent_activate_only: false, ignored_by_sandbox: false,
+            prompt: None, radiation: None, radius: None, encounter_zone: None, level_modifier: None, map_marker: None, radio: None,
+        });
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::new(actor_forms(vec![])));
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::new(table));
+        let mut g = game(fnv_sim::World::new(forms, refs, Default::default()));
+        assert!(g.world.peek(raven).is_none());
+        super::put_brought(&mut g, raven, [10.0, 20.0, 0.0]);
+        let s = g.world.peek(raven).unwrap();
+        assert_eq!((s.cell, s.pos), (Some(room), [10.0, 20.0, 0.0]));
     }
 
     /// An actor a script moved is told to `idles.rs`, which lets its package's end idle go

@@ -9,4 +9,6 @@ args = ["--cell", "000E1A2C", "--play", "--pos=-58254,-68982,5600", "--heading",
 run_seconds = 15
 expect = [
   { re = '0x00161759 is placed off the navmesh at \(-58105, -69483, 5672\): it stands at \(-58321, -69348, 5412\)', label = "the raven stands where the original has it" },
+  { re = 'creature pace: \S+ 0x00161759 ', label = "and it is drawn there" },
+  { re = 'ai: 0x00161759 cannot move', label = "and the AI has it" },
 ]
