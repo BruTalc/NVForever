@@ -369,9 +369,9 @@ fn a_moved_recipe_is_found_where_it_is_now() {
     assert_eq!(n(&mut g, "GetRecipeCategory ItemB"), 0.0);
 }
 
-/// A mod that changes recipes once a run (GetGameRestarted) keeps them over a load.
+/// A mod that changes recipes once (GetGameRestarted) keeps them at a load within one process.
 #[test]
-fn changed_recipes_last_over_a_load_in_the_same_run() {
+fn changed_recipes_are_kept_at_a_load_within_one_process() {
     let f = fixture();
     let mut g = game(&f);
     q(&mut g, "SetRecipeInputCount TestRecipe ItemA 7
